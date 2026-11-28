@@ -119,7 +119,7 @@ La evolución de Micro Server y Link es la línea de convergencia, no un blocker
 
 ## Siguiente tarea exacta
 
-Cerrar la convergencia R1.6 en Mobile (discovery/status, server-info, TLS no configurado, vectores R1.6, reauth por boot, cola degradada) con tests JVM y gates; después ejecutar el laboratorio A–O cuando exista entorno autorizado.
+Ejecutar la certificación real de Lote 05 contra Micro R1.7 `b8146eb` en LAN/ZimaOS con Android físico (laboratorio A–O, p50/p95). En paralelo, cerrar el gap contractual `ML-006` de presencia Mobile serverless y los tickets `MP-001`/`MSTR-001` antes de certificar handoff Player/Stream. No inventar firma de release.
 
 ## Cierre de convergencia R1.6 (2026-11-28)
 
@@ -128,3 +128,32 @@ Cerrar la convergencia R1.6 en Mobile (discovery/status, server-info, TLS no con
 - Vectores `r16-universal-discovery-vectors.json` en tests JVM de TXT/convergencia; identidad cambiada, endpoints IPv4/IPv6, secretos y TTL/replay cubiertos.
 - Reauth 401 single-flight sólo para lecturas; 409/boot mismatch refrescan snapshot sin reintentar mutaciones; `QUEUE_DEGRADED` tiene reconcile UI.
 - La evolución R1.6 de Micro/Link es convergencia, no blocker (D029). Único límite restante: certificación real LAN/ZimaOS/física, `NOT_RUN`.
+
+## Lote 05 — Final Integration (2026-11-28, working tree)
+
+Pesos del mandato (suma 100; no se suman al global para evitar doble conteo):
+
+| Área | Peso | Estado | Avance |
+|---|---:|---|---:|
+| Discovery continuo | 10% | IMPLEMENTED_TESTED_JVM | 10.0/10 |
+| Caché de verificación | 8% | IMPLEMENTED_TESTED_JVM | 8.0/8 |
+| NSD lifecycle | 8% | IMPLEMENTED_TESTED_JVM | 8.0/8 |
+| Device Registry + presencia bidireccional | 10% | PARTIAL | 7.0/10 |
+| Home Session Authority | 12% | IMPLEMENTED_TESTED_JVM | 11.0/12 |
+| AirCat | 12% | PARTIAL_TESTED_JVM | 10.0/12 |
+| Enrollment/UX | 8% | IMPLEMENTED_TESTED_JVM | 6.0/8 |
+| Michi Control | 8% | IMPLEMENTED_TESTED_JVM | 7.0/8 |
+| Handoff/eventos | 8% | IMPLEMENTED_TESTED_JVM | 7.0/8 |
+| Integración/tests/artefactos | 12% | PARTIAL_TESTED_JVM | 7.0/12 |
+| Documentación/handoff | 4% | PARTIAL | 3.0/4 |
+| **Total Lote 05** | **100%** | | **84.0/100** |
+
+### Cierre P1 locales (2026-11-28, continuación)
+
+Implementación commiteada en `6231a8c3215fac13f36b3ea65927013359d7ed1c`; push y CI se registran al cierre.
+
+- **MIM05-08:** proyección única `HomeEnrollmentSurfacePhase` consumida por Devices, AirCat y `SyncViewModel`; `ConnectionManager` exige lease Home verificado. Tests de pending/aprobación tras reinicio/revocación/identidad/fallo de persistencia y UI Robolectric.
+- **MIM05-10:** confirmación acotada de track+lifecycle; rollback del destino huérfano; audio local preservado; matching exacto hash/firma metadata; tests de destino que no confirma, cola vacía, track ausente y cambio de controlador.
+- **MIM05-11:** tests de restart SSE, bearer releído, handshake no-SSE, evento malformado, cambio IP y recuperación offline.
+- **MIM05-12:** integración JVM sobre `HomeEnrollmentCoordinator`+`LinkClient`, `PlaybackSessionManager` y `ConnectionManager`; instrumentado/APK se ejecutan en el cierre.
+- **Pendiente:** `ML-006` (presencia Mobile serverless), `MP-001`/`MSTR-001` (handoff Player/Stream), certificación LAN/ZimaOS/física y firma de release.

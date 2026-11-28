@@ -1,18 +1,32 @@
 # Estado MIM
 
-## Checkpoint actual — LOTE 04 publicado (2026-11-28)
+## Checkpoint actual — LOTE 05 en working tree (2026-11-28)
 
-- **Estado global:** LOTE 04 **publicado** en `origin/master`: implementación `526b6920`, fix de lint `64aca708` y commit docs de evidencia (HEAD de `master`). Base anterior `31fd1477e54242e2fbe0fd40ce4aadda8774166c`.
-- **Baselines externos (convergencia, no blocker):** al inicio del lote, Micro `e0c552a` (R1.5) y Link `ea76ee0e`; durante el lote Antigravity publicó R1.6: Micro `6607bb4` (R1.6 + WebUI action registry; pin `710cc17`) y Link `710cc17`, con `vendor/michi-link` = `710cc17`. Mobile adoptó R1.5 y la convergencia R1.6 (TXT, `/discovery/status`, `/server/info`, TLS no configurado) de forma aditiva. El objetivo de convergencia es R1.6; su publicación no es un bloqueo.
-- **Avance Lote 04:** 97.0/100 del sprint (Whisker 12/12, mDNS 12/12, registro 10/10, UI 8/8, Home auth 17/18, AirCat 9/10, R1.5 12/12, SSE 7/7, Control 5/5, tests/laboratorio 5/6). Es implementación con diff/wiring; **no** certificación.
-- **Avance global MIM (implementación):** 95.0/100 (MIM-03 8, MIM-07 9, MIM-08 12, MIM-10 7, MIM-11 4.5); denominador global sin cambios.
-- **Verificación JVM:** link 255 tests PASS; app normalDebug 2970 PASS; app fdroidDebug 2970 PASS; core 1095 PASS; aircat 414 PASS; player 234 PASS; `./gradlew test` repo-wide PASS (workflow `a4606b507140139a83cf9b3771264ce6`, run 0037, 618 s; re-run final de app normal/fdroid y lint 0047 PASS). Re-ejecuciones dirigidas link/app normal PASS (runs 0036/0033/0034).
-- **Lint/APK:** `:app:lintNormalDebug` PASS (run 0047); `assembleNormalDebug/FdroidDebug/NormalRelease/FdroidRelease` PASS (runs 0050/0051/0052; los intentos conjuntos 0043/0049 fallaron dentro de `lintVitalAnalyzeNormalRelease` y pasaron al reintento individual, sin cambios de código). **Arquitectura:** `python3 tools/check_settings_architecture.py` PASS.
-- **Instrumentado local:** `:app:connectedNormalDebugAndroidTest` API 36 — **PASS**, 232 tests, 0 fallos, 25 skipped, 5m04s (run 0048); CI Job G también PASS en `46173665896`.
-- **Red real, AirCat E2E, Home E2E, físico y ZimaOS:** **NOT_RUN** (sin servidor autorizado vivo ni hardware físico).
-- **Trabajo pendiente exacto:** no quedan tareas de código R1.6 conocidas; ejecutar el laboratorio A–O (`docs/devices/INTEROP_LAB_LOTE04.md`) contra Micro R1.6 en LAN/ZimaOS cuando haya entorno autorizado, con `p50/p95` reales. No repetir Lote 02/03.
-- **Repo:** `/home/cristian/michi-music-mobile`; solo Mobile modificado y publicado. Micro/Link/Player/Stream intactos. El commit docs de evidencia es el HEAD final de `master`; su CI docs-only se reporta en el cierre.
-- **Bloqueos reales de código:** ninguno. Límite de certificación: no hay servidor Micro vivo en LAN/ZimaOS ni dispositivo físico en esta sesión (`REAL_NETWORK`/`PHYSICAL_ANDROID`/`ZIMAOS_PHYSICAL` = NOT_RUN). La evolución upstream R1.5→R1.6 es convergencia, no blocker (D029).
+- **Estado global:** LOTE 04 publicado en `bebba958`; LOTE 05 implementado en `6231a8c3215fac13f36b3ea65927013359d7ed1c` (rama `master`), pendiente de push/CI. No reinstalar ni repetir Lotes 01–04.
+- **Baselines externos (convergencia, no blocker):** Micro `b8146eb` y Link `2969493` (R1.7 publicado), read-only; `vendor/michi-link` = `2969493`. Se adoptaron endpoint PoP y fast discovery probe como extensiones aditivas negociadas por capability.
+- **Avance Lote 05:** 84.0/100 del sprint (Discovery 10/10, caché 8/8, NSD 8/8, registro 7/10, Home 11/12, AirCat 10/12, enrollment 6/8, Control 7/8, handoff/eventos 7/8, integración 7/12, docs 3/4). Implementación con diff/wiring y tests JVM; **no** certificación física.
+- **Avance global MIM (implementación):** 95.0/100 conservado; Lote 05 se mide aparte y no se suma al denominador histórico para evitar doble conteo.
+- **Verificación JVM Lote 05:** link 269 PASS; app normal 3000 PASS; app fdroid 3000 PASS; core 1095; data 1073; player 234; aircat 414; `./gradlew test` repo-wide PASS (run 0102, 505 s). Lint completo PASS (run 0103); instrumentado API 36 PASS (232/0/25, run 0104). APK debug/release PASS (runs 0105/0106/0107).
+- **Lint/APK:** `./gradlew lint` PASS (run 0103); APK debug/release PASS (runs 0105/0106/0107). SHA-256 en `09_MIM_ANDROID_INSTALLATION.md`. **Arquitectura:** PASS.
+- **Instrumentado local:** `:app:connectedNormalDebugAndroidTest` API 36 — **PASS**, 232 tests, 0 fallos, 25 skipped, 5m04s (run 0104).
+- **Red real, AirCat E2E, Home E2E, físico y ZimaOS:** **NOT_RUN** (sin servidor autorizado vivo ni hardware físico). R1.7 ya publicado se adoptó de forma aditiva; la falta de entorno no es blocker de código.
+- **Trabajo pendiente exacto:** presencia bidireccional Mobile (ticket `ML-006`, sin endpoint ficticio), certificación `REAL_NETWORK`/`PHYSICAL_ANDROID`/`ZIMAOS_PHYSICAL` y artefactos firmados autorizados. Después, laboratorio A–O con Micro R1.7 (`b8146eb`).
+- **Repo:** `/home/cristian/michi-music-mobile`; solo Mobile modificado, **sin commit**. Micro/Link/Player/Stream intactos.
+- **Bloqueos reales:** ninguno P0 reproducido en Mobile. Límite de certificación: sin servidor LAN/ZimaOS ni físico (`REAL_NETWORK`/`PHYSICAL_ANDROID`/`ZIMAOS_PHYSICAL` = NOT_RUN). Sin commit/push/merge/force.
+
+## Cambios principales LOTE 05
+
+1. Discovery continuo con bootstrap visible de 10 s y recepción Whisker/mDNS mientras Devices está visible.
+2. `MichiVerificationCache` contextual (michi_id/host/port/boot/public key) con TTL, single-flight y late-response fencing.
+3. NSD generacional con listener por sesión, timeout 5 s, cola 32 y unregister exacto.
+4. `DeviceIdentityEvidence`; endpoint PoP R1.7 verificado cuando `endpoint_identity_proof_v1` está anunciado.
+5. `HomeSessionAuthority` publica lease bajo `stateLock` atómico.
+6. Transportes AirCat derivados con `authorityGuard`.
+7. Fast discovery probe R1.7 y `queue_version=0`; jump remoto sin fallback por índice.
+8. `HomeEnrollmentSurfacePhase` compartido: Devices/AirCat/SyncViewModel proyectan la acción faltante y `ConnectionManager` no publica CONNECTED sin lease Home verificado.
+9. Handoff con confirmación acotada de track/lifecycle, rollback del destino huérfano, audio local preservado y matching exacto (hash o firma metadata normalizada).
+10. `EventClient` con tests de reinicio/reconexión, bearer releído y handshake no-SSE rechazado.
+11. `ConnectionManager` con seam determinista para rotación IP y recuperación offline.
 
 ## Cambios principales LOTE 04
 

@@ -229,3 +229,15 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 
 - MS-006, MS-007, MS-008, ML-005 documentadas en `docs/devices/DISCOVERY_INTEROP_AUDIT_LOTE04.md` y `07_LOTE04_HALLAZGOS_ANTIGRAVITY.md`; Antigravity las cerró en origen en R1.6.
 - No son bloqueos: mDNS es provisional y `server/info` es la verdad de identidad/capacidades. La convergencia con R1.6 se continúa en Mobile; el único límite es la ausencia de entorno real para certificar.
+
+## LOTE 05 — 2026-11-28 (working tree, sin commit)
+
+- **Base:** `bebba958` (Lote 04 publicado, CI `46175477719` verde). Micro `b8146eb`, Link `2969493` (R1.7), read-only. R1.7 adoptado aditivamente.
+- **Commit de implementación Lote 05:** `6231a8c3215fac13f36b3ea65927013359d7ed1c` (`feat(interop): close LOTE 05 discovery, identity and handoff gaps`). Push/CI pendiente en este corte.
+- **Workflow gradle-run:** `a4606b507140139a83cf9b3771264ce6`; sin `./gradlew` directo.
+- **Cambios:** discovery continuo con bootstrap 10 s; caché contextual de verificación; NSD generacional; evidencia de identidad; publicación atómica de lease Home; guard de autoridad AirCat; `queue_version=0` y jump sin índice legacy.
+- **Tests JVM:** link 269; app normal/fdroid 3000; core 1095; data 1073; player 234; aircat 414; `./gradlew test` repo-wide **PASS** (run 0102, 505 s). Cierre P1: 9 tests link (ConnectionManager/EventClient) y 18 app (proyección, enrollment, handoff, UI) nuevos.
+- **Tests P1:** `HomeEnrollmentProjectionTest` (7), `HomeEnrollmentCoordinatorTest` ampliado (10), `PlaybackSessionManagerTest` ampliado (handoff sin confirmación/cola vacía/track ausente/controlador superado), `DevicesScreenTest` (pending no conectado, autenticado sí), `ConnectionManagerTest` (IP nueva, offline/recovery, gate Home), `EventClientTest` (blank bearer, non-SSE, bearer releído, restart sin replay, evento malformado).
+- **Lint/instrumentado/APK:** `./gradlew lint` **PASS** (run 0103); instrumentado API 36 **PASS** 232/0/25 (run 0104); APK debug **PASS** (run 0105), release Normal/F-Droid **PASS** (runs 0106/0107); SHA-256 en `09_MIM_ANDROID_INSTALLATION.md`. Release sin firma no publicable.
+- **NO-RUN:** REAL_NETWORK, PHYSICAL_ANDROID, ZIMAOS_PHYSICAL, E2E Home/AirCat real, TLS real.
+- **Límites:** bidirectional presence sigue gap contractual `ML-006`; handoff Player/Stream sin contrato (MP-001/MSTR-001). Enrollment/handoff tienen implementación y JVM, no certificación física.

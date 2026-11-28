@@ -1921,3 +1921,25 @@ ROLLBACK_PLAN:
   git revert 51dfdf686c3157b3d3bf195812a4966b7c6f611f..HEAD
 BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 ```
+
+---
+
+### MIM LOTE 05 — Final Integration, Interoperability & Production Readiness
+
+**Fecha:** 28 de noviembre de 2026
+**Base:** `bebba958f1e6bcf979ced3804e31d2a9958af57d` + commit Lote 05 `6231a8c3215fac13f36b3ea65927013359d7ed1c`.
+**Estado:** IMPLEMENTATION_COMPLETE + INTEGRATION_TESTED (JVM/Robolectric/instrumentado local); `PHYSICAL_E2E_CERTIFIED` **no** declarado.
+**Avance:** Lote 05 84.0/100; global MIM 95.0/100 conservado (sin doble conteo).
+
+**Implementado:**
+1. Discovery continuo con bootstrap visible de 10 s, recepción Whisker/mDNS mientras Devices está visible, refresh sin listener duplicado, teardown de socket/lock/NSD y probe R1.7.
+2. `MichiVerificationCache` contextual con TTL, single-flight, token de request y rechazo de respuestas tardías.
+3. NSD generacional con listener por sesión, timeout, cola acotada y unregister exacto.
+4. `DeviceIdentityEvidence` y endpoint PoP R1.7 (`michi-link-endpoint-proof-v1`) cuando la capability está anunciada.
+5. `HomeSessionAuthority` con publicación atómica de lease; AirCat derivado con `authorityGuard`.
+6. `HomeEnrollmentSurfacePhase` compartido en Devices/AirCat/SyncViewModel; `ConnectionManager` no publica CONNECTED sin lease Home; rechazo persistido tras reinicio.
+7. Handoff con confirmación acotada track+lifecycle, rollback del destino huérfano, audio local preservado y matching exacto hash/firma metadata.
+8. SSE sin replay, bearer releído, test de restart/IP/offline; `queue_version=0` y jump sin índice legacy.
+9. APK Normal/F-Droid debug y release unsigned regenerados; SHA-256 en `09_MIM_ANDROID_INSTALLATION.md`.
+
+**Límites:** `REAL_NETWORK`, `PHYSICAL_ANDROID`, `ZIMAOS_PHYSICAL` = NOT_RUN; presencia Mobile serverless `ML-006`; handoff Player/Stream `MP-001`/`MSTR-001`; release sin firma autorizada. No se modificó Micro/Link/Player/Stream. No commit/push.

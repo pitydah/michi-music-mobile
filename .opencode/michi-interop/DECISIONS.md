@@ -85,4 +85,40 @@ Cada binding remoto captura una época y un `LinkClient`; una reautenticación H
 Las pistas `STREAMING` se reutilizan sólo si su id no es un URI SAF/MediaStore ni un id numérico; en caso contrario se resuelven contra el catálogo remoto. Un id local nunca se envía como UUID de servidor. El handoff sigue confirmando track/índice/playing antes de pausar el origen.
 
 ## D029 — La evolución de Micro/Link es convergencia, no bloqueo
-R1.5, R1.6 y las publicaciones sucesivas de Micro Server y Michi Link son la línea de convergencia del ecosistema, no un blocker de Mobile. Mobile fija como objetivo el contrato publicado más reciente (hoy Link `710cc17`, Micro `db7a2b6`) y avanza de forma acumulativa; no espera a que el upstream “deje de moverse”. Un SHA externo nuevo se registra como baseline de convergencia y se compara contra lo implementado. Sólo es BLOCKED una carencia de contrato o un fallo reproducible atribuible a un tercero, no el hecho de que el upstream evolucione. Los NO-RUN por ausencia de servidor/red/hardware son límites de certificación, no del código Mobile.
+R1.5, R1.6 y las publicaciones sucesivas de Micro Server y Michi Link son la línea de convergencia del ecosistema, no un blocker de Mobile. Mobile fija como objetivo el contrato publicado más reciente (hoy Link `2969493`, Micro `b8146eb` (R1.7)) y avanza de forma acumulativa; no espera a que el upstream “deje de moverse”. Un SHA externo nuevo se registra como baseline de convergencia y se compara contra lo implementado. Sólo es BLOCKED una carencia de contrato o un fallo reproducible atribuible a un tercero, no el hecho de que el upstream evolucione. Los NO-RUN por ausencia de servidor/red/hardware son límites de certificación, no del código Mobile.
+
+## D030 — Discovery continuo con bootstrap visible (MIM05-01)
+`LinkDiscoveryCoordinator` mantiene Whisker/mDNS mientras Michi Devices está visible. El indicador de búsqueda dura 10 s, pero el socket y NSD siguen recibiendo; un Micro que arranca después se detecta. `stop`/`close` cancelan el scan y liberan socket, lock y NSD. Un refresh manual reinicia sólo el indicador, nunca crea un segundo listener.
+
+## D031 — Caché de verificación por contexto (MIM05-02)
+`MichiVerificationCache` liga cada verificación a `michi_id + host + port + server_boot_id hint + public_key hint`. Mantiene verified/mismatch hasta TTL, conserva entradas aunque el peer desaparezca de una emisión, single-flight por contexto y token de request; una respuesta tardía no puede completar un contexto nuevo. Un `/server/info` autoconsistente no se reutiliza para otro endpoint.
+
+## D032 — NSD generacional (MIM05-03)
+Cada `start()` crea un `DiscoveryListener` con generación propia; `stop()` invalida la generación, cierra callbacks y cancela timeout. `finishResolve` sólo actúa sobre la generación actual y exactamente una vez; callbacks de unregister/late de una sesión anterior no finalizan la nueva. Cola máxima 32 y timeout de resolución 5 s.
+
+## D033 — Evidencia de identidad separada de posesión (MIM05-04)
+`DeviceIdentityEvidence` distingue `ANNOUNCED`, `SELF_CONSISTENT` (`/server/info` con BLAKE3 coherente), `SIGNED_ANNOUNCE` (Whisker), `LEGACY_PAIRED`, `POSSESSION_PROVEN` y `HOME_MEMBERSHIP`. Un `/server/info` autoconsistente no se presenta como autenticación criptográfica completa.
+
+## D034 — Publicación atómica de lease Home (MIM05-06)
+`HomeSessionAuthority.stateLock` cubre la comprobación de generación/revocación y la publicación de `activeLease`. `invalidate`/`revoke` usan el mismo lock. Una autenticación que termina después de una invalidación no puede publicar ni reactivar el lease.
+
+## D035 — Guard de autoridad en transportes AirCat derivados (MIM05-07)
+`pinnedAirCatSession`/`pinnedOriginalFileSource` aceptan un `authorityGuard` ligado al lease principal. Si la autoridad invalidó o reemplazó el lease, el transporte derivado falla cerrado con `HOME_SESSION_REQUIRED`; no sobrevive como copia de token.
+
+## D036 — Versión 0 e índices de cola (MIM05-09)
+`remoteQueueVersionKnown` separa “sin snapshot” de `queue_version = 0`. Las mutaciones envían 0 como precondición real. El jump remoto exige `queue_item_id`; si el host no lo expone, se reporta `UNSUPPORTED` y no se usa el índice legado.
+
+## D037 — Enrollment se proyecta, no se infiere (MIM05-08)
+Una sola función pura traduce hechos ya verificados (TLS, identidad, ancla, pending, membership, lease) a `HomeEnrollmentSurfacePhase` y a la acción que falta. Devices, AirCat y `SyncViewModel` consumen esa proyección; `canExplore` exige lease Home autenticado. `ConnectionManager` no publica CONNECTED para un ancla Home sin lease verificado, aunque `/server/info` responda. Un membership persistido gana sobre un pending viejo tras reinicio. No se piden credenciales admin en Mobile ni se autoaprueba.
+
+## D038 — Handoff con confirmación y rollback del huérfano (MIM05-10)
+El destino debe confirmar el track exacto (`content_hash` o firma metadata normalizada) y un lifecycle `playing` antes de pausar el origen. El match laxo por título/artista queda prohibido. Si el destino no confirma, o el epoch cambió, Mobile pausa el destino que él mismo inició y conserva el audio local; no se destruye cola/posición. No se afirma atomicidad distribuida.
+
+## D039 — SSE sin replay y con bearer actual (MIM05-11)
+Cada reconnect relee el bearer Home vigente; 401 y respuestas no-SSE se reportan como error, nunca CONNECTED. `replay=0` evita reenviar eventos de una sesión anterior; el binding/generación del playback descarta eventos tardíos. Reinicio de servidor, cambio de IP y recuperación offline se prueban con transporte real y MockEngine, no con funciones puras.
+
+## D040 — Presencia Mobile serverless es un gap contractual (MIM05-05)
+El perfil `michi-mobile` de R1.7 sigue exigiendo `host`/`port` en el announce. Mobile no ejecuta un servidor HTTP permanente y no anuncia un puerto ficticio. Se mantiene el ticket `ML-006` hasta que Link/Micro definan presencia serverless/foreground normativa. Mobile sigue siendo consumidor de discovery/control.
+
+## D041 — Lote 05 se publica como unidad verificada
+El commit `6231a8c3215fac13f36b3ea65927013359d7ed1c` agrupa código productivo y tests JVM de Lote 05. La documentación/evidencia se actualiza en un commit posterior con el SHA y el run de CI; no se reescribe el commit de implementación ni se usa force. La falta de entorno real sigue siendo NOT_RUN, no un blocker de código.
