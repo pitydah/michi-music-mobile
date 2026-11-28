@@ -1,8 +1,10 @@
 package org.michimusic.mobile.ui.screens.devices
 
 import org.michimusic.core.models.DeviceAuthorization
+import org.michimusic.core.models.DeviceIdentityEvidence
 import org.michimusic.core.models.DeviceAvailability
 import org.michimusic.core.models.UnifiedDevice
+import org.michimusic.mobile.devices.home.HomeEnrollmentSurfacePhase
 import org.michimusic.mobile.sync.DeviceAction
 
 enum class DeviceDiscoveryStatus {
@@ -61,6 +63,8 @@ data class DeviceUiItem(
     val phase: MichiDevicePhase = MichiDevicePhase.DETECTED,
     val capabilities: Set<String> = emptySet(),
     val availability: DeviceAvailability = DeviceAvailability.UNKNOWN,
+    val identityEvidence: DeviceIdentityEvidence = DeviceIdentityEvidence.NONE,
+    val homeEnrollment: HomeEnrollmentSurfacePhase? = null,
     val homeAuthorized: Boolean = false,
     val authenticated: Boolean = false,
     val capabilitiesVerified: Boolean = false,
@@ -68,8 +72,29 @@ data class DeviceUiItem(
     val secondaryActions: List<DeviceAction> = emptyList(),
     val underlyingDevice: UnifiedDevice? = null,
 ) {
+    /** MIM05-08: the exact Home action still missing, if the projection has one. */
+    val enrollmentAction: String? get() = homeEnrollment?.nextAction
+
+    /** The phase a Home projection is allowed to refine; never invents trust. */
+    val displayPhase: MichiDevicePhase
+        get() = when (homeEnrollment) {
+            HomeEnrollmentSurfacePhase.REVOKED -> MichiDevicePhase.REVOKED
+            HomeEnrollmentSurfacePhase.IDENTITY_CHANGED -> MichiDevicePhase.IDENTITY_CHANGED
+            HomeEnrollmentSurfacePhase.PENDING_APPROVAL -> MichiDevicePhase.PENDING
+            HomeEnrollmentSurfacePhase.AUTHENTICATING -> MichiDevicePhase.AUTHENTICATING
+            HomeEnrollmentSurfacePhase.RECONNECTING -> MichiDevicePhase.RECONNECTING
+            HomeEnrollmentSurfacePhase.ERROR -> MichiDevicePhase.PROTOCOL_ERROR
+            HomeEnrollmentSurfacePhase.TLS_NOT_CONFIGURED -> MichiDevicePhase.TLS_NOT_CONFIGURED
+            HomeEnrollmentSurfacePhase.NOT_LINKED,
+            HomeEnrollmentSurfacePhase.IDENTITY_UNKNOWN,
+            HomeEnrollmentSurfacePhase.ANCHORED,
+            HomeEnrollmentSurfacePhase.REJECTED -> MichiDevicePhase.NOT_LINKED
+            HomeEnrollmentSurfacePhase.ENROLLED -> MichiDevicePhase.MEMBER
+            HomeEnrollmentSurfacePhase.AUTHENTICATED, null -> phase
+        }
+
     val phaseLabel: String
-        get() = when (phase) {
+        get() = when (displayPhase) {
             MichiDevicePhase.SEARCHING -> "Buscando"
             MichiDevicePhase.DETECTED -> "Detectado"
             MichiDevicePhase.VERIFYING -> "Verificando"
@@ -93,6 +118,7 @@ data class DeviceUiItem(
             device: UnifiedDevice,
             isConnecting: Boolean = false,
             isDiscovered: Boolean = true,
+            homeEnrollment: HomeEnrollmentSurfacePhase? = null,
         ): DeviceUiItem {
             val actions = org.michimusic.mobile.sync.DeviceActionResolver.resolveActions(device, isConnecting)
             val primary = actions.firstOrNull { it.isPrimary }
@@ -114,6 +140,15 @@ data class DeviceUiItem(
                 else -> DeviceConnectionStatus.DISCONNECTED
                 }
             }
+
+            // MIM05-08: a Home-enrolled source whose lease is pending,
+            // unauthenticated, reconnecting or unknown is not a connected
+            // endpoint, even if a raw /server/info read succeeded.
+            val effectiveConnStatus = if (
+                homeEnrollment != null &&
+                homeEnrollment != HomeEnrollmentSurfacePhase.AUTHENTICATED &&
+                connStatus == DeviceConnectionStatus.CONNECTED
+            ) DeviceConnectionStatus.DISCONNECTED else connStatus
 
             val trust = when (device.accessState.authorization) {
                 DeviceAuthorization.REVOKED -> DeviceTrustStatus.REVOKED
@@ -145,6 +180,24 @@ data class DeviceUiItem(
                     device.isRevoked -> MichiDevicePhase.REVOKED
                 device.discoveryTrust in setOf("IDENTITY_MISMATCH", "MDNS_MISMATCH") ->
                     MichiDevicePhase.IDENTITY_CHANGED
+                homeEnrollment == HomeEnrollmentSurfacePhase.REVOKED ->
+                    MichiDevicePhase.REVOKED
+                homeEnrollment == HomeEnrollmentSurfacePhase.IDENTITY_CHANGED ->
+                    MichiDevicePhase.IDENTITY_CHANGED
+                homeEnrollment == HomeEnrollmentSurfacePhase.PENDING_APPROVAL ->
+                    MichiDevicePhase.PENDING
+                homeEnrollment == HomeEnrollmentSurfacePhase.AUTHENTICATING ->
+                    MichiDevicePhase.AUTHENTICATING
+                homeEnrollment == HomeEnrollmentSurfacePhase.RECONNECTING ->
+                    MichiDevicePhase.RECONNECTING
+                homeEnrollment == HomeEnrollmentSurfacePhase.ERROR ->
+                    MichiDevicePhase.PROTOCOL_ERROR
+                homeEnrollment == HomeEnrollmentSurfacePhase.TLS_NOT_CONFIGURED ->
+                    MichiDevicePhase.TLS_NOT_CONFIGURED
+                homeEnrollment == HomeEnrollmentSurfacePhase.NOT_LINKED ||
+                    homeEnrollment == HomeEnrollmentSurfacePhase.IDENTITY_UNKNOWN ||
+                    homeEnrollment == HomeEnrollmentSurfacePhase.ANCHORED ->
+                    MichiDevicePhase.NOT_LINKED
                 device.serverTlsReady == false && (
                     device.accessState.capabilitiesVerified || device.isPaired ||
                         device.accessState.homeAuthorized
@@ -178,10 +231,12 @@ data class DeviceUiItem(
                 deviceType = device.deviceType,
                 discoveryStatus = if (isDiscovered) DeviceDiscoveryStatus.DISCOVERED else DeviceDiscoveryStatus.NOT_SEEN,
                 trustStatus = trust,
-                connectionStatus = connStatus,
+                connectionStatus = effectiveConnStatus,
                 phase = phase,
                 capabilities = caps,
                 availability = device.accessState.availability,
+                identityEvidence = device.accessState.identityEvidence,
+                homeEnrollment = homeEnrollment,
                 homeAuthorized = device.accessState.homeAuthorized,
                 authenticated = device.accessState.authenticated,
                 capabilitiesVerified = device.accessState.capabilitiesVerified,

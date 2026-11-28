@@ -321,6 +321,18 @@ fun DeviceDetailSheet(
                             TechnicalDetailItem("Identificador", deviceItem.id)
                             TechnicalDetailItem("IP / Puerto", "${deviceItem.ip}:${deviceItem.port}")
                             TechnicalDetailItem("Tipo de nodo", deviceItem.deviceType)
+                            TechnicalDetailItem(
+                                "Evidencia de identidad",
+                                when (deviceItem.identityEvidence) {
+                                    org.michimusic.core.models.DeviceIdentityEvidence.HOME_MEMBERSHIP -> "Home membership + sesión"
+                                    org.michimusic.core.models.DeviceIdentityEvidence.POSSESSION_PROVEN -> "Posesión criptográfica demostrada"
+                                    org.michimusic.core.models.DeviceIdentityEvidence.SIGNED_ANNOUNCE -> "Announce firmado"
+                                    org.michimusic.core.models.DeviceIdentityEvidence.SELF_CONSISTENT -> "server/info autoconsistente"
+                                    org.michimusic.core.models.DeviceIdentityEvidence.LEGACY_PAIRED -> "Pairing legacy"
+                                    org.michimusic.core.models.DeviceIdentityEvidence.ANNOUNCED -> "Solo anunciada"
+                                    org.michimusic.core.models.DeviceIdentityEvidence.NONE -> "Sin verificar"
+                                },
+                            )
                             deviceItem.underlyingDevice?.let { dev ->
                                 dev.serverReady?.let {
                                     TechnicalDetailItem("Servidor listo", if (it) "Sí" else "No")

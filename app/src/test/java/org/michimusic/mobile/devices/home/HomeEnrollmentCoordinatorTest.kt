@@ -292,20 +292,137 @@ class HomeEnrollmentCoordinatorTest {
         assertTrue(store.pending.isEmpty())
     }
 
+    @Test
+    fun `a rejected request is persisted after the pending row is cleared`() = runTest {
+        val store = fake()
+        store.savePending(
+            HomeMembershipStore.PendingEnrollment(
+                challengeId, "claim-token-0123456789abcdef", homeId, serverMichiId,
+                "Pixel", listOf("mobile_player"), "", 1L,
+            ),
+        )
+        val engine = MockEngine {
+            respond(
+                """{"request_id":"$challengeId","status":"rejected","home_id":"$homeId"}""",
+                HttpStatusCode.OK, headers(),
+            )
+        }
+        val coordinator = HomeEnrollmentCoordinator({ signer }, store) { _, _, _ -> client(engine) }
+        val outcome = coordinator.refreshEnrollment(anchor)
+        assertEquals("rejected", (outcome as HomeEnrollmentCoordinator.Outcome.Rejected).status)
+        assertNull(store.pending[homeId])
+        assertTrue(store.memberships.isEmpty())
+        assertEquals("rejected", store.outcomes[homeId]?.status)
+    }
+
+    @Test
+    fun `approval written by a previous process is consumed by a restarted coordinator`() = runTest {
+        // Simulates: request while the app was open, kill the process, admin
+        // approves in WebUI, app restarts and polls the persisted pending row.
+        val store = fake()
+        store.savePending(
+            HomeMembershipStore.PendingEnrollment(
+                challengeId, "claim-token-0123456789abcdef", homeId, serverMichiId,
+                "Pixel", listOf("mobile_player"), "", 1L,
+            ),
+        )
+        val engine = MockEngine {
+            respond(
+                """{"request_id":"$challengeId","status":"approved","home_id":"$homeId",
+                    "home_root_public_key":"$rootKey","membership":$membership}""",
+                HttpStatusCode.OK, headers(),
+            )
+        }
+        val restarted = HomeEnrollmentCoordinator({ signer }, store) { _, _, _ -> client(engine) }
+        val outcome = restarted.refreshEnrollment(anchor)
+        assertTrue("unexpected $outcome", outcome is HomeEnrollmentCoordinator.Outcome.EnrolledOffline)
+        assertEquals(clientMichiId, store.memberships[homeId]?.membership?.deviceMichiId)
+        assertNull(store.pending[homeId])
+    }
+
+    @Test
+    fun `pending persistence failure never reports a resumable request`() = runTest {
+        val store = fake().apply { failPendingWrites = true }
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/home/enrollment/challenge" -> respond(
+                    """{"challenge_id":"$challengeId","challenge_nonce":"$nonce",
+                       "home_id":"$homeId","server_michi_id":"$serverMichiId",
+                       "server_public_key":"$serverPublicKey","expires_in":120}""",
+                    HttpStatusCode.OK, headers(),
+                )
+                "/api/v1/home/enrollment/request" -> respond(
+                    """{"request_id":"550e8400-e29b-41d4-a716-446655440099",
+                       "status":"pending","home_id":"$homeId","client_michi_id":"$clientMichiId",
+                       "expires_at":"2026-11-18T12:10:00Z",
+                       "claim_token":"claim-token-0123456789abcdef"}""",
+                    HttpStatusCode.Accepted, headers(),
+                )
+                else -> respond("{}", HttpStatusCode.NotFound, headers())
+            }
+        }
+        val coordinator = HomeEnrollmentCoordinator({ signer }, store) { _, _, _ -> client(engine) }
+        val outcome = coordinator.requestEnrollment(anchor, "Pixel de Cristian")
+        assertEquals(
+            "PENDING_PERSISTENCE_FAILED",
+            (outcome as HomeEnrollmentCoordinator.Outcome.Failure).code,
+        )
+        assertTrue(store.pending.isEmpty())
+        assertTrue(store.memberships.isEmpty())
+    }
+
+    @Test
+    fun `membership persistence failure never publishes a session or drops pending`() = runTest {
+        val store = fake().apply {
+            failMembershipWrites = true
+            savePending(
+                HomeMembershipStore.PendingEnrollment(
+                    challengeId, "claim-token-0123456789abcdef", homeId, serverMichiId,
+                    "Pixel", listOf("mobile_player"), "", 1L,
+                ),
+            )
+        }
+        val engine = MockEngine {
+            respond(
+                """{"request_id":"$challengeId","status":"approved","home_id":"$homeId",
+                    "home_root_public_key":"$rootKey","membership":$membership}""",
+                HttpStatusCode.OK, headers(),
+            )
+        }
+        val coordinator = HomeEnrollmentCoordinator({ signer }, store) { _, _, _ -> client(engine) }
+        val outcome = coordinator.refreshEnrollment(anchor)
+        assertEquals(
+            "MEMBERSHIP_PERSISTENCE_FAILED",
+            (outcome as HomeEnrollmentCoordinator.Outcome.Failure).code,
+        )
+        assertTrue(store.memberships.isEmpty())
+        assertTrue(store.pending.containsKey(homeId))
+    }
+
     private class FakePersistence : HomeMembershipPersistence {
         val pending = mutableMapOf<String, HomeMembershipStore.PendingEnrollment>()
         val memberships = mutableMapOf<String, HomeMembershipStore.MembershipRecord>()
+        val outcomes = mutableMapOf<String, HomeMembershipStore.LastEnrollmentOutcome>()
+        var failPendingWrites = false
+        var failMembershipWrites = false
         override fun savePending(pending: HomeMembershipStore.PendingEnrollment): Boolean {
+            if (failPendingWrites) return false
             this.pending[pending.homeId] = pending; return true
         }
         override fun loadPending(homeId: String) = pending[homeId]
         override fun clearPending(homeId: String): Boolean { pending.remove(homeId); return true }
         override fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean {
+            if (failMembershipWrites) return false
             memberships[record.homeId] = record; return true
         }
         override fun loadMembership(homeId: String) = memberships[homeId]
+        override fun saveLastOutcome(outcome: HomeMembershipStore.LastEnrollmentOutcome): Boolean {
+            outcomes[outcome.homeId] = outcome; return true
+        }
+        override fun loadLastOutcome(homeId: String) = outcomes[homeId]
+        override fun clearLastOutcome(homeId: String): Boolean { outcomes.remove(homeId); return true }
         override fun clearMembership(homeId: String): Boolean {
-            memberships.remove(homeId); pending.remove(homeId); return true
+            memberships.remove(homeId); pending.remove(homeId); outcomes.remove(homeId); return true
         }
     }
 }

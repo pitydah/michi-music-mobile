@@ -165,6 +165,8 @@ fun DevicesScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     // Scanning remains visible even when a paired session is CONNECTED.
     val isSearching by viewModel.isDiscoveryActive.collectAsStateWithLifecycle()
+    val homeSession by viewModel.homeSessionState.collectAsStateWithLifecycle()
+    val homeEnrollmentPhases by viewModel.homeEnrollmentPhases.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -358,7 +360,10 @@ fun DevicesScreen(
                 }
             }
             org.michimusic.mobile.sync.DeviceActionType.VIEW_DETAILS -> {
-                selectedDeviceForDetails = org.michimusic.mobile.ui.screens.devices.DeviceUiItem.fromUnifiedDevice(device)
+                selectedDeviceForDetails = org.michimusic.mobile.ui.screens.devices.DeviceUiItem.fromUnifiedDevice(
+                    device = device,
+                    homeEnrollment = homeEnrollmentPhases[device.id],
+                )
             }
         }
     }
@@ -631,6 +636,7 @@ fun DevicesScreen(
                                 device = device,
                                 isConnecting = device.connectionState == SyncConnectionState.CONNECTING,
                                 isDiscovered = true,
+                                homeEnrollment = homeEnrollmentPhases[device.id],
                             )
                             DeviceNodeCard(item, { onPerformDeviceAction(device, it) }, { selectedDeviceForDetails = item })
                         }
@@ -642,6 +648,7 @@ fun DevicesScreen(
                         items(rememberedOfflineDevices, key = { "offline_${it.id}" }) { device ->
                             val item = org.michimusic.mobile.ui.screens.devices.DeviceUiItem.fromUnifiedDevice(
                                 device = device, isDiscovered = false,
+                                homeEnrollment = homeEnrollmentPhases[device.id],
                             )
                             DeviceNodeCard(item, { onPerformDeviceAction(device, it) }, { selectedDeviceForDetails = item })
                         }
@@ -1051,6 +1058,7 @@ fun DevicesScreen(
                         showAirCatExperience = false
                         viewModel.startDiscovery()
                     },
+                    homeSession = homeSession,
                     onManageHome = {
                         showAirCatExperience = false
                         showHomeTrustManager = true
@@ -1519,7 +1527,9 @@ internal fun DeviceNodeCard(
     onActionClick: (DeviceAction) -> Unit,
     onInfoClick: () -> Unit,
 ) {
-    val unwelcomePhase = item.phase in setOf(
+    val homeNotReady = item.homeEnrollment != null &&
+        item.homeEnrollment != org.michimusic.mobile.devices.home.HomeEnrollmentSurfacePhase.AUTHENTICATED
+    val unwelcomePhase = item.displayPhase in setOf(
         org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.TLS_NOT_CONFIGURED,
         org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.TLS_ERROR,
         org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.PROTOCOL_ERROR,
@@ -1527,11 +1537,13 @@ internal fun DeviceNodeCard(
         org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.REVOKED,
     )
     val connected = item.connectionStatus == org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.CONNECTED &&
-        !unwelcomePhase
+        !unwelcomePhase && !homeNotReady
     var showAllActions by rememberSaveable(item.id) { mutableStateOf(false) }
     val icon = getNodeIcon(item.deviceType)
     val (connectionColor, connectionLabel) = when {
-        unwelcomePhase -> phaseColor(item.phase) to item.phaseLabel
+        unwelcomePhase -> phaseColor(item.displayPhase) to item.phaseLabel
+        homeNotReady ->
+            phaseColor(item.displayPhase) to item.phaseLabel
         item.connectionStatus == org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.CONNECTED ->
             TertiaryCyan to "Conectado"
         item.connectionStatus == org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.CONNECTING ->
@@ -1543,9 +1555,15 @@ internal fun DeviceNodeCard(
         else -> Color(0xFF4CAF50) to "Disponible"
     }
     val phaseLabel = item.phaseLabel.takeIf { it != connectionLabel }
-    val phaseLabelColor = phaseColor(item.phase)
+    val phaseLabelColor = phaseColor(item.displayPhase)
     val (trustColor, trustLabel) = when (item.trustStatus) {
         org.michimusic.mobile.ui.screens.devices.DeviceTrustStatus.TRUSTED -> TertiaryCyan to "Vinculado"
+        org.michimusic.mobile.ui.screens.devices.DeviceTrustStatus.HOME_AUTHENTICATED ->
+            TertiaryCyan to "Home autenticado"
+        org.michimusic.mobile.ui.screens.devices.DeviceTrustStatus.HOME_ENROLLED ->
+            Color(0xFFE5A93C) to "Miembro Home"
+        org.michimusic.mobile.ui.screens.devices.DeviceTrustStatus.PENDING ->
+            Color(0xFFE5A93C) to "Pendiente Home"
         org.michimusic.mobile.ui.screens.devices.DeviceTrustStatus.REVOKED -> ErrorColor to "Confianza revocada"
         org.michimusic.mobile.ui.screens.devices.DeviceTrustStatus.IDENTITY_MISMATCH -> ErrorColor to "Identidad no coincide"
         else -> Color(0xFFE5A93C) to "Identidad no verificada"
@@ -1626,6 +1644,16 @@ internal fun DeviceNodeCard(
                             color = TextSecondary,
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        )
+                    }
+                    item.enrollmentAction?.let { action ->
+                        Text(
+                            action,
+                            style = MichiTypography.metadata,
+                            color = Color(0xFFE5A93C),
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("device_enrollment_action_${item.ip}"),
                         )
                     }
                 }

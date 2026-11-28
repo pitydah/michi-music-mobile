@@ -20,6 +20,10 @@ import org.michimusic.core.devices.AirCatCapabilityPolicy
 import org.michimusic.core.models.SyncConnectionState
 import org.michimusic.core.models.UnifiedDevice
 import org.michimusic.mobile.devices.aircat.AirCatHomeEnrollmentStore
+import org.michimusic.mobile.devices.home.HomeMembershipStore
+import org.michimusic.mobile.devices.home.HomeSessionState
+import org.michimusic.mobile.devices.home.HomeEnrollmentSurfacePhase
+import org.michimusic.mobile.devices.home.projectHomeEnrollment
 
 /**
  * Wires the AirCat experience to the real device list and the real Home store.
@@ -45,15 +49,24 @@ internal fun AirCatExperienceHost(
     onSourcesUpdated: ((List<AirCatSourceUi>) -> Unit)? = null,
     recoveryProvider: suspend (Set<String>) -> List<AirCatRecoveryUi> = { emptyList() },
     onRepairSource: (String) -> Unit = {},
+    homeSession: HomeSessionState? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val sources by produceState(initialValue = emptyList<AirCatSourceUi>(), devices, observedPeerIds) {
+    val sources by produceState(
+        initialValue = emptyList<AirCatSourceUi>(),
+        devices, observedPeerIds, homeSession,
+    ) {
         value = withContext(Dispatchers.IO) {
             val store = AirCatHomeEnrollmentStore(context)
+            val membershipStore = HomeMembershipStore(context)
             devices
-                .map { device -> device.toSourceUi(store, device.id in observedPeerIds) }
+                .map { device ->
+                    device.toSourceUi(
+                        store, membershipStore, device.id in observedPeerIds, homeSession,
+                    )
+                }
                 .filter { it.known || it.discovered }
                 .sortedWith(
                     compareByDescending<AirCatSourceUi> { it.canExplore }
@@ -138,7 +151,10 @@ internal fun AirCatExperienceHost(
  * `ready` boolean.
  */
 private fun UnifiedDevice.toSourceUi(
-    store: AirCatHomeEnrollmentStore, observed: Boolean,
+    store: AirCatHomeEnrollmentStore,
+    membershipStore: HomeMembershipStore,
+    observed: Boolean,
+    homeSession: HomeSessionState?,
 ): AirCatSourceUi {
     val connected = connectionState == SyncConnectionState.CONNECTED
     // Home anchors are stored under the verified Michi identity, never under the
@@ -149,6 +165,32 @@ private fun UnifiedDevice.toSourceUi(
     val enrolled = enrolledResult?.getOrNull() != null
     val advertised = runCatching { AirCatCapabilityPolicy.hasFeature(features) }.getOrDefault(false)
     val trustFailure = enrolledResult?.isFailure == true
+    val anchor = canonical?.let { runCatching { store.anchorForSource(it) }.getOrNull() }
+    val pending = anchor?.let { runCatching { membershipStore.loadPending(it.homeId) }.getOrNull() }
+    val lastOutcome = anchor?.let {
+        runCatching { membershipStore.loadLastOutcome(it.homeId) }.getOrNull()
+    }
+    val membership = anchor?.let {
+        runCatching { membershipStore.loadMembership(it.homeId) }.getOrNull()
+    }
+    // Only the session of THIS Home may describe this source. A second Home
+    // that happens to be authenticated must never make the row look enrolled.
+    val phaseForThisHome = homeSession
+        ?.takeIf { anchor != null && it.homeId == anchor.homeId }
+        ?.phase
+    val phase = projectHomeEnrollment(
+        revoked = isRevoked,
+        trustFailure = trustFailure,
+        tlsReady = serverTlsReady,
+        hasVerifiedIdentity = canonical != null,
+        hasAnchor = anchor != null,
+        hasPendingRequest = pending != null,
+        hasMembership = membership != null,
+        homeAuthorized = accessState.homeAuthorized,
+        authenticated = accessState.authenticated,
+        sessionPhase = phaseForThisHome,
+        lastEnrollmentStatus = lastOutcome?.status,
+    )
     return AirCatSourceUi(
         deviceId = id,
         name = name.ifBlank { "Equipo Michi" },
@@ -165,5 +207,6 @@ private fun UnifiedDevice.toSourceUi(
             else -> null
         },
         canonicalMichiId = canonical,
+        homePhase = phase,
     )
 }

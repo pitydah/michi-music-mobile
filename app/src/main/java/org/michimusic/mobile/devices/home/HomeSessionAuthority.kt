@@ -96,6 +96,8 @@ class HomeSessionAuthority(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val authMutex = Mutex()
+    /** Guards generation check + lease publication against invalidation/revocation. */
+    private val stateLock = Any()
     private val generation = AtomicLong(0L)
     private val _state = MutableStateFlow(HomeSessionState())
     val state: StateFlow<HomeSessionState> = _state.asStateFlow()
@@ -225,19 +227,35 @@ class HomeSessionAuthority(
                             roles = membershipStore.loadMembership(anchor.homeId)
                                 ?.membership?.roles?.toSet().orEmpty(),
                         )
-                        activeAnchor = anchor
-                        activeClient = client
-                        activeLease = lease
-                        failedAttempts = 0
-                        retryAtMonotonicMs = 0L
-                        _state.value = HomeSessionState(
-                            phase = HomeSessionPhase.AUTHENTICATED,
-                            homeId = anchor.homeId,
-                            serverMichiId = anchor.sourceMichiId,
-                            generation = requestGeneration,
-                            expiresAtMonotonicMs = expiresAt,
-                            roles = lease.roles,
-                        )
+                        val published = synchronized(stateLock) {
+                            if (requestGeneration != generation.get() ||
+                                anchor.homeId in revokedHomeIds
+                            ) {
+                                false
+                            } else {
+                                activeAnchor = anchor
+                                activeClient = client
+                                activeLease = lease
+                                failedAttempts = 0
+                                retryAtMonotonicMs = 0L
+                                _state.value = HomeSessionState(
+                                    phase = HomeSessionPhase.AUTHENTICATED,
+                                    homeId = anchor.homeId,
+                                    serverMichiId = anchor.sourceMichiId,
+                                    generation = requestGeneration,
+                                    expiresAtMonotonicMs = expiresAt,
+                                    roles = lease.roles,
+                                )
+                                true
+                            }
+                        }
+                        if (!published) {
+                            client.close()
+                            return@withLock failure(
+                                "STALE_SESSION",
+                                "La sesión quedó obsoleta antes de publicarse",
+                            )
+                        }
                         Result.success(lease)
                     }
 
@@ -302,18 +320,20 @@ class HomeSessionAuthority(
 
     @Synchronized
     fun invalidate(homeId: String? = null, reason: String = "Sesión Home invalidada", clearMembership: Boolean = false) {
-        generation.incrementAndGet()
-        closeActive()
-        retryAtMonotonicMs = 0L
-        failedAttempts = 0
-        if (clearMembership && homeId != null) runCatching { membershipStore.clearMembership(homeId) }
-        _state.value = HomeSessionState(
-            phase = if (clearMembership) HomeSessionPhase.NOT_ENROLLED else HomeSessionPhase.ERROR,
-            homeId = homeId ?: _state.value.homeId,
-            serverMichiId = _state.value.serverMichiId,
-            generation = generation.get(),
-            lastError = reason,
-        )
+        synchronized(stateLock) {
+            generation.incrementAndGet()
+            closeActive()
+            retryAtMonotonicMs = 0L
+            failedAttempts = 0
+            if (clearMembership && homeId != null) runCatching { membershipStore.clearMembership(homeId) }
+            _state.value = HomeSessionState(
+                phase = if (clearMembership) HomeSessionPhase.NOT_ENROLLED else HomeSessionPhase.ERROR,
+                homeId = homeId ?: _state.value.homeId,
+                serverMichiId = _state.value.serverMichiId,
+                generation = generation.get(),
+                lastError = reason,
+            )
+        }
     }
 
     /** Re-enrollment starts a new authority lifecycle only after an explicit QR. */
@@ -335,26 +355,28 @@ class HomeSessionAuthority(
     }
 
     private fun revokeLocked(homeId: String?, reason: String, clearMembership: Boolean) {
-        generation.incrementAndGet()
-        closeActive()
-        retryAtMonotonicMs = 0L
-        failedAttempts = 0
-        if (homeId != null) {
-            revokedHomeIds = revokedHomeIds + homeId
-            if (clearMembership) runCatching { membershipStore.clearMembership(homeId) }
-            _state.value = HomeSessionState(
-                phase = HomeSessionPhase.REVOKED,
-                homeId = homeId,
-                serverMichiId = _state.value.serverMichiId,
-                generation = generation.get(),
-                lastError = reason,
-            )
-        } else {
-            _state.value = HomeSessionState(
-                phase = HomeSessionPhase.ERROR,
-                generation = generation.get(),
-                lastError = reason,
-            )
+        synchronized(stateLock) {
+            generation.incrementAndGet()
+            closeActive()
+            retryAtMonotonicMs = 0L
+            failedAttempts = 0
+            if (homeId != null) {
+                revokedHomeIds = revokedHomeIds + homeId
+                if (clearMembership) runCatching { membershipStore.clearMembership(homeId) }
+                _state.value = HomeSessionState(
+                    phase = HomeSessionPhase.REVOKED,
+                    homeId = homeId,
+                    serverMichiId = _state.value.serverMichiId,
+                    generation = generation.get(),
+                    lastError = reason,
+                )
+            } else {
+                _state.value = HomeSessionState(
+                    phase = HomeSessionPhase.ERROR,
+                    generation = generation.get(),
+                    lastError = reason,
+                )
+            }
         }
     }
 

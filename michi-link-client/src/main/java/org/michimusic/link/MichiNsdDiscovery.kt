@@ -3,6 +3,8 @@ package org.michimusic.link
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.net.nsd.NsdServiceInfo
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,26 +15,36 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.michimusic.core.models.DiscoveredPeer
 
 /**
- * MIM04-03: Android NSD/DNS-SD locator for `_michi-link._tcp`.
+ * MIM04-03 / MIM05-03: Android NSD/DNS-SD locator for `_michi-link._tcp`.
  *
  * mDNS is only a locator. Its TXT values are unauthenticated hints and are
  * NEVER treated as a Home/TLS authority or as permission to send a bearer.
- * The announced endpoint is provisional until `/api/v1/server/info` proves
- * the identity and, for Home, until the pinned HTTPS origin is verified.
+ * Every start has an explicit generation; callbacks from an older generation,
+ * including unregister callbacks, cannot finish a newer resolution.
  */
-class MichiNsdDiscovery(context: Context?) {
+class MichiNsdDiscovery(
+    context: Context?,
+    nsdManagerOverride: NsdManager? = null,
+    connectivityManagerOverride: android.net.ConnectivityManager? = null,
+    handlerOverride: Handler? = null,
+) {
 
     companion object {
         /** NsdManager expects the service type without the `.local.` suffix. */
         const val SERVICE_TYPE = "_michi-link._tcp."
         const val MAX_PEERS = 128
+        const val MAX_RESOLVE_QUEUE = 32
+        const val RESOLVE_TIMEOUT_MS = 5_000L
     }
 
-    private val nsdManager: NsdManager? =
-        context?.applicationContext?.getSystemService(Context.NSD_SERVICE) as? NsdManager
+    private data class PendingResolve(val info: NsdServiceInfo, val generation: Long)
+
+    private val nsdManager: NsdManager? = nsdManagerOverride
+        ?: context?.applicationContext?.getSystemService(Context.NSD_SERVICE) as? NsdManager
     private val connectivityManager: android.net.ConnectivityManager? =
-        context?.applicationContext?.getSystemService(Context.CONNECTIVITY_SERVICE)
-            as? android.net.ConnectivityManager
+        connectivityManagerOverride
+            ?: context?.applicationContext?.getSystemService(Context.CONNECTIVITY_SERVICE)
+                as? android.net.ConnectivityManager
     @Volatile private var lastNetworkRestartMs = 0L
     private var networkCallbackRegistered = false
     private val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
@@ -51,91 +63,104 @@ class MichiNsdDiscovery(context: Context?) {
     private val _events = MutableSharedFlow<DiscoveryEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<DiscoveryEvent> = _events.asSharedFlow()
 
-    private val resolveQueue = ArrayDeque<NsdServiceInfo>()
+    private val resolveQueue = ArrayDeque<PendingResolve>()
     private val pendingByService = mutableMapOf<String, NsdServiceInfo>()
     private val serviceKey = mutableMapOf<String, String>()
-    private val serviceInfoCallbacks = mutableMapOf<String, NsdManager.ServiceInfoCallback>()
+    private val serviceInfoCallbacks = mutableMapOf<String, Pair<Long, NsdManager.ServiceInfoCallback>>()
     private val callbackExecutor = java.util.concurrent.Executor { it.run() }
+    private val handler = handlerOverride ?: Handler(Looper.getMainLooper())
+    private var resolveTimeout: Runnable? = null
     private var resolving = false
-    private var running = false
+    @Volatile private var running = false
+    @Volatile private var generation = 0L
 
-    private val discoveryListener = object : NsdManager.DiscoveryListener {
-        override fun onDiscoveryStarted(serviceType: String) = Unit
+    private var activeDiscoveryListener: NsdManager.DiscoveryListener? = null
 
-        override fun onServiceFound(serviceInfo: NsdServiceInfo) {
-            if (!running) return
-            synchronized(resolveQueue) {
-                pendingByService[serviceInfo.serviceName] = serviceInfo
-                resolveQueue.addLast(serviceInfo)
+    private fun discoveryListener(gen: Long): NsdManager.DiscoveryListener =
+        object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(serviceType: String) = Unit
+
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                if (!running || gen != generation) return
+                synchronized(resolveQueue) {
+                    if (pendingByService.containsKey(serviceInfo.serviceName)) return
+                    if (resolveQueue.size >= MAX_RESOLVE_QUEUE) return
+                    pendingByService[serviceInfo.serviceName] = serviceInfo
+                    resolveQueue.addLast(PendingResolve(serviceInfo, gen))
+                }
+                drainResolveQueue()
             }
-            drainResolveQueue()
-        }
 
-        override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-            val key = synchronized(serviceKey) { serviceKey.remove(serviceInfo.serviceName) }
-                ?: serviceInfo.serviceName
-            synchronized(resolveQueue) { pendingByService.remove(serviceInfo.serviceName) }
-            val removed = _peers.value[key] ?: return
-            _peers.value = _peers.value - key
-            _events.tryEmit(DiscoveryEvent.PeerLost(peerKey = removed.deviceId.ifBlank { key }, alias = removed.alias))
-        }
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                if (!running || gen != generation) return
+                synchronized(serviceInfoCallbacks) { serviceInfoCallbacks.remove(serviceInfo.serviceName) }
+                val key = synchronized(serviceKey) { serviceKey.remove(serviceInfo.serviceName) }
+                    ?: serviceInfo.serviceName
+                synchronized(resolveQueue) { pendingByService.remove(serviceInfo.serviceName) }
+                val removed = _peers.value[key] ?: return
+                _peers.value = _peers.value - key
+                _events.tryEmit(DiscoveryEvent.PeerLost(peerKey = removed.deviceId.ifBlank { key }, alias = removed.alias))
+            }
 
-        override fun onDiscoveryStopped(serviceType: String) = Unit
+            override fun onDiscoveryStopped(serviceType: String) = Unit
 
-        override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-            running = false
-        }
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                if (gen == generation) {
+                    running = false
+                    generation++
+                }
+            }
 
-        override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-            running = false
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+                if (gen == generation) running = false
+            }
         }
-    }
-
-    private val resolveListener = object : NsdManager.ResolveListener {
-        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
-            finishResolve()
-        }
-
-        override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-            if (running) publish(serviceInfo)
-            finishResolve()
-        }
-    }
 
     fun start(): Boolean {
         val manager = nsdManager ?: return false
         if (running) return false
         running = true
+        generation++
         if (!networkCallbackRegistered) {
             runCatching {
                 connectivityManager?.registerDefaultNetworkCallback(networkCallback)
                 networkCallbackRegistered = true
             }
         }
+        val currentGeneration = generation
+        val listener = discoveryListener(currentGeneration)
+        activeDiscoveryListener = listener
         return runCatching {
             // The 3-arg overload is the stable discovery API across API 31..36.
-            manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
+            manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
             true
         }.getOrElse {
+            activeDiscoveryListener = null
             running = false
+            generation++
             false
         }
     }
 
     fun stop(preservePeers: Boolean = false) {
         running = false
+        generation++
+        val callbacks = synchronized(serviceInfoCallbacks) {
+            serviceInfoCallbacks.values.map { it.second }.also { serviceInfoCallbacks.clear() }
+        }
         synchronized(resolveQueue) {
             resolveQueue.clear()
             pendingByService.clear()
+            resolving = false
         }
-        resolving = false
-        val callbacks = synchronized(serviceInfoCallbacks) {
-            serviceInfoCallbacks.values.toList().also { serviceInfoCallbacks.clear() }
-        }
+        resolveTimeout?.let { handler.removeCallbacks(it) }
+        resolveTimeout = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             unregisterServiceInfoCallbacks(callbacks)
         }
-        runCatching { nsdManager?.stopServiceDiscovery(discoveryListener) }
+        val listener = activeDiscoveryListener
+        activeDiscoveryListener = null
+        listener?.let { runCatching { nsdManager?.stopServiceDiscovery(it) } }
         if (networkCallbackRegistered) {
             runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
             networkCallbackRegistered = false
@@ -161,73 +186,126 @@ class MichiNsdDiscovery(context: Context?) {
     }
 
     private fun drainResolveQueue() {
-        val next: NsdServiceInfo = synchronized(resolveQueue) {
+        val candidate: PendingResolve = synchronized(resolveQueue) {
             if (resolving) return
-            val candidate = resolveQueue.removeFirstOrNull()
-            if (candidate == null) {
+            val next = resolveQueue.removeFirstOrNull()
+            if (next == null) {
                 resolving = false
                 return
             }
             resolving = true
-            candidate
+            next
         }
-        val manager = nsdManager
-        if (manager == null || !running) {
-            finishResolve()
+        synchronized(resolveQueue) { pendingByService.remove(candidate.info.serviceName) }
+        if (candidate.generation != generation || !running) {
+            synchronized(resolveQueue) { resolving = false }
+            drainResolveQueue()
             return
         }
+        val manager = nsdManager
+        if (manager == null) {
+            finishResolve(candidate.generation)
+            return
+        }
+        scheduleResolveTimeout(candidate.generation)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            resolveWithCallback(manager, next)
+            resolveWithCallback(manager, candidate.info, candidate.generation)
         } else {
-            runCatching { manager.resolveService(next, resolveListener) }
-                .onFailure { finishResolve() }
+            val listener = object : NsdManager.ResolveListener {
+                override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) =
+                    finishResolve(candidate.generation)
+
+                override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                    if (candidate.generation == generation && running) {
+                        publish(serviceInfo, candidate.generation)
+                    }
+                    finishResolve(candidate.generation)
+                }
+            }
+            runCatching { manager.resolveService(candidate.info, listener) }
+                .onFailure { finishResolve(candidate.generation) }
         }
     }
 
-    private fun finishResolve() {
-        synchronized(resolveQueue) { resolving = false }
+    private fun scheduleResolveTimeout(gen: Long) {
+        resolveTimeout?.let { handler.removeCallbacks(it) }
+        val runnable = Runnable { finishResolve(gen) }
+        resolveTimeout = runnable
+        handler.postDelayed(runnable, RESOLVE_TIMEOUT_MS)
+    }
+
+    /** Complete exactly one resolution for the current generation. */
+    private fun finishResolve(gen: Long) {
+        if (gen != generation) return
+        val shouldDrain = synchronized(resolveQueue) {
+            if (!resolving) return
+            resolving = false
+            true
+        }
+        if (!shouldDrain) return
+        resolveTimeout?.let { handler.removeCallbacks(it) }
+        resolveTimeout = null
         drainResolveQueue()
     }
 
     @android.annotation.SuppressLint("NewApi")
     @androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    private fun resolveWithCallback(manager: NsdManager, info: NsdServiceInfo) {
+    private fun resolveWithCallback(manager: NsdManager, info: NsdServiceInfo, gen: Long) {
         lateinit var callback: NsdManager.ServiceInfoCallback
         callback = object : NsdManager.ServiceInfoCallback {
             override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
-                if (running) publish(serviceInfo)
-                synchronized(serviceInfoCallbacks) {
-                    if (serviceInfoCallbacks.remove(info.serviceName) != null) {
-                        runCatching { manager.unregisterServiceInfoCallback(callback) }
-                    }
-                }
-                finishResolve()
+                if (gen == generation && running) publish(serviceInfo, gen)
+                unregisterIfCurrent(info.serviceName, gen, manager, callback)
+                finishResolve(gen)
             }
 
             override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
                 synchronized(serviceInfoCallbacks) { serviceInfoCallbacks.remove(info.serviceName) }
-                finishResolve()
+                finishResolve(gen)
             }
 
             override fun onServiceInfoCallbackUnregistered() {
+                // A late unregister from generation N must not finish N+1.
                 synchronized(serviceInfoCallbacks) { serviceInfoCallbacks.remove(info.serviceName) }
-                finishResolve()
+                finishResolve(gen)
             }
 
             override fun onServiceLost() {
-                synchronized(serviceInfoCallbacks) { serviceInfoCallbacks.remove(info.serviceName) }
-                finishResolve()
+                if (gen == generation) {
+                    synchronized(serviceInfoCallbacks) { serviceInfoCallbacks.remove(info.serviceName) }
+                }
+                finishResolve(gen)
             }
         }
-        synchronized(serviceInfoCallbacks) { serviceInfoCallbacks[info.serviceName] = callback }
+        synchronized(serviceInfoCallbacks) { serviceInfoCallbacks[info.serviceName] = gen to callback }
         runCatching { manager.registerServiceInfoCallback(info, callbackExecutor, callback) }
             .onFailure {
                 synchronized(serviceInfoCallbacks) { serviceInfoCallbacks.remove(info.serviceName) }
-                finishResolve()
+                finishResolve(gen)
             }
     }
 
-    private fun publish(info: NsdServiceInfo) {
+    @android.annotation.SuppressLint("NewApi")
+    private fun unregisterIfCurrent(
+        serviceName: String,
+        gen: Long,
+        manager: NsdManager,
+        callback: NsdManager.ServiceInfoCallback,
+    ) {
+        val owned = synchronized(serviceInfoCallbacks) {
+            val current = serviceInfoCallbacks[serviceName]
+            if (current?.first == gen && current.second === callback) {
+                serviceInfoCallbacks.remove(serviceName)
+                true
+            } else false
+        }
+        if (owned && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { manager.unregisterServiceInfoCallback(callback) }
+        }
+    }
+
+    private fun publish(info: NsdServiceInfo, gen: Long) {
+        if (gen != generation || !running) return
         val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             runCatching { info.hostAddresses }.getOrNull().orEmpty()
         } else {
@@ -283,8 +361,7 @@ object MichiNsdTxt {
             publicKey.isNotBlank() &&
             runCatching { org.michimusic.link.home.MichiIdentityHash.deriveMichiId(publicKey) }
                 .getOrNull() == michiId
-        val keyMismatch = michiId.isNotBlank() && publicKey.isNotBlank() &&
-            !verifiedHint
+        val keyMismatch = michiId.isNotBlank() && publicKey.isNotBlank() && !verifiedHint
         val trust = when {
             scheme.isNotBlank() && scheme != "ed25519-blake3-v1" -> "UNTRUSTED"
             michiId.isBlank() -> "UNTRUSTED"
@@ -309,7 +386,7 @@ object MichiNsdTxt {
             michiId = michiId,
             service = service,
             roles = roles,
-            advertisedFeatures = emptyMap(), // Capabilities are never taken from TXT.
+            advertisedFeatures = emptyMap(),
             michiHomeId = txt["michi_home_id"].orEmpty(),
             apiVersion = txt["api_version"].orEmpty(),
             discoverySource = "mdns",
@@ -322,6 +399,7 @@ object MichiNsdTxt {
                 .map { it.trim() }
                 .filter { it.isNotEmpty() },
             serverBootId = txt["server_boot_id"].orEmpty(),
+            publicKeyHint = publicKey,
         )
     }
 

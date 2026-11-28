@@ -3,6 +3,7 @@ package org.michimusic.mobile.devices.link
 import java.net.URI
 import org.michimusic.core.models.DeviceAccessState
 import org.michimusic.core.models.DeviceAuthorization
+import org.michimusic.core.models.DeviceIdentityEvidence
 import org.michimusic.core.models.DeviceAvailability
 import org.michimusic.core.models.DiscoveredPeer
 import org.michimusic.core.models.SyncConnectionState
@@ -71,8 +72,13 @@ internal class LinkDeviceRosterProjector(
                                 ?: AirCatCapabilityPolicy.enabledFeatureKeys(reg.featuresMap))
                         ).distinct(),
                     isRevoked = reg.isRevoked,
-                    accessState = registeredAccess(reg.effectiveMichiId, reg.isRevoked,
-                        connectionStates[reg.deviceId], verifiedPeer != null || reg.featuresMap.isNotEmpty()),
+                    accessState = registeredAccess(
+                        reg.effectiveMichiId,
+                        reg.isRevoked,
+                        connectionStates[reg.deviceId],
+                        verifiedPeer != null || reg.featuresMap.isNotEmpty(),
+                        signed = verifiedPeer?.discoverySource?.contains("whisker") == true,
+                    ),
                 )
             )
         }
@@ -123,6 +129,14 @@ internal class LinkDeviceRosterProjector(
                     accessState = DeviceAccessState(
                         availability = DeviceAvailability.DISCOVERED,
                         identityVerified = identityProven,
+                        identityEvidence = when {
+                            capabilitiesProven && peer.discoverySource.contains("whisker") ->
+                                DeviceIdentityEvidence.SIGNED_ANNOUNCE
+                            capabilitiesProven -> DeviceIdentityEvidence.SELF_CONSISTENT
+                            identityProven -> DeviceIdentityEvidence.SIGNED_ANNOUNCE
+                            peer.michiId.isNotBlank() -> DeviceIdentityEvidence.ANNOUNCED
+                            else -> DeviceIdentityEvidence.NONE
+                        },
                         capabilitiesVerified = capabilitiesProven,
                         authorization = if (identityProven) {
                             DeviceAuthorization.DISCOVERED_IDENTITY
@@ -141,6 +155,7 @@ internal class LinkDeviceRosterProjector(
         revoked: Boolean,
         connection: SyncConnectionState?,
         capabilitiesVerified: Boolean,
+        signed: Boolean,
     ): DeviceAccessState {
         val availability = when (connection) {
             SyncConnectionState.CONNECTED,
@@ -176,6 +191,14 @@ internal class LinkDeviceRosterProjector(
         return DeviceAccessState(
             availability = availability,
             identityVerified = sourceMichiId.isNotBlank(),
+            identityEvidence = when {
+                revoked -> DeviceIdentityEvidence.NONE
+                home && authenticated -> DeviceIdentityEvidence.HOME_MEMBERSHIP
+                home -> DeviceIdentityEvidence.SELF_CONSISTENT
+                signed -> DeviceIdentityEvidence.SIGNED_ANNOUNCE
+                sourceMichiId.isNotBlank() -> DeviceIdentityEvidence.LEGACY_PAIRED
+                else -> DeviceIdentityEvidence.NONE
+            },
             homeAuthorized = home,
             authenticated = authenticated || legacyAuthenticated,
             capabilitiesVerified = capabilitiesVerified,

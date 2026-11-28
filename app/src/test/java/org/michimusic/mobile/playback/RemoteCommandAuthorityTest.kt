@@ -574,6 +574,53 @@ class RemoteCommandAuthorityTest {
         coVerify(atLeast = 2) { client.getQueue() }
     }
 
+
+    @Test
+    fun queueVersionZeroIsARealPreconditionNotAbsence() = runTest(testDispatcher) {
+        val client = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns client
+        val queue = QueueDto(
+            tracks = listOf(QueueTrackDto("trk-a", "A")),
+            currentIndex = 0, queueId = "q-0", queueVersion = 0,
+            itemIds = listOf("item-0"),
+        )
+        coEvery { client.getQueue() } returns Result.success(queue)
+        coEvery { client.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(state = "playing", playing = true, queueIndex = 0),
+        )
+        coEvery { client.jumpQueueToItem("item-0", 0, "q-0", null) } returns Result.success("ok")
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        advanceUntilIdle()
+        sessionManager.skipToQueueItem("item-0", "trk-a")
+        advanceUntilIdle()
+        coVerify(exactly = 1) { client.jumpQueueToItem("item-0", 0, "q-0", null) }
+        coVerify(exactly = 0) { client.queueJump(any(), any()) }
+    }
+
+    @Test
+    fun remoteIndexWithoutQueueItemIdUsesUnsupportedNotLegacyJump() = runTest(testDispatcher) {
+        val client = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns client
+        val queue = QueueDto(
+            tracks = listOf(QueueTrackDto("trk-a", "A")),
+            currentIndex = 0, queueId = "q-1", queueVersion = 1,
+            itemIds = emptyList(),
+        )
+        coEvery { client.getQueue() } returns Result.success(queue)
+        coEvery { client.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(state = "playing", playing = true, queueIndex = 0),
+        )
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        advanceUntilIdle()
+        sessionManager.skipToQueueIndex(0)
+        advanceUntilIdle()
+        coVerify(exactly = 0) { client.queueJump(any(), any()) }
+        assertEquals(
+            RemoteCommandStatus.UNSUPPORTED,
+            sessionManager.sessionState.value.lastRemoteCommand?.status,
+        )
+    }
+
     @Test
     fun localSeek_staysImmediateWithoutRemoteHttp() = runTest(testDispatcher) {
         sessionManager.seekTo(1_234L)

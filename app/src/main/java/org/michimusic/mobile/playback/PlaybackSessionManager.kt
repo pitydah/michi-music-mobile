@@ -662,6 +662,7 @@ class PlaybackSessionManager(
                     ?: _sessionState.value.queueIndex,
                 queueItemIds = queueDto?.effectiveItemIds ?: _sessionState.value.queueItemIds,
                 remoteQueueVersion = queueDto?.queueVersion ?: _sessionState.value.remoteQueueVersion,
+                remoteQueueVersionKnown = queueDto != null || _sessionState.value.remoteQueueVersionKnown,
                 remoteQueueId = queueDto?.queueId?.ifBlank { _sessionState.value.remoteQueueId }
                     ?: _sessionState.value.remoteQueueId,
                 remoteServerBootId = dto.serverBootId.ifBlank {
@@ -869,7 +870,7 @@ class PlaybackSessionManager(
                 intentTicket, localReady)
             originalResult(success, message)
         }
-        nextSessionEpoch()
+        val handoffEpoch = nextSessionEpoch()
         _activeQueuePlaybackOp.set(null)
         if (target.isLocal) {
             // Handoff Remote -> Local (K46D-32)
@@ -911,6 +912,11 @@ class PlaybackSessionManager(
                             return@launch
                         }
                     }
+                }
+
+                if (handoffEpoch != _sessionEpoch.get()) {
+                    onResult(false, "El control cambió durante la transferencia")
+                    return@launch
                 }
 
                 // 2. Prepare local playback queue and position
@@ -1124,17 +1130,15 @@ class PlaybackSessionManager(
                                 track.contentHash.equals(candidate.contentHash, ignoreCase = true)
                             if (hashMatch) return@firstOrNull true
 
-                            // 2. Match by normalized metadata fallback signature
-                            val idMatch = track.metadataFallbackIdentity.equals(candidate.metadataFallbackIdentity, ignoreCase = true)
-                            if (idMatch) return@firstOrNull true
-
-                            // 3. Multi-criteria fallback (title + artist + duration within 3s)
-                            val titleMatches = candidate.title.equals(track.title, ignoreCase = true)
-                            val artistMatches = candidate.artist.isEmpty() || track.artist.isEmpty() ||
-                                    candidate.artist.equals(track.artist, ignoreCase = true)
-                            val durationMatches = candidate.duration <= 0 || track.duration <= 0 ||
-                                    Math.abs(candidate.duration - track.duration) <= 3000
-                            titleMatches && artistMatches && durationMatches
+                            // 2. Exact normalized metadata signature. A weak
+                            // title-only "looks similar" match is forbidden for
+                            // a control handoff: the wrong track is silent data
+                            // corruption, not a cosmetic mismatch.
+                            track.metadataFallbackIdentity.isNotBlank() &&
+                                track.metadataFallbackIdentity.equals(
+                                    candidate.metadataFallbackIdentity,
+                                    ignoreCase = true,
+                                )
                         }
 
                         if (match != null && match.effectiveId.isNotEmpty()) {
@@ -1191,23 +1195,38 @@ class PlaybackSessionManager(
                         source = "local",
                         queueId = remoteQ?.queueId?.ifBlank { null }
                     )
-                    // MIM-09: the HTTP 200 is not proof of playback. Keep the
-                    // local source alive until the destination reports the exact
-                    // track/index and a playing lifecycle; never double-play.
+                    // MIM-09/MIM05-10: the HTTP 200 is not proof of playback.
+                    // Keep the local source audible until the destination
+                    // reports the exact track and a playing lifecycle. If it
+                    // never confirms, pause the orphaned remote and keep local
+                    // playback: no double audio, no silent loss of the source.
                     scope.launch {
+                        if (handoffEpoch != _sessionEpoch.get()) {
+                            onResult(false, "El control cambió antes de transferir")
+                            return@launch
+                        }
                         val transfer = client.transferQueue(req)
                         if (transfer.isFailure) {
+                            // The mutation outcome is unknown. Best-effort
+                            // pause prevents an orphan playback while local
+                            // audio remains the authoritative source.
+                            rollbackOrphanedRemotePlayback(client, target.id, true)
                             onResult(false, "Error al transferir cola a ${target.name}")
                             return@launch
                         }
-                        val remoteState = client.getPlaybackState().getOrNull()
-                        val remoteQueue = client.getQueue().getOrNull()
                         val expectedTrack = resolvedTrackIds.getOrNull(targetIndex)
-                        val observedTrack = remoteQueue?.effectiveTracks?.getOrNull(targetIndex)?.trackId
-                        val confirmed = remoteState?.playing == true &&
-                            remoteState.effectiveState == "playing" &&
-                            observedTrack != null && observedTrack == expectedTrack
+                        val confirmed = awaitRemotePlaybackConfirmation(
+                            client = client,
+                            expectedTrackId = expectedTrack,
+                        )
+                        val stillCurrent = handoffEpoch == _sessionEpoch.get()
+                        if (!stillCurrent) {
+                            rollbackOrphanedRemotePlayback(client, target.id, stillCurrent)
+                            onResult(false, "El control cambió durante la confirmación")
+                            return@launch
+                        }
                         if (!confirmed) {
+                            rollbackOrphanedRemotePlayback(client, target.id, stillCurrent)
                             onResult(
                                 false,
                                 "El host aceptó la cola pero no confirmó la reproducción; el audio local sigue activo",
@@ -1223,17 +1242,40 @@ class PlaybackSessionManager(
                         onResult(true, "Reproduciendo en ${target.name}")
                     }
                 } else {
-                    client.sendPlaybackCommand("play").onSuccess {
-                        audioController?.pause()
-                        isRemoteSelected = true
-                        _sessionState.value = _sessionState.value.copy(
-                            activeEndpoint = target,
-                            isRemoteActive = true,
-                        )
-                        onResult(true, "Reproduciendo en ${target.name}")
-                    }.onFailure {
-                        onResult(false, "Error al iniciar reproducción en ${target.name}")
+                    if (handoffEpoch != _sessionEpoch.get()) {
+                        onResult(false, "El control cambió antes de iniciar el host")
+                        return@launch
                     }
+                    val play = client.sendPlaybackCommand("play")
+                    if (play.isFailure) {
+                        onResult(false, "Error al iniciar reproducción en ${target.name}")
+                        return@launch
+                    }
+                    val confirmed = awaitRemotePlaybackConfirmation(
+                        client = client,
+                        expectedTrackId = null,
+                    )
+                    val stillCurrent = handoffEpoch == _sessionEpoch.get()
+                    if (!stillCurrent) {
+                        rollbackOrphanedRemotePlayback(client, target.id, stillCurrent)
+                        onResult(false, "El control cambió durante la confirmación")
+                        return@launch
+                    }
+                    if (!confirmed) {
+                        rollbackOrphanedRemotePlayback(client, target.id, stillCurrent)
+                        onResult(
+                            false,
+                            "El host aceptó la orden pero no confirmó la reproducción; el audio local sigue activo",
+                        )
+                        return@launch
+                    }
+                    audioController?.pause()
+                    isRemoteSelected = true
+                    _sessionState.value = _sessionState.value.copy(
+                        activeEndpoint = target,
+                        isRemoteActive = true,
+                    )
+                    onResult(true, "Reproduciendo en ${target.name}")
                 }
             }
         }
@@ -1457,7 +1499,8 @@ class PlaybackSessionManager(
             val client = currentClient(targetEndpoint.id)
             val result = client?.jumpQueueToItem(
                 itemId = itemId,
-                expectedQueueVersion = _sessionState.value.remoteQueueVersion.takeIf { it > 0 },
+                expectedQueueVersion = _sessionState.value.remoteQueueVersion
+                    .takeIf { _sessionState.value.remoteQueueVersionKnown },
                 queueId = _sessionState.value.remoteQueueId.ifBlank { null },
                 serverBootId = _sessionState.value.remoteServerBootId.ifBlank { null },
             )
@@ -1510,85 +1553,70 @@ class PlaybackSessionManager(
             val state = _sessionState.value
             if (index !in state.queue.indices) return
             val itemId = state.queueItemIds.getOrNull(index)
-            if (!itemId.isNullOrBlank()) {
-                skipToQueueItem(itemId, state.queue[index].id)
+            if (itemId.isNullOrBlank()) {
+                _sessionState.value = state.copy(
+                    lastRemoteCommand = RemoteCommandRecord(
+                        endpointId = state.activeEndpoint.id,
+                        epoch = _sessionEpoch.get(),
+                        action = "jump_queue_index",
+                        param = index.toString(),
+                        status = RemoteCommandStatus.UNSUPPORTED,
+                        resultMessage = "El host no informa un queue_item_id estable; no se usa el índice legado",
+                    ),
+                )
                 return
             }
-            val targetEndpoint = state.activeEndpoint
-            val selectedId = state.queue[index].id
-            val opEpoch = _sessionEpoch.get()
-            // Never race two destructive/positional operations from the same UI session.
-            if (state.lastRemoteCommand?.let {
-                    it.endpointId == targetEndpoint.id && it.status == RemoteCommandStatus.PENDING
-                } == true) return
-            val cmd = RemoteCommandRecord(
-                endpointId = targetEndpoint.id,
-                epoch = opEpoch,
-                action = "jump_queue_index",
-                param = index.toString(),
-                status = RemoteCommandStatus.PENDING,
-            )
-            _sessionState.value = state.copy(lastRemoteCommand = cmd)
-            scope.launch {
-                fun stillCurrent(): Boolean = opEpoch == _sessionEpoch.get() &&
-                    _sessionState.value.activeEndpoint.id == targetEndpoint.id &&
-                    _sessionState.value.lastRemoteCommand?.commandId == cmd.commandId
-                if (!stillCurrent()) return@launch
-                val client = currentClient(targetEndpoint.id)
-                val itemId = state.queueItemIds.getOrNull(index)
-                val result = if (!itemId.isNullOrBlank()) {
-                    client?.jumpQueueToItem(
-                        itemId = itemId,
-                        expectedQueueVersion = state.remoteQueueVersion.takeIf { it > 0 },
-                        queueId = state.remoteQueueId.ifBlank { null },
-                        serverBootId = state.remoteServerBootId.ifBlank { null },
-                    )
-                } else {
-                    client?.queueJump(index)
-                }
-                if (!stillCurrent()) return@launch
-                val outcome = if (result?.isSuccess == true) {
-                    // The transport ACK does not prove that the host selected the index.
-                    val observed = runCatching { client?.getQueue()?.getOrNull() }.getOrNull()
-                    if (!stillCurrent()) return@launch
-                    if (observed != null) {
-                        val tracks = observed.effectiveTracks.map { it.toDomainTrack(_sessionState.value.activeEndpoint.id) }
-                        val observedIndex = observed.currentIndex.takeIf { it in tracks.indices } ?: -1
-                        _sessionState.value = _sessionState.value.copy(
-                            queue = tracks,
-                            queueIndex = observedIndex,
-                            queueItemIds = observed.itemIds,
-                            remoteQueueVersion = observed.queueVersion,
-                            queueDegraded = observed.queueDegraded,
-                            queueDegradedReason = observed.queueDegradedReason,
-                            currentTrack = tracks.getOrNull(observedIndex),
-                        )
-                        if (remoteQueueJumpWasObserved(index, selectedId, observedIndex, tracks.getOrNull(observedIndex)?.id)) {
-                            cmd.copy(status = RemoteCommandStatus.CONFIRMED, epoch = opEpoch)
-                        } else {
-                            cmd.copy(
-                                status = RemoteCommandStatus.ACCEPTED,
-                                epoch = opEpoch,
-                                resultMessage = "El host aceptó el salto, pero informó otra posición; se muestra la cola observada",
-                            )
-                        }
-                    } else {
-                        cmd.copy(
-                            status = RemoteCommandStatus.ACCEPTED,
-                            epoch = opEpoch,
-                            resultMessage = "Salto aceptado; no se pudo confirmar el índice remoto",
-                        )
-                    }
-                } else {
-                    val (failure, reason) = resolveFailureStatus(client, result)
-                    cmd.copy(status = failure, epoch = opEpoch, resultMessage = reason)
-                }
-                if (stillCurrent()) {
-                    _sessionState.value = _sessionState.value.copy(lastRemoteCommand = outcome)
-                }
-            }
+            // MIM05-09: the item instance is the only safe jump selector.
+            skipToQueueItem(itemId, state.queue[index].id)
         } else {
             audioController?.skipToQueueIndex(index)
+        }
+    }
+
+    /**
+     * MIM05-10: bounded confirmation, not a single optimistic read. The host
+     * may need a moment to move the queue into a playing lifecycle. The local
+     * source stays audible during this window.
+     */
+    private suspend fun awaitRemotePlaybackConfirmation(
+        client: LinkClient,
+        expectedTrackId: String?,
+        attempts: Int = 3,
+        intervalMs: Long = 120L,
+    ): Boolean {
+        repeat(attempts) { attempt ->
+            val state = client.getPlaybackState().getOrNull()
+            val playing = state?.playing == true &&
+                state.effectiveState.equals("playing", ignoreCase = true)
+            if (playing) {
+                if (expectedTrackId == null) return true
+                val queue = client.getQueue().getOrNull()
+                val index = state.queueIndex
+                val observed = queue?.effectiveTracks?.getOrNull(index)?.trackId
+                if (index >= 0 && observed != null && observed == expectedTrackId) return true
+            }
+            if (attempt < attempts - 1) delay(intervalMs)
+        }
+        return false
+    }
+
+    /**
+     * The target accepted the handoff but this controller no longer owns it.
+     * Pause only the orphan we started; a newer controller on the same target
+     * is not touched.
+     */
+    private fun rollbackOrphanedRemotePlayback(
+        client: LinkClient,
+        targetId: String,
+        stillCurrent: Boolean,
+    ) {
+        val newerControllerOwnsTarget = !stillCurrent &&
+            isRemoteSelected && _sessionState.value.activeEndpoint.id == targetId
+        if (newerControllerOwnsTarget) return
+        // Ktor's command is already suspend/non-blocking; launching on the
+        // session scope makes the rollback ordered with the handoff epoch.
+        scope.launch {
+            runCatching { client.sendPlaybackCommand("pause") }
         }
     }
 
@@ -2601,7 +2629,8 @@ class PlaybackSessionManager(
                 val result = client?.addQueueNext(
                     listOf(track.id),
                     queueId = _sessionState.value.remoteQueueId.ifBlank { null },
-                    expectedQueueVersion = _sessionState.value.remoteQueueVersion.takeIf { it > 0 },
+                    expectedQueueVersion = _sessionState.value.remoteQueueVersion
+                    .takeIf { _sessionState.value.remoteQueueVersionKnown },
                     serverBootId = _sessionState.value.remoteServerBootId.ifBlank { null },
                 )?.map { it.effectiveItemIds.firstOrNull().orEmpty() }
                 if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != targetEndpoint.id) return@launch
@@ -2889,7 +2918,8 @@ class PlaybackSessionManager(
             scope.launch {
                 val result = client?.setQueueRepeatMode(
                     repeatStr,
-                    expectedQueueVersion = _sessionState.value.remoteQueueVersion.takeIf { it > 0 },
+                    expectedQueueVersion = _sessionState.value.remoteQueueVersion
+                    .takeIf { _sessionState.value.remoteQueueVersionKnown },
                     serverBootId = _sessionState.value.remoteServerBootId.ifBlank { null },
                 )
                 if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != targetEndpoint.id) return@launch
@@ -2938,7 +2968,8 @@ class PlaybackSessionManager(
             scope.launch {
                 val result = client?.setQueueShuffle(
                     mode == 1,
-                    expectedQueueVersion = _sessionState.value.remoteQueueVersion.takeIf { it > 0 },
+                    expectedQueueVersion = _sessionState.value.remoteQueueVersion
+                    .takeIf { _sessionState.value.remoteQueueVersionKnown },
                     serverBootId = _sessionState.value.remoteServerBootId.ifBlank { null },
                 )
                 if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != targetEndpoint.id) return@launch

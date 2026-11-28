@@ -1,6 +1,7 @@
 package org.michimusic.mobile.devices.aircat.experience
 
 import org.michimusic.mobile.devices.aircat.AirCatTransferState
+import org.michimusic.mobile.devices.home.HomeEnrollmentSurfacePhase
 
 /**
  * A71 experience layer.
@@ -36,19 +37,37 @@ internal data class AirCatSourceUi(
     // Michi Link canonical identity resolved from the trusted pairing registry.
     // `deviceId` remains the registry/discovery id used by the transfer coordinator.
     val canonicalMichiId: String? = null,
+    /** MIM05-08: projected Home enrollment phase for this source. */
+    val homePhase: HomeEnrollmentSurfacePhase = HomeEnrollmentSurfacePhase.NOT_LINKED,
 ) {
-    /** Connected, trusted by Home, advertises AirCat and was not revoked. */
+    /**
+     * Connected, Home-authenticated with a live lease, AirCat-capable and not
+     * revoked. A stored anchor or a pending request is not enough.
+     */
     val canExplore: Boolean
         get() = !revoked && known && connected && homeEnrolled &&
-            airCatAdvertised && blockedReason == null
+            airCatAdvertised && blockedReason == null &&
+            homePhase == HomeEnrollmentSurfacePhase.AUTHENTICATED
 
-    /** Reachable and AirCat-capable, but this phone holds no Home authority yet. */
+    /** Reachable and AirCat-capable, but this phone holds no live Home session. */
     val needsHome: Boolean
-        get() = !revoked && connected && !homeEnrolled && airCatAdvertised
+        get() = !revoked && connected && airCatAdvertised &&
+            homePhase != HomeEnrollmentSurfacePhase.AUTHENTICATED
 
     /** The one sentence the row is allowed to say about itself. */
+    val nextAction: String? get() = homePhase.nextAction
+
     val statusLine: String
         get() = when {
+            homePhase == HomeEnrollmentSurfacePhase.TLS_NOT_CONFIGURED -> "TLS no configurado · Home/AirCat no disponibles"
+            homePhase == HomeEnrollmentSurfacePhase.PENDING_APPROVAL -> "Solicitud Home pendiente de aprobación"
+            homePhase == HomeEnrollmentSurfacePhase.ENROLLED -> "Miembro Home · falta sesión autenticada"
+            homePhase == HomeEnrollmentSurfacePhase.AUTHENTICATING -> "Autenticando con Home"
+            homePhase == HomeEnrollmentSurfacePhase.AUTHENTICATED -> "Home autenticado"
+            homePhase == HomeEnrollmentSurfacePhase.RECONNECTING -> "Membership Home · reconectando"
+            homePhase == HomeEnrollmentSurfacePhase.REJECTED -> "Solicitud Home rechazada o expirada"
+            homePhase == HomeEnrollmentSurfacePhase.ERROR -> "Sesión Home con error"
+            homePhase == HomeEnrollmentSurfacePhase.IDENTITY_CHANGED -> "Identidad/raíz Home cambiada"
             revoked -> "Autorización revocada"
             blockedReason != null -> blockedReason
             !connected && known -> "Conocido · sin conexión"

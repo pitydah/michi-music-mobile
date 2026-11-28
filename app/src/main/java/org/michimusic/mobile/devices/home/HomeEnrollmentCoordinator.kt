@@ -147,6 +147,7 @@ class HomeEnrollmentCoordinator(
             if (!membershipStore.savePending(pending)) {
                 return Outcome.Failure("PENDING_PERSISTENCE_FAILED", "No se pudo guardar la solicitud pendiente")
             }
+            membershipStore.clearLastOutcome(anchor.homeId)
             Outcome.Pending(response.requestId, response.expiresAt)
         } finally {
             client.close()
@@ -198,6 +199,11 @@ class HomeEnrollmentCoordinator(
                 "pending" -> Outcome.Pending(status.requestId, pending.expiresAt)
                 "rejected", "expired" -> {
                     membershipStore.clearPending(anchor.homeId)
+                    membershipStore.saveLastOutcome(
+                        HomeMembershipStore.LastEnrollmentOutcome(
+                            anchor.homeId, status.status, clock(),
+                        ),
+                    )
                     Outcome.Rejected(status.status)
                 }
                 "approved" -> verifyAndStore(anchor, identity, status)
@@ -309,6 +315,7 @@ class HomeEnrollmentCoordinator(
             return Outcome.Failure("MEMBERSHIP_PERSISTENCE_FAILED", "No se pudo guardar la membresía")
         }
         membershipStore.clearPending(anchor.homeId)
+        membershipStore.clearLastOutcome(anchor.homeId)
         return Outcome.EnrolledOffline(membership)
     }
 

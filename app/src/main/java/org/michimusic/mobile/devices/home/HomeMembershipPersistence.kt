@@ -12,4 +12,9 @@ interface HomeMembershipPersistence {
     fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean
     fun loadMembership(homeId: String): HomeMembershipStore.MembershipRecord?
     fun clearMembership(homeId: String): Boolean
+
+    /** Last terminal enrollment result, so a rejection survives a restart. */
+    fun saveLastOutcome(outcome: HomeMembershipStore.LastEnrollmentOutcome): Boolean = false
+    fun loadLastOutcome(homeId: String): HomeMembershipStore.LastEnrollmentOutcome? = null
+    fun clearLastOutcome(homeId: String): Boolean = false
 }

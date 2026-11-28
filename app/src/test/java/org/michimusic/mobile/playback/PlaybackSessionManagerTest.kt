@@ -107,7 +107,9 @@ class PlaybackSessionManagerTest {
                 itemIds = listOf("item-1"),
             ))
         }
-        coEvery { linkClient.search(any()) } returns Result.success(listOf(TrackResponseDto(id = "srv_t1", title = "Test")))
+        coEvery { linkClient.search(any()) } returns Result.success(
+            listOf(TrackResponseDto(id = "srv_t1", title = "Test", artist = "Artist")),
+        )
         coEvery { linkClient.transferQueue(any()) } returns Result.success(QueueTransferResponse(success = true, sessionId = "s1"))
 
         val manager = PlaybackSessionManager(
@@ -140,6 +142,222 @@ class PlaybackSessionManagerTest {
         assertTrue("Handoff debe ser exitoso: $handoffMessage (state=$stateCalls queue=$queueCalls)", successResult)
         assertEquals("Debe marcarse como remoto activo", endpoint, manager.sessionState.value.activeEndpoint)
         assertTrue(manager.sessionState.value.isRemoteActive)
+    }
+
+    @Test
+    fun handoffToRemote_whenDestinationNeverConfirms_pausesRemoteAndKeepsLocalAudible() {
+        val linkClient = mockk<LinkClient>(relaxed = true)
+        val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
+            override fun getClient(deviceId: String): LinkClient? =
+                if (deviceId == "remote_unconfirmed") linkClient else null
+        }
+        connectionManager.updateState("remote_unconfirmed", SyncConnectionState.CONNECTED)
+        val audioController = mockk<AudioController>(relaxed = true)
+        val playerState = MutableStateFlow(PlayerState())
+        every { audioController.state } returns playerState
+        val linkDiscovery = mockk<LinkDiscovery>(relaxed = true)
+        every { linkDiscovery.peers } returns MutableStateFlow(emptyMap())
+        val registry = mockk<PairedDeviceRegistry>(relaxed = true)
+        every { registry.getAllDevices() } returns emptyList()
+
+        coEvery { linkClient.search(any()) } returns Result.success(
+            listOf(TrackResponseDto(id = "srv_unconfirmed", title = "Test", artist = "Artist")),
+        )
+        coEvery { linkClient.getQueue() } returns Result.success(
+            org.michimusic.link.dto.QueueDto(tracks = emptyList(), currentIndex = -1),
+        )
+        coEvery { linkClient.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(state = "paused", playing = false),
+        )
+        coEvery { linkClient.transferQueue(any()) } returns Result.success(
+            QueueTransferResponse(success = true, sessionId = "s_unconfirmed"),
+        )
+        coEvery { linkClient.sendPlaybackCommand(any()) } returns Result.success("ok")
+
+        val manager = PlaybackSessionManager(
+            audioController = audioController,
+            connectionManager = connectionManager,
+            linkDiscovery = linkDiscovery,
+            registry = registry,
+        )
+        val track = Track("msf:77", "Test", "Artist", source = TrackSource.LOCAL)
+        playerState.value = playerState.value.copy(queue = listOf(track), isPlaying = true)
+        testDispatcher.scheduler.advanceUntilIdle()
+        manager.selectLocalEndpoint()
+        io.mockk.clearMocks(audioController, answers = false)
+
+        var success = true
+        var message = ""
+        manager.handoffTo(
+            PlaybackEndpoint("remote_unconfirmed", "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false),
+        ) { ok, msg -> success = ok; message = msg }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertFalse("No confirmation must fail the handoff: $message", success)
+        assertEquals(PlaybackEndpoint.LocalPhone, manager.sessionState.value.activeEndpoint)
+        assertFalse(manager.sessionState.value.isRemoteActive)
+        verify(exactly = 0) { audioController.pause() }
+        coVerify { linkClient.sendPlaybackCommand("pause") }
+    }
+
+    @Test
+    fun handoffToRemote_emptyQueueThatNeverPlays_pausesRemoteWithoutSilencingLocal() {
+        val linkClient = mockk<LinkClient>(relaxed = true)
+        val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
+            override fun getClient(deviceId: String): LinkClient? =
+                if (deviceId == "remote_empty") linkClient else null
+        }
+        connectionManager.updateState("remote_empty", SyncConnectionState.CONNECTED)
+        val audioController = mockk<AudioController>(relaxed = true)
+        val playerState = MutableStateFlow(PlayerState())
+        every { audioController.state } returns playerState
+        val linkDiscovery = mockk<LinkDiscovery>(relaxed = true)
+        every { linkDiscovery.peers } returns MutableStateFlow(emptyMap())
+        val registry = mockk<PairedDeviceRegistry>(relaxed = true)
+        every { registry.getAllDevices() } returns emptyList()
+
+        coEvery { linkClient.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(state = "paused", playing = false),
+        )
+        coEvery { linkClient.sendPlaybackCommand("play") } returns Result.success("ok")
+        coEvery { linkClient.sendPlaybackCommand("pause") } returns Result.success("ok")
+
+        val manager = PlaybackSessionManager(
+            audioController = audioController,
+            connectionManager = connectionManager,
+            linkDiscovery = linkDiscovery,
+            registry = registry,
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+        manager.selectLocalEndpoint()
+        io.mockk.clearMocks(audioController, answers = false)
+
+        var success = true
+        manager.handoffTo(
+            PlaybackEndpoint("remote_empty", "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false),
+        ) { ok, _ -> success = ok }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertFalse(success)
+        verify(exactly = 0) { audioController.pause() }
+        coVerify(exactly = 1) { linkClient.sendPlaybackCommand("play") }
+        coVerify(exactly = 1) { linkClient.sendPlaybackCommand("pause") }
+    }
+
+    @Test
+    fun handoffToRemote_trackWithoutVerifiableIdentity_isNeverSentAsRemoteId() {
+        val linkClient = mockk<LinkClient>(relaxed = true)
+        val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
+            override fun getClient(deviceId: String): LinkClient? =
+                if (deviceId == "remote_identity") linkClient else null
+        }
+        connectionManager.updateState("remote_identity", SyncConnectionState.CONNECTED)
+        val audioController = mockk<AudioController>(relaxed = true)
+        val playerState = MutableStateFlow(PlayerState())
+        every { audioController.state } returns playerState
+        val linkDiscovery = mockk<LinkDiscovery>(relaxed = true)
+        every { linkDiscovery.peers } returns MutableStateFlow(emptyMap())
+        val registry = mockk<PairedDeviceRegistry>(relaxed = true)
+        every { registry.getAllDevices() } returns emptyList()
+
+        // Same title, different artist: a loose "looks similar" match would
+        // silently hand off the wrong track. The exact identity fails.
+        coEvery { linkClient.search(any()) } returns Result.success(
+            listOf(TrackResponseDto(id = "srv_other", title = "Test", artist = "Other")),
+        )
+
+        val manager = PlaybackSessionManager(
+            audioController = audioController,
+            connectionManager = connectionManager,
+            linkDiscovery = linkDiscovery,
+            registry = registry,
+        )
+        playerState.value = playerState.value.copy(
+            queue = listOf(Track(id = "msf:123", title = "Test", artist = "Artist")),
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+        manager.selectLocalEndpoint()
+        io.mockk.clearMocks(audioController, answers = false)
+
+        var success = true
+        manager.handoffTo(
+            PlaybackEndpoint("remote_identity", "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false),
+        ) { ok, _ -> success = ok }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertFalse(success)
+        coVerify(exactly = 0) { linkClient.transferQueue(any()) }
+        verify(exactly = 0) { audioController.pause() }
+        assertEquals(PlaybackEndpoint.LocalPhone, manager.sessionState.value.activeEndpoint)
+    }
+
+    @Test
+    fun handoffToRemote_supersededByAnotherController_pausesOrphanWithoutSilencingLocal() {
+        val oldClient = mockk<LinkClient>(relaxed = true)
+        val newClient = mockk<LinkClient>(relaxed = true)
+        val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
+            override fun getClient(deviceId: String): LinkClient? = when (deviceId) {
+                "remote_old" -> oldClient
+                "remote_new" -> newClient
+                else -> null
+            }
+        }
+        connectionManager.updateState("remote_old", SyncConnectionState.CONNECTED)
+        connectionManager.updateState("remote_new", SyncConnectionState.CONNECTED)
+        val audioController = mockk<AudioController>(relaxed = true)
+        val playerState = MutableStateFlow(PlayerState())
+        every { audioController.state } returns playerState
+        val linkDiscovery = mockk<LinkDiscovery>(relaxed = true)
+        every { linkDiscovery.peers } returns MutableStateFlow(emptyMap())
+        val registry = mockk<PairedDeviceRegistry>(relaxed = true)
+        every { registry.getAllDevices() } returns emptyList()
+
+        coEvery { oldClient.search(any()) } returns Result.success(
+            listOf(TrackResponseDto(id = "srv_old", title = "Test", artist = "Artist")),
+        )
+        coEvery { oldClient.getQueue() } returns Result.success(
+            org.michimusic.link.dto.QueueDto(tracks = emptyList(), currentIndex = -1),
+        )
+        coEvery { oldClient.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(state = "paused", playing = false),
+        )
+        val transferStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+        coEvery { oldClient.transferQueue(any()) } coAnswers {
+            transferStarted.set(true)
+            kotlinx.coroutines.delay(500)
+            Result.success(QueueTransferResponse(success = true, sessionId = "s_old"))
+        }
+        coEvery { oldClient.sendPlaybackCommand(any()) } returns Result.success("ok")
+
+        val manager = PlaybackSessionManager(
+            audioController = audioController,
+            connectionManager = connectionManager,
+            linkDiscovery = linkDiscovery,
+            registry = registry,
+        )
+        playerState.value = playerState.value.copy(
+            queue = listOf(Track("msf:9", "Test", "Artist")),
+        )
+        testDispatcher.scheduler.advanceUntilIdle()
+        manager.selectLocalEndpoint()
+        io.mockk.clearMocks(audioController, answers = false)
+
+        var oldSuccess = true
+        manager.handoffTo(
+            PlaybackEndpoint("remote_old", "Old", EndpointType.DESKTOP_PLAYER, isLocal = false),
+        ) { ok, _ -> oldSuccess = ok }
+        // Let the handoff reach the destination (and suspend in transferQueue)
+        // before a second controller wins the epoch.
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(transferStarted.get())
+        manager.attachRemote(
+            PlaybackEndpoint("remote_new", "New", EndpointType.DESKTOP_PLAYER, isLocal = false),
+        ) { _, _ -> }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertFalse(oldSuccess)
+        coVerify(exactly = 1) { oldClient.sendPlaybackCommand("pause") }
+        verify(exactly = 0) { audioController.pause() }
     }
 
     @Test

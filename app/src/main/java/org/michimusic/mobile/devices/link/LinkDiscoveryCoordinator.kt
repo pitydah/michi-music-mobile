@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -13,49 +14,78 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
 import org.michimusic.link.LinkDiscovery
 
-/** One foreground Devices listening window. A known peer is never a trusted grant. */
+/**
+ * One foreground Michi Devices discovery session.
+ *
+ * MIM05-01: the visible "searching" phase is a bounded bootstrap, but the
+ * multicast/mDNS reception remains active while the Devices surface is alive.
+ * A server started after the bootstrap must still be discovered; only leaving
+ * the surface stops the socket/NSD/lock.
+ *
+ * A known peer is never a trusted grant.
+ */
 internal class LinkDiscoveryCoordinator(
     private val linkDiscovery: LinkDiscovery,
     private val scope: CoroutineScope,
     private val onWindowFinished: () -> Unit,
     // A68-08: teardown must not borrow the caller's scope. The Devices screen cancels
     // its scope when the ViewModel dies, and a cancelled scope drops the very job that
-    // would release the multicast socket and lock — the window would end with the radio
+    // would release the multicast socket and lock — the session would end with the radio
     // still listening. This scope owns teardown only, and close() shuts it down.
     teardownContext: CoroutineContext = Dispatchers.IO,
-    // MIM04-03: mDNS shares the same foreground window; it is a locator only.
+    // MIM04-03: mDNS shares the same foreground session; it is a locator only.
     private val nsdDiscovery: org.michimusic.link.MichiNsdDiscovery? = null,
 ) {
-    private companion object { const val DISCOVERY_WINDOW_MS = 35_000L }
+    private companion object {
+        /** Visible bootstrap only; does not bound continuous reception. */
+        const val DISCOVERY_BOOTSTRAP_MS = 10_000L
+    }
 
     private val _isActive = MutableStateFlow(false)
+    /** Visible searching indicator (bootstrap), not the lifetime of reception. */
     val isActive: StateFlow<Boolean> = _isActive.asStateFlow()
+
+    private val _isReceiving = MutableStateFlow(false)
+    /** Continuous presence reception while Michi Devices is visible. */
+    val isReceiving: StateFlow<Boolean> = _isReceiving.asStateFlow()
+
     private val teardownScope = CoroutineScope(SupervisorJob() + teardownContext)
     private val closeMutex = Mutex()
     private var scanJob: Job? = null
+    private var bootstrapJob: Job? = null
     private var stopJob: Job? = null
     private var epoch = 0L
     private var retainResultsOnStop = false
     private var closed = false
 
-    /** Non-reentrant window; waits until any previous listener releases its socket. */
+    /**
+     * Start (or visibly refresh) a discovery session. A second call while the
+     * socket is already receiving only restarts the visible bootstrap; it never
+     * creates a duplicate listener.
+     */
     @Synchronized
     fun start(): Boolean {
-        if (closed || _isActive.value || scanJob?.isActive == true) return false
+        if (closed) return false
+        if (scanJob?.isActive == true) {
+            beginBootstrap(epoch)
+            // R1.7 fast path: manual refresh wakes a late server's signed
+            // announcement without opening a second listener.
+            scope.launch { linkDiscovery.requestImmediateAnnounce() }
+            return true
+        }
         val generation = ++epoch
         val pendingStop = stopJob
         retainResultsOnStop = false
-        _isActive.value = true
         nsdDiscovery?.start()
         scanJob = scope.launch {
             try {
                 pendingStop?.join()
                 if (generation != epoch || closed) return@launch
-                withTimeoutOrNull(DISCOVERY_WINDOW_MS) { linkDiscovery.start() }
+                _isReceiving.value = true
+                linkDiscovery.start()
             } finally {
                 // A62: a timeout, screen close, ViewModel cancellation or fast
                 // stop/start must all release the multicast socket/lock. The
@@ -66,6 +96,7 @@ internal class LinkDiscoveryCoordinator(
                         linkDiscovery.stop(preservePeers = retainResultsOnStop && generation != epoch)
                     }
                 }
+                _isReceiving.value = false
                 if (generation == epoch) {
                     _isActive.value = false
                     scanJob = null
@@ -73,15 +104,31 @@ internal class LinkDiscoveryCoordinator(
                 }
             }
         }
+        beginBootstrap(generation)
         return true
     }
 
-    /** Stop the visible spinner immediately; teardown continues without new scan. */
+    private fun beginBootstrap(generation: Long) {
+        bootstrapJob?.cancel()
+        _isActive.value = true
+        bootstrapJob = scope.launch {
+            delay(DISCOVERY_BOOTSTRAP_MS)
+            if (generation != epoch || closed) return@launch
+            _isActive.value = false
+            // The visible bootstrap is not the end of the receiver. Only the
+            // scan's own finally reports a finished session.
+        }
+    }
+
+    /** Stop the visible spinner and the receiver; teardown is idempotent. */
     @Synchronized
     fun stop(preserveResults: Boolean = false) {
+        if (closed && stopJob != null) return
         ++epoch
         retainResultsOnStop = preserveResults
         _isActive.value = false
+        bootstrapJob?.cancel()
+        bootstrapJob = null
         val running = scanJob
         val previousStop = stopJob
         // A coroutine that was cancelled before its dispatcher ever ran it completes only
@@ -89,6 +136,7 @@ internal class LinkDiscoveryCoordinator(
         // that exists to release the socket. Only wait for a scan that actually started.
         val runningWasStarted = running?.isActive == true
         running?.cancel()
+        _isReceiving.value = false
         stopJob = teardownScope.launch {
             try {
                 previousStop?.join()

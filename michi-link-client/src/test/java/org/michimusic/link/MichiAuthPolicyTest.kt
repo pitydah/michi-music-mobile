@@ -144,6 +144,22 @@ class MichiAuthPolicyTest {
         pinned.close()
     }
 
+
+    @Test
+    fun `derived AirCat transport stops using a Home lease after authority invalidation`() {
+        val engine = MockEngine { respond("{}", HttpStatusCode.OK) }
+        val client = client("https://music.local:8443", engine, pinned = true)
+        client.homeAnchorRequired = true
+        client.pinnedServerMichiId = serverMichiId
+        client.acceptVerifiedHomeSession(verified())
+        var leaseValid = true
+        val pinned = client.pinnedAirCatSession(pin) { leaseValid }
+        assertTrue(pinned.authorizationFor(MichiAuthPolicy.HOME_SESSION) is AuthAttachment.Bearer)
+        leaseValid = false
+        assertTrue(pinned.authorizationFor(MichiAuthPolicy.HOME_SESSION) is AuthAttachment.Refused)
+        pinned.close()
+    }
+
     @Test
     fun `session for a different pinned server is rejected`() {
         val engine = MockEngine { respond("{}", HttpStatusCode.OK) }

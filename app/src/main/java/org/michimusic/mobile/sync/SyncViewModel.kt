@@ -18,10 +18,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.michimusic.core.models.DiscoveredPeer
 import org.michimusic.core.models.SyncConnectionState
 import org.michimusic.data.repository.SyncedTrackRepository
@@ -33,6 +36,10 @@ import org.michimusic.link.MichiNsdDiscovery
 import org.michimusic.mobile.devices.link.MichiDiscoveryConvergence
 import org.michimusic.mobile.devices.link.MichiDiscoveryVerifier
 import org.michimusic.mobile.devices.link.MichiIdentityVerification
+import org.michimusic.mobile.devices.home.HomeEnrollmentSurfacePhase
+import org.michimusic.mobile.devices.home.HomeMembershipStore
+import org.michimusic.mobile.devices.home.HomeSessionState
+import org.michimusic.mobile.devices.home.projectHomeEnrollment
 
 
 import org.michimusic.link.PairedDeviceRegistry
@@ -95,6 +102,7 @@ data class SyncUiState(
 )
 
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SyncViewModel(
     private val context: Context,
     private val linkDiscovery: LinkDiscovery,
@@ -132,15 +140,18 @@ class SyncViewModel(
             anchor != null && homeSessionAuthority?.currentLease()?.matches(anchor) == true
         },
     )
-    private val verificationJobs = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+    private val verificationJobs = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.Job>()
     private val discoveryVerifier = MichiDiscoveryVerifier()
-    private val verifiedDiscoveries = MutableStateFlow<Map<String, MichiIdentityVerification>>(emptyMap())
+    private val verificationCache = org.michimusic.mobile.devices.link.MichiVerificationCache()
+    private val verificationRevision = MutableStateFlow(0L)
     private val discoveryCoordinator by lazy {
         org.michimusic.mobile.devices.link.LinkDiscoveryCoordinator(
             linkDiscovery = linkDiscovery,
             scope = viewModelScope,
             teardownContext = discoveryTeardownContext,
             nsdDiscovery = nsdDiscovery,
+            // MIM05-01: this fires only when the receiver itself ends (unexpected
+            // completion or stop), never when the visible bootstrap ends.
             onWindowFinished = {
                 if (_connectionState.value == SyncConnectionState.DISCOVERING) {
                     _connectionState.value = SyncConnectionState.DISCONNECTED
@@ -164,6 +175,13 @@ class SyncViewModel(
     private val _pairingStrategy = MutableStateFlow(PairingStrategy.LEGACY)
     // Device discovery has its own lifecycle, independent of Link pairing/sessions.
     val isDiscoveryActive: StateFlow<Boolean> get() = discoveryCoordinator.isActive
+    /** MIM05-08: real Home session projection for every authorized UI surface. */
+    val homeSessionState: StateFlow<HomeSessionState> =
+        homeSessionAuthority?.state ?: MutableStateFlow(HomeSessionState())
+
+    private val homeMembershipStore by lazy { HomeMembershipStore(context) }
+    private val homeEnrollmentRevision = MutableStateFlow(0L)
+
     // A receiver's advertised service/type is not proof of identity, but it can
     // prevent offering an impossible physical-button workflow for Michi Stream.
     private var pairingTargetIsMichiStream = false
@@ -174,11 +192,15 @@ class SyncViewModel(
             linkDiscovery.peers.map { it.values.toList() },
             nsdDiscovery?.peers?.map { it.values.toList() }
                 ?: kotlinx.coroutines.flow.flowOf(emptyList()),
-            verifiedDiscoveries,
+            verificationRevision,
             _connectionState,
             connectionManager.connectionStates,
-        ) { whisker, mdns, verified, connState, connStates ->
-            val converged = MichiDiscoveryConvergence.converge(whisker, mdns, verified)
+        ) { whisker, mdns, _, connState, connStates ->
+            val converged = MichiDiscoveryConvergence.converge(
+                whisker,
+                mdns,
+                verificationCache.snapshot(peers = whisker + mdns),
+            )
             requestDiscoveryVerification(converged)
             Triple(converged, connState, connStates)
         },
@@ -245,12 +267,77 @@ class SyncViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SyncUiState(state = _connectionState.value))
 
 
+    /**
+     * MIM05-08: per-device action derived from durable membership + the live
+     * session generation. The encrypted store is only read on IO, and only
+     * while a surface is subscribed. A discovered-only row is deliberately
+     * absent: presence is not enrollment.
+     */
+    val homeEnrollmentPhases: StateFlow<Map<String, HomeEnrollmentSurfacePhase>> = combine(
+        uiState,
+        homeSessionState,
+        homeEnrollmentRevision,
+    ) { state, session, _ -> state.unifiedDevices to session }
+        .mapLatest { (devices, session) ->
+            withContext(Dispatchers.IO) {
+                devices.mapNotNull { device ->
+                    if (!device.isPaired && !device.accessState.homeAuthorized) return@mapNotNull null
+                    val canonical = device.canonicalMichiId?.takeIf { it.isNotBlank() }
+                    val anchor = canonical?.let {
+                        runCatching { airCatHomeTrust?.anchorForSource(it) }.getOrNull()
+                    }
+                    // Legacy pairing without Home/AirCat keeps its existing
+                    // surface; the enrollment projection is not a new badge.
+                    if (anchor == null && !device.accessState.homeAuthorized &&
+                        !org.michimusic.core.devices.AirCatCapabilityPolicy.hasFeature(device.features)
+                    ) return@mapNotNull null
+                    val pending = anchor?.let {
+                        runCatching { homeMembershipStore.loadPending(it.homeId) }.getOrNull()
+                    }
+                    val membership = anchor?.let {
+                        runCatching { homeMembershipStore.loadMembership(it.homeId) }.getOrNull()
+                    }
+                    val lastOutcome = anchor?.let {
+                        runCatching { homeMembershipStore.loadLastOutcome(it.homeId) }.getOrNull()
+                    }
+                    val phase = projectHomeEnrollment(
+                        revoked = device.isRevoked,
+                        trustFailure = false,
+                        tlsReady = device.serverTlsReady,
+                        hasVerifiedIdentity = canonical != null,
+                        hasAnchor = anchor != null,
+                        hasPendingRequest = pending != null,
+                        hasMembership = membership != null,
+                        homeAuthorized = device.accessState.homeAuthorized,
+                        authenticated = device.accessState.authenticated,
+                        sessionPhase = session.takeIf { it.homeId == anchor?.homeId }?.phase,
+                        lastEnrollmentStatus = lastOutcome?.status,
+                    )
+                    device.id to phase
+                }.toMap()
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    /** Call after an enrollment/revocation action changes the durable store. */
+    fun refreshHomeEnrollmentProjection() {
+        homeEnrollmentRevision.value += 1L
+    }
     private var clientId: String = ""
     private var pendingPairingId: String = ""
     private var currentClient: LinkClient? = null
 
 
     init {
+        // MIM05-08: ConnectionManager must not publish CONNECTED for a Home
+        // device whose verified lease is absent. Legacy devices are unaffected.
+        connectionManager.setSessionUsabilityProvider { deviceId ->
+            val sourceMichiId = registry.getDevice(deviceId)?.effectiveMichiId
+                ?.takeIf { it.isNotBlank() }
+            val anchor = sourceMichiId?.let { airCatHomeTrust?.anchorForSource(it) }
+            anchor == null || homeSessionAuthority?.currentLease()?.matches(anchor) == true
+        }
+
         // The identity lives behind a Keystore read, so it is resolved off the main
         // thread. Until it lands, clientId falls back to the Android id; pairing and
         // signing wait for the real identity instead of using this placeholder.
@@ -316,34 +403,27 @@ class SyncViewModel(
     }
 
 
-    /** MIM04-04: verify each provisional peer's public server/info, bounded. */
+    /**
+     * MIM05-02: the cache owns pending/in-progress/TTL and single-flight. A
+     * verified entry survives later discovery emissions; only a changed
+     * endpoint/boot/public-key context or TTL schedules another request.
+     */
     private fun requestDiscoveryVerification(peers: List<DiscoveredPeer>) {
-        val eligible = peers.filter {
-            it.michiId.isNotBlank() &&
-                it.identityTrust in setOf("VERIFIED", "PROVISIONAL", "MDNS_HINT", "MDNS_MISMATCH") &&
-                verifiedDiscoveries.value[it.michiId] !is MichiIdentityVerification.Verified
-        }
-        val activeIds = eligible.map { it.michiId }.toSet()
-        verifiedDiscoveries.value = verifiedDiscoveries.value.filterKeys { it in activeIds }
-        eligible.take(8).forEach { peer ->
-            val key = "${peer.michiId}@${peer.ip}:${peer.port}"
-            if (verificationJobs[key]?.isActive == true) return@forEach
-            verificationJobs[key] = viewModelScope.launch {
+        val requests = verificationCache.observe(peers)
+        requests.forEach { request ->
+            if (verificationJobs[request.requestId]?.isActive == true) return@forEach
+            verificationJobs[request.requestId] = viewModelScope.launch {
                 try {
-                    val result = discoveryVerifier.verify(peer)
-                    if (result != null) {
-                        val previous = verifiedDiscoveries.value[peer.michiId]
-                        // A transient/single endpoint mismatch never erases a
-                        // previously verified identity for the same michi_id.
-                        if (result is MichiIdentityVerification.Verified ||
-                            previous !is MichiIdentityVerification.Verified
-                        ) {
-                            verifiedDiscoveries.value =
-                                verifiedDiscoveries.value + (peer.michiId to result)
-                        }
+                    val peer = peers.firstOrNull {
+                        org.michimusic.mobile.devices.link.MichiVerificationContext.from(it)?.key ==
+                            request.context.key
+                    }
+                    val result = peer?.let { discoveryVerifier.verify(it) }
+                    if (verificationCache.complete(request, result)) {
+                        verificationRevision.value = verificationRevision.value + 1L
                     }
                 } finally {
-                    verificationJobs.remove(key)
+                    verificationJobs.remove(request.requestId)
                 }
             }
         }

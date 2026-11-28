@@ -92,6 +92,9 @@ open class LinkDiscovery(
                 runCatching { it.timeToLive = 1 }
                 it.soTimeout = 1000
                 socket = it
+                // R1.7 bounded fast-discovery probe: a late client can wake
+                // the standard signed announcement without a unicast reply.
+                sendProbe(it, group)
             }
         } catch (_: Exception) {
             isRunning = false
@@ -191,6 +194,7 @@ open class LinkDiscovery(
                 roles = if (level == LinkSignedAnnounceSecurity.Level.VERIFIED) msg.roles else emptyList(),
                 advertisedFeatures = if (level == LinkSignedAnnounceSecurity.Level.VERIFIED) msg.features else emptyMap(),
                 michiHomeId = if (level == LinkSignedAnnounceSecurity.Level.VERIFIED) msg.michiHomeId else "",
+                publicKeyHint = if (level == LinkSignedAnnounceSecurity.Level.VERIFIED) msg.publicKey else "",
                 apiVersion = msg.apiVersion,
                 discoverySource = "whisker",
                 lastSeenMs = now,
@@ -203,6 +207,24 @@ open class LinkDiscovery(
                 _events.tryEmit(DiscoveryEvent.PeerFound(peer))
             }
         }
+    }
+
+    /** R1.7: one bounded multicast probe; never unicast, never a trust proof. */
+    suspend fun requestImmediateAnnounce() = withContext(Dispatchers.IO) {
+        val sock = socket ?: return@withContext
+        val group = runCatching { InetAddress.getByName(MULTICAST_GROUP) }.getOrNull()
+            ?: return@withContext
+        runCatching { sendProbe(sock, group) }
+    }
+
+    private fun sendProbe(sock: MulticastSocket, group: InetAddress) {
+        val nonce = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+            ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
+        )
+        val payload = """{"type":"discover","api_version":"v1","nonce":"$nonce"}"""
+            .toByteArray(Charsets.UTF_8)
+        if (payload.size > 256) return
+        sock.send(DatagramPacket(payload, payload.size, group, MULTICAST_PORT))
     }
 
     suspend fun stop(preservePeers: Boolean = false) = withContext(Dispatchers.IO) {

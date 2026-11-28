@@ -67,6 +67,7 @@ data class UnifiedDevice(
     val discoverySources: List<String> = emptyList(),
     val endpoints: List<MichiEndpointHint> = emptyList(),
     val lastSeenMs: Long = 0L,
+    val possessionProven: Boolean = false,
     val serverTlsReady: Boolean? = null,
     val serverTlsPort: Int? = null,
     val serverReady: Boolean? = null,
@@ -164,6 +165,9 @@ data class DiscoveredPeer(
     @SerialName("tls_port") val tlsPort: Int? = null,
     @SerialName("capabilities_hint") val capabilitiesHint: List<String> = emptyList(),
     /** R1.6 server/info tri-state: null means the producer did not declare it. */
+    /** R1.6 announced public key; an unsigned hint, never possession proof. */
+    @SerialName("public_key_hint") val publicKeyHint: String = "",
+    @SerialName("possession_proven") val possessionProven: Boolean = false,
     @SerialName("server_tls_ready") val serverTlsReady: Boolean? = null,
     @SerialName("server_tls_port") val serverTlsPort: Int? = null,
     @SerialName("server_ready") val serverReady: Boolean? = null,

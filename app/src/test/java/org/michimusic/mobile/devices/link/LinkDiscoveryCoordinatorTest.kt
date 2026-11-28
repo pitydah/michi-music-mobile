@@ -23,7 +23,7 @@ import org.michimusic.link.LinkDiscovery
 @OptIn(ExperimentalCoroutinesApi::class)
 class LinkDiscoveryCoordinatorTest {
     @Test fun oneScanAndManualStopDoNotCreateAnAlwaysOnListener() = runTest {
-        val discovery = mockk<LinkDiscovery>()
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
         coEvery { discovery.start() } coAnswers { awaitCancellation() }
         coEvery { discovery.stop(preservePeers = any()) } returns Unit
         var finished = 0
@@ -31,10 +31,13 @@ class LinkDiscoveryCoordinatorTest {
             discovery, this, { finished++ }, StandardTestDispatcher(testScheduler)
         )
         assertTrue(subject.start())
-        assertFalse(subject.start())
+        // MIM05-01: a manual refresh while receiving restarts only the visible
+        // bootstrap; it must not add a second listener.
+        assertTrue(subject.start())
         runCurrent()
         coVerify(exactly = 1) { discovery.start() }
         assertTrue(subject.isActive.value)
+        assertTrue(subject.isReceiving.value)
         subject.stop(preserveResults = true)
         assertFalse(subject.isActive.value)
         runCurrent()
@@ -50,7 +53,7 @@ class LinkDiscoveryCoordinatorTest {
      * was needed and the multicast socket stayed open with no owner.
      */
     @Test fun aDeadCallerScopeStillReleasesTheSocket() = runTest {
-        val discovery = mockk<LinkDiscovery>()
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
         coEvery { discovery.start() } coAnswers { awaitCancellation() }
         coEvery { discovery.stop(preservePeers = any()) } returns Unit
         val deadScope = CoroutineScope(Job()).also { it.cancel() }
@@ -67,7 +70,7 @@ class LinkDiscoveryCoordinatorTest {
     }
 
     @Test fun closingReleasesOnceAndShutsTheTeardownScopeDown() = runTest {
-        val discovery = mockk<LinkDiscovery>()
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
         coEvery { discovery.start() } coAnswers { awaitCancellation() }
         coEvery { discovery.stop(preservePeers = any()) } returns Unit
         val subject = LinkDiscoveryCoordinator(
@@ -84,7 +87,7 @@ class LinkDiscoveryCoordinatorTest {
     }
 
     @Test fun immediateRestartWaitsUntilOldSocketIsClosed() = runTest {
-        val discovery = mockk<LinkDiscovery>()
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
         val finishShutdown = CompletableDeferred<Unit>()
         coEvery { discovery.start() } coAnswers { awaitCancellation() }
         coEvery { discovery.stop(preservePeers = any()) } coAnswers { finishShutdown.await() }
@@ -110,7 +113,7 @@ class LinkDiscoveryCoordinatorTest {
      * cancelled whom.
      */
     @Test fun cancellingTheCallerScopeMidScanReleasesTheSocket() = runTest {
-        val discovery = mockk<LinkDiscovery>()
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
         coEvery { discovery.start() } coAnswers { awaitCancellation() }
         coEvery { discovery.stop(preservePeers = any()) } returns Unit
         val callerScope = CoroutineScope(Job() + StandardTestDispatcher(testScheduler))
@@ -136,7 +139,7 @@ class LinkDiscoveryCoordinatorTest {
      * later window must still be startable.
      */
     @Test fun aScanCancelledBeforeItWasDispatchedStillReleasesAndDoesNotWedge() = runTest {
-        val discovery = mockk<LinkDiscovery>()
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
         coEvery { discovery.start() } coAnswers { awaitCancellation() }
         coEvery { discovery.stop(preservePeers = any()) } returns Unit
         val subject = LinkDiscoveryCoordinator(
@@ -155,7 +158,7 @@ class LinkDiscoveryCoordinatorTest {
     }
 
     @Test fun twoConsecutiveStopsAreIdempotentAndLeaveNoListener() = runTest {
-        val discovery = mockk<LinkDiscovery>()
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
         coEvery { discovery.start() } coAnswers { awaitCancellation() }
         coEvery { discovery.stop(preservePeers = any()) } returns Unit
         val subject = LinkDiscoveryCoordinator(
@@ -176,11 +179,11 @@ class LinkDiscoveryCoordinatorTest {
     }
 
     /**
-     * A69-04 energy policy: the window ends by itself at 35 s. No listener may outlive it
-     * and no polling may follow.
+     * MIM05-01: the bootstrap indicator ends, but reception continues so a
+     * server that starts after the old 35 s window is still discovered.
      */
-    @Test fun theWindowClosesItselfAfterThirtyFiveSeconds() = runTest {
-        val discovery = mockk<LinkDiscovery>()
+    @Test fun theBootstrapEndsButContinuousReceptionSurvives() = runTest {
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
         coEvery { discovery.start() } coAnswers { awaitCancellation() }
         coEvery { discovery.stop(preservePeers = any()) } returns Unit
         var finished = 0
@@ -190,23 +193,45 @@ class LinkDiscoveryCoordinatorTest {
 
         subject.start()
         runCurrent()
-        advanceTimeBy(34_000)
+        coVerify(exactly = 1) { discovery.start() }
+        assertTrue(subject.isActive.value)
+        assertTrue(subject.isReceiving.value)
+
+        advanceTimeBy(10_001)
         runCurrent()
-        assertTrue("the window must still be open one second before the budget", subject.isActive.value)
 
-        advanceTimeBy(1_000)
+        assertFalse("the visible bootstrap ended", subject.isActive.value)
+        assertTrue("the receiver must stay alive after the bootstrap", subject.isReceiving.value)
+        assertEquals("the bootstrap is not a finished receiver", 0, finished)
+        coVerify(exactly = 1) { discovery.start() }
+        coVerify(exactly = 0) { discovery.stop(preservePeers = any()) }
+
+        subject.stop(preserveResults = false)
         advanceUntilIdle()
-
-        assertFalse(subject.isActive.value)
-        assertEquals("a self-closed window reports itself exactly once", 1, finished)
+        assertFalse(subject.isReceiving.value)
         coVerify(atLeast = 1) { discovery.stop(preservePeers = false) }
-        assertTrue("no listener may survive the window", subject.start())
+    }
+
+    @Test fun manualRefreshWhileReceivingSendsOneFastProbe() = runTest {
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
+        coEvery { discovery.start() } coAnswers { awaitCancellation() }
+        coEvery { discovery.stop(preservePeers = any()) } returns Unit
+        coEvery { discovery.requestImmediateAnnounce() } returns Unit
+        val subject = LinkDiscoveryCoordinator(
+            discovery, this, { }, StandardTestDispatcher(testScheduler),
+        )
+        subject.start()
+        runCurrent()
+        subject.start()
+        runCurrent()
+        coVerify(exactly = 1) { discovery.requestImmediateAnnounce() }
+        coVerify(exactly = 1) { discovery.start() }
         subject.stop()
         advanceUntilIdle()
     }
 
     @Test fun startingAfterCloseIsRefused() = runTest {
-        val discovery = mockk<LinkDiscovery>()
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
         coEvery { discovery.start() } coAnswers { awaitCancellation() }
         coEvery { discovery.stop(preservePeers = any()) } returns Unit
         val subject = LinkDiscoveryCoordinator(
@@ -221,7 +246,7 @@ class LinkDiscoveryCoordinatorTest {
     }
 
     @Test fun stoppingBeforeAnyScanStillReleasesAndReportsNoWindow() = runTest {
-        val discovery = mockk<LinkDiscovery>()
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
         coEvery { discovery.start() } coAnswers { awaitCancellation() }
         coEvery { discovery.stop(preservePeers = any()) } returns Unit
         var finished = 0

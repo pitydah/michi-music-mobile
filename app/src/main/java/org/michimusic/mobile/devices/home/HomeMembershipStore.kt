@@ -63,6 +63,13 @@ class HomeMembershipStore(context: Context) : HomeMembershipPersistence {
     )
 
     @Serializable
+    data class LastEnrollmentOutcome(
+        @SerialName("home_id") val homeId: String,
+        val status: String,
+        @SerialName("stored_at_millis") val storedAtMillis: Long,
+    )
+
+    @Serializable
     data class MembershipRecord(
         @SerialName("home_id") val homeId: String,
         @SerialName("source_michi_id") val sourceMichiId: String,
@@ -98,10 +105,29 @@ class HomeMembershipStore(context: Context) : HomeMembershipPersistence {
     }
 
     /** Explicit revocation/identity loss: never re-enroll silently. */
+    override fun saveLastOutcome(outcome: HomeMembershipStore.LastEnrollmentOutcome): Boolean =
+        synchronized(mutationLock) {
+            if (outcome.homeId.isBlank() || outcome.status.isBlank()) return false
+            prefs.edit()
+                .putString(outcomeKey(outcome.homeId), json.encodeToString(outcome))
+                .commit()
+        }
+
+    override fun loadLastOutcome(homeId: String): HomeMembershipStore.LastEnrollmentOutcome? =
+        synchronized(mutationLock) {
+            read<HomeMembershipStore.LastEnrollmentOutcome>(outcomeKey(homeId))
+                ?.takeIf { it.homeId == homeId }
+        }
+
+    override fun clearLastOutcome(homeId: String): Boolean = synchronized(mutationLock) {
+        prefs.edit().remove(outcomeKey(homeId)).commit()
+    }
+
     override fun clearMembership(homeId: String): Boolean = synchronized(mutationLock) {
         prefs.edit()
             .remove(membershipKey(homeId))
             .remove(pendingKey(homeId))
+            .remove(outcomeKey(homeId))
             .commit()
     }
 
@@ -115,4 +141,5 @@ class HomeMembershipStore(context: Context) : HomeMembershipPersistence {
 
     private fun membershipKey(homeId: String) = "membership:$homeId"
     private fun pendingKey(homeId: String) = "pending:$homeId"
+    private fun outcomeKey(homeId: String) = "outcome:$homeId"
 }

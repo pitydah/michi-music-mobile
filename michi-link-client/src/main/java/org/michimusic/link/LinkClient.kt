@@ -41,6 +41,8 @@ import org.michimusic.link.dto.ArtistDto
 import org.michimusic.link.dto.BookmarkDto
 import org.michimusic.link.dto.BookmarkUpsertRequest
 import org.michimusic.link.dto.DeviceRevokeRequest
+import org.michimusic.link.dto.EndpointIdentityProofRequest
+import org.michimusic.link.dto.EndpointIdentityProofResponse
 import org.michimusic.link.dto.HistoryResponse
 import org.michimusic.link.dto.LibraryResponseDto
 import org.michimusic.link.dto.ListResponse
@@ -157,6 +159,8 @@ class LinkClient(
     @Volatile var homeAnchorRequired: Boolean = false
     /** Pinned server identity from the registry/anchor; empty means not pinned. */
     @Volatile var pinnedServerMichiId: String = ""
+    /** MIM05-07: derived transports must not outlive the main Home lease. */
+    @Volatile private var homeLeaseGuard: (() -> Boolean)? = null
     private val json = Json { ignoreUnknownKeys = true }
     private var ownsClient = true
     private var pinnedAirCatMetadata = false
@@ -326,6 +330,8 @@ class LinkClient(
             MichiAuthPolicy.HOME_SESSION -> {
                 val homeContext = homeAnchorRequired || homeSessionToken.isNotEmpty()
                 when {
+                    homeContext && homeLeaseGuard?.invoke() == false ->
+                        AuthAttachment.Refused(LinkException.HomeSessionRequired)
                     !homeContext -> legacy()
                     !baseUrl.startsWith("https://") ->
                         AuthAttachment.Refused(LinkException.TlsRequired)
@@ -675,6 +681,59 @@ class LinkClient(
 
     private fun updateRefreshSupport(info: ServerInfoDto) {
         tokenRefreshSupported = info.effectiveTokenRefresh
+    }
+
+    /**
+     * R1.7: live Ed25519 proof-of-possession of this HTTP/HTTPS endpoint.
+     * This is NOT Home trust and never installs a session.
+     */
+    suspend fun requestEndpointIdentityProof(
+        expectedMichiId: String,
+        expectedPublicKey: String,
+        expectedServerBootId: String,
+        nowMs: Long = System.currentTimeMillis(),
+        nonceOverride: String? = null,
+    ): Result<EndpointIdentityProofResponse> = withContext(Dispatchers.IO) {
+        try {
+            val nonce = nonceOverride ?: java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                ByteArray(24).also { java.security.SecureRandom().nextBytes(it) },
+            )
+            val response = client.post("$baseUrl/api/v1/identity/prove") {
+                contentType(ContentType.Application.Json)
+                michiAuthorization(MichiAuthPolicy.PUBLIC)
+                setBody(EndpointIdentityProofRequest(nonce))
+            }
+            response.errorOrNull()?.let { return@withContext Result.failure(it) }
+            val proof = response.body<EndpointIdentityProofResponse>()
+            if (proof.identityScheme != "ed25519-blake3-v1" ||
+                proof.proofDomain != "michi-link-endpoint-proof-v1" ||
+                proof.michiId != expectedMichiId ||
+                proof.publicKey != expectedPublicKey ||
+                proof.serverBootId != expectedServerBootId ||
+                proof.clientNonce != nonce ||
+                proof.issuedAtMs <= 0L ||
+                kotlin.math.abs(nowMs - proof.issuedAtMs) > 90_000L
+            ) {
+                return@withContext Result.failure(
+                    LinkException.ServerError("ENDPOINT_PROOF_INVALID", "Endpoint proof fields are inconsistent"),
+                )
+            }
+            val payload = (
+                "michi-link-endpoint-proof-v1" + expectedMichiId +
+                    expectedServerBootId + nonce + proof.issuedAtMs
+                ).toByteArray(Charsets.UTF_8)
+            if (!org.michimusic.link.home.HomeEd25519.verify(
+                    expectedPublicKey, proof.signature, payload,
+                )
+            ) {
+                return@withContext Result.failure(
+                    LinkException.ServerError("ENDPOINT_PROOF_INVALID", "Endpoint proof signature failed"),
+                )
+            }
+            Result.success(proof)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     /**
@@ -1060,7 +1119,10 @@ class LinkClient(
      * must never use the regular LAN HTTP client carrying an AirCat bearer.
      * This new client owns its connections; the caller MUST close it.
      */
-    fun pinnedAirCatSession(pinnedSpkiSha256: String): LinkClient {
+    fun pinnedAirCatSession(
+        pinnedSpkiSha256: String,
+        authorityGuard: (() -> Boolean)? = null,
+    ): LinkClient {
         require(AirCatTlsPinPolicy.refusal(baseUrl, pinnedSpkiSha256) == null) {
             "AIRC_TLS_PIN_REQUIRED"
         }
@@ -1073,6 +1135,7 @@ class LinkClient(
         session.pinnedAirCatMetadata = true
         session.tokenRefreshSupported = tokenRefreshSupported
         session.pinnedServerMichiId = pinnedServerMichiId
+        session.homeLeaseGuard = authorityGuard ?: homeLeaseGuard
         // MIM04-07: the pinned metadata/download transport is the SAME Home
         // authority. Losing this token made catalog/authorize fall back to no
         // bearer even though the lease was valid.
@@ -1107,6 +1170,7 @@ class LinkClient(
     fun pinnedOriginalFileSource(
         pinnedSpkiSha256: String,
         signedGrantHeader: String,
+        authorityGuard: (() -> Boolean)? = null,
     ): PinnedOriginalFileSource {
         require(AirCatTlsPinPolicy.refusal(baseUrl, pinnedSpkiSha256) == null) {
             "AIRC_TLS_PIN_REQUIRED: Home-enrolled HTTPS endpoint and pin mandatory"
@@ -1127,10 +1191,16 @@ class LinkClient(
                 expectedEtag: String?,
                 bufferSize: Int,
                 onProgress: ((bytesRead: Long, totalExpected: Long?) -> Unit)?,
-            ): Result<StreamRangeResult> = readRangeFromRoute(
-                "aircat/download", trackId, outputStream, startBytes, expectedEtag,
-                bufferSize, onProgress, pinnedHttp, signedGrantHeader,
-            )
+            ): Result<StreamRangeResult> {
+                val guard = authorityGuard ?: homeLeaseGuard
+                if (guard?.invoke() == false) {
+                    return Result.failure(LinkException.HomeSessionRequired)
+                }
+                return readRangeFromRoute(
+                    "aircat/download", trackId, outputStream, startBytes, expectedEtag,
+                    bufferSize, onProgress, pinnedHttp, signedGrantHeader,
+                )
+            }
             override fun close() = pinnedHttp.close()
         }
     }

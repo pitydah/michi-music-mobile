@@ -9,8 +9,15 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
@@ -25,6 +32,7 @@ import org.michimusic.link.home.HomeMembershipDto
 import org.michimusic.link.identity.MichiSigner
 import org.michimusic.mobile.devices.aircat.AirCatHomeAnchor
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class HomeSessionAuthorityTest {
 
     private val seed = ByteArray(32) { 0x33 }
@@ -260,6 +268,36 @@ class HomeSessionAuthorityTest {
         val second = authority.ensureAuthenticated(anchor).getOrThrow()
         assertEquals(2, challenges)
         assertTrue(second.generation > first.generation)
+    }
+
+
+    @Test
+    fun `invalidation during authentication cannot publish a stale lease`() = runTest {
+        val fakeClient = mockk<LinkClient>(relaxed = true)
+        every { fakeClient.isHomeSessionValid(any()) } returns true
+        val coordinator = mockk<HomeEnrollmentCoordinator>()
+        val gate = CompletableDeferred<Unit>()
+        coEvery { coordinator.authenticate(anchor, any()) } coAnswers {
+            gate.await()
+            HomeEnrollmentCoordinator.AuthOutcome.Authenticated(3600)
+        }
+        val store = FakePersistence().apply { saveMembership(record()) }
+        val authority = HomeSessionAuthority(
+            coordinator = coordinator,
+            membershipStore = store,
+            identityProvider = { signer },
+            clientFactory = { _, _ -> fakeClient },
+            monotonicClock = { 0L },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        val pending = async { authority.ensureAuthenticated(anchor) }
+        runCurrent()
+        authority.invalidate(anchor.homeId, "revocación concurrente", clearMembership = false)
+        gate.complete(Unit)
+        val result = pending.await()
+        assertEquals("STALE_SESSION", (result.exceptionOrNull() as HomeSessionException).code)
+        assertNull(authority.currentLease())
+        verify(exactly = 1) { fakeClient.close() }
     }
 
     private fun record() = HomeMembershipStore.MembershipRecord(

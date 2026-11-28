@@ -296,3 +296,35 @@ class LinkDeviceRosterProjectorTest {
     }
 
 }
+
+class IdentityEvidenceProjectionTest {
+    @Test fun publicServerInfoIsSelfConsistentNotPossession() {
+        val registry = mockk<PairedDeviceRegistry>()
+        every { registry.getAllDevices() } returns emptyList()
+        val mdns = DiscoveredPeer(
+            alias = "Micro", ip = "192.168.1.20", port = 8400,
+            michiId = "A".repeat(43), identityTrust = "SERVER_VERIFIED",
+            discoverySource = "mdns", roles = listOf("music_server"),
+        )
+        val roster = LinkDeviceRosterProjector(registry).project(listOf(mdns), emptyMap())
+        assertEquals(
+            org.michimusic.core.models.DeviceIdentityEvidence.SELF_CONSISTENT,
+            roster.single().accessState.identityEvidence,
+        )
+    }
+
+    @Test fun signedWhiskerEvidenceIsNotDowngradedByServerInfo() {
+        val registry = mockk<PairedDeviceRegistry>()
+        every { registry.getAllDevices() } returns emptyList()
+        val signed = DiscoveredPeer(
+            alias = "Micro", ip = "192.168.1.21", port = 8400,
+            michiId = "A".repeat(43), identityTrust = "SERVER_VERIFIED",
+            discoverySource = "whisker+mdns", roles = listOf("music_server"),
+        )
+        val roster = LinkDeviceRosterProjector(registry).project(listOf(signed), emptyMap())
+        assertEquals(
+            org.michimusic.core.models.DeviceIdentityEvidence.SIGNED_ANNOUNCE,
+            roster.single().accessState.identityEvidence,
+        )
+    }
+}

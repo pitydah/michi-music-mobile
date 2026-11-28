@@ -19,6 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Before
 import org.junit.Test
 import org.michimusic.core.models.SyncConnectionState
@@ -226,6 +227,172 @@ class ConnectionManagerTest {
         }
 
         assertEquals(SyncConnectionState.UNAUTHORIZED, cm.connectionStates.value["dev_pinned_server"])
+    }
+
+    private fun infoClient(baseUrl: String, failConnect: Boolean = false): LinkClient {
+        val engine = io.ktor.client.engine.mock.MockEngine {
+            if (failConnect) throw java.io.IOException("Connect timeout")
+            respond(
+                content = """{"server_id":"srv_rotate","service":"music_server"}""",
+                status = io.ktor.http.HttpStatusCode.OK,
+                headers = io.ktor.http.headersOf(
+                    io.ktor.http.HttpHeaders.ContentType,
+                    io.ktor.http.ContentType.Application.Json.toString(),
+                ),
+            )
+        }
+        return LinkClient.createForTest(
+            baseUrl = baseUrl,
+            deviceToken = "token",
+            sessionToken = "token",
+            clientDeviceId = "test_client_id",
+            httpClient = io.ktor.client.HttpClient(engine) {
+                install(io.ktor.client.plugins.contentnegotiation.ContentNegotiation) {
+                    json(kotlinx.serialization.json.Json { ignoreUnknownKeys = true })
+                }
+            },
+        )
+    }
+
+    @Test
+    fun `an IP change closes the old transport and builds a new one`() = runBlocking {
+        val old = infoClient("http://10.0.0.10:5252")
+        val new = infoClient("http://10.0.0.20:5252")
+        val deviceA = PairedDevice(
+            deviceId = "dev_rotate", deviceToken = "token", lastUrl = "http://10.0.0.10:5252",
+        )
+        val deviceB = deviceA.copy(lastUrl = "http://10.0.0.20:5252")
+        every { registry.getDevice("dev_rotate") } returns deviceA
+        val cm = ConnectionManager(
+            registry, readyAuthority(identity), Dispatchers.Default,
+        ) { device, _ -> if (device.lastUrl.contains("10.0.0.10")) old else new }
+        cm.connect("dev_rotate")
+        withTimeout(5_000) {
+            while (cm.connectionStates.value["dev_rotate"] != SyncConnectionState.CONNECTED) delay(25)
+        }
+        assertSame(old, cm.getClient("dev_rotate"))
+
+        every { registry.getDevice("dev_rotate") } returns deviceB
+        cm.connect("dev_rotate")
+        withTimeout(5_000) {
+            while (cm.getClient("dev_rotate") !== new) delay(25)
+        }
+        assertSame(new, cm.getClient("dev_rotate"))
+        assertNotSame(old, cm.getClient("dev_rotate"))
+    }
+
+    @Test
+    fun `offline host recovers on the next connect without keeping the dead client`() = runBlocking {
+        val dead = infoClient("http://10.0.0.30:5252", failConnect = true)
+        val live = infoClient("http://10.0.0.31:5252")
+        val deadDevice = PairedDevice(
+            deviceId = "dev_recover", deviceToken = "token", lastUrl = "http://10.0.0.30:5252",
+        )
+        val liveDevice = deadDevice.copy(lastUrl = "http://10.0.0.31:5252")
+        every { registry.getDevice("dev_recover") } returns deadDevice
+        val cm = ConnectionManager(
+            registry, readyAuthority(identity), Dispatchers.Default,
+        ) { device, _ -> if (device.lastUrl.contains("10.0.0.30")) dead else live }
+        cm.connect("dev_recover")
+        withTimeout(5_000) {
+            while (cm.connectionStates.value["dev_recover"] != SyncConnectionState.OFFLINE) delay(25)
+        }
+
+        every { registry.getDevice("dev_recover") } returns liveDevice
+        cm.connect("dev_recover")
+        withTimeout(5_000) {
+            while (cm.connectionStates.value["dev_recover"] != SyncConnectionState.CONNECTED) delay(25)
+        }
+        assertSame(live, cm.getClient("dev_recover"))
+        assertNotSame(dead, cm.getClient("dev_recover"))
+    }
+
+    @Test
+    fun `an unauthenticated Home anchor is never reported connected`() = runBlocking {
+        val mockEngine = io.ktor.client.engine.mock.MockEngine {
+            respond(
+                content = """{"server_id":"srv_home","service":"music_server"}""",
+                status = io.ktor.http.HttpStatusCode.OK,
+                headers = io.ktor.http.headersOf(
+                    io.ktor.http.HttpHeaders.ContentType,
+                    io.ktor.http.ContentType.Application.Json.toString(),
+                ),
+            )
+        }
+        val mockClient = LinkClient.createForTest(
+            baseUrl = "https://127.0.0.1:7443",
+            deviceToken = "token",
+            sessionToken = "token",
+            clientDeviceId = "test_client_id",
+            httpClient = io.ktor.client.HttpClient(mockEngine) {
+                install(io.ktor.client.plugins.contentnegotiation.ContentNegotiation) {
+                    json(kotlinx.serialization.json.Json { ignoreUnknownKeys = true })
+                }
+            },
+        )
+        val device = PairedDevice(
+            deviceId = "dev_home_anchor",
+            deviceToken = "token",
+            lastUrl = "https://127.0.0.1:7443",
+        )
+        every { registry.getDevice("dev_home_anchor") } returns device
+
+        val cm = object : ConnectionManager(registry, readyAuthority(identity), Dispatchers.Default) {
+            init { clients["dev_home_anchor"] = mockClient }
+        }
+        // The app-owned provider says this Home anchor has no verified lease.
+        // /server/info answered correctly, but that is not possession or Home.
+        cm.setSessionUsabilityProvider { false }
+        cm.connect("dev_home_anchor")
+
+        withTimeout(5_000) {
+            while (cm.connectionStates.value["dev_home_anchor"] == null ||
+                cm.connectionStates.value["dev_home_anchor"] == SyncConnectionState.CONNECTING
+            ) delay(25)
+        }
+        assertEquals(SyncConnectionState.AUTH_ERROR, cm.connectionStates.value["dev_home_anchor"])
+    }
+
+    @Test
+    fun `a verified Home lease still reaches CONNECTED`() = runBlocking {
+        val mockEngine = io.ktor.client.engine.mock.MockEngine {
+            respond(
+                content = """{"server_id":"srv_home","service":"music_server"}""",
+                status = io.ktor.http.HttpStatusCode.OK,
+                headers = io.ktor.http.headersOf(
+                    io.ktor.http.HttpHeaders.ContentType,
+                    io.ktor.http.ContentType.Application.Json.toString(),
+                ),
+            )
+        }
+        val mockClient = LinkClient.createForTest(
+            baseUrl = "https://127.0.0.1:7443",
+            deviceToken = "token",
+            sessionToken = "token",
+            clientDeviceId = "test_client_id",
+            httpClient = io.ktor.client.HttpClient(mockEngine) {
+                install(io.ktor.client.plugins.contentnegotiation.ContentNegotiation) {
+                    json(kotlinx.serialization.json.Json { ignoreUnknownKeys = true })
+                }
+            },
+        )
+        val device = PairedDevice(
+            deviceId = "dev_home_ok",
+            deviceToken = "token",
+            lastUrl = "https://127.0.0.1:7443",
+        )
+        every { registry.getDevice("dev_home_ok") } returns device
+
+        val cm = object : ConnectionManager(registry, readyAuthority(identity), Dispatchers.Default) {
+            init { clients["dev_home_ok"] = mockClient }
+        }
+        cm.setSessionUsabilityProvider { true }
+        cm.connect("dev_home_ok")
+
+        withTimeout(5_000) {
+            while (cm.connectionStates.value["dev_home_ok"] != SyncConnectionState.CONNECTED) delay(25)
+        }
+        assertEquals(SyncConnectionState.CONNECTED, cm.connectionStates.value["dev_home_ok"])
     }
 
     @Test

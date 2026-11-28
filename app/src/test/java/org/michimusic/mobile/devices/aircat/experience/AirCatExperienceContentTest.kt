@@ -1,5 +1,7 @@
 package org.michimusic.mobile.devices.aircat.experience
 
+import org.michimusic.mobile.devices.home.HomeEnrollmentSurfacePhase
+
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -81,6 +83,8 @@ class AirCatExperienceContentTest {
             connected = canExplore,
             homeEnrolled = canExplore,
             airCatAdvertised = canExplore,
+            homePhase = if (canExplore) HomeEnrollmentSurfacePhase.AUTHENTICATED
+            else HomeEnrollmentSurfacePhase.NOT_LINKED,
         )
     }
 

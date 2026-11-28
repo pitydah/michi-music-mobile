@@ -260,7 +260,12 @@ internal class AirCatOperationCoordinator(
                     "La ubicación segura del dispositivo cambió; vuelva a vincularlo en Home"))
             }
             val secureClient = try {
-                selected.client.pinnedAirCatSession(enrolledPin)
+                selected.client.pinnedAirCatSession(
+                    enrolledPin,
+                    authorityGuard = homeSession?.let {
+                        { it.currentLease()?.client === selected.client }
+                    },
+                )
             } finally {
                 if (selected.owned) runCatching { selected.client.close() }
             }
@@ -365,7 +370,12 @@ internal class AirCatOperationCoordinator(
                 // AirCat metadata / manifest / transfer flow. Existing borrowed
                 // ConnectionManager clients may be HTTP or lack a Home pin.
                 val secureClient = try {
-                    selected.client.pinnedAirCatSession(enrolledPin)
+                    selected.client.pinnedAirCatSession(
+                        enrolledPin,
+                        authorityGuard = homeSession?.let {
+                            { it.currentLease()?.client === selected.client }
+                        },
+                    )
                 } finally {
                     if (selected.owned) runCatching { selected.client.close() }
                 }

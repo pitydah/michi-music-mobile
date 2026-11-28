@@ -17,13 +17,20 @@ import java.util.concurrent.atomic.AtomicLong
 open class ConnectionManager(
     private val registry: PairedDeviceRegistry,
     private val identityAuthority: MichiIdentityAuthority,
-    coroutineContext: kotlin.coroutines.CoroutineContext = Dispatchers.IO
+    coroutineContext: kotlin.coroutines.CoroutineContext = Dispatchers.IO,
+    /**
+     * Deterministic seam for rotation/recovery tests. Production leaves it null
+     * and every transport is built from the current [PairedDevice.lastUrl].
+     */
+    private val clientFactory: ((PairedDevice, org.michimusic.link.identity.MichiIdentity) -> LinkClient)? = null,
 ) {
 
     private val _connectionStates = MutableStateFlow<Map<String, SyncConnectionState>>(emptyMap())
     val connectionStates: StateFlow<Map<String, SyncConnectionState>> = _connectionStates.asStateFlow()
 
     protected val clients = ConcurrentHashMap<String, LinkClient>()
+    /** MIM05-08: app-owned Home session usability, never a link-layer token. */
+    @Volatile private var sessionUsability: ((String) -> Boolean)? = null
     private val scope = CoroutineScope(coroutineContext)
     private val epochs = ConcurrentHashMap<String, AtomicLong>()
     private val connectionJobs = ConcurrentHashMap<String, Job>()
@@ -32,6 +39,10 @@ open class ConnectionManager(
 
     open fun getClient(deviceId: String): LinkClient? {
         return clients[deviceId]
+    }
+
+    fun setSessionUsabilityProvider(provider: ((String) -> Boolean)?) {
+        sessionUsability = provider
     }
 
     fun connect(deviceId: String) {
@@ -62,13 +73,14 @@ open class ConnectionManager(
                 existing.deviceToken == device.deviceToken &&
                 existing.pairedClientDeviceId == device.pairedClientDeviceId) existing else {
                 existing?.close()
-                LinkClient(
+                val fresh = clientFactory?.invoke(device, identity) ?: LinkClient(
                     baseUrl = device.lastUrl,
                     deviceToken = device.deviceToken,
                     sessionToken = device.deviceToken,
                     clientDeviceId = device.pairedClientDeviceId.ifEmpty { identity.michiId },
                     pairedClientDeviceId = device.pairedClientDeviceId,
-                ).also {
+                )
+                fresh.also {
                     it.tokenRefreshSupported = device.tokenRefreshSupported
                     clients[deviceId] = it
                 }
@@ -126,6 +138,12 @@ open class ConnectionManager(
                     registry.saveDevice(updated)
                 }
                 if (!isActive || !current(deviceId, epoch)) return@launch
+                if (sessionUsability?.invoke(deviceId) == false) {
+                    // A Home-anchored device without a verified lease is never
+                    // reported as connected merely because /server/info answered.
+                    updateState(deviceId, SyncConnectionState.AUTH_ERROR)
+                    return@launch
+                }
                 updateState(deviceId, SyncConnectionState.CONNECTED)
             } else {
                 val errorMsg = result.exceptionOrNull()?.message ?: ""

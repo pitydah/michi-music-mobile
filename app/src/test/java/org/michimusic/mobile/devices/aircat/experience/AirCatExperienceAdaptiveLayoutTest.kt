@@ -1,5 +1,7 @@
 package org.michimusic.mobile.devices.aircat.experience
 
+import org.michimusic.mobile.devices.home.HomeEnrollmentSurfacePhase
+
 import android.app.Application
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box

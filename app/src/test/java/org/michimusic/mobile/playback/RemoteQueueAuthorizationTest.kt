@@ -672,7 +672,7 @@ class RemoteQueueAuthorizationTest {
 
         coEvery { linkClient.getPlaybackState() } returns Result.success(PlaybackStateDto(playing = true, title = "Remote Playing Track"))
         coEvery { linkClient.getQueue() } returns Result.success(occupiedQueue)
-        coEvery { linkClient.search(any()) } returns Result.success(listOf(org.michimusic.link.dto.TrackResponseDto(id = "srv_local", title = "Local Track")))
+        coEvery { linkClient.search(any()) } returns Result.success(listOf(org.michimusic.link.dto.TrackResponseDto(id = "srv_local", title = "Local Track", artist = "Artist")))
 
         val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
             override fun getClient(deviceId: String): LinkClient? = if (deviceId == "remote_1") linkClient else null
@@ -730,7 +730,7 @@ class RemoteQueueAuthorizationTest {
                 itemIds = listOf("item-1"),
             )),
         )
-        coEvery { linkClient.search(any()) } returns Result.success(listOf(org.michimusic.link.dto.TrackResponseDto(id = "srv_local", title = "Local Track")))
+        coEvery { linkClient.search(any()) } returns Result.success(listOf(org.michimusic.link.dto.TrackResponseDto(id = "srv_local", title = "Local Track", artist = "Artist")))
         coEvery { linkClient.transferQueue(any()) } returns Result.success(QueueTransferResponse(success = true))
 
         val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {

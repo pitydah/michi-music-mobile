@@ -28,7 +28,21 @@ internal class MichiDiscoveryVerifier {
             // R1.6 diagnostics are public and optional: an R1.5 server simply
             // lacks the endpoint, which is not an identity failure.
             val status = client.getDiscoveryStatus().getOrNull()
-            inspect(peer, info, status)
+            val proofAdvertised = info.verifiedFeatures.orEmpty()
+                .contains("endpoint_identity_proof_v1")
+            val proof = if (proofAdvertised) {
+                client.requestEndpointIdentityProof(
+                    expectedMichiId = info.michiId.orEmpty(),
+                    expectedPublicKey = info.publicKey.orEmpty(),
+                    expectedServerBootId = info.serverBootId,
+                ).getOrNull()
+            } else null
+            if (proofAdvertised && proof == null) {
+                return@withContext MichiIdentityVerification.Mismatch(
+                    peer.michiId, "ENDPOINT_PROOF_FAILED",
+                )
+            }
+            inspect(peer, info, status, proof != null)
         } finally {
             runCatching { client.close() }
         }
@@ -38,6 +52,7 @@ internal class MichiDiscoveryVerifier {
         peer: DiscoveredPeer,
         info: ServerInfoDto,
         status: org.michimusic.core.models.MichiDiscoveryStatus?,
+        possessionProven: Boolean,
     ): MichiIdentityVerification {
         if (info.identityScheme != ServerIdentityPolicy.SCHEME) {
             return MichiIdentityVerification.Mismatch(peer.michiId, "IDENTITY_SCHEME_REQUIRED")
@@ -75,6 +90,7 @@ internal class MichiDiscoveryVerifier {
             tlsPort = info.tlsPort ?: status?.tlsPort,
             deploymentPlatform = info.deploymentPlatform ?: status?.deploymentPlatform,
             discoveryStatus = status,
+            possessionProven = possessionProven,
         )
     }
 

@@ -27,6 +27,7 @@ sealed interface MichiIdentityVerification {
         val tlsPort: Int? = null,
         val deploymentPlatform: String? = null,
         val discoveryStatus: MichiDiscoveryStatus? = null,
+        val possessionProven: Boolean = false,
     ) : MichiIdentityVerification
 
     data class Mismatch(val michiId: String, val reason: String) : MichiIdentityVerification
@@ -124,6 +125,7 @@ object MichiDiscoveryConvergence {
                 apiVersion = verification.apiVersion.ifBlank { base.apiVersion },
                 discoverySource = sources.joinToString("+"),
                 endpoints = endpoints,
+                possessionProven = verification.possessionProven,
                 serverReady = verification.serverReady,
                 serverTlsReady = verification.tlsReady,
                 serverTlsPort = verification.tlsPort,

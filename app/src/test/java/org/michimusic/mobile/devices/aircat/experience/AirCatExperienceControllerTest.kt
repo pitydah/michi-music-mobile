@@ -1,5 +1,7 @@
 package org.michimusic.mobile.devices.aircat.experience
 
+import org.michimusic.mobile.devices.home.HomeEnrollmentSurfacePhase
+
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -102,6 +104,8 @@ class AirCatExperienceControllerTest {
             connected = canExplore,
             homeEnrolled = canExplore,
             airCatAdvertised = canExplore,
+            homePhase = if (canExplore) HomeEnrollmentSurfacePhase.AUTHENTICATED
+            else HomeEnrollmentSurfacePhase.NOT_LINKED,
         )
     }
 

@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.michimusic.mobile.devices.home.HomeEnrollmentSurfacePhase
 import org.michimusic.mobile.sync.DeviceAction
 import org.michimusic.mobile.sync.DeviceActionType
 import org.michimusic.mobile.ui.screens.DeviceNodeCard
@@ -108,6 +109,68 @@ class DevicesScreenTest {
         composeTestRule.onNodeWithText("Teléfono").assertIsDisplayed()
         // Primary action displayed
         composeTestRule.onNodeWithText("Conectar").assertIsDisplayed()
+    }
+
+    @Test
+    fun deviceNodeCard_pendingHomeDevice_isNotShownAsConnected() {
+        val pending = DeviceUiItem(
+            id = "home-pending",
+            name = "Michi Home",
+            ip = "192.168.1.190",
+            port = 7443,
+            deviceType = "server",
+            discoveryStatus = DeviceDiscoveryStatus.DISCOVERED,
+            trustStatus = DeviceTrustStatus.PENDING,
+            // A raw transport was reachable, but Home has not approved this
+            // device. The card must not translate that into "Conectado".
+            connectionStatus = DeviceConnectionStatus.CONNECTED,
+            homeEnrollment = HomeEnrollmentSurfacePhase.PENDING_APPROVAL,
+            primaryAction = DeviceAction(
+                type = DeviceActionType.CONNECT,
+                label = "Conectar",
+                isPrimary = true,
+            ),
+        )
+
+        composeTestRule.setContent {
+            MichiTheme {
+                DeviceNodeCard(item = pending, onInfoClick = {}, onActionClick = {})
+            }
+        }
+
+        composeTestRule.onNodeWithText("Pendiente").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Conectado").assertDoesNotExist()
+        composeTestRule.onNodeWithText("Esperá la aprobación en la WebUI").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("device_enrollment_action_192.168.1.190").assertIsDisplayed()
+    }
+
+    @Test
+    fun deviceNodeCard_authenticatedHomeDevice_showsConnected() {
+        val authenticated = DeviceUiItem(
+            id = "home-ok",
+            name = "Michi Home",
+            ip = "192.168.1.191",
+            port = 7443,
+            deviceType = "server",
+            discoveryStatus = DeviceDiscoveryStatus.DISCOVERED,
+            trustStatus = DeviceTrustStatus.HOME_AUTHENTICATED,
+            connectionStatus = DeviceConnectionStatus.CONNECTED,
+            homeEnrollment = HomeEnrollmentSurfacePhase.AUTHENTICATED,
+            primaryAction = DeviceAction(
+                type = DeviceActionType.BROWSE_LIBRARY,
+                label = "Biblioteca",
+                isPrimary = true,
+            ),
+        )
+
+        composeTestRule.setContent {
+            MichiTheme {
+                DeviceNodeCard(item = authenticated, onInfoClick = {}, onActionClick = {})
+            }
+        }
+
+        composeTestRule.onNodeWithText("Conectado").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Home autenticado").assertIsDisplayed()
     }
 
     @Test
