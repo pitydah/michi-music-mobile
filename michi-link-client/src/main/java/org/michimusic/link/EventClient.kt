@@ -78,6 +78,12 @@ class EventClient(
                         backoffMs = 1_000L // Reset backoff upon successful connection
                     }
                     connectionJob?.join()
+                    // A stream that ends after reaching CONNECTED is still a
+                    // lost transport. Keep ERROR visible during backoff instead
+                    // of publishing a stale CONNECTED or hiding it instantly.
+                    if (isActive && _connectionState.value == EventConnectionState.CONNECTED) {
+                        _connectionState.value = EventConnectionState.ERROR
+                    }
                 } catch (_: kotlinx.coroutines.CancellationException) {
                     break
                 } catch (_: Exception) {
@@ -85,8 +91,10 @@ class EventClient(
                 }
 
                 if (isActive) {
-                    _connectionState.value = EventConnectionState.CONNECTING
+                    // Keep ERROR/backoff observable; CONNECTING starts only when
+                    // the next attempt actually begins.
                     delay(backoffMs)
+                    _connectionState.value = EventConnectionState.CONNECTING
                     backoffMs = (backoffMs * 2).coerceAtMost(30_000L)
                 }
             }
