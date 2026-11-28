@@ -1808,10 +1808,10 @@ BLOCKERS: Ninguno. Sprint M21-E completado y certificado. Madurez estimada: 95%.
 
 ### Sprint M21-F — Checkpoint Isolation, End-to-End Recovery & Offline Integrity
 
-**Fecha:** 25 de octubre de 2026  
-**Rama:** `master`  
-**Estado:** VERIFIED (100% JVM Test Suites Passing en `normalDebug` y `fdroidDebug`)  
-**Madurez Estimada:** 96%  
+**Fecha:** 25 de octubre de 2026
+**Rama:** `master`
+**Estado:** VERIFIED (100% JVM Test Suites Passing en `normalDebug` y `fdroidDebug`)
+**Madurez Estimada:** 96%
 
 #### Hallazgos Auditoría KILLCRITIC & Correcciones Implementadas:
 1. **P0 — Aislamiento de Checkpoints en Room:**
@@ -1871,10 +1871,10 @@ BLOCKERS: Ninguno. Sprint M21-F completado y certificado.
 
 ### Sprint M21-G — Absolute Persistence Guarantees, Offset Alignment & True E2E Lifecycle
 
-**Fecha:** 25 de octubre de 2026  
-**Rama:** `master`  
-**Estado:** VERIFIED (100% JVM Test Suites Passing en `normalDebug` y `fdroidDebug`)  
-**Madurez Estimada:** 97%  
+**Fecha:** 25 de octubre de 2026
+**Rama:** `master`
+**Estado:** VERIFIED (100% JVM Test Suites Passing en `normalDebug` y `fdroidDebug`)
+**Madurez Estimada:** 97%
 
 #### Hallazgos Auditoría KILLCRITIC & Correcciones Implementadas:
 1. **P0 — Alineación Física de Offset de Reanudación (`LinkTransferManager`):**
@@ -1927,7 +1927,8 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 ### MIM LOTE 05 — Final Integration, Interoperability & Production Readiness
 
 **Fecha:** 28 de noviembre de 2026
-**Base:** `bebba958f1e6bcf979ced3804e31d2a9958af57d` + commit Lote 05 `6231a8c3215fac13f36b3ea65927013359d7ed1c`.
+**Base:** `bebba958f1e6bcf979ced3804e31d2a9958af57d` + commits Lote 05 `6231a8c3215fac13f36b3ea65927013359d7ed1c` y `98c3ff17b99a0fb7a555a3dd86d6358741d79695`.
+**CI:** [run `46201374203`](https://github.com/pitydah/michi-music-mobile/actions/runs/46201374203) — 9/9 PASS.
 **Estado:** IMPLEMENTATION_COMPLETE + INTEGRATION_TESTED (JVM/Robolectric/instrumentado local); `PHYSICAL_E2E_CERTIFIED` **no** declarado.
 **Avance:** Lote 05 84.0/100; global MIM 95.0/100 conservado (sin doble conteo).
 

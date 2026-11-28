@@ -1,7 +1,8 @@
 # MIM LOTE 05 — Final Integration, Interoperability & Production Readiness
 
 **Fecha:** 2026-11-28
-**Base Mobile:** `bebba958f1e6bcf979ced3804e31d2a9958af57d` + commit Lote 05 `6231a8c3215fac13f36b3ea65927013359d7ed1c` (rama `master`).
+**Base Mobile:** `bebba958f1e6bcf979ced3804e31d2a9958af57d` + commits Lote 05 `6231a8c3215fac13f36b3ea65927013359d7ed1c` y `98c3ff17b99a0fb7a555a3dd86d6358741d79695` (rama `master`).
+**CI:** [run `46201374203`](https://github.com/pitydah/michi-music-mobile/actions/runs/46201374203) — **9/9 PASS**, `TECHNICAL_INTEGRATION_GO`; UI7 `RELEASE_CERTIFIED_GO` (artwork), release unsigned no publicable.
 **Convergencia externa (read-only):** Micro `b8146eb6b30fe30f367f79186ac0bde8996aeda8`; Link `29694930925a423d87912810759f4275da707e41` (R1.7 publicado). R1.7 es convergencia, no blocker (D029). No se modificó Micro/Link/Player/Stream.
 **Estado:** IMPLEMENTATION_COMPLETE; INTEGRATION_TESTED (JVM/Robolectric/instrumentado local). `PHYSICAL_E2E_CERTIFIED` **no** declarado.
 **Avance:** Lote 05 84.0/100; global MIM 95.0/100 conservado sin doble conteo.
@@ -21,7 +22,7 @@
 | Handoff recovery | La transferencia exige identidad de track por `content_hash` o firma metadata normalizada exacta; prohíbe IDs MediaStore/SAF como IDs remotos y elimina el match laxo por título. Espera acotada de track+lifecycle en el destino; si no confirma o el controlador cambia, pausa el destino huérfano y conserva el audio local. La cola/posición no se destruyen. | JVM: destino que nunca confirma, cola vacía, track ausente, transferencia fallida, cambio rápido de controlador. No se declara atomicidad distribuida. |
 | Eventos/reconexión | SSE sin replay entre generaciones; bearer releído por reconnect; handshake 401/no-SSE no es CONNECTED; backoff existente; `PlaybackSessionManager` filtra eventos por binding y generación Home. | JVM: reinicio de servidor, cambio de bearer, evento malformado, IP nueva, host offline y recuperación; sin listeners duplicados. Suspensión/físico NOT_RUN. |
 | Integración/artefactos | Pruebas JVM atraviesan `HomeEnrollmentCoordinator`+`LinkClient`, `PlaybackSessionManager` y `ConnectionManager`. APK Normal/F-Droid debug y release unsigned regenerados. | Gates JVM/lint/instrumentado/APK; SHA-256 en `09_MIM_ANDROID_INSTALLATION.md`. MockEngine no certifica TLS real. |
-| Documentación/handoff | Este informe, cinco archivos persistentes, ledger y 07–11 actualizados; sin certificación física. | Documentación cerrada; E2E físico NOT_RUN. |
+| Documentación/handoff | Este informe, cinco archivos persistentes, ledger y 07–11 actualizados con commits y CI; sin certificación física. | Documentación cerrada; E2E físico NOT_RUN. |
 
 ## Cambios de código principales
 
@@ -46,9 +47,10 @@
 
 ## Evidencia JVM/Android (working tree)
 
-- `./gradlew test` repo-wide: **PASS** (run 0102, 505 s), link 269, app normal/fdroid 3000, core 1095, data 1073, player 234, aircat 414.
-- `./gradlew lint`: **PASS** (run 0103).
-- `:app:connectedNormalDebugAndroidTest` API 36: **PASS** 232 tests, 0 fallos, 25 skipped (run 0104).
-- `assembleNormalDebug/FdroidDebug`: **PASS** (run 0105); `assembleNormalRelease`: **PASS** (run 0106); `assembleFdroidRelease`: **PASS** (run 0107). Release unsigned no publicable.
+- `./gradlew test` repo-wide: **PASS** (run 0102, 505 s, pre-fix), link 269, app normal/fdroid 3000, core 1095, data 1073, player 234, aircat 414.
+- Tras el fix SSE: `:michi-link-client:testDebugUnitTest` **PASS** (run 0109, 269 tests) y app Normal/F-Droid **PASS** (run 0110, 3000/3000).
+- CI `'+ci+'`: **9/9 PASS** (Lint, Unit Normal, Unit F-Droid, Room, Build Normal, Build F-Droid, Instrumented API 36, UI7, Quality Gate). Primer run `46199616828` falló en `EventClientTest` no-SSE; corregido en `'+fix+'`.
+- `./gradlew lint`: **PASS** (run 0103); `:app:connectedNormalDebugAndroidTest` API 36: **PASS** 232 tests, 0 fallos, 25 skipped (run 0104).
+- APK post-fix: debug **PASS** (run 0111); release Normal **PASS** (run 0112); release F-Droid **PASS** (run 0113). Release unsigned no publicable.
 - `python3 tools/check_settings_architecture.py` + `git diff --check`: **PASS**.
 - `REAL_NETWORK`/`PHYSICAL_ANDROID`/`ZIMAOS_PHYSICAL`: **NOT_RUN**.

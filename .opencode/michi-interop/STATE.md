@@ -2,12 +2,12 @@
 
 ## Checkpoint actual — LOTE 05 en working tree (2026-11-28)
 
-- **Estado global:** LOTE 04 publicado en `bebba958`; LOTE 05 implementado en `6231a8c3215fac13f36b3ea65927013359d7ed1c` (rama `master`), pendiente de push/CI. No reinstalar ni repetir Lotes 01–04.
+- **Estado global:** LOTE 04 publicado en `bebba958`; LOTE 05 implementado en `6231a8c3215fac13f36b3ea65927013359d7ed1c` y corregido en `98c3ff17b99a0fb7a555a3dd86d6358741d79695` (rama `master`). CI [run `46201374203`](https://github.com/pitydah/michi-music-mobile/actions/runs/46201374203) **9/9 PASS**. No reinstalar ni repetir Lotes 01–04.
 - **Baselines externos (convergencia, no blocker):** Micro `b8146eb` y Link `2969493` (R1.7 publicado), read-only; `vendor/michi-link` = `2969493`. Se adoptaron endpoint PoP y fast discovery probe como extensiones aditivas negociadas por capability.
 - **Avance Lote 05:** 84.0/100 del sprint (Discovery 10/10, caché 8/8, NSD 8/8, registro 7/10, Home 11/12, AirCat 10/12, enrollment 6/8, Control 7/8, handoff/eventos 7/8, integración 7/12, docs 3/4). Implementación con diff/wiring y tests JVM; **no** certificación física.
 - **Avance global MIM (implementación):** 95.0/100 conservado; Lote 05 se mide aparte y no se suma al denominador histórico para evitar doble conteo.
-- **Verificación JVM Lote 05:** link 269 PASS; app normal 3000 PASS; app fdroid 3000 PASS; core 1095; data 1073; player 234; aircat 414; `./gradlew test` repo-wide PASS (run 0102, 505 s). Lint completo PASS (run 0103); instrumentado API 36 PASS (232/0/25, run 0104). APK debug/release PASS (runs 0105/0106/0107).
-- **Lint/APK:** `./gradlew lint` PASS (run 0103); APK debug/release PASS (runs 0105/0106/0107). SHA-256 en `09_MIM_ANDROID_INSTALLATION.md`. **Arquitectura:** PASS.
+- **Verificación JVM Lote 05:** link 269 PASS; app normal 3000 PASS; app fdroid 3000 PASS; core 1095; data 1073; player 234; aircat 414; `./gradlew test` repo-wide PASS (run 0102, 505 s). Lint completo PASS (run 0103); instrumentado API 36 PASS (232/0/25, run 0104). Tras el fix SSE: link 269 PASS (run 0109), app normal/fdroid 3000/3000 PASS (run 0110). CI `46201374203`: **9/9 PASS**, incluido instrumentado API 36 y `TECHNICAL_INTEGRATION_GO`; UI7 `RELEASE_CERTIFIED_GO` (artwork), release unsigned no publicable. APK post-fix: runs 0111/0112/0113.
+- **Lint/APK:** `./gradlew lint` PASS (run 0103); APK post-fix debug/release PASS (runs 0111/0112/0113). SHA-256 en `09_MIM_ANDROID_INSTALLATION.md`. **Arquitectura:** PASS.
 - **Instrumentado local:** `:app:connectedNormalDebugAndroidTest` API 36 — **PASS**, 232 tests, 0 fallos, 25 skipped, 5m04s (run 0104).
 - **Red real, AirCat E2E, Home E2E, físico y ZimaOS:** **NOT_RUN** (sin servidor autorizado vivo ni hardware físico). R1.7 ya publicado se adoptó de forma aditiva; la falta de entorno no es blocker de código.
 - **Trabajo pendiente exacto:** presencia bidireccional Mobile (ticket `ML-006`, sin endpoint ficticio), certificación `REAL_NETWORK`/`PHYSICAL_ANDROID`/`ZIMAOS_PHYSICAL` y artefactos firmados autorizados. Después, laboratorio A–O con Micro R1.7 (`b8146eb`).

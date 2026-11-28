@@ -150,7 +150,7 @@ Pesos del mandato (suma 100; no se suman al global para evitar doble conteo):
 
 ### Cierre P1 locales (2026-11-28, continuación)
 
-Implementación commiteada en `6231a8c3215fac13f36b3ea65927013359d7ed1c`; push y CI se registran al cierre.
+Implementación commiteada en `6231a8c3215fac13f36b3ea65927013359d7ed1c` y corregida en `98c3ff17b99a0fb7a555a3dd86d6358741d79695`; CI `46201374203` **9/9 PASS**.
 
 - **MIM05-08:** proyección única `HomeEnrollmentSurfacePhase` consumida por Devices, AirCat y `SyncViewModel`; `ConnectionManager` exige lease Home verificado. Tests de pending/aprobación tras reinicio/revocación/identidad/fallo de persistencia y UI Robolectric.
 - **MIM05-10:** confirmación acotada de track+lifecycle; rollback del destino huérfano; audio local preservado; matching exacto hash/firma metadata; tests de destino que no confirma, cola vacía, track ausente y cambio de controlador.
