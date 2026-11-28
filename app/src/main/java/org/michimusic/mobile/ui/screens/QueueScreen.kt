@@ -307,9 +307,9 @@ fun QueueScreen(
                 RemoteCommandStatus.PENDING -> "Sincronizando cambios de cola con ${sessionState.activeEndpoint.name}…"
                 RemoteCommandStatus.ACCEPTED -> lastCommand.resultMessage
                     ?: "Orden aceptada; falta confirmar la cola remota"
-                RemoteCommandStatus.REJECTED, RemoteCommandStatus.UNSUPPORTED,
-                RemoteCommandStatus.FAILED, RemoteCommandStatus.DISCONNECTED,
-                RemoteCommandStatus.TIMED_OUT -> lastCommand.resultMessage
+                RemoteCommandStatus.CONFLICT, RemoteCommandStatus.REJECTED,
+                RemoteCommandStatus.UNSUPPORTED, RemoteCommandStatus.FAILED,
+                RemoteCommandStatus.DISCONNECTED, RemoteCommandStatus.TIMED_OUT -> lastCommand.resultMessage
                     ?: "La operación de cola remota no se completó"
                 else -> null
             }
@@ -327,16 +327,22 @@ fun QueueScreen(
                         (sessionState.queueDegradedReason?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""),
                     color = org.michimusic.mobile.ui.theme.ErrorColor,
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                 )
+                TextButton(
+                    onClick = { sessionManager.reconcileRemoteQueue() },
+                    modifier = Modifier.testTag("queue_reconcile_action"),
+                ) {
+                    Text("Reconciliar cola remota")
+                }
             }
             if (commandFeedback != null || queueNotice != null) {
                 Text(
                     text = queueNotice ?: commandFeedback.orEmpty(),
                     color = if (queueNotice != null || lastCommand?.status in setOf(
-                            RemoteCommandStatus.REJECTED, RemoteCommandStatus.UNSUPPORTED,
-                            RemoteCommandStatus.FAILED, RemoteCommandStatus.DISCONNECTED,
-                            RemoteCommandStatus.TIMED_OUT,
+                            RemoteCommandStatus.CONFLICT, RemoteCommandStatus.REJECTED,
+                            RemoteCommandStatus.UNSUPPORTED, RemoteCommandStatus.FAILED,
+                            RemoteCommandStatus.DISCONNECTED, RemoteCommandStatus.TIMED_OUT,
                         )) org.michimusic.mobile.ui.theme.ErrorColor else TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).testTag("queue_feedback"),
@@ -358,9 +364,9 @@ fun QueueScreen(
                         val lastCmd = lastCommand
                         val isPending = lastCmd?.status == RemoteCommandStatus.PENDING
                         val isFailed = lastCmd?.status in setOf(
-                            RemoteCommandStatus.REJECTED, RemoteCommandStatus.UNSUPPORTED,
-                            RemoteCommandStatus.FAILED, RemoteCommandStatus.DISCONNECTED,
-                            RemoteCommandStatus.TIMED_OUT,
+                            RemoteCommandStatus.CONFLICT, RemoteCommandStatus.REJECTED,
+                            RemoteCommandStatus.UNSUPPORTED, RemoteCommandStatus.FAILED,
+                            RemoteCommandStatus.DISCONNECTED, RemoteCommandStatus.TIMED_OUT,
                         )
 
                         Icon(

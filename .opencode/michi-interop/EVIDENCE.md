@@ -183,3 +183,47 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
   - El test original de Metadata Editor pasa en 15 s ejecutado solo.
   - El "track missing" observado en el AVD era estado residual: 31 filas de audio de ejecuciones previas en `MediaStore`. Al vaciarlas, el mismo test y toda la suite pasan; no es una regresión de producto.
 - **Re-run de CI:** run `46104446846` (head `6003e582`) **SUCCESS**. Job A (lint), B (unit normal), C (unit F-Droid), D (Room), E (build normal), F (build F-Droid), G (instrumentado normal API 36) y H (UI7 gate) verdes; Quality Gate verde. Ningún test fue modificado.
+
+## LOTE 04 — 2026-11-28 (working tree, sin commit)
+
+- **Base:** `31fd1477` (`master`, CI `46105945553` verde). Al inicio: Micro `e0c552a` (R1.5, PR #26) con `vendor/michi-link` = `ea76ee0e`; Link `ea76ee0e`. Durante el lote Antigravity publicó R1.6: Micro `6607bb4` (R1.6 + WebUI action registry), Link `710cc17`, pin `710cc17`. Mobile adoptó R1.5 y los campos TXT R1.6 aditivos. R1.6 es la línea de convergencia, no un blocker (D029).
+- **Workflow gradle-run:** `a4606b507140139a83cf9b3771264ce6`; cero `./gradlew` directo.
+- **Skills cargados:** `using-chrisbanes-skills`, `to-plan`, `gradle-run`, `kotlin-api-design`, `kotlin-concurrency-and-flow` (más los de LOTE 02/03 ya documentados).
+- **Alcance:** MIM04-01..11. Solo Mobile; Micro/Link/Player/Stream intactos.
+
+### Evidencia y límites
+
+- **Workflow gradle-run:** `a4606b507140139a83cf9b3771264ce6`.
+- **Comandos/resultados:**
+  - `:michi-link-client:testDebugUnitTest` — **PASS**, 255 tests, 0 fallos.
+  - `:app:testNormalDebugUnitTest` — **PASS**, 2970 tests, 0 fallos (run 0047).
+  - `:app:testFdroidDebugUnitTest` — **PASS**, 2970 tests, 0 fallos (run 0047).
+  - `:core:testDebugUnitTest` — **PASS**, 1095 tests.
+  - `:aircat-transfer:testDebugUnitTest` — **PASS**, 414 tests.
+  - `:player:testDebugUnitTest` — **PASS**, 234 tests.
+  - `./gradlew test` repo-wide (normal/fdroid/playstore debug+release) — **PASS** (618 s, run 0037); re-ejecuciones dirigidas link/app normal — **PASS** (runs 0036/0033/0034).
+  - `:app:lintNormalDebug` — **PASS** (run 0047).
+  - `assembleNormalDebug assembleFdroidDebug assembleNormalRelease assembleFdroidRelease` — **PASS** (runs 0050/0051/0052; los intentos conjuntos 0043/0049 fallaron dentro de `lintVitalAnalyzeNormalRelease` y pasaron al reintento individual, sin cambio de código).
+  - `python3 tools/check_settings_architecture.py` — **PASS**.
+  - `git diff --check` — **PASS**.
+- **Instrumentado Android:** `:app:connectedNormalDebugAndroidTest` en emulador API 36 (Medium_Phone) — **PASS**, 232 tests, 0 fallos, 25 skipped, 5m04s (run 0048).
+- **NO-RUN:** `REAL_NETWORK`, `PHYSICAL_ANDROID`, `ZIMAOS_PHYSICAL`, AirCat E2E real, Home E2E real. No hay servidor autorizado vivo ni hardware físico en esta sesión.
+- **No se declara certificación** de discovery real, Home E2E, AirCat E2E, handoff físico ni Docker/ZimaOS por pasar JVM/CI.
+
+### Evidencia específica MIM04
+
+- `MichiAuthPolicyTest` (7 tests): legacy-only conserva su bearer; Home-anchored sobre HTTP falla con `TlsRequired` sin request; lease verificada es el único bearer HTTPS; expiración/limpieza falla cerrado; `pinnedAirCatSession` hereda servidor/origen/SPKI; servidor fijado distinto rechaza la sesión.
+- `HomeSessionAuthorityTest`: dos orígenes/pines del mismo Home no reutilizan lease; expiración monotónica fuerza reauth; revocación limpia membership; single-flight.
+- `R15QueuePlaybackContractTest` (8 tests): jump atómico, add-next con duplicados, precondiciones, `QUEUE_VERSION_CONFLICT`/`SERVER_BOOT_MISMATCH`/`CONFLICTING_SELECTORS` tipados, queue items y playback nullable.
+- `MichiDiscoveryConvergenceTest`: convergencia Whisker+mDNS por `michi_id`, endpoints alternativos, provisional sin capabilities, promoción `SERVER_VERIFIED`, mismatch, TTL y TXT sin `public_key`.
+- `R16DiscoveryStatusTest` (4 tests): `/discovery/status` público, parseo de campos requeridos, ausencia no fabricada, `server/info` R1.6 nullable.
+- `R16DiscoveryContractTest`: vectores R1.6 válidos/secretos, diagnostics, `server/info` sin TLS, convergencia identidad/endpoints IPv4+IPv6, identidad cambiada y bloqueo de acciones TLS/identidad.
+- `PlaybackReauthTest`: 401 en lectura Home → invalidate + una reautenticación single-flight + solo snapshot fresco.
+- `RemoteCommandAuthorityTest`: `QUEUE_VERSION_CONFLICT` refresca snapshot sin reintentar la mutación; reconcile explícito de `QUEUE_DEGRADED`.
+- `HomeQueueContractTest` actualizado al jump atómico R1.5 y a los 409 tipados.
+- `PlaybackSessionManagerTest`/`RemoteCommandAuthorityTest`: add-next atómico, rebinding y precondiciones de repeat/shuffle.
+
+### Divergencias nuevas
+
+- MS-006, MS-007, MS-008, ML-005 documentadas en `docs/devices/DISCOVERY_INTEROP_AUDIT_LOTE04.md` y `07_LOTE04_HALLAZGOS_ANTIGRAVITY.md`; Antigravity las cerró en origen en R1.6.
+- No son bloqueos: mDNS es provisional y `server/info` es la verdad de identidad/capacidades. La convergencia con R1.6 se continúa en Mobile; el único límite es la ausencia de entorno real para certificar.

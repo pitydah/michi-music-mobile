@@ -1002,7 +1002,12 @@ class PlaybackSessionManagerTest {
         )
 
         coEvery { linkClient.sendPlaybackCommand(any(), any(), any()) } returns Result.success("ok")
-        coEvery { linkClient.addQueueItems(any()) } returns Result.success("ok")
+        coEvery { linkClient.addQueueNext(any(), any(), any(), any()) } returns
+            Result.success(org.michimusic.link.dto.QueueAddResponseDto(
+                addedItemIds = listOf("item-2"),
+                queueId = "q1",
+                queueVersion = 2,
+            ))
         coEvery { linkClient.reorderQueueItems(any(), any()) } returns Result.success(Unit)
         coEvery { linkClient.getPlaybackState() } returns Result.success(playStateDto)
         coEvery { linkClient.getQueue() } returns Result.success(queueDto1) andThen Result.success(queueDto1) andThen Result.success(queueDto2)
@@ -1043,14 +1048,14 @@ class PlaybackSessionManagerTest {
         // 2. playNext
         manager.playNext(track)
         testDispatcher.scheduler.advanceUntilIdle()
-        coVerify { linkClient.addQueueItems(listOf("track_123")) }
+        coVerify { linkClient.addQueueNext(listOf("track_123"), "q1", any(), null) }
         verify(exactly = 0) { audioController.playNext(any()) }
         assertTrue(manager.sessionState.value.queue.any { it.id == track.id })
 
         // 3. addToQueue
         manager.addToQueue(track2)
         testDispatcher.scheduler.advanceUntilIdle()
-        coVerify { linkClient.addQueueItems(listOf("track_456")) }
+        coVerify { linkClient.addQueueNext(listOf("track_456"), any(), any(), any()) }
         verify(exactly = 0) { audioController.addToQueue(any()) }
         assertTrue(manager.sessionState.value.queue.any { it.id == track2.id })
 

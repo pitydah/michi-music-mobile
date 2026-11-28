@@ -13,6 +13,16 @@ data class ServerInfoDto(
     val service: String = "",
     val name: String = "",
     @SerialName("server_id") val serverId: String = "",
+    @SerialName("server_boot_id") val serverBootId: String = "",
+    @SerialName("michi_home_id") val michiHomeId: String = "",
+    @SerialName("receiver_id") val receiverId: String = "",
+    @SerialName("device_type") val deviceType: String? = null,
+    val ready: Boolean? = null,
+    @SerialName("tls_ready") val tlsReady: Boolean? = null,
+    @SerialName("tls_port") val tlsPort: Int? = null,
+    @SerialName("deployment_platform") val deploymentPlatform: String? = null,
+    val commit: String? = null,
+    val discovery: ServerDiscoverySummaryDto? = null,
     val server: String = "",
     @SerialName("server_alias") val serverAlias: String = "",
     @SerialName("server_device_id") val serverDeviceId: String = "",
@@ -56,6 +66,15 @@ data class ServerInfoDto(
 
     val effectiveFeatures: List<String> get() = verifiedFeatures.orEmpty()
 }
+
+@Serializable
+data class ServerDiscoverySummaryDto(
+    @SerialName("whisker_enabled") val whiskerEnabled: Boolean? = null,
+    @SerialName("mdns_enabled") val mdnsEnabled: Boolean? = null,
+    @SerialName("multicast_group") val multicastGroup: String? = null,
+    @SerialName("multicast_port") val multicastPort: Int? = null,
+    @SerialName("mdns_service_type") val mdnsServiceType: String? = null,
+)
 
 @Serializable
 data class AuthInfoDto(

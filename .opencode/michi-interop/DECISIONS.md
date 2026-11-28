@@ -62,3 +62,27 @@ El servidor envía `state=playing|paused` y `lifecycle`; `effectiveState` priori
 
 ## D021 — Gaps de discovery declarados
 mDNS `_michi-link._tcp` y Tailscale no tienen auto-discovery en Mobile; el roster Home no se consume (requiere admin). Quedan documentados como GAP, no se presentan como implementados. `LinkAuthStrategyGate` sigue rechazando `HOME_MEMBERSHIP` en el pairing legacy; el enrollment real vive en el trust screen.
+
+## D022 — Autoridad explícita por petición (MIM04-06)
+`LinkClient` ya no decide con `isAuthenticated`/`authHeader()`. Cada petición declara `PUBLIC`, `LEGACY_DEVICE`, `HOME_SESSION` o `ADMIN`. Un cliente creado desde un ancla Home (`homeAnchorRequired=true`) falla cerrado si no hay lease válida sobre HTTPS y **nunca** sustituye el bearer Home por el `SERVER_CODE` legacy. `michi_home_*` sólo se adjunta si el origen canónico coincide y el servidor fijado coincide con la sesión.
+
+## D023 — Clave de sesión Home completa (MIM04-06)
+`HomeSessionLease` incluye `homeId`, `serverMichiId`, `clientMichiId`, `canonicalOrigin`, `tlsSpkiSha256` y `generation`. `matches(anchor)` exige los cinco; dos servidores del mismo Home —o el mismo servidor con otro origen/pin— no reutilizan el lease. Un `BLAKE3/Ed25519` válido sin esa tupla no autoriza Home.
+
+## D024 — El transporte AirCat pinneado hereda el lease Home (MIM04-07)
+`pinnedAirCatSession` copia el token Home verificado y su contexto (origen, servidor, cliente, generación de confianza) al nuevo cliente TLS pinneado. Antes se creaba un `LinkClient` vacío y manifest/authorize/download quedaban sin bearer. La copia falla si el origen canónico no coincide.
+
+## D025 — Whisker y mDNS convergen por identidad (MIM04-02/03/04)
+Whisker firma Ed25519+BLAKE3 con replay/TTL/rate; mDNS sólo localiza y su TXT es un hint no firmado. La convergencia agrupa por `michi_id`, conserva endpoints alternativos y sólo asigna roles/features tras `GET /server/info` (`SERVER_VERIFIED`). Nombre, IP, puerto e interfaz nunca son clave. Un `public_key` mDNS ausente no se convierte en mismatch.
+
+## D026 — R1.5 atómico, sin inferencia por versión (MIM04-08)
+`LinkClient` envía `queue_item_id`, `server_boot_id`, `expected_queue_version` y `position: "next"` directamente. Los 409 se mapean a `ServerBootMismatch`, `QueueIdMismatch`, `QueueVersionConflict`; el cliente refresca y no reintenta a ciegas. El adaptador legacy por índice sigue explícito y sólo se usa si el host no expone IDs de instancia. No se detecta R1.5 por `version` de la app.
+
+## D027 — SSE atado al transporte y a la generación (MIM04-09)
+Cada binding remoto captura una época y un `LinkClient`; una reautenticación Home publica una nueva generación y reconstruye el binding (cierra listeners viejos, toma el transporte actual, reabre SSE y refresca playback+queue). Un evento de una época anterior se descarta. Sin lease Home y sin token legacy no se envía `Bearer ` vacío.
+
+## D028 — Handoff sólo con IDs de servidor (MIM04-10)
+Las pistas `STREAMING` se reutilizan sólo si su id no es un URI SAF/MediaStore ni un id numérico; en caso contrario se resuelven contra el catálogo remoto. Un id local nunca se envía como UUID de servidor. El handoff sigue confirmando track/índice/playing antes de pausar el origen.
+
+## D029 — La evolución de Micro/Link es convergencia, no bloqueo
+R1.5, R1.6 y las publicaciones sucesivas de Micro Server y Michi Link son la línea de convergencia del ecosistema, no un blocker de Mobile. Mobile fija como objetivo el contrato publicado más reciente (hoy Link `710cc17`, Micro `db7a2b6`) y avanza de forma acumulativa; no espera a que el upstream “deje de moverse”. Un SHA externo nuevo se registra como baseline de convergencia y se compara contra lo implementado. Sólo es BLOCKED una carencia de contrato o un fallo reproducible atribuible a un tercero, no el hecho de que el upstream evolucione. Los NO-RUN por ausencia de servidor/red/hardware son límites de certificación, no del código Mobile.

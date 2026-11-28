@@ -37,25 +37,42 @@ internal class LinkDeviceRosterProjector(
             // the immutable Michi ID pinned during enrolment.
             val pinnedId = reg.effectiveMichiId
             val dPeer = peers.firstOrNull { candidate ->
-                pinnedId.isNotBlank() && candidate.identityTrust == "VERIFIED" &&
+                pinnedId.isNotBlank() &&
+                    candidate.identityTrust in setOf("VERIFIED", "SERVER_VERIFIED") &&
                     candidate.michiId == pinnedId
             }
+            val verifiedPeer = dPeer?.takeIf { it.identityTrust == "SERVER_VERIFIED" }
             unified.add(
                 UnifiedDevice(
                     id = reg.deviceId,
                     canonicalMichiId = pinnedId.takeIf { it.isNotBlank() },
+                    discoveryTrust = dPeer?.identityTrust.orEmpty(),
+                    discoverySources = dPeer?.discoverySource?.split('+')?.filter { it.isNotBlank() }.orEmpty(),
+                    endpoints = dPeer?.endpoints.orEmpty(),
+                    lastSeenMs = dPeer?.lastSeenMs ?: 0L,
+                    serverTlsReady = dPeer?.serverTlsReady,
+                    serverTlsPort = dPeer?.serverTlsPort,
+                    serverReady = dPeer?.serverReady,
+                    deploymentPlatform = dPeer?.deploymentPlatform,
+                    discoveryStatus = dPeer?.discoveryStatus,
                     name = dPeer?.alias ?: reg.deviceName,
                     ip = hostFromUrl,
                     port = portFromUrl,
                     connectionState = connectionStates[reg.deviceId]
                         ?: if (dPeer != null) SyncConnectionState.DISCONNECTED else SyncConnectionState.OFFLINE,
                     isPaired = true,
-                    deviceType = reg.serviceType.ifBlank { dPeer?.deviceType?.takeIf { it.isNotBlank() } ?: "unknown" },
-                    roles = reg.roles,
-                    features = (reg.features + AirCatCapabilityPolicy.enabledFeatureKeys(reg.featuresMap)).distinct(),
+                    deviceType = verifiedPeer?.deviceType?.takeIf { it.isNotBlank() }
+                        ?: reg.serviceType.ifBlank { dPeer?.deviceType?.takeIf { it.isNotBlank() } ?: "unknown" },
+                    roles = verifiedPeer?.roles?.ifEmpty { reg.roles } ?: reg.roles,
+                    features = (
+                        (verifiedPeer?.advertisedFeatures?.filterValues { it }?.keys?.toList()
+                            ?: reg.features) +
+                            (verifiedPeer?.advertisedFeatures?.filterValues { it }?.keys
+                                ?: AirCatCapabilityPolicy.enabledFeatureKeys(reg.featuresMap))
+                        ).distinct(),
                     isRevoked = reg.isRevoked,
                     accessState = registeredAccess(reg.effectiveMichiId, reg.isRevoked,
-                        connectionStates[reg.deviceId], reg.featuresMap.isNotEmpty()),
+                        connectionStates[reg.deviceId], verifiedPeer != null || reg.featuresMap.isNotEmpty()),
                 )
             )
         }
@@ -67,28 +84,47 @@ internal class LinkDeviceRosterProjector(
             // UI deduplication below still avoids two equal display IDs.
             registered.none { reg ->
                 val pinnedId = reg.effectiveMichiId
-                pinnedId.isNotBlank() && candidate.identityTrust == "VERIFIED" &&
+                pinnedId.isNotBlank() &&
+                    candidate.identityTrust in setOf("VERIFIED", "SERVER_VERIFIED") &&
                     candidate.michiId == pinnedId
             }
         }.forEach { peer ->
-            val deviceId = peer.deviceId.ifBlank { "${peer.ip}:${peer.port}" }
+            val identityProven = peer.identityTrust in setOf("VERIFIED", "SERVER_VERIFIED") &&
+                peer.michiId.isNotBlank()
+            val capabilitiesProven = peer.identityTrust == "SERVER_VERIFIED" &&
+                peer.michiId.isNotBlank()
+            val deviceId = peer.michiId.ifBlank { peer.deviceId.ifBlank { "${peer.ip}:${peer.port}" } }
             unified.add(
                 UnifiedDevice(
                     id = deviceId,
+                    canonicalMichiId = peer.michiId.takeIf { identityProven },
+                    discoveryTrust = peer.identityTrust,
+                    discoverySources = peer.discoverySource.split('+').filter { it.isNotBlank() },
+                    endpoints = peer.endpoints,
+                    lastSeenMs = peer.lastSeenMs,
+                    serverTlsReady = peer.serverTlsReady,
+                    serverTlsPort = peer.serverTlsPort,
+                    serverReady = peer.serverReady,
+                    deploymentPlatform = peer.deploymentPlatform,
+                    discoveryStatus = peer.discoveryStatus,
                     name = peer.alias,
                     ip = peer.ip,
                     port = peer.port,
                     connectionState = SyncConnectionState.DISCONNECTED,
                     isPaired = false,
                     deviceType = peer.deviceType,
-                    roles = emptyList(), // Discovery never assigns functional capabilities.
-                    features = emptyList(),
+                    // Discovery never assigns functional capabilities. Only a
+                    // verified /server/info payload can populate roles/features.
+                    roles = if (capabilitiesProven) peer.roles else emptyList(),
+                    features = if (capabilitiesProven) {
+                        (peer.advertisedFeatures.filterValues { it }.keys.toList() +
+                            peer.advertisedFeatures.filterValues { it }.keys).distinct()
+                    } else emptyList(),
                     accessState = DeviceAccessState(
                         availability = DeviceAvailability.DISCOVERED,
-                        identityVerified = peer.identityTrust == "VERIFIED" &&
-                            peer.michiId.isNotBlank(),
-                        authorization = if (peer.identityTrust == "VERIFIED" &&
-                            peer.michiId.isNotBlank()) {
+                        identityVerified = identityProven,
+                        capabilitiesVerified = capabilitiesProven,
+                        authorization = if (identityProven) {
                             DeviceAuthorization.DISCOVERED_IDENTITY
                         } else {
                             DeviceAuthorization.NONE

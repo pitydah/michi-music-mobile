@@ -44,3 +44,13 @@ Un peer `HOME_ENROLLED` sin lease no habilita AirCat (`AirCatEligibilityPolicy` 
 - No se consumió `/api/v1/home/roster` (requiere admin).
 - R1.5 añade `server_boot_id` y precondiciones de cola; no se adoptan hasta commit/pin de Micro.
 - La UI muestra `HOME_ENROLLED`/`HOME_AUTHENTICATED` en el badge; no se añadió un panel de diagnóstico de discovery.
+
+## 5. Actualización LOTE 04 (2026-11-28)
+
+- **mDNS IMPLEMENTADO**: `MichiNsdDiscovery` con `NsdManager`, resolución serializada, TXT decodificado, `onServiceLost`, `ConnectivityManager` restart y ventana compartida con Whisker. Sigue siendo **localizador provisional**.
+- **Convergencia**: `MichiDiscoveryConvergence` agrupa por `michi_id` (nunca nombre/IP/puerto); roles/features sólo se asignan tras `GET /server/info` (`SERVER_VERIFIED`).
+- **Verificación**: `MichiDiscoveryVerifier` exige `ServerIdentityPolicy`, `michi_id` esperado y `michi_home_id` coherente; un fallo deja el peer en `IDENTITY_MISMATCH` o provisional, sin capabilities.
+- **Whisker**: BLAKE3 directo (sin reflexión), rate limit por fuente, TTL/replay/dedup, selección de interfaz multicast y TTL 1. Sigue sin probarse en LAN real.
+- **UI**: fases honestas en `DeviceUiItem` y detalle; diagnóstico técnico oculto hasta verificación/vinculación.
+- **R1.5**: `server_boot_id`, `queue_id` y versiones de cola ya se consumen. Micro `e0c552a` fija Link `ea76ee0e`.
+- **Pendiente/NO-RUN**: ZimaOS/Docker real, AP isolation, Wi-Fi loss físico, Tailscale y roster Home admin.

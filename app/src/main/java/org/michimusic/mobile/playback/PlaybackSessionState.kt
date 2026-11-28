@@ -83,6 +83,11 @@ data class PlaybackSessionState(
     val queueItemIds: List<String> = emptyList(),
     /** Monotonic producer queue version used for stale-update fencing. */
     val remoteQueueVersion: Long = 0L,
+    /** R1.5 optimistic precondition identities, never inferred from URL. */
+    val remoteQueueId: String = "",
+    val remoteServerBootId: String = "",
+    val remoteMuted: Boolean = false,
+    val remotePreviousVolume: Int? = null,
     val queueDegraded: Boolean = false,
     val queueDegradedReason: String? = null,
     /** Server playback generation; never used to infer a local track. */

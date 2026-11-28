@@ -108,6 +108,12 @@ class EventClient(
     ): Job = scope.launch(ioDispatcher) {
         try {
             val bearer = tokenProvider?.invoke()?.takeIf { it.isNotBlank() } ?: token
+            // MIM04-06/09: no Home lease and no legacy fallback is not a
+            // request with an empty bearer; it is a closed session.
+            if (bearer.isBlank()) {
+                _connectionState.value = EventConnectionState.ERROR
+                return@launch
+            }
             client.prepareGet("$baseUrl/api/v1/events/sse") {
                 header("Authorization", "Bearer $bearer")
                 if (clientDeviceId.isNotEmpty()) header("X-Michi-Device-Id", clientDeviceId)

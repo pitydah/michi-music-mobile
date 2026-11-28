@@ -57,6 +57,39 @@ object DeviceActionResolver {
             return actions
         }
 
+        if (device.discoveryTrust in setOf("IDENTITY_MISMATCH", "MDNS_MISMATCH")) {
+            // A changed identity is never a usable endpoint, even if the old
+            // connection state was CONNECTED.
+            actions.add(DeviceAction(DeviceActionType.VIEW_DETAILS, "Revisar identidad", isPrimary = true))
+            return actions
+        }
+
+        // R1.6: a discovered full server without HTTPS can still be inspected or
+        // paired, but Home/Control/AirCat are not offered from a cleartext-only
+        // transport. It never appears as a usable Home endpoint.
+        if (device.serverTlsReady == false) {
+            if (device.connectionState == SyncConnectionState.CONNECTED) {
+                actions.add(DeviceAction(DeviceActionType.VIEW_DETAILS, "Detalles", isPrimary = true))
+                actions.add(
+                    DeviceAction(
+                        DeviceActionType.DISCONNECT,
+                        "Desconectar",
+                        isPrimary = false,
+                        isDestructive = true,
+                    ),
+                )
+            } else {
+                actions.add(
+                    DeviceAction(
+                        type = DeviceActionType.CONNECT,
+                        label = if (isConnecting) "Conectando..." else if (device.isPaired) "Conectar" else "Vincular",
+                        isPrimary = true,
+                    ),
+                )
+            }
+            return actions
+        }
+
         if (device.connectionState != SyncConnectionState.CONNECTED) {
             val label = when {
                 isConnecting -> "Conectando..."

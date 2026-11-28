@@ -81,9 +81,15 @@ open class LinkDiscovery(
             return@withContext
         }
         val sock = try {
-            MulticastSocket(MULTICAST_PORT).also {
+            MulticastSocket(null as java.net.SocketAddress?).also {
                 it.reuseAddress = true
-                it.joinGroup(group)
+                it.bind(java.net.InetSocketAddress(MULTICAST_PORT))
+                selectMulticastInterface()?.let { iface ->
+                    runCatching { it.networkInterface = iface }
+                    runCatching { it.joinGroup(java.net.InetSocketAddress(group, MULTICAST_PORT), iface) }
+                        .onFailure { _ -> runCatching { it.joinGroup(group) } }
+                } ?: it.joinGroup(group)
+                runCatching { it.timeToLive = 1 }
                 it.soTimeout = 1000
                 socket = it
             }
@@ -182,6 +188,13 @@ open class LinkDiscovery(
                 identityTrust = level.name,
                 michiId = if (level == LinkSignedAnnounceSecurity.Level.VERIFIED) msg.michiId else "",
                 service = msg.service,
+                roles = if (level == LinkSignedAnnounceSecurity.Level.VERIFIED) msg.roles else emptyList(),
+                advertisedFeatures = if (level == LinkSignedAnnounceSecurity.Level.VERIFIED) msg.features else emptyMap(),
+                michiHomeId = if (level == LinkSignedAnnounceSecurity.Level.VERIFIED) msg.michiHomeId else "",
+                apiVersion = msg.apiVersion,
+                discoverySource = "whisker",
+                lastSeenMs = now,
+                transport = "http",
             )
             val wasNew = key !in _peers.value
             _peers.value = _peers.value + (key to peer)
@@ -210,6 +223,27 @@ open class LinkDiscovery(
         socket?.close()
         socket = null
     }
+
+    /**
+     * MIM04-02: join on a real multicast-capable interface instead of whatever
+     * route the kernel picks. Prefer Wi-Fi/Ethernet over VPN/loopback so a
+     * Docker/VPN interface cannot silently swallow LAN announcements.
+     */
+    private fun selectMulticastInterface(): java.net.NetworkInterface? = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .filter { iface ->
+                runCatching { iface.isUp && iface.supportsMulticast() && !iface.isLoopback }.getOrDefault(false) &&
+                    iface.inetAddresses.toList().any { it is java.net.Inet4Address && !it.isLoopbackAddress }
+            }
+            .sortedBy { iface ->
+                when {
+                    iface.name.startsWith("wlan") || iface.name.startsWith("eth") -> 0
+                    iface.name.startsWith("ap") || iface.name.startsWith("rndis") -> 1
+                    else -> 2
+                }
+            }
+            .firstOrNull()
+    }.getOrNull()
 
     fun cleanStalePeers(now: Long = System.currentTimeMillis()) {
         val stale = peerLastSeen.filterValues { now - it > PEER_TIMEOUT_MS }.keys.toSet()

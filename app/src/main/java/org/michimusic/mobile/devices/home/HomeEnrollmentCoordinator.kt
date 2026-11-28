@@ -265,7 +265,11 @@ class HomeEnrollmentCoordinator(
             is HomeSessionVerification.Invalid ->
                 return AuthOutcome.Failure("SERVER_AUTH_REJECTED", verification.reason)
             is HomeSessionVerification.Verified -> {
-                client.acceptVerifiedHomeSession(verification.session, clock())
+                client.acceptVerifiedHomeSession(
+                    verification.session,
+                    clock(),
+                    trustSpkiSha256 = anchor.tlsSpkiSha256,
+                )
                 return AuthOutcome.Authenticated(response.expiresIn)
             }
         }

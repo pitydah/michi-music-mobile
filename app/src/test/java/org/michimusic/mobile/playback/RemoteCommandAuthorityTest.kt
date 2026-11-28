@@ -323,7 +323,7 @@ class RemoteCommandAuthorityTest {
         every { client.deviceToken } returns "valid-token"
 
         // Simulate failure on server
-        coEvery { client.setQueueRepeatMode("one") } returns Result.failure(Exception("Remote error"))
+        coEvery { client.setQueueRepeatMode("one", null, null) } returns Result.failure(Exception("Remote error"))
 
         sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
         assertEquals(0, sessionManager.sessionState.value.repeatMode)
@@ -336,7 +336,7 @@ class RemoteCommandAuthorityTest {
         assertEquals(RemoteCommandStatus.REJECTED, sessionManager.sessionState.value.lastRemoteCommand?.status)
 
         // Now simulate success
-        coEvery { client.setQueueRepeatMode("all") } returns Result.success(org.michimusic.link.dto.QueueRepeatResponseDto(repeatMode = "all"))
+        coEvery { client.setQueueRepeatMode("all", null, null) } returns Result.success(org.michimusic.link.dto.QueueRepeatResponseDto(repeatMode = "all"))
         sessionManager.setRepeatMode(2)
         advanceUntilIdle()
 
@@ -499,7 +499,7 @@ class RemoteCommandAuthorityTest {
         coEvery { client.getPlaybackState() } returns Result.success(
             PlaybackStateDto(state = "playing", playing = true, queueIndex = 0),
         )
-        coEvery { client.jumpQueueToItem("item-2", null) } returns Result.success("ok")
+        coEvery { client.jumpQueueToItem("item-2", 4, "q-1", null) } returns Result.success("ok")
         sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
         advanceUntilIdle()
         assertEquals(listOf("item-1", "item-2"), sessionManager.sessionState.value.queueItemIds)
@@ -508,9 +508,70 @@ class RemoteCommandAuthorityTest {
         sessionManager.skipToQueueItem("item-2", "trk-b")
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { client.jumpQueueToItem("item-2", null) }
+        coVerify(exactly = 1) { client.jumpQueueToItem("item-2", 4, "q-1", null) }
         assertEquals(RemoteCommandStatus.CONFIRMED, sessionManager.sessionState.value.lastRemoteCommand?.status)
         assertEquals(1, sessionManager.sessionState.value.queueIndex)
+    }
+
+    @Test
+    fun queueVersionConflict_refreshesSnapshotAndDoesNotRetryTheMutation() = runTest(testDispatcher) {
+        val client = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns client
+        val before = QueueDto(
+            tracks = listOf(QueueTrackDto("trk-a", "A"), QueueTrackDto("trk-b", "B")),
+            currentIndex = 0,
+            queueId = "q-1",
+            queueVersion = 4,
+            serverBootId = "boot-1",
+            itemIds = listOf("item-1", "item-2"),
+        )
+        coEvery { client.getQueue() } returns Result.success(before)
+        coEvery { client.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(state = "playing", playing = true, queueIndex = 0),
+        )
+        coEvery {
+            client.jumpQueueToItem("item-2", 4, "q-1", "boot-1")
+        } returns Result.failure(
+            org.michimusic.link.errors.LinkException.QueueVersionConflict(4, 5),
+        )
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        advanceUntilIdle()
+
+        sessionManager.skipToQueueItem("item-2", "trk-b")
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { client.jumpQueueToItem("item-2", 4, "q-1", "boot-1") }
+        assertEquals(RemoteCommandStatus.CONFLICT, sessionManager.sessionState.value.lastRemoteCommand?.status)
+        // Safe authoritative refresh happened; the mutation was not replayed.
+        coVerify(atLeast = 2) { client.getQueue() }
+    }
+
+    @Test
+    fun queueDegradedReconcileIsExplicitAndRefreshesState() = runTest(testDispatcher) {
+        val client = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns client
+        val queue = QueueDto(
+            tracks = listOf(QueueTrackDto("trk-a", "A")),
+            currentIndex = 0,
+            queueId = "q-1",
+            queueVersion = 6,
+            serverBootId = "boot-1",
+            itemIds = listOf("item-1"),
+            queueDegraded = true,
+        )
+        coEvery { client.getQueue() } returns Result.success(queue)
+        coEvery { client.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(state = "playing", playing = true, queueIndex = 0),
+        )
+        coEvery { client.reconcileQueue() } returns Result.success(Unit)
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        advanceUntilIdle()
+
+        sessionManager.reconcileRemoteQueue()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { client.reconcileQueue() }
+        coVerify(atLeast = 2) { client.getQueue() }
     }
 
     @Test

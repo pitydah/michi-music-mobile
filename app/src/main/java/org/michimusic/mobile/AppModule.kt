@@ -50,6 +50,7 @@ val appModule = module {
             autoSyncScheduler = get(),
             airCatHomeTrust = getOrNull(),
             homeSessionAuthority = getOrNull(),
+            nsdDiscovery = getOrNull(),
         )
     }
     viewModelOf(::AlbumsViewModel)

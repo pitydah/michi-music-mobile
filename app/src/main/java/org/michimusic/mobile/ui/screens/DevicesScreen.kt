@@ -1498,22 +1498,52 @@ private fun AddDeviceShortcutsRow(
     }
 }
 
+private fun phaseColor(phase: org.michimusic.mobile.ui.screens.devices.MichiDevicePhase): Color =
+    when (phase) {
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.AVAILABLE,
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.CONNECTED -> TertiaryCyan
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.VERIFYING,
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.AUTHENTICATING,
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.RECONNECTING -> PrimaryPinkContainer
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.REVOKED,
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.IDENTITY_CHANGED,
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.TLS_ERROR,
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.PROTOCOL_ERROR -> ErrorColor
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.TLS_NOT_CONFIGURED -> Color(0xFFE5A93C)
+        else -> Color(0xFFE5A93C)
+    }
+
 @Composable
 internal fun DeviceNodeCard(
     item: org.michimusic.mobile.ui.screens.devices.DeviceUiItem,
     onActionClick: (DeviceAction) -> Unit,
     onInfoClick: () -> Unit,
 ) {
-    val connected = item.connectionStatus == org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.CONNECTED
+    val unwelcomePhase = item.phase in setOf(
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.TLS_NOT_CONFIGURED,
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.TLS_ERROR,
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.PROTOCOL_ERROR,
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.IDENTITY_CHANGED,
+        org.michimusic.mobile.ui.screens.devices.MichiDevicePhase.REVOKED,
+    )
+    val connected = item.connectionStatus == org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.CONNECTED &&
+        !unwelcomePhase
     var showAllActions by rememberSaveable(item.id) { mutableStateOf(false) }
     val icon = getNodeIcon(item.deviceType)
-    val (connectionColor, connectionLabel) = when (item.connectionStatus) {
-        org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.CONNECTED -> TertiaryCyan to "Conectado"
-        org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.CONNECTING -> PrimaryPinkContainer to "Conectando"
-        org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.OFFLINE -> TextSecondary to "Sin conexión"
-        org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.ERROR -> ErrorColor to "Error"
+    val (connectionColor, connectionLabel) = when {
+        unwelcomePhase -> phaseColor(item.phase) to item.phaseLabel
+        item.connectionStatus == org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.CONNECTED ->
+            TertiaryCyan to "Conectado"
+        item.connectionStatus == org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.CONNECTING ->
+            PrimaryPinkContainer to "Conectando"
+        item.connectionStatus == org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.OFFLINE ->
+            TextSecondary to "Sin conexión"
+        item.connectionStatus == org.michimusic.mobile.ui.screens.devices.DeviceConnectionStatus.ERROR ->
+            ErrorColor to "Error"
         else -> Color(0xFF4CAF50) to "Disponible"
     }
+    val phaseLabel = item.phaseLabel.takeIf { it != connectionLabel }
+    val phaseLabelColor = phaseColor(item.phase)
     val (trustColor, trustLabel) = when (item.trustStatus) {
         org.michimusic.mobile.ui.screens.devices.DeviceTrustStatus.TRUSTED -> TertiaryCyan to "Vinculado"
         org.michimusic.mobile.ui.screens.devices.DeviceTrustStatus.REVOKED -> ErrorColor to "Confianza revocada"
@@ -1578,6 +1608,7 @@ internal fun DeviceNodeCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         AeroStatusPill(connectionLabel, connectionColor)
+                        phaseLabel?.let { AeroStatusPill(it, phaseLabelColor) }
                         AeroStatusPill(trustLabel, trustColor)
                     }
                     val kind = formatDeviceTypeLabel(item.deviceType)

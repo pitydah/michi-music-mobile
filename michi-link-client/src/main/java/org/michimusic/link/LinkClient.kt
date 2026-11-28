@@ -31,6 +31,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import org.michimusic.link.dto.AlbumDetailDto
 import org.michimusic.link.dto.AlbumDto
 import org.michimusic.link.dto.ArtistDetailDto
@@ -59,6 +62,8 @@ import org.michimusic.link.dto.QrClaimResponse
 import org.michimusic.link.dto.QrPairingRequest
 import org.michimusic.link.dto.QrPairingResponse
 import org.michimusic.link.dto.QueueDto
+import org.michimusic.link.dto.QueueAddRequestDto
+import org.michimusic.link.dto.QueueAddResponseDto
 import org.michimusic.link.dto.QueueJumpRequestDto
 import org.michimusic.link.dto.QueueRepeatRequestDto
 import org.michimusic.link.dto.QueueRepeatResponseDto
@@ -143,6 +148,15 @@ class LinkClient(
     @Volatile private var homeSessionHomeId: String = ""
     @Volatile private var homeSessionServerMichiId: String = ""
     @Volatile private var homeSessionClientMichiId: String = ""
+    @Volatile private var homeSessionOrigin: String = ""
+    @Volatile private var homeSessionSpkiSha256: String = ""
+    /**
+     * MIM04-06: set for a client created from a Home anchor. Such a client may
+     * NEVER fall back to a legacy SERVER_CODE token for Home-capable verbs.
+     */
+    @Volatile var homeAnchorRequired: Boolean = false
+    /** Pinned server identity from the registry/anchor; empty means not pinned. */
+    @Volatile var pinnedServerMichiId: String = ""
     private val json = Json { ignoreUnknownKeys = true }
     private var ownsClient = true
     private var pinnedAirCatMetadata = false
@@ -181,19 +195,28 @@ class LinkClient(
         }
     }
 
-    val isAuthenticated: Boolean get() = sessionToken.isNotEmpty() || deviceToken.isNotEmpty()
+    val isAuthenticated: Boolean get() = hasLegacyCredential || isHomeSessionValid()
+
+    private val hasLegacyCredential: Boolean
+        get() = sessionToken.isNotEmpty() || deviceToken.isNotEmpty()
 
     fun createEventClient(
-        token: String = deviceToken.ifEmpty { sessionToken },
+        token: String = "",
         tokenProviderOverride: (() -> String)? = null,
     ): EventClient {
+        // MIM04-06/09: a Home-anchored transport never downgrades its SSE bearer
+        // to a legacy token. The provider re-reads the current lease on reconnect.
+        val legacyFallback = if (homeAnchorRequired) "" else deviceToken.ifEmpty { sessionToken }
         return EventClient(
             baseUrl = baseUrl,
-            token = token,
+            token = token.ifBlank { homeSessionBearer() ?: legacyFallback },
             clientDeviceId = clientDeviceId,
             client = client,
             tokenProvider = tokenProviderOverride
-                ?: { homeSessionBearer() ?: deviceToken.ifEmpty { sessionToken } },
+                ?: {
+                    homeSessionBearer()
+                        ?: if (homeAnchorRequired) "" else deviceToken.ifEmpty { sessionToken }
+                },
         )
     }
 
@@ -216,10 +239,16 @@ class LinkClient(
             homeSessionHomeId.isNotBlank() &&
             homeSessionServerMichiId.isNotBlank() &&
             homeSessionClientMichiId.isNotBlank() &&
+            homeSessionOrigin == baseUrl &&
+            baseUrl.startsWith("https://") &&
+            (pinnedServerMichiId.isBlank() || pinnedServerMichiId == homeSessionServerMichiId) &&
             homeSessionExpiresAtMillis > nowMillis
 
     val homeSessionHome: String get() = homeSessionHomeId
     val homeSessionServer: String get() = homeSessionServerMichiId
+    val homeSessionClient: String get() = homeSessionClientMichiId
+    val homeSessionTrustOrigin: String get() = homeSessionOrigin
+    val homeSessionTrustSpki: String get() = homeSessionSpkiSha256
 
     /** Bearer for an SSE/auxiliary transport; null when the Home session expired. */
     fun homeSessionBearer(nowMillis: Long = System.currentTimeMillis()): String? =
@@ -233,18 +262,39 @@ class LinkClient(
     fun acceptVerifiedHomeSession(
         verified: org.michimusic.link.home.VerifiedHomeSession,
         nowMillis: Long = System.currentTimeMillis(),
+        trustSpkiSha256: String = "",
     ) {
+        require(baseUrl.startsWith("https://")) { "HOME_HTTPS_REQUIRED" }
+        require(!homeAnchorRequired || pinnedAirCatMetadata) { "HOME_TLS_PIN_REQUIRED" }
         require(verified.sessionToken.startsWith("michi_home_") &&
             verified.sessionToken.length in 16..512) { "HOME_SESSION_TOKEN_INVALID" }
         require(verified.expiresInSeconds in 1..86_400) { "HOME_SESSION_TTL_INVALID" }
         require(verified.homeId.isNotBlank() &&
             verified.serverMichiId.isNotBlank() &&
             verified.clientMichiId.isNotBlank()) { "HOME_SESSION_CONTEXT_INVALID" }
+        require(pinnedServerMichiId.isBlank() || pinnedServerMichiId == verified.serverMichiId) {
+            "HOME_SERVER_MISMATCH"
+        }
         homeSessionToken = verified.sessionToken
         homeSessionExpiresAtMillis = nowMillis + verified.expiresInSeconds * 1_000
         homeSessionHomeId = verified.homeId
         homeSessionServerMichiId = verified.serverMichiId
         homeSessionClientMichiId = verified.clientMichiId
+        homeSessionOrigin = baseUrl
+        homeSessionSpkiSha256 = trustSpkiSha256
+    }
+
+    /** MIM04-07: the pinned metadata transport must carry the verified Home lease. */
+    internal fun importVerifiedHomeSessionFrom(source: LinkClient): Boolean {
+        if (!source.isHomeSessionValid() || source.baseUrl != baseUrl) return false
+        homeSessionToken = source.homeSessionToken
+        homeSessionExpiresAtMillis = source.homeSessionExpiresAtMillis
+        homeSessionHomeId = source.homeSessionHomeId
+        homeSessionServerMichiId = source.homeSessionServerMichiId
+        homeSessionClientMichiId = source.homeSessionClientMichiId
+        homeSessionOrigin = source.homeSessionOrigin
+        homeSessionSpkiSha256 = source.homeSessionSpkiSha256
+        return true
     }
 
     fun clearHomeSession() {
@@ -253,9 +303,47 @@ class LinkClient(
         homeSessionHomeId = ""
         homeSessionServerMichiId = ""
         homeSessionClientMichiId = ""
+        homeSessionOrigin = ""
+        homeSessionSpkiSha256 = ""
     }
 
     private fun homeAuthHeader(): String = "Bearer $homeSessionToken"
+
+    /**
+     * MIM04-06: explicit authority selection. HOME_SESSION fails closed for a
+     * Home-anchored client (no legacy fallback); a legacy-only client keeps its
+     * segregated device token. Home material is never attached to cleartext.
+     */
+    internal fun authorizationFor(policy: MichiAuthPolicy): AuthAttachment {
+        fun legacy(): AuthAttachment =
+            if (hasLegacyCredential) AuthAttachment.Bearer("Bearer ${deviceToken.ifEmpty { sessionToken }}")
+            else AuthAttachment.None
+        return when (policy) {
+            MichiAuthPolicy.PUBLIC -> AuthAttachment.None
+            MichiAuthPolicy.ADMIN, MichiAuthPolicy.LEGACY_DEVICE ->
+                if (homeAnchorRequired) AuthAttachment.Refused(LinkException.TlsRequired)
+                else legacy()
+            MichiAuthPolicy.HOME_SESSION -> {
+                val homeContext = homeAnchorRequired || homeSessionToken.isNotEmpty()
+                when {
+                    !homeContext -> legacy()
+                    !baseUrl.startsWith("https://") ->
+                        AuthAttachment.Refused(LinkException.TlsRequired)
+                    !isHomeSessionValid() ->
+                        AuthAttachment.Refused(LinkException.HomeSessionRequired)
+                    else -> AuthAttachment.Bearer(homeAuthHeader())
+                }
+            }
+        }
+    }
+
+    private fun io.ktor.client.request.HttpRequestBuilder.michiAuthorization(policy: MichiAuthPolicy) {
+        when (val attachment = authorizationFor(policy)) {
+            is AuthAttachment.Bearer -> header("Authorization", attachment.header)
+            is AuthAttachment.Refused -> throw attachment.error
+            AuthAttachment.None -> Unit
+        }
+    }
 
     suspend fun homeEnrollmentChallenge(
         request: HomeEnrollmentChallengeRequestDto,
@@ -360,10 +448,6 @@ class LinkClient(
         }
     }
 
-    private fun authHeader(): String {
-        return "Bearer ${deviceToken.ifEmpty { sessionToken }}"
-    }
-
     private fun encodeQueryValue(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.name())
 
@@ -374,7 +458,7 @@ class LinkClient(
 
     private suspend fun httpGet(url: String): HttpResponse = withContext(Dispatchers.IO) {
         client.get(url) {
-            if (isAuthenticated) header("Authorization", authHeader())
+            michiAuthorization(MichiAuthPolicy.HOME_SESSION)
             val devId = effectiveDeviceId()
             if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
         }
@@ -394,6 +478,29 @@ class LinkClient(
             "TLS_REQUIRED" -> LinkException.TlsRequired
             "REVOCATION_STORE_UNAVAILABLE" -> LinkException.RevocationStoreUnavailable
             "QUEUE_DEGRADED" -> LinkException.QueueDegraded(detail.message)
+            "SERVER_BOOT_MISMATCH" -> {
+                val d = detail.details?.jsonObject
+                LinkException.ServerBootMismatch(
+                    d?.get("expected_server_boot_id")?.jsonPrimitive?.content.orEmpty(),
+                    d?.get("actual_server_boot_id")?.jsonPrimitive?.content.orEmpty(),
+                )
+            }
+            "QUEUE_ID_MISMATCH" -> {
+                val d = detail.details?.jsonObject
+                LinkException.QueueIdMismatch(
+                    d?.get("expected_queue_id")?.jsonPrimitive?.content.orEmpty(),
+                    d?.get("actual_queue_id")?.jsonPrimitive?.content.orEmpty(),
+                )
+            }
+            "QUEUE_VERSION_CONFLICT" -> {
+                val d = detail.details?.jsonObject
+                LinkException.QueueVersionConflict(
+                    d?.get("expected_queue_version")?.jsonPrimitive?.longOrNull ?: -1L,
+                    d?.get("actual_queue_version")?.jsonPrimitive?.longOrNull ?: -1L,
+                )
+            }
+            "QUEUE_ITEM_NOT_FOUND", "TRACK_NOT_FOUND" -> LinkException.QueueItemNotFound
+            "CONFLICTING_SELECTORS" -> LinkException.ConflictingSelectors
             "IDENTITY_MISMATCH", "BAD_SIGNATURE", "UNTRUSTED_MEMBER", "HOME_ID_MISMATCH" ->
                 LinkException.MembershipRejected(detail.code, detail.message)
             else -> LinkException.ServerError(detail.code, detail.message)
@@ -431,7 +538,7 @@ class LinkClient(
         try {
             val response = client.post(url) {
                 contentType(ContentType.Application.Json)
-                if (isAuthenticated) header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 setBody(json.encodeToString(body))
@@ -492,7 +599,7 @@ class LinkClient(
                 }
                 val response = client.post("$baseUrl/api/v1/aircat/authorize") {
                     contentType(ContentType.Application.Json)
-                    if (isAuthenticated) header("Authorization", authHeader())
+                    michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                     val devId = effectiveDeviceId()
                     if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                     setBody(requestJson)
@@ -545,7 +652,13 @@ class LinkClient(
 
     suspend fun getServerInfo(): Result<ServerInfoDto> = withContext(Dispatchers.IO) {
         try {
-            val response = client.get("$baseUrl/api/v1/server/info")
+            // MIM04-06: `/server/info` is a public identity document. It must not
+            // carry either a legacy device token or a Home bearer.
+            val response = client.get("$baseUrl/api/v1/server/info") {
+                michiAuthorization(MichiAuthPolicy.PUBLIC)
+                val devId = effectiveDeviceId()
+                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+            }
             response.errorOrNull()?.let { return@withContext Result.failure(it) }
             val info = response.body<ServerInfoDto>()
             org.michimusic.link.identity.ServerIdentityPolicy.refusal(info)?.let { reason ->
@@ -563,6 +676,25 @@ class LinkClient(
     private fun updateRefreshSupport(info: ServerInfoDto) {
         tokenRefreshSupported = info.effectiveTokenRefresh
     }
+
+    /**
+     * MIM04 R1.6: public, zero-secret publisher diagnostics. Absence of this
+     * endpoint is a normal R1.5 server and must not fail identity discovery.
+     */
+    suspend fun getDiscoveryStatus(): Result<org.michimusic.core.models.MichiDiscoveryStatus> =
+        withContext(Dispatchers.IO) {
+            try {
+                val response = client.get("$baseUrl/api/v1/discovery/status") {
+                    michiAuthorization(MichiAuthPolicy.PUBLIC)
+                    val devId = effectiveDeviceId()
+                    if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                }
+                response.errorOrNull()?.let { return@withContext Result.failure(it) }
+                Result.success(response.body())
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
 
     suspend fun getServerInfoWithFallback(): Result<ServerInfoDto> = withContext(Dispatchers.IO) {
         getServerInfo().recoverCatching {
@@ -841,7 +973,7 @@ class LinkClient(
     suspend fun deletePlaylist(id: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val response = client.delete("$baseUrl/api/v1/playlists/${encodePathSegment(id)}") {
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
             }
@@ -940,6 +1072,14 @@ class LinkClient(
         session.ownsClient = true
         session.pinnedAirCatMetadata = true
         session.tokenRefreshSupported = tokenRefreshSupported
+        session.pinnedServerMichiId = pinnedServerMichiId
+        // MIM04-07: the pinned metadata/download transport is the SAME Home
+        // authority. Losing this token made catalog/authorize fall back to no
+        // bearer even though the lease was valid.
+        session.homeAnchorRequired = homeAnchorRequired || homeSessionToken.isNotEmpty()
+        if (homeSessionToken.isNotEmpty()) {
+            require(session.importVerifiedHomeSessionFrom(this)) { "HOME_SESSION_ORIGIN_MISMATCH" }
+        }
         return session
     }
 
@@ -1027,7 +1167,7 @@ class LinkClient(
                 // A37: request source bytes as an identity representation. If
                 // the producer compresses anyway, reject it before writing.
                 if (route == "aircat/download") header("Accept-Encoding", "identity")
-                if (isAuthenticated) header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 if (startBytes > 0) header("Range", "bytes=$startBytes-")
@@ -1201,7 +1341,7 @@ class LinkClient(
                 "AIRC_PINNED_MANIFEST_REQUIRED"
             }
             val response = client.get("$baseUrl/api/v1/aircat/manifest") {
-                if (isAuthenticated) header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
             }
@@ -1285,7 +1425,7 @@ class LinkClient(
             })
             val response = client.post("$baseUrl/api/v1/sync/state") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 setBody(json.encodeToString(body))
@@ -1319,7 +1459,7 @@ class LinkClient(
             val request = PlaybackControlRequestDto(command = command, value = value, trackId = trackId)
             val response = client.post("$baseUrl/api/v1/playback/control") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 setBody(request)
@@ -1339,7 +1479,7 @@ class LinkClient(
             )
             val response = client.post("$baseUrl/api/v1/playback/control") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 setBody(request)
@@ -1362,7 +1502,7 @@ class LinkClient(
             )
             val response = client.post("$baseUrl/api/v1/playback/control") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 setBody(request)
@@ -1376,6 +1516,54 @@ class LinkClient(
 
     // --- Queue ---
 
+    /** R1.5 canonical playback parity. */
+    suspend fun sendResume(): Result<String> = sendPlaybackControl(
+        PlaybackControlRequestDto(command = "resume"),
+    )
+
+    suspend fun sendPlayTrack(trackId: String, positionMs: Long = 0): Result<String> {
+        if (trackId.isBlank()) return Result.failure(IllegalArgumentException("TRACK_ID_REQUIRED"))
+        return sendPlaybackControl(
+            PlaybackControlRequestDto(command = "play", trackId = trackId, positionMs = positionMs),
+        )
+    }
+
+    suspend fun sendShuffle(enabled: Boolean): Result<String> = sendPlaybackControl(
+        PlaybackControlRequestDto(command = "shuffle", enabled = enabled),
+    )
+
+    suspend fun sendRepeat(mode: String): Result<String> {
+        if (mode !in setOf("off", "one", "all")) {
+            return Result.failure(IllegalArgumentException("REPEAT_MODE_INVALID"))
+        }
+        return sendPlaybackControl(PlaybackControlRequestDto(command = "repeat", mode = mode))
+    }
+
+    suspend fun sendMute(): Result<String> = sendPlaybackControl(
+        PlaybackControlRequestDto(command = "mute"),
+    )
+
+    suspend fun sendUnmute(): Result<String> = sendPlaybackControl(
+        PlaybackControlRequestDto(command = "unmute"),
+    )
+
+    private suspend fun sendPlaybackControl(request: PlaybackControlRequestDto): Result<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val response = client.post("$baseUrl/api/v1/playback/control") {
+                    contentType(ContentType.Application.Json)
+                    michiAuthorization(MichiAuthPolicy.HOME_SESSION)
+                    val devId = effectiveDeviceId()
+                    if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                    setBody(request)
+                }
+                response.errorOrNull()?.let { return@withContext Result.failure(it) }
+                Result.success(response.body())
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
     suspend fun getQueue(): Result<QueueDto> = withContext(Dispatchers.IO) {
         try {
             val response = httpGet("$baseUrl/api/v1/queue")
@@ -1388,15 +1576,24 @@ class LinkClient(
                 return@withContext Result.success(
                     QueueDto(
                         tracks = server.items.map { it.toQueueTrack() },
+                        items = server.items,
                         currentIndex = server.currentIndex ?: -1,
                         queueId = server.queueId,
                         queueVersion = server.queueVersion,
+                        serverBootId = server.serverBootId,
+                        currentItemId = server.currentItemId,
                         queueDegraded = server.queueDegraded,
                         queueDegradedReason = server.queueDegradedReason,
                         currentTrackId = server.currentTrackId.orEmpty(),
                         positionMs = server.positionMs ?: -1,
                         playing = server.playing ?: false,
                         volume = server.volume ?: -1,
+                        muted = server.muted ?: false,
+                        previousVolume = server.previousVolume,
+                        shuffleEnabled = server.shuffleEnabled ?: false,
+                        shuffle = server.shuffle ?: false,
+                        repeatMode = server.repeatMode.orEmpty(),
+                        repeat = server.repeat.orEmpty(),
                         itemIds = server.items.map { it.id },
                         itemPositions = server.items.map { it.position },
                     ),
@@ -1426,7 +1623,7 @@ class LinkClient(
             val request = QueueJumpRequestDto(index = index, queueId = queueId)
             val response = client.post("$baseUrl/api/v1/queue/jump") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 setBody(request)
@@ -1439,72 +1636,30 @@ class LinkClient(
     }
 
     /**
-     * MIM-08: jump by queue INSTANCE identity, resolving the index from a fresh
-     * queue snapshot whose `queue_version` must match the caller's last confirmed
-     * snapshot. The producer only accepts `index`, so this remains a bounded
-     * GET+POST window; that contract gap is tracked upstream (MS/ML tickets).
+     * R1.5: one atomic jump by queue ITEM instance with optimistic
+     * preconditions. No client-side item->index lookup and no blind retry.
      */
-    suspend fun jumpQueueToItem(
-        itemId: String,
+    suspend fun queueJumpToItem(
+        queueItemId: String,
+        queueId: String? = null,
         expectedQueueVersion: Long? = null,
+        serverBootId: String? = null,
+        positionMs: Long? = null,
     ): Result<String> = withContext(Dispatchers.IO) {
-        if (itemId.isBlank()) return@withContext Result.failure(
+        if (queueItemId.isBlank()) return@withContext Result.failure(
             IllegalArgumentException("QUEUE_ITEM_ID_REQUIRED"),
         )
-        val snapshot = getQueue().getOrElse { return@withContext Result.failure(it) }
-        if (snapshot.queueDegraded) {
-            return@withContext Result.failure(
-                LinkException.QueueDegraded(snapshot.queueDegradedReason.orEmpty()),
-            )
-        }
-        if (expectedQueueVersion != null && snapshot.queueVersion != expectedQueueVersion) {
-            return@withContext Result.failure(
-                LinkException.SessionConflict,
-            )
-        }
-        if (!snapshot.hasStableItemIds()) {
-            return@withContext Result.failure(
-                IllegalStateException("QUEUE_ITEM_IDS_UNAVAILABLE"),
-            )
-        }
-        val matches = snapshot.itemIds.indices.filter { snapshot.itemIds[it] == itemId }
-        if (matches.size != 1) {
-            return@withContext Result.failure(
-                IllegalArgumentException("QUEUE_ITEM_NOT_UNIQUE"),
-            )
-        }
-        queueJump(matches.single(), snapshot.queueId.ifBlank { null })
-    }
-
-    /** Append canonical track ids through the R1.4 queue coordinator. */
-    suspend fun addQueueItems(trackIds: List<String>): Result<String> = withContext(Dispatchers.IO) {
-        // MIM-08: duplicate occurrences are intentional. Only blank IDs are
-        // removed; de-duplicating here would silently change the queue.
-        val clean = trackIds.map { it.trim() }.filter { it.isNotEmpty() }
-        if (clean.isEmpty()) return@withContext Result.failure(
-            IllegalArgumentException("QUEUE_TRACK_IDS_REQUIRED"),
-        )
         try {
-            val response = client.post("$baseUrl/api/v1/queue/items") {
+            val request = QueueJumpRequestDto(
+                queueItemId = queueItemId,
+                queueId = queueId,
+                expectedQueueVersion = expectedQueueVersion,
+                serverBootId = serverBootId,
+                positionMs = positionMs,
+            )
+            val response = client.post("$baseUrl/api/v1/queue/jump") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
-                val devId = effectiveDeviceId()
-                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
-                setBody(mapOf("track_ids" to clean))
-            }
-            response.errorOrNull()?.let { return@withContext Result.failure(it) }
-            Result.success(response.body())
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    suspend fun setQueueRepeatMode(mode: String): Result<QueueRepeatResponseDto> = withContext(Dispatchers.IO) {
-        try {
-            val request = QueueRepeatRequestDto(mode = mode)
-            val response = client.post("$baseUrl/api/v1/queue/repeat") {
-                contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 setBody(request)
@@ -1516,12 +1671,124 @@ class LinkClient(
         }
     }
 
-    suspend fun setQueueShuffle(enabled: Boolean): Result<QueueShuffleResponseDto> = withContext(Dispatchers.IO) {
+    /**
+     * R1.5: jump by queue INSTANCE identity. The producer now accepts the item
+     * id directly; this no longer performs a GET+index mutation window.
+     */
+    suspend fun jumpQueueToItem(
+        itemId: String,
+        expectedQueueVersion: Long? = null,
+        queueId: String? = null,
+        serverBootId: String? = null,
+    ): Result<String> = queueJumpToItem(
+        queueItemId = itemId,
+        queueId = queueId,
+        expectedQueueVersion = expectedQueueVersion,
+        serverBootId = serverBootId,
+    )
+
+    /** Append canonical track ids through the R1.5 queue coordinator. */
+    suspend fun addQueueItems(trackIds: List<String>): Result<String> =
+        addQueueItemsAtomic(trackIds).map { it.addedItemIds.firstOrNull().orEmpty() }
+
+    /**
+     * R1.5 atomic insert. `position: "next"` is processed by the producer
+     * inside the queue coordinator, including active shuffle order. Duplicate
+     * track ids are intentional and preserved.
+     */
+    suspend fun addQueueItemsAtomic(
+        trackIds: List<String>,
+        position: String = "end",
+        afterItemId: String? = null,
+        queueId: String? = null,
+        expectedQueueVersion: Long? = null,
+        serverBootId: String? = null,
+    ): Result<QueueAddResponseDto> = withContext(Dispatchers.IO) {
+        val clean = trackIds.map { it.trim() }.filter { it.isNotEmpty() }
+        if (clean.isEmpty()) return@withContext Result.failure(
+            IllegalArgumentException("QUEUE_TRACK_IDS_REQUIRED"),
+        )
+        if (position !in setOf("end", "next") && afterItemId == null) {
+            return@withContext Result.failure(IllegalArgumentException("QUEUE_POSITION_INVALID"))
+        }
         try {
-            val request = QueueShuffleRequestDto(enabled = enabled)
+            val request = QueueAddRequestDto(
+                trackIds = clean,
+                position = position,
+                afterItemId = afterItemId,
+                queueId = queueId,
+                expectedQueueVersion = expectedQueueVersion,
+                serverBootId = serverBootId,
+            )
+            val response = client.post("$baseUrl/api/v1/queue/items") {
+                contentType(ContentType.Application.Json)
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
+                val devId = effectiveDeviceId()
+                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                setBody(request)
+            }
+            response.errorOrNull()?.let { return@withContext Result.failure(it) }
+            Result.success(response.body())
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addQueueNext(
+        trackIds: List<String>,
+        queueId: String? = null,
+        expectedQueueVersion: Long? = null,
+        serverBootId: String? = null,
+    ): Result<QueueAddResponseDto> = addQueueItemsAtomic(
+        trackIds = trackIds,
+        position = "next",
+        queueId = queueId,
+        expectedQueueVersion = expectedQueueVersion,
+        serverBootId = serverBootId,
+    )
+
+    suspend fun setQueueRepeatMode(
+        mode: String,
+        expectedQueueVersion: Long? = null,
+        serverBootId: String? = null,
+    ): Result<QueueRepeatResponseDto> = withContext(Dispatchers.IO) {
+        if (mode !in setOf("off", "one", "all")) {
+            return@withContext Result.failure(IllegalArgumentException("QUEUE_REPEAT_MODE_INVALID"))
+        }
+        try {
+            val request = QueueRepeatRequestDto(
+                mode = mode,
+                expectedQueueVersion = expectedQueueVersion,
+                serverBootId = serverBootId,
+            )
+            val response = client.post("$baseUrl/api/v1/queue/repeat") {
+                contentType(ContentType.Application.Json)
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
+                val devId = effectiveDeviceId()
+                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                setBody(request)
+            }
+            response.errorOrNull()?.let { return@withContext Result.failure(it) }
+            Result.success(response.body())
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setQueueShuffle(
+        enabled: Boolean,
+        expectedQueueVersion: Long? = null,
+        serverBootId: String? = null,
+    ): Result<QueueShuffleResponseDto> = withContext(Dispatchers.IO) {
+        try {
+            val request = QueueShuffleRequestDto(
+                enabled = enabled,
+                expectedQueueVersion = expectedQueueVersion,
+                serverBootId = serverBootId,
+            )
             val response = client.post("$baseUrl/api/v1/queue/shuffle") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 setBody(request)
@@ -1539,7 +1806,7 @@ class LinkClient(
         try {
             val response = client.put("$baseUrl/api/v1/queue/reorder") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 setBody(request)
@@ -1555,17 +1822,42 @@ class LinkClient(
      * Reorder by the complete canonical item-id permutation. Never by track id
      * and never with from/to indices, which the producer does not accept.
      */
-    suspend fun reorderQueueItems(itemIds: List<String>, queueId: String? = null): Result<Unit> {
+    suspend fun reorderQueueItems(
+        itemIds: List<String>,
+        queueId: String? = null,
+        expectedQueueVersion: Long? = null,
+        serverBootId: String? = null,
+    ): Result<Unit> {
         if (itemIds.isEmpty() || itemIds.any { it.isBlank() } || itemIds.distinct().size != itemIds.size) {
             return Result.failure(IllegalArgumentException("QUEUE_ITEM_IDS_INVALID"))
         }
-        return reorderQueue(QueueReorderRequest(itemIds = itemIds, queueId = queueId))
+        return reorderQueue(
+            QueueReorderRequest(
+                itemIds = itemIds,
+                queueId = queueId,
+                expectedQueueVersion = expectedQueueVersion,
+                serverBootId = serverBootId,
+            ),
+        )
     }
 
-    suspend fun removeQueueItem(queueItemId: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun removeQueueItem(
+        queueItemId: String,
+        queueId: String? = null,
+        expectedQueueVersion: Long? = null,
+        serverBootId: String? = null,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
-            val response = client.delete("$baseUrl/api/v1/queue/items/${encodePathSegment(queueItemId)}") {
-                header("Authorization", authHeader())
+            val query = buildList {
+                queueId?.takeIf { it.isNotBlank() }?.let { add("queue_id=${encodeQueryValue(it)}") }
+                expectedQueueVersion?.let { add("expected_queue_version=$it") }
+                serverBootId?.takeIf { it.isNotBlank() }?.let {
+                    add("server_boot_id=${encodeQueryValue(it)}")
+                }
+            }.joinToString("&")
+            val suffix = if (query.isNotEmpty()) "?$query" else ""
+            val response = client.delete("$baseUrl/api/v1/queue/items/${encodePathSegment(queueItemId)}$suffix") {
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
             }
@@ -1578,6 +1870,23 @@ class LinkClient(
 
     suspend fun saveQueue(request: QueueSaveRequest): Result<QueueDto> =
         httpPost("$baseUrl/api/v1/queue/save", request)
+
+    /** R1.5 explicit recovery from QUEUE_DEGRADED; body must be `{}`. */
+    suspend fun reconcileQueue(): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val response = client.post("$baseUrl/api/v1/queue/reconcile") {
+                contentType(ContentType.Application.Json)
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
+                val devId = effectiveDeviceId()
+                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                setBody("{}")
+            }
+            response.errorOrNull()?.let { return@withContext Result.failure(it) }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     suspend fun fetchSavedQueues(): Result<List<SavedQueueDto>> = withContext(Dispatchers.IO) {
         try {
@@ -1610,7 +1919,7 @@ class LinkClient(
     suspend fun unstarTrack(id: String): Result<StarResponse> = withContext(Dispatchers.IO) {
         try {
             val response = client.delete("$baseUrl/api/v1/star/${encodePathSegment(id)}") {
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
             }
@@ -1637,7 +1946,7 @@ class LinkClient(
     suspend fun clearHistory(): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val response = client.delete("$baseUrl/api/v1/history") {
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
             }
@@ -1665,7 +1974,7 @@ class LinkClient(
     suspend fun deleteBookmark(trackId: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val response = client.delete("$baseUrl/api/v1/bookmarks/${encodePathSegment(trackId)}") {
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
             }
@@ -1704,7 +2013,7 @@ class LinkClient(
     suspend fun stopReceiverSession(id: String): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val response = client.post("$baseUrl/api/v1/receivers/${encodePathSegment(id)}/session/stop") {
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_SESSION)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
             }
@@ -1726,7 +2035,7 @@ class LinkClient(
         try {
             val response = client.post("$baseUrl/api/v1/receiver-lite/session") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.LEGACY_DEVICE)
                 val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 setBody(request)
@@ -1745,7 +2054,7 @@ class LinkClient(
     ): Result<ReceiverSessionStateDto> = withContext(Dispatchers.IO) {
         try {
             val response = client.get("$baseUrl/api/v1/receiver-lite/session") {
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.LEGACY_DEVICE)
                 val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 val sTok = sessionToken ?: currentReceiverSessionToken
@@ -1765,7 +2074,7 @@ class LinkClient(
         try {
             val response = client.patch("$baseUrl/api/v1/receiver-lite/session") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.LEGACY_DEVICE)
                 val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 val sTok = sessionToken ?: currentReceiverSessionToken
@@ -1784,7 +2093,7 @@ class LinkClient(
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
             val response = client.delete("$baseUrl/api/v1/receiver-lite/session") {
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.LEGACY_DEVICE)
                 val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 val sTok = sessionToken ?: currentReceiverSessionToken
@@ -1811,7 +2120,7 @@ class LinkClient(
             )
             val response = client.post("$baseUrl/api/v1/receiver-lite/heartbeat") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.LEGACY_DEVICE)
                 val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 val sTok = sessionToken ?: currentReceiverSessionToken
@@ -1916,6 +2225,8 @@ class LinkClient(
 internal data class ServerQueueDto(
     @kotlinx.serialization.SerialName("queue_id") val queueId: String = "",
     @kotlinx.serialization.SerialName("queue_version") val queueVersion: Long = 0L,
+    @kotlinx.serialization.SerialName("server_boot_id") val serverBootId: String = "",
+    @kotlinx.serialization.SerialName("current_item_id") val currentItemId: String? = null,
     @kotlinx.serialization.SerialName("queue_degraded") val queueDegraded: Boolean = false,
     @kotlinx.serialization.SerialName("queue_degraded_reason") val queueDegradedReason: String? = null,
     val items: List<org.michimusic.link.dto.QueueItemDto> = emptyList(),
@@ -1924,6 +2235,12 @@ internal data class ServerQueueDto(
     @kotlinx.serialization.SerialName("position_ms") val positionMs: Long? = null,
     val playing: Boolean? = null,
     val volume: Int? = null,
+    val muted: Boolean? = null,
+    @kotlinx.serialization.SerialName("previous_volume") val previousVolume: Int? = null,
+    @kotlinx.serialization.SerialName("shuffle_enabled") val shuffleEnabled: Boolean? = null,
+    val shuffle: Boolean? = null,
+    @kotlinx.serialization.SerialName("repeat_mode") val repeatMode: String? = null,
+    val repeat: String? = null,
 )
 
 @kotlinx.serialization.Serializable

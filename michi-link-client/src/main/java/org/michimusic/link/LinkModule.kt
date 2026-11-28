@@ -5,6 +5,7 @@ import org.koin.dsl.module
 
 val linkModule = module {
     single { LinkDiscovery(androidContext()) }
+    single { MichiNsdDiscovery(androidContext()) }
 
     single { LinkCoverCache(androidContext()) }
     single { TokenStore(androidContext()) }

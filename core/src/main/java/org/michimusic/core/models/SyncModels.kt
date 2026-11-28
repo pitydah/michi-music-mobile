@@ -62,6 +62,16 @@ data class UnifiedDevice(
     // Michi Link canonical identity verified from the trusted pairing registry.
     // Never infer it from id, IP, name or an unsigned discovery announce.
     val canonicalMichiId: String? = null,
+    /** Raw discovery trust (`VERIFIED`, `SERVER_VERIFIED`, `PROVISIONAL`, mismatch). */
+    val discoveryTrust: String = "",
+    val discoverySources: List<String> = emptyList(),
+    val endpoints: List<MichiEndpointHint> = emptyList(),
+    val lastSeenMs: Long = 0L,
+    val serverTlsReady: Boolean? = null,
+    val serverTlsPort: Int? = null,
+    val serverReady: Boolean? = null,
+    val deploymentPlatform: String? = null,
+    val discoveryStatus: MichiDiscoveryStatus? = null,
     /** MIM-03: availability/auth/capabilities are never inferred from each other. */
     val accessState: DeviceAccessState = DeviceAccessState(),
 )
@@ -132,6 +142,42 @@ data class DiscoveredPeer(
     val identityTrust: String = "UNTRUSTED",
     val michiId: String = "",
     val service: String = "",
+    /** Advertised roles, only from a signed announce or a verified server/info. */
+    val roles: List<String> = emptyList(),
+    /** Advertised capability hints; never authorization. */
+    @SerialName("advertised_features") val advertisedFeatures: Map<String, Boolean> = emptyMap(),
+    @SerialName("michi_home_id") val michiHomeId: String = "",
+    @SerialName("api_version") val apiVersion: String = "",
+    /** `whisker`, `mdns`, or `manual`; convergence is by michi_id, never endpoint. */
+    @SerialName("discovery_source") val discoverySource: String = "whisker",
+    @SerialName("last_seen_ms") val lastSeenMs: Long = 0L,
+    /** Advertised API port transport; Home/AirCat still require the pinned HTTPS URL. */
+    val transport: String = "http",
+    /** Identity domains are deliberately distinct and never aliased. */
+    @SerialName("server_id") val serverId: String = "",
+    @SerialName("server_boot_id") val serverBootId: String = "",
+    @SerialName("verified_home_id") val verifiedHomeId: String = "",
+    @SerialName("receiver_id") val receiverId: String = "",
+    val endpoints: List<MichiEndpointHint> = emptyList(),
+    /** R1.6 mDNS-only diagnostics; never transport authority. */
+    @SerialName("tls_ready") val tlsReady: Boolean = false,
+    @SerialName("tls_port") val tlsPort: Int? = null,
+    @SerialName("capabilities_hint") val capabilitiesHint: List<String> = emptyList(),
+    /** R1.6 server/info tri-state: null means the producer did not declare it. */
+    @SerialName("server_tls_ready") val serverTlsReady: Boolean? = null,
+    @SerialName("server_tls_port") val serverTlsPort: Int? = null,
+    @SerialName("server_ready") val serverReady: Boolean? = null,
+    @SerialName("deployment_platform") val deploymentPlatform: String? = null,
+    @SerialName("discovery_status") val discoveryStatus: MichiDiscoveryStatus? = null,
+)
+
+@Serializable
+data class MichiEndpointHint(
+    val host: String,
+    val port: Int,
+    val transport: String = "http",
+    val source: String = "whisker",
+    @SerialName("last_seen_ms") val lastSeenMs: Long = 0L,
 )
 
 enum class SyncConnectionState {

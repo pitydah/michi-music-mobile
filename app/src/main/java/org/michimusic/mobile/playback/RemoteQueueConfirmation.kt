@@ -104,7 +104,7 @@ object RemoteQueueConfirmation {
         }
 
         // 5. Active track identity in playback state telemetry (K48-01)
-        val stateTrackId = remotePlaybackState.trackId.ifEmpty {
+        val stateTrackId = remotePlaybackState.effectiveTrackId.ifEmpty {
             remotePlaybackState.currentTrack?.effectiveId ?: ""
         }
 

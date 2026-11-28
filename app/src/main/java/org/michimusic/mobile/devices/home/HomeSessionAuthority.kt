@@ -50,11 +50,21 @@ data class HomeSessionLease(
     val client: LinkClient,
     val homeId: String,
     val serverMichiId: String,
+    val clientMichiId: String,
+    val canonicalOrigin: String,
+    val tlsSpkiSha256: String,
     val generation: Long,
     val expiresAtMonotonicMs: Long,
     val roles: Set<String>,
 ) {
     fun isValid(nowMonotonicMs: Long): Boolean = nowMonotonicMs < expiresAtMonotonicMs
+
+    /** MIM04-06: the full trust tuple, never just Home or an IP. */
+    fun matches(anchor: AirCatHomeAnchor): Boolean =
+        homeId == anchor.homeId &&
+            serverMichiId == anchor.sourceMichiId &&
+            canonicalOrigin == anchor.pinnedBaseUrl.trimEnd('/') &&
+            tlsSpkiSha256 == anchor.tlsSpkiSha256
 }
 
 class HomeSessionException(val code: String, message: String) : Exception(message)
@@ -127,7 +137,8 @@ class HomeSessionAuthority(
                 currentCoroutineContext().ensureActive()
                 val now = monotonicClock()
                 activeLease?.takeIf {
-                    it.homeId == anchor.homeId && it.isValid(now) && activeClient?.isHomeSessionValid(wallClock()) == true
+                    it.matches(anchor) && it.isValid(now) &&
+                        activeClient?.isHomeSessionValid(wallClock()) == true
                 }?.let { return@withLock Result.success(it) }
 
                 closeActive()
@@ -154,7 +165,10 @@ class HomeSessionAuthority(
                         HomeSessionPhase.IDENTITY_MISMATCH, permanent = true,
                     )
                 val client = try {
-                    clientFactory(anchor, identity.michiId)
+                    clientFactory(anchor, identity.michiId).also {
+                        it.homeAnchorRequired = true
+                        it.pinnedServerMichiId = anchor.sourceMichiId
+                    }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Throwable) {
@@ -203,6 +217,9 @@ class HomeSessionAuthority(
                             client = client,
                             homeId = anchor.homeId,
                             serverMichiId = anchor.sourceMichiId,
+                            clientMichiId = identity.michiId,
+                            canonicalOrigin = anchor.pinnedBaseUrl.trimEnd('/'),
+                            tlsSpkiSha256 = anchor.tlsSpkiSha256,
                             generation = requestGeneration,
                             expiresAtMonotonicMs = expiresAt,
                             roles = membershipStore.loadMembership(anchor.homeId)

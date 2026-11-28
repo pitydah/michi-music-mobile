@@ -1,51 +1,33 @@
 # Estado MIM
 
-## Checkpoint actual — LOTE 03 publicado (2026-11-28)
+## Checkpoint actual — LOTE 04 en working tree (2026-11-28)
 
-- **Estado global:** LOTE_02+03 en `49a0109c`, evidencia en `1edbf73f`, corrección de CI en `6003e582`; los tres publicados en `origin/master` con run `46104446846` verde.
-- **Avance de implementación:** 90.0% (ver `BACKLOG.md`); no es certificación.
-- **Verificación:** JVM de todos los módulos PASS (237 link + 1095 core + 414 aircat + 234 player + 2948 normal + 2948 fdroid); lint PASS; arquitectura PASS; instrumentado normal **PASS en local y en CI** (Job G, 232 tests, 0 fallos, 25 skipped, API 36); red real/físico **NOT_RUN**.
-- **Operación pendiente:** ninguna a medias; el árbol compila, las suites JVM pasan, lint/arquitectura pasan y el instrumentado normal pasa en local y en CI. Red real/físico NO-RUN.
-- **Siguiente tarea exacta:** MIM-10 — E2E AirCat real (manifest/grant/download, revocación durante transferencia) si hay servidor autorizado; en su defecto MIM-11 estados restantes y MIM-09 recuperación/rollback.
-- **Después:** MIM-09 recuperación completa/rollback y MIM-03 mDNS/roster si se autoriza.
-- **Repo:** `/home/cristian/michi-music-mobile`, `master`, `6003e582` publicado (implementación `49a0109c` + evidencia `1edbf73f` + fix CI).
-- **Referencias:** Micro HEAD `b507b47...` pero working tree con 24 entradas R1.5, incluidos docs y tests nuevos (no tocado); Link `main` avanzó a `ea76ee0e` (R1.5) y está limpio. DRIFT registrado; el código sigue contra el pin R1.4 `8dad0fb5`. No adoptar R1.5 hasta commit/pin upstream.
-- **CI:** run `46099034554` (head `1edbf73f`) **FAIL** por el binding Koin ausente; run `46104446846` (head `6003e582`, fix) **SUCCESS** con los 9 jobs verdes (A lint, B unit normal, C unit fdroid, D Room, E build normal, F build fdroid, G instrumentado API 36, H UI7 gate, Quality Gate).
+- **Estado global:** base publicada `31fd1477e54242e2fbe0fd40ce4aadda8774166c` (`master`). LOTE 04 implementado en working tree, **sin commit ni push**.
+- **Baselines externos (convergencia, no blocker):** al inicio del lote, Micro `e0c552a` (R1.5) y Link `ea76ee0e`; durante el lote Antigravity publicó R1.6: Micro `6607bb4` (R1.6 + WebUI action registry; pin `710cc17`) y Link `710cc17`, con `vendor/michi-link` = `710cc17`. Mobile adoptó R1.5 y la convergencia R1.6 (TXT, `/discovery/status`, `/server/info`, TLS no configurado) de forma aditiva. El objetivo de convergencia es R1.6; su publicación no es un bloqueo.
+- **Avance Lote 04:** 97.0/100 del sprint (Whisker 12/12, mDNS 12/12, registro 10/10, UI 8/8, Home auth 17/18, AirCat 9/10, R1.5 12/12, SSE 7/7, Control 5/5, tests/laboratorio 5/6). Es implementación con diff/wiring; **no** certificación.
+- **Avance global MIM (implementación):** 95.0/100 (MIM-03 8, MIM-07 9, MIM-08 12, MIM-10 7, MIM-11 4.5); denominador global sin cambios.
+- **Verificación JVM:** link 255 tests PASS; app normalDebug 2970 PASS; app fdroidDebug 2970 PASS; core 1095 PASS; aircat 414 PASS; player 234 PASS; `./gradlew test` repo-wide PASS (workflow `a4606b507140139a83cf9b3771264ce6`, run 0037, 618 s; re-run final de app normal/fdroid y lint 0047 PASS). Re-ejecuciones dirigidas link/app normal PASS (runs 0036/0033/0034).
+- **Lint/APK:** `:app:lintNormalDebug` PASS (run 0047); `assembleNormalDebug/FdroidDebug/NormalRelease/FdroidRelease` PASS (runs 0050/0051/0052; los intentos conjuntos 0043/0049 fallaron dentro de `lintVitalAnalyzeNormalRelease` y pasaron al reintento individual, sin cambios de código). **Arquitectura:** `python3 tools/check_settings_architecture.py` PASS.
+- **Instrumentado:** `:app:connectedNormalDebugAndroidTest` en emulador API 36 — **PASS**, 232 tests, 0 fallos, 25 skipped, 5m04s (run 0048).
+- **Red real, AirCat E2E, Home E2E, físico y ZimaOS:** **NOT_RUN** (sin servidor autorizado vivo ni hardware físico).
+- **Trabajo pendiente exacto:** no quedan tareas de código R1.6 conocidas; ejecutar el laboratorio A–O (`docs/devices/INTEROP_LAB_LOTE04.md`) contra Micro R1.6 en LAN/ZimaOS cuando haya entorno autorizado, con `p50/p95` reales. No repetir Lote 02/03.
+- **Repo:** `/home/cristian/michi-music-mobile`; solo Mobile modificado. Micro/Link/Player/Stream intactos.
+- **Bloqueos reales de código:** ninguno. Límite de certificación: no hay servidor Micro vivo en LAN/ZimaOS ni dispositivo físico en esta sesión (`REAL_NETWORK`/`PHYSICAL_ANDROID`/`ZIMAOS_PHYSICAL` = NOT_RUN). La evolución upstream R1.5→R1.6 es convergencia, no blocker (D029).
 
-## Corrección post-publicación (2026-11-28)
+## Cambios principales LOTE 04
 
-- **Causa raíz:** `HomeEnrollmentCoordinator` y `HomeSessionAuthority` (LOTE 02/03) resuelven `HomeMembershipPersistence`, pero `SyncModule` sólo registraba `HomeMembershipStore`. La app y los tests instrumentados fallaban al crear `PlaybackSessionManager` con `NoDefinitionFoundException`.
-- **Fix:** binding `single<HomeMembershipPersistence> { get<HomeMembershipStore>() }`; una sola instancia del store.
-- **Validación local:** `:app:connectedNormalDebugAndroidTest` PASS — 232 tests, 0 fallos, 25 skipped. El "track missing" que apareció en el AVD local era estado residual (31 filas viejas en MediaStore); con MediaStore limpio el test original pasa en 15 s y no se modificó ningún test.
-- **CI final:** run `46104446846` (head `6003e582`) **SUCCESS** — 9/9 jobs verdes, incluido Job G (instrumentado normal API 36) y el Quality Gate. Este commit de evidencia sólo documenta ese resultado; no cambia código.
+1. **Whisker:** BLAKE3 directo, rate limit por fuente, replay/TTL/dedup, selección de interfaz multicast, TTL 1 y lock/lifecycle.
+2. **mDNS:** `MichiNsdDiscovery` con `NsdManager` actual (callback API 34), IPv4/IPv6, TXT, lost, restart por `ConnectivityManager`.
+3. **Registro/convergencia:** `MichiDiscoveryConvergence` agrupa por `michi_id`; `MichiDiscoveryVerifier` exige `/server/info` antes de `SERVER_VERIFIED`; `server_id`/`server_boot_id`/`home_id`/`receiver_id` separados.
+4. **UI:** `MichiDevicePhase` con estados honestos; diagnóstico técnico oculto hasta verificar/vincular.
+5. **Home auth:** política explícita `PUBLIC/LEGACY_DEVICE/HOME_SESSION/ADMIN`; lease con `homeId`+`clientMichiId`+`serverMichiId`+origen+SPKI+generación; sin fallback Home→legacy; `/server/info` público.
+6. **AirCat:** `pinnedAirCatSession` hereda el bearer Home verificado (bug de pérdida corregido).
+7. **R1.5:** jump por `queue_item_id`, `queue_id`, `expected_queue_version`, `server_boot_id`; add-next atómico; 409 tipados; lifecycle/nullable/mute; `reconcileQueue`.
+8. **SSE:** rebinding por generación Home, cierre de listeners viejos, refresco playback+queue, rechazo de eventos tardíos.
+9. **Control/handoff:** comandos canónicos y guard de IDs MediaStore/SAF.
 
-## Qué se completó en LOTE 03
+## Qué no repetir
 
-- MIM-03: `DeviceAccessState` (availability/identity/Home/authenticated/capabilities/authorization), proyección en roster/UI, gating AirCat, dedup por `michiId`, auditoría Whisker/mDNS/Tailscale.
-- MIM-09: handoff local→remote confirma track/índice/playing observados antes de pausar el origen; normaliza índice -1; no pausa si el destino no confirma.
-- MIM-07: reauth Home desde el polling y proveedor de token SSE que relee el bearer; no reutiliza token viejo.
-- MIM-11: badge Home enrolled/authenticated y runbook `docs/runbooks/HOME_ENROLLMENT.md`.
-
-## Qué se completó en LOTE 02
-
-- MIM-07: `HomeSessionAuthority` única (single-flight, TTL monotónico, generación, revocación, backoff con jitter, roles), instalación de token sólo mediante prueba criptográfica `VerifiedHomeSession`.
-- MIM-05.5: enrollment real en `MichiLinkTrustHost`/`DevicesScreen`: QR → request → pending → refresh/poll → approved → auth, estados honestos y cancelación.
-- MIM-03: distinción ausente/explícito-vacío/false en `server/info.features`; cache histórica sólo si el campo falta.
-- MIM-08: operaciones por instancia (`queue_item_id`) en jump/delete/reorder, postcondiciones exactas, estados CONFLICT/UNKNOWN_OUTCOME, lifecycle real y arreglo de unmute.
-- MIM-10.3: `AirCatOperationCoordinator` resuelve la sesión Home antes de credenciales legacy; sin fallback a SERVER_CODE.
-- EventClient: sin replay de eventos viejos y cancelación no tragada.
-
-## Qué falta (no repetir)
-
-1. **MIM-10:** E2E AirCat con manifest/grant/download reales y revocación durante transferencia.
-2. **MIM-11:** estados de enrollment en AirCatExperienceHost/SyncViewModel/ConnectionManager y diagnóstico de discovery.
-3. **MIM-09:** recuperación/rollback completo ante fallo de destino y pruebas de tracks faltantes/duplicados.
-4. **MIM-03:** mDNS (`_michi-link._tcp`) y Home roster no implementados; no adoptar R1.5 sin commit/pin.
-
-## Bloqueos
-
-- MS-001 (P0 documental) sigue abierto; Mobile ya usa vectores reales.
-- MS-002/MS-003 impiden jump/add-next atómicos.
-- MS-004 obliga a tolerar alias de repeat/shuffle.
-- MS-005 (nuevo): `unmute` del servidor impone volumen 80 en vez de restaurar el previo.
-- Sin servidor Micro autorizado vivo ni dispositivo físico; el emulador existe para instrumentación local.
+- No reinstalar, resetear, borrar memoria ni rehacer Lote 02/03.
+- No commit/push/merge/force sin autorización.
+- No escribir en Micro/Link/Player/Stream.

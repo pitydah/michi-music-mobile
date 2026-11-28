@@ -19,6 +19,7 @@ internal class LinkSignedAnnounceSecurity {
     enum class Level { VERIFIED, UNTRUSTED, INVALID }
 
     private val replay = LinkedHashMap<Pair<String, String>, Long>()
+    private val rate = LinkedHashMap<String, ArrayDeque<Long>>()
     private val urlDecoder = Base64.getUrlDecoder()
     private val urlEncoder = Base64.getUrlEncoder().withoutPadding()
 
@@ -40,6 +41,7 @@ internal class LinkSignedAnnounceSecurity {
             return if (msg.service.startsWith("michi-stream-")) Level.INVALID else Level.UNTRUSTED
         }
         if (!group.all { it }) return Level.INVALID
+        if (!allowSourceRate(sourceIp, nowMs)) return Level.INVALID
         if (msg.type != "announce" ||
             !msg.deviceId.matches(Regex("[A-Za-z0-9_-]{1,64}")) ||
             msg.name.isBlank() || msg.host.isBlank() || msg.port !in 1..65535 ||
@@ -68,20 +70,11 @@ internal class LinkSignedAnnounceSecurity {
         }.getOrDefault(false)
         if (!validSignature) return Level.INVALID
 
-        // Use the same fail-closed BLAKE3 availability rule as MichiIdentity.
-        // Link currently resolves BLAKE3 by reflection to support its pinned
-        // BouncyCastle 1.77 catalog without a static class-load crash.
-        val hash = runCatching {
-            val digest = Class.forName("org.bouncycastle.crypto.digests.Blake3Digest")
-                .getConstructor(Int::class.java).newInstance(256)
-            digest.javaClass.getMethod("update", ByteArray::class.java, Int::class.java, Int::class.java)
-                .invoke(digest, key, 0, key.size)
-            ByteArray(32).also { result ->
-                digest.javaClass.getMethod("doFinal", ByteArray::class.java, Int::class.java)
-                    .invoke(digest, result, 0)
-            }
-        }.getOrNull() ?: return Level.INVALID
-        if (urlEncoder.encodeToString(hash) != msg.michiId) return Level.INVALID
+        // MIM04-02: the identity hash is the same fail-closed BLAKE3 used by
+        // Home; no reflective class loading and no alternate digest.
+        val derived = org.michimusic.link.home.MichiIdentityHash.deriveMichiId(msg.publicKey)
+            ?: return Level.INVALID
+        if (derived != msg.michiId) return Level.INVALID
         val whenSigned = msg.timestampMs ?: return Level.INVALID
         if (whenSigned < 0 || nowMs < 0 ||
             (if (whenSigned >= nowMs) whenSigned - nowMs else nowMs - whenSigned) > 90_000L
@@ -106,7 +99,18 @@ internal class LinkSignedAnnounceSecurity {
     }
 
     @Synchronized
-    fun clear() { replay.clear() }
+    fun clear() { replay.clear(); rate.clear() }
+
+    /** Bounded per-source rate before asymmetric signature verification. */
+    private fun allowSourceRate(sourceIp: String, nowMs: Long): Boolean {
+        val key = sourceIp.ifBlank { "unknown" }
+        val window = rate.getOrPut(key) { ArrayDeque() }
+        while (window.isNotEmpty() && nowMs - window.first() > 10_000L) window.removeFirst()
+        if (window.size >= 32) return false
+        window.addLast(nowMs)
+        while (rate.size > 256) rate.remove(rate.keys.first())
+        return true
+    }
 
     private fun decoded(value: String, length: Int): ByteArray? = runCatching {
         urlDecoder.decode(value).takeIf { it.size == length &&

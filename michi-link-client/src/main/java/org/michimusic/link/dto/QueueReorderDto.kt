@@ -7,6 +7,8 @@ import kotlinx.serialization.Serializable
 data class QueueReorderRequest(
     @SerialName("item_ids") val itemIds: List<String>,
     @SerialName("queue_id") val queueId: String? = null,
+    @SerialName("expected_queue_version") val expectedQueueVersion: Long? = null,
+    @SerialName("server_boot_id") val serverBootId: String? = null,
 )
 
 @Serializable

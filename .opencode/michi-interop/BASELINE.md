@@ -1,26 +1,25 @@
 # Baseline
 
-## Última verificación: 2026-11-27 (LOTE 03, sin commit)
+## Última verificación: 2026-11-28 (LOTE 04, sin commit)
 
 | Repositorio | Rama | HEAD verificado | Árbol | Rol |
 |---|---|---|---|---|
-| `pitydah/michi-music-mobile` | `master` | `6003e582` (LOTE 02+03 + fix CI sobre `64db675e`) | limpio; CI `46104446846` verde | Único repo de desarrollo |
-| `pitydah/michi-micro-server` | `refactor/killcritic-interop-r1` (PR #26) | `b507b47ebd9dec17740ca26d9da8ddb8b045735b` | limpio | Referencia SOLO LECTURA |
-| `pitydah/michi-link` | `main` | **DRIFT**: `ea76ee0e3ffabf23c921db71454cd6294b7ae960` (R1.5); baseline de código fijado `8dad0fb5` | limpio | Referencia SOLO LECTURA / norma |
+| `pitydah/michi-music-mobile` | `master` | `31fd1477e54242e2fbe0fd40ce4aadda8774166c` + working tree LOTE 04 | limpio al inicio; cambios LOTE 04 sin commit | Único repo de desarrollo |
+| `pitydah/michi-micro-server` | `refactor/killcritic-interop-r1` (PR #26) | **`6607bb4654f441482e9b95343ce5bf04daa02be4`** (R1.6 + WebUI action registry; pin 710cc17) | limpio | Referencia SOLO LECTURA |
+| `pitydah/michi-link` | `main` | **`710cc1753ed2534883469d72981dbaf7f99b766f`** (R1.6) | limpio | Referencia SOLO LECTURA / norma |
 
-- Pin vendorizado por Micro: `8dad0fb51128df98422bd74968e75f0ae8f85ccf` (`git rev-parse HEAD:vendor/michi-link`). Coincide exactamente con `main` local de Link.
-- **DRIFT EXTERNO DETECTADO AL CIERRE:** Link `main` avanzó de `8dad0fb5` a `ea76ee0e` (R1.5: ML-001..004). Micro HEAD sigue `b507b47`, pero su working tree tiene 24 entradas modificadas/nuevas R1.5 (incluye docs/handoff, tests `interop_r1_5_*` y `vendor/michi-link` → `ea76ee0e`). MIM no escribió en ninguno; no se adopta R1.5 hasta que Micro lo commitee y fije el pin. El código/tests de LOTE 02 siguen contra R1.4 `8dad0fb5`.
-- CI GitHub `46064991170` (`972795f4`, intento 2): **SUCCESS**.
-- CI GitHub `46071123540` (`64db675e`, intento 1): **SUCCESS**, incluido Job A (Lint + arquitectura), Job G (instrumentado API 36) y Job F (F-Droid).
-- CI GitHub `46068074299` (`f8a37cf3`, intento 3): **SUCCESS** (histórico).
-- La rama de Micro es de interoperabilidad, **no** `main`; no se asumió que main incluya el PR #26.
-- Mobile partía limpio en `64db675e`; LOTE 02+03 está en `49a0109c`, la evidencia en `1edbf73f` y el fix de CI en `6003e582`. Los tres están publicados en `origin/master`; el run `46104446846` (head `6003e582`) está verde en los 9 jobs.
+- **R1.5 publicado al inicio del lote:** Micro `e0c552a` con `vendor/michi-link` = `ea76ee0e`; Link `main` = `ea76ee0e`.
+- **R1.6 publicado durante el lote (Antigravity concurrente):** Micro pasó a `6607bb4` (`db4a000` R1.6 discovery + `db7a2b6` pin docs + `6607bb4` WebUI action registry) y Link a `710cc17` (R1.6 universal discovery contract, mDNS TXT schema, diagnostics). `git rev-parse HEAD:vendor/michi-link` de Micro = `710cc1753ed2534883469d72981dbaf7f99b766f`. Mobile adopta los campos TXT R1.6 de forma aditiva; no se reescribió el código R1.5.
+- **CONVERGENCIA registrada (no blocker):** los reports de auditoría citan `e0c552a`/`ea76ee0e` como baseline leído al inicio; el estado final externo es `6607bb4`/`710cc17`, que es la línea de convergencia vigente. No se modificó ninguno. Un SHA upstream nuevo se compara contra Mobile; no se trata como bloqueo.
+- Micro PR #26 sigue **OPEN**; la rama de interoperabilidad no es `main`.
+- Mobile parte de `31fd1477` (evidencia del CI `46104446846`/`46105945553` verde). LOTE 04 trabaja en working tree, sin commit/push.
+- No se ejecutó `fetch`, `pull`, `checkout`, build ni escritura en Micro/Link durante la auditoría de LOTE 04.
 
 ## Compatibilidad fijada
 
-- Contratos: Link `8dad0fb5` (schemas, OpenAPI, vectores `micro-mobile-interop-vectors.json`, `aircat-golden-v1`).
-- Productor: Micro `b507b47` (handlers reales inspeccionados, no sólo documentación).
-- Mobile: cliente implementado contra ambos; donde el productor y el contrato difieren se abrió ticket y se eligió el camino seguro (ver `DECISIONS.md`).
+- Contratos: Link `ea76ee0e` (R1.5) + R1.6 aditivo `710cc17` (`mdns-txt-record.schema.json`, `discovery-diagnostics.schema.json`, `r16-universal-discovery-vectors.json`).
+- Productor: Micro `e0c552a` (R1.5), `db7a2b6` (R1.6 discovery) y `6607bb4` (WebUI action registry) inspeccionados, no sólo documentación.
+- Mobile: cliente implementado contra ambos; las divergencias documentales nuevas son MS-006..MS-008 y ML-005 (ver `docs/devices/DISCOVERY_INTEROP_AUDIT_LOTE04.md`).
 
 ## Comandos de verificación usados
 

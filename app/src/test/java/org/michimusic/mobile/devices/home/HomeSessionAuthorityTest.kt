@@ -227,6 +227,41 @@ class HomeSessionAuthorityTest {
         assertTrue(second.client.isHomeSessionValid())
     }
 
+    @Test
+    fun `same Home on a different origin or pin never reuses the lease`() = runTest {
+        var challenges = 0
+        val store = FakePersistence().apply { saveMembership(record()) }
+        val authority = authority(successEngine { challenges++ }, store,
+            dispatcher = StandardTestDispatcher(testScheduler))
+        val first = authority.ensureAuthenticated(anchor).getOrThrow()
+        assertTrue(first.matches(anchor))
+        assertTrue(first.client.homeAnchorRequired)
+        assertEquals(serverMichiId, first.client.pinnedServerMichiId)
+
+        val moved = anchor.copy(
+            pinnedBaseUrl = "https://other-origin.example:7443",
+            tlsSpkiSha256 = "sha256/" + "B".repeat(44),
+        )
+        val second = authority.ensureAuthenticated(moved).getOrThrow()
+        assertEquals(2, challenges)
+        assertTrue(second.generation > first.generation)
+        assertTrue(second.matches(moved))
+    }
+
+    @Test
+    fun `monotonic expiry forces a fresh authentication not a stale token`() = runTest {
+        var challenges = 0
+        var now = 1_000L
+        val store = FakePersistence().apply { saveMembership(record()) }
+        val authority = authority(successEngine { challenges++ }, store, now = { now },
+            dispatcher = StandardTestDispatcher(testScheduler))
+        val first = authority.ensureAuthenticated(anchor).getOrThrow()
+        now = first.expiresAtMonotonicMs + 1
+        val second = authority.ensureAuthenticated(anchor).getOrThrow()
+        assertEquals(2, challenges)
+        assertTrue(second.generation > first.generation)
+    }
+
     private fun record() = HomeMembershipStore.MembershipRecord(
         homeId = homeId,
         sourceMichiId = serverMichiId,

@@ -163,7 +163,17 @@ fun DeviceDetailSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 TrustBadge(status = deviceItem.trustStatus)
-                ConnectionBadge(status = deviceItem.connectionStatus)
+                if (deviceItem.phase !in setOf(
+                        MichiDevicePhase.TLS_NOT_CONFIGURED,
+                        MichiDevicePhase.TLS_ERROR,
+                        MichiDevicePhase.PROTOCOL_ERROR,
+                        MichiDevicePhase.IDENTITY_CHANGED,
+                        MichiDevicePhase.REVOKED,
+                    )
+                ) {
+                    ConnectionBadge(status = deviceItem.connectionStatus)
+                }
+                PhaseBadge(label = deviceItem.phaseLabel, phase = deviceItem.phase)
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -242,8 +252,25 @@ fun DeviceDetailSheet(
             }
 
             // Technical Details Collapsible Section
-            // Device identity disclosure is a recessed instrument panel; its
-            // announced properties must not be presented as physical verification.
+            // MIM04-05: diagnostics are only shown for an identity/capabilities
+            // verified or already paired device. A LAN announcement alone never
+            // exposes a false instrument panel.
+            val canShowDiagnostics = deviceItem.capabilitiesVerified ||
+                deviceItem.homeAuthorized || deviceItem.authenticated ||
+                deviceItem.trustStatus in setOf(
+                    DeviceTrustStatus.TRUSTED,
+                    DeviceTrustStatus.HOME_ENROLLED,
+                    DeviceTrustStatus.HOME_AUTHENTICATED,
+                )
+            if (!canShowDiagnostics) {
+                Text(
+                    text = "Los detalles técnicos aparecen cuando el nodo verifica su identidad y capacidades.",
+                    style = MichiTypography.metadata,
+                    color = TextMuted,
+                    modifier = Modifier.testTag("device_diagnostics_withheld"),
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+            } else {
             AeroSurface(
                 role = AeroSurfaceRole.Content,
                 finish = AeroFinish.Inset,
@@ -295,16 +322,54 @@ fun DeviceDetailSheet(
                             TechnicalDetailItem("IP / Puerto", "${deviceItem.ip}:${deviceItem.port}")
                             TechnicalDetailItem("Tipo de nodo", deviceItem.deviceType)
                             deviceItem.underlyingDevice?.let { dev ->
+                                dev.serverReady?.let {
+                                    TechnicalDetailItem("Servidor listo", if (it) "Sí" else "No")
+                                }
+                                dev.serverTlsReady?.let {
+                                    TechnicalDetailItem(
+                                        "TLS / Home",
+                                        if (it) "Configurado" else "No configurado — Home/AirCat no disponibles",
+                                    )
+                                }
                                 if (dev.roles.isNotEmpty()) {
                                     TechnicalDetailItem("Roles", dev.roles.joinToString(", "))
                                 }
                                 if (dev.features.isNotEmpty()) {
                                     TechnicalDetailItem("Features", dev.features.joinToString(", "))
                                 }
+                                dev.discoveryStatus?.let { status ->
+                                    TechnicalDetailItem(
+                                        "Whisker",
+                                        if (status.whisker.active) "Anunciando en ${status.whisker.multicastGroup}:${status.whisker.multicastPort}"
+                                        else "Inactivo${status.whisker.lastError?.let { ": $it" } ?: ""}",
+                                    )
+                                    TechnicalDetailItem(
+                                        "mDNS",
+                                        if (status.mdns.active) status.mdns.serviceType
+                                        else "Inactivo${status.mdns.lastError?.let { ": $it" } ?: ""}",
+                                    )
+                                    val selected = status.selectedInterfaces
+                                    if (selected.isNotEmpty()) {
+                                        TechnicalDetailItem(
+                                            "Interfaces",
+                                            selected.joinToString(", ") { "${it.name} ${it.ip}" },
+                                        )
+                                    }
+                                    if (status.bridgeIsolationDetected == true) {
+                                        TechnicalDetailItem(
+                                            "Red",
+                                            "Docker bridge aislado: usá network_mode host o IP manual",
+                                        )
+                                    }
+                                    if (status.warnings.isNotEmpty()) {
+                                        TechnicalDetailItem("Avisos", status.warnings.joinToString(" · "))
+                                    }
+                                }
                             }
                         }
                     }
                 }
+            }
             }
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -396,6 +461,33 @@ private fun TechnicalDetailItem(label: String, value: String) {
 }
 
 @Composable
+private fun PhaseBadge(label: String, phase: MichiDevicePhase) {
+    val color = when (phase) {
+        MichiDevicePhase.CONNECTED, MichiDevicePhase.AVAILABLE -> TertiaryCyan
+        MichiDevicePhase.VERIFYING, MichiDevicePhase.AUTHENTICATING,
+        MichiDevicePhase.RECONNECTING, MichiDevicePhase.MEMBER -> PrimaryPinkContainer
+        MichiDevicePhase.REVOKED, MichiDevicePhase.IDENTITY_CHANGED,
+        MichiDevicePhase.TLS_ERROR, MichiDevicePhase.PROTOCOL_ERROR -> ErrorColor
+        MichiDevicePhase.TLS_NOT_CONFIGURED -> Color(0xFFE5A93C)
+        MichiDevicePhase.OFFLINE -> TextMuted
+        else -> Color(0xFFE5A93C)
+    }
+    Box(
+        modifier = Modifier
+            .clip(MichiShapes.pill)
+            .background(color.copy(alpha = 0.12f))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        Text(
+            text = "● $label",
+            style = MichiTypography.microLabel,
+            color = color,
+            fontWeight = FontWeight.Medium,
+        )
+    }
+}
+
+@Composable
 private fun TrustBadge(status: DeviceTrustStatus) {
     val (color, text) = when (status) {
         DeviceTrustStatus.TRUSTED -> TertiaryCyan to "Vinculado"
@@ -423,8 +515,7 @@ private fun TrustBadge(status: DeviceTrustStatus) {
 }
 
 @Composable
-private fun ConnectionBadge(status: DeviceConnectionStatus) {
-    val (color, text) = when (status) {
+private fun ConnectionBadge(status: DeviceConnectionStatus) {    val (color, text) = when (status) {
         DeviceConnectionStatus.CONNECTED -> TertiaryCyan to "Conectado"
         DeviceConnectionStatus.CONNECTING -> PrimaryPinkContainer to "Conectando..."
         DeviceConnectionStatus.DISCONNECTED -> TextMuted to "Desconectado"

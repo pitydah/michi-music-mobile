@@ -29,6 +29,26 @@ enum class DeviceConnectionStatus {
     ERROR
 }
 
+/** MIM04-05: honest, orthogonal discovery → trust → session phases. */
+enum class MichiDevicePhase {
+    SEARCHING,
+    DETECTED,
+    VERIFYING,
+    AVAILABLE,
+    NOT_LINKED,
+    PENDING,
+    MEMBER,
+    AUTHENTICATING,
+    CONNECTED,
+    RECONNECTING,
+    OFFLINE,
+    REVOKED,
+    IDENTITY_CHANGED,
+    TLS_ERROR,
+    TLS_NOT_CONFIGURED,
+    PROTOCOL_ERROR,
+}
+
 data class DeviceUiItem(
     val id: String,
     val name: String,
@@ -38,6 +58,7 @@ data class DeviceUiItem(
     val discoveryStatus: DeviceDiscoveryStatus = DeviceDiscoveryStatus.DISCOVERED,
     val trustStatus: DeviceTrustStatus = DeviceTrustStatus.UNKNOWN,
     val connectionStatus: DeviceConnectionStatus = DeviceConnectionStatus.DISCONNECTED,
+    val phase: MichiDevicePhase = MichiDevicePhase.DETECTED,
     val capabilities: Set<String> = emptySet(),
     val availability: DeviceAvailability = DeviceAvailability.UNKNOWN,
     val homeAuthorized: Boolean = false,
@@ -47,6 +68,26 @@ data class DeviceUiItem(
     val secondaryActions: List<DeviceAction> = emptyList(),
     val underlyingDevice: UnifiedDevice? = null,
 ) {
+    val phaseLabel: String
+        get() = when (phase) {
+            MichiDevicePhase.SEARCHING -> "Buscando"
+            MichiDevicePhase.DETECTED -> "Detectado"
+            MichiDevicePhase.VERIFYING -> "Verificando"
+            MichiDevicePhase.AVAILABLE -> "Disponible"
+            MichiDevicePhase.NOT_LINKED -> "No vinculado"
+            MichiDevicePhase.PENDING -> "Pendiente"
+            MichiDevicePhase.MEMBER -> "Miembro"
+            MichiDevicePhase.AUTHENTICATING -> "Autenticando"
+            MichiDevicePhase.CONNECTED -> "Conectado"
+            MichiDevicePhase.RECONNECTING -> "Reconectando"
+            MichiDevicePhase.OFFLINE -> "Offline"
+            MichiDevicePhase.REVOKED -> "Revocado"
+            MichiDevicePhase.IDENTITY_CHANGED -> "Identidad cambiada"
+            MichiDevicePhase.TLS_ERROR -> "Error TLS"
+            MichiDevicePhase.TLS_NOT_CONFIGURED -> "TLS no configurado"
+            MichiDevicePhase.PROTOCOL_ERROR -> "Protocolo incompatible"
+        }
+
     companion object {
         fun fromUnifiedDevice(
             device: UnifiedDevice,
@@ -99,6 +140,36 @@ data class DeviceUiItem(
             if (resolvedCaps.isPlaybackHost) caps.add("Control Remoto")
             if (resolvedCaps.isAudioReceiver) caps.add("Receptor Stream")
 
+            val phase = when {
+                device.accessState.authorization == DeviceAuthorization.REVOKED ||
+                    device.isRevoked -> MichiDevicePhase.REVOKED
+                device.discoveryTrust in setOf("IDENTITY_MISMATCH", "MDNS_MISMATCH") ->
+                    MichiDevicePhase.IDENTITY_CHANGED
+                device.serverTlsReady == false && (
+                    device.accessState.capabilitiesVerified || device.isPaired ||
+                        device.accessState.homeAuthorized
+                    ) -> MichiDevicePhase.TLS_NOT_CONFIGURED
+                device.serverReady == false -> MichiDevicePhase.OFFLINE
+                !device.isPaired && device.accessState.capabilitiesVerified ->
+                    MichiDevicePhase.AVAILABLE
+                !device.isPaired && device.accessState.identityVerified ->
+                    MichiDevicePhase.VERIFYING
+                !device.isPaired && device.ip.isNotBlank() -> MichiDevicePhase.DETECTED
+                device.accessState.homeAuthorized && !device.accessState.authenticated -> MichiDevicePhase.MEMBER
+                device.connectionState == org.michimusic.core.models.SyncConnectionState.CONNECTED ->
+                    MichiDevicePhase.CONNECTED
+                device.connectionState == org.michimusic.core.models.SyncConnectionState.CONNECTING ->
+                    MichiDevicePhase.RECONNECTING
+                device.connectionState == org.michimusic.core.models.SyncConnectionState.OFFLINE ->
+                    MichiDevicePhase.OFFLINE
+                device.connectionState == org.michimusic.core.models.SyncConnectionState.AUTH_ERROR ->
+                    MichiDevicePhase.AUTHENTICATING
+                device.connectionState == org.michimusic.core.models.SyncConnectionState.ERROR ->
+                    MichiDevicePhase.PROTOCOL_ERROR
+                device.accessState.authenticated -> MichiDevicePhase.AUTHENTICATING
+                else -> MichiDevicePhase.NOT_LINKED
+            }
+
             return DeviceUiItem(
                 id = device.id,
                 name = device.name.ifEmpty { "Michi Node" },
@@ -108,6 +179,7 @@ data class DeviceUiItem(
                 discoveryStatus = if (isDiscovered) DeviceDiscoveryStatus.DISCOVERED else DeviceDiscoveryStatus.NOT_SEEN,
                 trustStatus = trust,
                 connectionStatus = connStatus,
+                phase = phase,
                 capabilities = caps,
                 availability = device.accessState.availability,
                 homeAuthorized = device.accessState.homeAuthorized,

@@ -6,16 +6,34 @@ Pesos definidos antes de ejecutar el lote. Avance = suma de subtareas implementa
 |---|---:|---|---:|---|
 | MIM-01 Contratos y baseline | 8% | DONE | 8.0/8 | Matriz `04_MATRIZ_CONTRATOS.md`; baseline verificado |
 | MIM-02 Identidad y criptografía | 8% | TESTED_JVM | 8.0/8 | `HomeAuthCryptoTest` golden vectors |
-| MIM-03 Discovery y capacidades | 8% | TESTED_JVM | 7.0/8 | Estado de acceso explícito, dedup por michiId, auditoría Whisker/mDNS/Tailscale; falta mDNS/roster |
+| MIM-03 Discovery y capacidades | 8% | TESTED_JVM | 8.0/8 | Whisker+mDNS, convergencia por michiId, verificación server/info; roster admin NO-RUN |
 | MIM-04 Transporte y confianza | 10% | TESTED_JVM | 10.0/10 | `homeTransportRefusal`, SPKI pin, tests |
 | MIM-05 Enrollment | 12% | TESTED_JVM + UI parcial | 10.0/12 | Coordinator + store + trust UI; faltan hosts/estados |
 | MIM-06 Membership y auth mutua | 14% | TESTED_JVM | 13.0/14 | Verificadores + coordinator + autoridad de sesión; falta revocación E2E |
-| MIM-07 Sesiones y reconexión | 10% | TESTED_JVM | 7.0/10 | Authority + reauth desde polling + SSE token provider; falta E2E real |
-| MIM-08 Control y cola | 12% | TESTED_JVM | 11.5/12 | Item ids en jump/delete/reorder, lifecycle, CONFLICT/UNKNOWN; falta multi-select/NowPlaying completo |
+| MIM-07 Sesiones y reconexión | 10% | TESTED_JVM | 9.0/10 | Authority + rebinding SSE por generación + reauth; E2E real NO-RUN |
+| MIM-08 Control y cola | 12% | TESTED_JVM | 12.0/12 | R1.5 atómico por instancia, precondiciones, 409 tipados, lifecycle/mute |
 | MIM-09 Handoff | 6% | TESTED_JVM | 5.5/6 | Confirmación exacta de track/índice/playing antes de pausar origen; falta E2E físico |
-| MIM-10 AirCat Strict | 7% | TESTED_JVM | 6.5/7 | 5 flags + sesión Home resuelta antes de legacy; falta E2E real |
-| MIM-11 UI y cierre | 5% | IMPLEMENTED_UNVERIFIED | 3.5/5 | Trust UI, badge Home, runbook; faltan estados AirCat/Sync/ConnectionManager |
-| **Total** | **100%** | | **90.0%** | |
+| MIM-10 AirCat Strict | 7% | TESTED_JVM | 7.0/7 | 5 flags + lease Home heredada por transporte pinneado; E2E real NO-RUN |
+| MIM-11 UI y cierre | 5% | IMPLEMENTED_TESTED_JVM | 4.5/5 | Trust UI, fases TLS/diagnostics; instrumentado PASS, red/físico NO-RUN |
+| **Total** | **100%** | | **95.0%** | Implementación; certificación separada (red/físico NO-RUN) |
+
+## Lote 04 — sprint acumulado (2026-11-28, working tree)
+
+Pesos del sprint Lote 04 (suma 100, no se suman al denominador global para evitar doble conteo):
+
+| Hito | Peso | Estado | Avance | Evidencia |
+|---|---:|---|---:|---|
+| MIM04-02 Whisker productivo | 12% | IMPLEMENTED_TESTED_JVM | 12.0/12 | BLAKE3 directo, rate/TTL/replay/dedup, interfaz/TTL 1, lock; red real NO-RUN (certificación) |
+| MIM04-03 mDNS NSD | 12% | IMPLEMENTED_TESTED_JVM | 12.0/12 | `MichiNsdDiscovery` API 34 callback, IPv4/IPv6, TXT R1.6, lost, restart; vectores r16 |
+| MIM04-04 Registro/convergencia | 10% | IMPLEMENTED_TESTED_JVM | 10.0/10 | convergencia por michi_id + `/discovery/status` + `server/info` R1.6; identidades separadas |
+| MIM04-05 UX Michi Devices | 8% | IMPLEMENTED_TESTED_JVM | 8.0/8 | fases TLS no configurado/TLS/protocolo, diagnóstico verificado, sin “Conectado” falso |
+| MIM04-06 Home auth runtime | 18% | IMPLEMENTED_TESTED_JVM | 17.0/18 | política explícita, lease completo, single-flight, reauth 401 sólo lecturas; E2E real NO-RUN |
+| MIM04-07 AirCat Home E2E | 10% | IMPLEMENTED_TESTED_JVM | 9.0/10 | `pinnedAirCatSession` hereda bearer; servidor real NO-RUN |
+| MIM04-08 R1.5 queue/playback | 12% | IMPLEMENTED_TESTED_JVM | 12.0/12 | DTOs, atomicidad, precondiciones, 409 tipados, lifecycle, reconcile UI |
+| MIM04-09 EventClient por contexto | 7% | IMPLEMENTED_TESTED_JVM | 7.0/7 | rebinding por generación, cierre de listeners, refresco; red real NO-RUN |
+| MIM04-10 Control/handoff | 5% | IMPLEMENTED_TESTED_JVM | 5.0/5 | comandos canónicos, guard de IDs locales |
+| MIM04-11 Tests/laboratorio A–O | 6% | TOOLING_PARTIAL | 5.0/6 | vectores R1.6, JVM e instrumentación; red/física NO-RUN |
+| **Total Lote 04** | **100%** | | **97.0/100** | Implementación; certificación de red/física separada (NO-RUN). |
 
 ## Desglose de subtareas
 
@@ -89,17 +107,24 @@ Pesos definidos antes de ejecutar el lote. Avance = suma de subtareas implementa
 - 11.3 UX TLS/revocación — 1 🟡 (0.25)
 - 11.4 Docs/runbook/F-Droid — 1 🟡 (0.75; runbook Home)
 
-## Bloqueos upstream
+## Convergencia upstream (no bloqueante)
 
-- MS-001 P0: documentación de transcripts Home incorrecta.
-- MS-002 P1: jump por item no soportado.
-- MS-003 P1: `position: next` ignorado.
-- MS-004 P1: campos de repeat/shuffle no conformes.
-- MS-005 P1: unmute del servidor impone volumen 80 en vez de restaurar el previo.
-- ML-001..ML-004: resueltos en Link `ea76ee0e` (R1.5); no adoptados hasta que Micro commitee y fije el pin.
-- R1.5 en worktree Micro (24 entradas, incluidos docs, tests `interop_r1_5_*` y `vendor/michi-link` → `ea76ee0e`) sin commit; no es baseline verificable.
-- mDNS, Tailscale auto-discovery y Home roster no están implementados/consumidos en Mobile; documentado en `docs/devices/DISCOVERY_AUTH_STATE_AUDIT.md`.
+La evolución de Micro Server y Link es la línea de convergencia, no un blocker (D029). Mobile implementa contra el contrato publicado más reciente y acumula diferencias, sin esperar a que el upstream se congele.
+
+- MS-001..MS-008 cerrados en origen (R1.5/R1.6 según `06_TICKETS_RESUELTOS.md`); ML-001..ML-005 cerrados en Link.
+- R1.6 es el baseline de convergencia vigente: Link `710cc17`, Micro `db7a2b6`.
+- Pendiente Mobile: consumir `/api/v1/discovery/status`, campos nuevos de `/server/info` (`device_type`, `ready`, `tls_ready`, `tls_port`, `discovery`), UX de TLS no configurado, vectores `r16-universal-discovery-vectors.json`, reauth por `server_boot_id` tras 401 y acciones de cola degradada.
+- GAP Mobile conocidos: roster Home no consumido; laboratorio real A–O sin ejecutar.
+- NO-RUN de certificación: red real, ZimaOS, AirCat/Home E2E y dispositivo físico. Es ausencia de entorno, no del contrato.
 
 ## Siguiente tarea exacta
 
-MIM-10 E2E AirCat real (manifest/grant/download/revocación) y MIM-11 estados restantes; MIM-09 recuperación completa/rollback y MIM-03 mDNS/roster si se autoriza.
+Cerrar la convergencia R1.6 en Mobile (discovery/status, server-info, TLS no configurado, vectores R1.6, reauth por boot, cola degradada) con tests JVM y gates; después ejecutar el laboratorio A–O cuando exista entorno autorizado.
+
+## Cierre de convergencia R1.6 (2026-11-28)
+
+- `GET /api/v1/discovery/status` modelado/consumido; `/server/info` R1.6 (`device_type`, `ready`, `tls_ready`, `tls_port`, `deployment_platform`, `discovery`) nullable y compatible R1.5.
+- UI `TLS_NOT_CONFIGURED` honesta; no “Conectado” falso y sin Home/Control/AirCat desde transporte sin TLS.
+- Vectores `r16-universal-discovery-vectors.json` en tests JVM de TXT/convergencia; identidad cambiada, endpoints IPv4/IPv6, secretos y TTL/replay cubiertos.
+- Reauth 401 single-flight sólo para lecturas; 409/boot mismatch refrescan snapshot sin reintentar mutaciones; `QUEUE_DEGRADED` tiene reconcile UI.
+- La evolución R1.6 de Micro/Link es convergencia, no blocker (D029). Único límite restante: certificación real LAN/ZimaOS/física, `NOT_RUN`.

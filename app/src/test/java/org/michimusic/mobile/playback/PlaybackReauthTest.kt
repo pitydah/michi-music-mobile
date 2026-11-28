@@ -1,0 +1,124 @@
+package org.michimusic.mobile.playback
+
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.michimusic.core.models.SyncConnectionState
+import org.michimusic.link.ConnectionManager
+import org.michimusic.link.LinkClient
+import org.michimusic.link.LinkDiscovery
+import org.michimusic.link.PairedDevice
+import org.michimusic.link.PairedDeviceRegistry
+import org.michimusic.link.dto.PlaybackStateDto
+import org.michimusic.link.dto.QueueDto
+import org.michimusic.link.errors.LinkException
+import org.michimusic.mobile.devices.aircat.AirCatHomeAnchor
+import org.michimusic.mobile.devices.aircat.AirCatHomeAuthorityProvider
+import org.michimusic.mobile.devices.home.HomeSessionAuthority
+import org.michimusic.mobile.devices.home.HomeSessionLease
+import org.michimusic.player.AudioController
+import org.michimusic.player.PlayerDependencies
+import org.michimusic.player.PlayerState
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PlaybackReauthTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val homeId = "H".repeat(43)
+    private val serverId = "S".repeat(43)
+    private val origin = "https://music.local:8443"
+    private val spki = "sha256/" + "A".repeat(44)
+    private val anchor = AirCatHomeAnchor(
+        homeId = homeId,
+        authorityMichiId = homeId,
+        authorityPublicKeyBase64Url = "R".repeat(43),
+        sourceMichiId = serverId,
+        tlsSpkiSha256 = spki,
+        pinnedBaseUrl = origin,
+    )
+
+    @Before
+    fun setup() {
+        Dispatchers.setMain(dispatcher)
+        PlayerDependencies.resetTestingOverrides()
+    }
+
+    @After
+    fun tearDown() {
+        PlayerDependencies.resetTestingOverrides()
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `401 on a home read reauthenticates once and applies only the fresh snapshot`() = runTest(dispatcher) {
+        val old = mockk<LinkClient>(relaxed = true)
+        val fresh = mockk<LinkClient>(relaxed = true)
+        coEvery { old.getPlaybackState() } returns Result.failure(LinkException.Unauthorized)
+        coEvery { fresh.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(state = "playing", playing = true, title = "Fresh", trackId = "track-fresh", queueIndex = 0),
+        )
+        coEvery { fresh.getQueue() } returns Result.success(QueueDto())
+        val oldLease = HomeSessionLease(
+            client = old, homeId = homeId, serverMichiId = serverId,
+            clientMichiId = "C".repeat(43), canonicalOrigin = origin,
+            tlsSpkiSha256 = spki, generation = 1, expiresAtMonotonicMs = Long.MAX_VALUE,
+            roles = setOf("music_player"),
+        )
+        val freshLease = oldLease.copy(client = fresh, generation = 2)
+        val homeSession = mockk<HomeSessionAuthority>(relaxed = true)
+        every { homeSession.currentLease(any()) } returns oldLease
+        coEvery { homeSession.ensureAuthenticated(anchor) } returnsMany
+            listOf(Result.success(oldLease), Result.success(freshLease))
+        val registry = mockk<PairedDeviceRegistry>(relaxed = true)
+        every { registry.getAllDevices() } returns emptyList()
+        every { registry.getDevice("remote_1") } returns PairedDevice(
+            deviceId = "remote_1", deviceToken = "", lastUrl = origin, michiId = serverId,
+        )
+        val trust = object : AirCatHomeAuthorityProvider {
+            override fun anchorFor(homeId: String): AirCatHomeAnchor? = anchor
+            override fun anchorForSource(sourceMichiId: String): AirCatHomeAnchor? = anchor
+        }
+        val linkDiscovery = mockk<LinkDiscovery>(relaxed = true)
+        every { linkDiscovery.peers } returns MutableStateFlow(emptyMap())
+        val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
+            override fun getClient(deviceId: String): LinkClient? = null
+        }
+        connectionManager.updateState("remote_1", SyncConnectionState.CONNECTED)
+        val audioController = mockk<AudioController>(relaxed = true)
+        every { audioController.state } returns MutableStateFlow(PlayerState())
+        val manager = PlaybackSessionManager(
+            audioController = audioController,
+            connectionManager = connectionManager,
+            linkDiscovery = linkDiscovery,
+            registry = registry,
+            homeTrust = trust,
+            homeSession = homeSession,
+            ioDispatcher = dispatcher,
+        )
+        manager.attachRemote(
+            PlaybackEndpoint("remote_1", "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false),
+        ) { _, _ -> }
+        dispatcher.scheduler.advanceUntilIdle()
+
+        coVerify(exactly = 1) { old.getPlaybackState() }
+        verify(exactly = 1) { homeSession.invalidate(homeId, any(), false) }
+        coVerify(exactly = 2) { homeSession.ensureAuthenticated(anchor) }
+        coVerify(exactly = 1) { fresh.getPlaybackState() }
+        assertEquals("remote_1", manager.sessionState.value.activeEndpoint.id)
+        assertTrue(manager.sessionState.value.isRemoteActive)
+        assertEquals("track-fresh", manager.sessionState.value.currentTrack?.id)
+    }
+}

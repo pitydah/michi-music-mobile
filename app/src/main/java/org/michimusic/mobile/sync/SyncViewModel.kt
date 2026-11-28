@@ -29,6 +29,10 @@ import org.michimusic.link.LinkClient
 import org.michimusic.mobile.devices.aircat.experience.AirCatExperienceEngine
 import org.michimusic.mobile.devices.aircat.experience.AirCatOperationEngine
 import org.michimusic.link.LinkDiscovery
+import org.michimusic.link.MichiNsdDiscovery
+import org.michimusic.mobile.devices.link.MichiDiscoveryConvergence
+import org.michimusic.mobile.devices.link.MichiDiscoveryVerifier
+import org.michimusic.mobile.devices.link.MichiIdentityVerification
 
 
 import org.michimusic.link.PairedDeviceRegistry
@@ -104,6 +108,7 @@ class SyncViewModel(
     private val autoSyncScheduler: AutoSyncScheduler? = null,
     private val airCatHomeTrust: org.michimusic.mobile.devices.aircat.AirCatHomeAuthorityProvider? = null,
     private val homeSessionAuthority: org.michimusic.mobile.devices.home.HomeSessionAuthority? = null,
+    private val nsdDiscovery: MichiNsdDiscovery? = null,
     // A68-08: releasing the multicast socket must survive this ViewModel's death,
     // so the coordinator tears down on its own scope. Production uses IO; a test
     // that drives discovery deterministically passes its own scheduler.
@@ -124,14 +129,18 @@ class SyncViewModel(
         },
         homeAuthenticated = { sourceMichiId ->
             val anchor = airCatHomeTrust?.anchorForSource(sourceMichiId)
-            anchor != null && homeSessionAuthority?.currentLease()?.homeId == anchor.homeId
+            anchor != null && homeSessionAuthority?.currentLease()?.matches(anchor) == true
         },
     )
+    private val verificationJobs = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+    private val discoveryVerifier = MichiDiscoveryVerifier()
+    private val verifiedDiscoveries = MutableStateFlow<Map<String, MichiIdentityVerification>>(emptyMap())
     private val discoveryCoordinator by lazy {
         org.michimusic.mobile.devices.link.LinkDiscoveryCoordinator(
             linkDiscovery = linkDiscovery,
             scope = viewModelScope,
             teardownContext = discoveryTeardownContext,
+            nsdDiscovery = nsdDiscovery,
             onWindowFinished = {
                 if (_connectionState.value == SyncConnectionState.DISCOVERING) {
                     _connectionState.value = SyncConnectionState.DISCONNECTED
@@ -163,10 +172,15 @@ class SyncViewModel(
     val uiState: StateFlow<SyncUiState> = combine(
         combine(
             linkDiscovery.peers.map { it.values.toList() },
+            nsdDiscovery?.peers?.map { it.values.toList() }
+                ?: kotlinx.coroutines.flow.flowOf(emptyList()),
+            verifiedDiscoveries,
             _connectionState,
-            connectionManager.connectionStates
-        ) { peers, connState, connStates ->
-            Triple(peers, connState, connStates)
+            connectionManager.connectionStates,
+        ) { whisker, mdns, verified, connState, connStates ->
+            val converged = MichiDiscoveryConvergence.converge(whisker, mdns, verified)
+            requestDiscoveryVerification(converged)
+            Triple(converged, connState, connStates)
         },
         combine(
             _connectedPeer,
@@ -301,6 +315,39 @@ class SyncViewModel(
         }
     }
 
+
+    /** MIM04-04: verify each provisional peer's public server/info, bounded. */
+    private fun requestDiscoveryVerification(peers: List<DiscoveredPeer>) {
+        val eligible = peers.filter {
+            it.michiId.isNotBlank() &&
+                it.identityTrust in setOf("VERIFIED", "PROVISIONAL", "MDNS_HINT", "MDNS_MISMATCH") &&
+                verifiedDiscoveries.value[it.michiId] !is MichiIdentityVerification.Verified
+        }
+        val activeIds = eligible.map { it.michiId }.toSet()
+        verifiedDiscoveries.value = verifiedDiscoveries.value.filterKeys { it in activeIds }
+        eligible.take(8).forEach { peer ->
+            val key = "${peer.michiId}@${peer.ip}:${peer.port}"
+            if (verificationJobs[key]?.isActive == true) return@forEach
+            verificationJobs[key] = viewModelScope.launch {
+                try {
+                    val result = discoveryVerifier.verify(peer)
+                    if (result != null) {
+                        val previous = verifiedDiscoveries.value[peer.michiId]
+                        // A transient/single endpoint mismatch never erases a
+                        // previously verified identity for the same michi_id.
+                        if (result is MichiIdentityVerification.Verified ||
+                            previous !is MichiIdentityVerification.Verified
+                        ) {
+                            verifiedDiscoveries.value =
+                                verifiedDiscoveries.value + (peer.michiId to result)
+                        }
+                    }
+                } finally {
+                    verificationJobs.remove(key)
+                }
+            }
+        }
+    }
 
     fun startDiscovery() {
         if (!discoveryCoordinator.start()) return

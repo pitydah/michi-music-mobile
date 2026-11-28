@@ -103,21 +103,13 @@ class HomeQueueContractTest {
     }
 
     @Test
-    fun `jump resolves queue item id against the current version and posts only index`() = runTest {
+    fun `jump sends the queue item id atomically with no pre-read`() = runTest {
         var postedBody = ""
         var getCount = 0
         val engine = MockEngine { request ->
             if (request.method == HttpMethod.Get) {
                 getCount++
-                respond(
-                    """
-                    {"queue_id":"q-1","queue_version":7,"items":[
-                      {"id":"item-a","track_id":"t1","position":0},
-                      {"id":"item-b","track_id":"t1","position":1}
-                    ],"current_index":0}
-                    """.trimIndent(),
-                    HttpStatusCode.OK, jsonHeaders(),
-                )
+                respond("{}", HttpStatusCode.OK, jsonHeaders())
             } else {
                 assertEquals(HttpMethod.Post, request.method)
                 assertEquals("/api/v1/queue/jump", request.url.encodedPath)
@@ -125,27 +117,35 @@ class HomeQueueContractTest {
                 respond("""{"status":"ok","queue_version":8}""", HttpStatusCode.OK, jsonHeaders())
             }
         }
-        val result = client(engine = engine).jumpQueueToItem("item-b", expectedQueueVersion = 7)
+        val result = client(engine = engine).jumpQueueToItem(
+            "item-b",
+            expectedQueueVersion = 7,
+            queueId = "q-1",
+            serverBootId = "boot-1",
+        )
         assertTrue(result.isSuccess)
-        assertEquals(1, getCount)
-        assertTrue(postedBody.contains("\"index\":1"))
+        assertEquals(0, getCount)
+        assertTrue(postedBody.contains("\"queue_item_id\":\"item-b\""))
         assertTrue(postedBody.contains("\"queue_id\":\"q-1\""))
+        assertTrue(postedBody.contains("\"expected_queue_version\":7"))
+        assertFalse(postedBody.contains("\"index\""))
     }
 
     @Test
-    fun `jump fails closed when the observed version is stale`() = runTest {
+    fun `stale queue version is rejected by the server as a typed conflict`() = runTest {
         var posts = 0
         val engine = MockEngine { request ->
             if (request.method == HttpMethod.Post) posts++
             respond(
-                """{"queue_id":"q-1","queue_version":9,"items":[{"id":"item-a","track_id":"t1","position":0}],"current_index":0}""",
-                HttpStatusCode.OK, jsonHeaders(),
+                """{"error":{"code":"QUEUE_VERSION_CONFLICT","message":"stale",
+                    "details":{"expected_queue_version":7,"actual_queue_version":9}}}""",
+                HttpStatusCode.Conflict, jsonHeaders(),
             )
         }
         val result = client(engine = engine).jumpQueueToItem("item-a", expectedQueueVersion = 7)
         assertTrue(result.isFailure)
-        assertTrue(result.exceptionOrNull() is LinkException.SessionConflict)
-        assertEquals(0, posts)
+        assertTrue(result.exceptionOrNull() is LinkException.QueueVersionConflict)
+        assertEquals(1, posts)
     }
 
     @Test

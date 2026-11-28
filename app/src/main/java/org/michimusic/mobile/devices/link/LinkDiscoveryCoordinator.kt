@@ -27,6 +27,8 @@ internal class LinkDiscoveryCoordinator(
     // would release the multicast socket and lock — the window would end with the radio
     // still listening. This scope owns teardown only, and close() shuts it down.
     teardownContext: CoroutineContext = Dispatchers.IO,
+    // MIM04-03: mDNS shares the same foreground window; it is a locator only.
+    private val nsdDiscovery: org.michimusic.link.MichiNsdDiscovery? = null,
 ) {
     private companion object { const val DISCOVERY_WINDOW_MS = 35_000L }
 
@@ -48,6 +50,7 @@ internal class LinkDiscoveryCoordinator(
         val pendingStop = stopJob
         retainResultsOnStop = false
         _isActive.value = true
+        nsdDiscovery?.start()
         scanJob = scope.launch {
             try {
                 pendingStop?.join()
@@ -59,6 +62,7 @@ internal class LinkDiscoveryCoordinator(
                 // cancelled screen scope cannot be relied on to launch cleanup.
                 withContext(NonCancellable) {
                     closeMutex.withLock {
+                        nsdDiscovery?.stop(preservePeers = retainResultsOnStop && generation != epoch)
                         linkDiscovery.stop(preservePeers = retainResultsOnStop && generation != epoch)
                     }
                 }
@@ -93,7 +97,10 @@ internal class LinkDiscoveryCoordinator(
                 // This is a second idempotent guard for a scan that never
                 // started; an active scan also cleans itself in its finally.
                 withContext(NonCancellable) {
-                    closeMutex.withLock { linkDiscovery.stop(preservePeers = preserveResults) }
+                    closeMutex.withLock {
+                        nsdDiscovery?.stop(preservePeers = preserveResults)
+                        linkDiscovery.stop(preservePeers = preserveResults)
+                    }
                 }
             }
         }

@@ -22,4 +22,15 @@ sealed class LinkException(message: String) : Exception(message) {
     data object RevocationStoreUnavailable : LinkException("Estado de revocación no disponible; reintento seguro")
     data class QueueDegraded(val reason: String) : LinkException("Cola degradada: $reason")
     data class MembershipRejected(val code: String, override val message: String) : LinkException(message)
+
+    // R1.5 atomic queue preconditions. A 409 is never blindly retried: the
+    // caller refreshes info+queue and re-evaluates the user intent.
+    data class ServerBootMismatch(val expected: String, val actual: String) :
+        LinkException("El servidor cambió de proceso; actualizá la cola")
+    data class QueueIdMismatch(val expected: String, val actual: String) :
+        LinkException("La cola activa es otra; actualizá la cola")
+    data class QueueVersionConflict(val expected: Long, val actual: Long) :
+        LinkException("La cola cambió; actualizá antes de reintentar")
+    data object QueueItemNotFound : LinkException("El ítem de cola ya no existe")
+    data object ConflictingSelectors : LinkException("Selectores de cola contradictorios")
 }
