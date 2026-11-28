@@ -1,7 +1,6 @@
 package org.michimusic.link
 
 import android.content.Context
-import android.net.nsd.DiscoveryRequest
 import android.net.nsd.NsdManager
 import android.os.Build
 import android.net.nsd.NsdServiceInfo
@@ -114,12 +113,8 @@ class MichiNsdDiscovery(context: Context?) {
             }
         }
         return runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val request = DiscoveryRequest.Builder(SERVICE_TYPE).build()
-                manager.discoverServices(request, callbackExecutor, discoveryListener)
-            } else {
-                manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
-            }
+            // The 3-arg overload is the stable discovery API across API 31..36.
+            manager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
             true
         }.getOrElse {
             running = false
@@ -137,8 +132,8 @@ class MichiNsdDiscovery(context: Context?) {
         val callbacks = synchronized(serviceInfoCallbacks) {
             serviceInfoCallbacks.values.toList().also { serviceInfoCallbacks.clear() }
         }
-        callbacks.forEach { callback ->
-            runCatching { nsdManager?.unregisterServiceInfoCallback(callback) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            unregisterServiceInfoCallbacks(callbacks)
         }
         runCatching { nsdManager?.stopServiceDiscovery(discoveryListener) }
         if (networkCallbackRegistered) {
@@ -148,6 +143,14 @@ class MichiNsdDiscovery(context: Context?) {
         if (!preservePeers) {
             _peers.value = emptyMap()
             synchronized(serviceKey) { serviceKey.clear() }
+        }
+    }
+
+    @android.annotation.SuppressLint("NewApi")
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun unregisterServiceInfoCallbacks(callbacks: List<NsdManager.ServiceInfoCallback>) {
+        callbacks.forEach { callback ->
+            runCatching { nsdManager?.unregisterServiceInfoCallback(callback) }
         }
     }
 
@@ -186,6 +189,8 @@ class MichiNsdDiscovery(context: Context?) {
         drainResolveQueue()
     }
 
+    @android.annotation.SuppressLint("NewApi")
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun resolveWithCallback(manager: NsdManager, info: NsdServiceInfo) {
         lateinit var callback: NsdManager.ServiceInfoCallback
         callback = object : NsdManager.ServiceInfoCallback {
