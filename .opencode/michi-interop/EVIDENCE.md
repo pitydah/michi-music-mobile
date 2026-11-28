@@ -184,12 +184,14 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
   - El "track missing" observado en el AVD era estado residual: 31 filas de audio de ejecuciones previas en `MediaStore`. Al vaciarlas, el mismo test y toda la suite pasan; no es una regresión de producto.
 - **Re-run de CI:** run `46104446846` (head `6003e582`) **SUCCESS**. Job A (lint), B (unit normal), C (unit F-Droid), D (Room), E (build normal), F (build F-Droid), G (instrumentado normal API 36) y H (UI7 gate) verdes; Quality Gate verde. Ningún test fue modificado.
 
-## LOTE 04 — 2026-11-28 (working tree, sin commit)
+## LOTE 04 — 2026-11-28 (publicado)
 
-- **Base:** `31fd1477` (`master`, CI `46105945553` verde). Al inicio: Micro `e0c552a` (R1.5, PR #26) con `vendor/michi-link` = `ea76ee0e`; Link `ea76ee0e`. Durante el lote Antigravity publicó R1.6: Micro `6607bb4` (R1.6 + WebUI action registry), Link `710cc17`, pin `710cc17`. Mobile adoptó R1.5 y los campos TXT R1.6 aditivos. R1.6 es la línea de convergencia, no un blocker (D029).
+- **Base:** `31fd1477` (CI `46105945553` verde). Al inicio: Micro `e0c552a` (R1.5, PR #26) con `vendor/michi-link` = `ea76ee0e`; Link `ea76ee0e`. Durante el lote Antigravity publicó R1.6: Micro `6607bb4` (R1.6 + WebUI action registry), Link `710cc17`, pin `710cc17`. Mobile adoptó R1.5 y la convergencia R1.6. R1.6 es la línea de convergencia, no un blocker (D029).
 - **Workflow gradle-run:** `a4606b507140139a83cf9b3771264ce6`; cero `./gradlew` directo.
 - **Skills cargados:** `using-chrisbanes-skills`, `to-plan`, `gradle-run`, `kotlin-api-design`, `kotlin-concurrency-and-flow` (más los de LOTE 02/03 ya documentados).
 - **Alcance:** MIM04-01..11. Solo Mobile; Micro/Link/Player/Stream intactos.
+- **Commits:** `526b6920` implementación; `64aca708` fix de lint NSD; commit docs de evidencia final.
+- **CI:** run `46172782783` (head `526b6920`) FAIL en Job A por `MissingPermission`/`NewApi` en `MichiNsdDiscovery`; fix `64aca708`; run `46173665896` (head `64aca708`) **SUCCESS 9/9** (A lint, B unit normal, C unit F-Droid, D Room, E build normal, F build F-Droid, G instrumentado API 36, H UI7, Quality Gate).
 
 ### Evidencia y límites
 
@@ -206,8 +208,8 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
   - `assembleNormalDebug assembleFdroidDebug assembleNormalRelease assembleFdroidRelease` — **PASS** (runs 0050/0051/0052; los intentos conjuntos 0043/0049 fallaron dentro de `lintVitalAnalyzeNormalRelease` y pasaron al reintento individual, sin cambio de código).
   - `python3 tools/check_settings_architecture.py` — **PASS**.
   - `git diff --check` — **PASS**.
-- **Instrumentado Android:** `:app:connectedNormalDebugAndroidTest` en emulador API 36 (Medium_Phone) — **PASS**, 232 tests, 0 fallos, 25 skipped, 5m04s (run 0048).
-- **NO-RUN:** `REAL_NETWORK`, `PHYSICAL_ANDROID`, `ZIMAOS_PHYSICAL`, AirCat E2E real, Home E2E real. No hay servidor autorizado vivo ni hardware físico en esta sesión.
+- **Instrumentado Android:** local `:app:connectedNormalDebugAndroidTest` API 36 — **PASS**, 232 tests, 0 fallos, 25 skipped, 5m04s (run 0048); CI Job G PASS en `46173665896`.
+- **NO-RUN:** `REAL_NETWORK`, `PHYSICAL_ANDROID`, `ZIMAOS_PHYSICAL`, AirCat E2E real, Home E2E real. No hay servidor autorizado vivo ni hardware físico en esta sesión. La evolución R1.6 no es blocker (D029).
 - **No se declara certificación** de discovery real, Home E2E, AirCat E2E, handoff físico ni Docker/ZimaOS por pasar JVM/CI.
 
 ### Evidencia específica MIM04

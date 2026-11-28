@@ -4,7 +4,7 @@
 
 | Repositorio | Rama | HEAD verificado | Árbol | Rol |
 |---|---|---|---|---|
-| `pitydah/michi-music-mobile` | `master` | `31fd1477e54242e2fbe0fd40ce4aadda8774166c` + working tree LOTE 04 | limpio al inicio; cambios LOTE 04 sin commit | Único repo de desarrollo |
+| `pitydah/michi-music-mobile` | `master` | implementación `526b6920`, fix `64aca708` + commit docs de evidencia (HEAD) | publicado; CI `46173665896` verde | Único repo de desarrollo |
 | `pitydah/michi-micro-server` | `refactor/killcritic-interop-r1` (PR #26) | **`6607bb4654f441482e9b95343ce5bf04daa02be4`** (R1.6 + WebUI action registry; pin 710cc17) | limpio | Referencia SOLO LECTURA |
 | `pitydah/michi-link` | `main` | **`710cc1753ed2534883469d72981dbaf7f99b766f`** (R1.6) | limpio | Referencia SOLO LECTURA / norma |
 
@@ -12,7 +12,7 @@
 - **R1.6 publicado durante el lote (Antigravity concurrente):** Micro pasó a `6607bb4` (`db4a000` R1.6 discovery + `db7a2b6` pin docs + `6607bb4` WebUI action registry) y Link a `710cc17` (R1.6 universal discovery contract, mDNS TXT schema, diagnostics). `git rev-parse HEAD:vendor/michi-link` de Micro = `710cc1753ed2534883469d72981dbaf7f99b766f`. Mobile adopta los campos TXT R1.6 de forma aditiva; no se reescribió el código R1.5.
 - **CONVERGENCIA registrada (no blocker):** los reports de auditoría citan `e0c552a`/`ea76ee0e` como baseline leído al inicio; el estado final externo es `6607bb4`/`710cc17`, que es la línea de convergencia vigente. No se modificó ninguno. Un SHA upstream nuevo se compara contra Mobile; no se trata como bloqueo.
 - Micro PR #26 sigue **OPEN**; la rama de interoperabilidad no es `main`.
-- Mobile parte de `31fd1477` (evidencia del CI `46104446846`/`46105945553` verde). LOTE 04 trabaja en working tree, sin commit/push.
+- Mobile parte de `31fd1477` (CI `46104446846`/`46105945553` verde). LOTE 04 se publicó en `526b6920` + fix `64aca708`; CI `46173665896` 9/9 verde. El commit docs de evidencia es el HEAD final.
 - No se ejecutó `fetch`, `pull`, `checkout`, build ni escritura en Micro/Link durante la auditoría de LOTE 04.
 
 ## Compatibilidad fijada

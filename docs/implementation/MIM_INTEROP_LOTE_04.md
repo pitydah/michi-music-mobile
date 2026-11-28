@@ -1,7 +1,7 @@
 # MIM Interop — LOTE 04 (R1.5 + convergencia R1.6)
 
 **Fecha:** 2026-11-28
-**Base Mobile:** `31fd1477e54242e2fbe0fd40ce4aadda8774166c` + working tree, sin commit.
+**Base Mobile:** `31fd1477e54242e2fbe0fd40ce4aadda8774166c`; publicado en `526b6920` + fix `64aca708` + commit docs de evidencia.
 **Convergencia externa:** Micro `6607bb4654f441482e9b95343ce5bf04daa02be4` (R1.6 + WebUI action registry); Link `710cc1753ed2534883469d72981dbaf7f99b766f`; `vendor/michi-link` de Micro = `710cc17`. R1.6 es la línea vigente; su evolución es convergencia, **no** blocker (D029).
 
 ## 1. Qué se implementó
@@ -72,6 +72,7 @@
 | APK Normal/F-Droid debug+release | **PASS** (runs 0050/0051/0052; los intentos conjuntos 0043/0049 fallaron dentro de `lintVitalAnalyzeNormalRelease` y pasaron al reintento individual) |
 | Instrumentado Android API 36 | **PASS** — 232 tests, 0 fallos, 25 skipped |
 | Arquitectura / `git diff --check` | **PASS** |
+| CI `46173665896` (head `64aca708`) | **PASS 9/9** — A lint, B unit normal, C unit F-Droid, D Room, E/F builds, G instrumentado API 36, H UI7, Quality Gate |
 | Red real / Home E2E / AirCat E2E / físico / ZimaOS | **NOT_RUN** |
 
 JVM/contratos e instrumentación local se reportan por separado; ningún PASS de CI/JVM se presenta como certificación de red/física.
