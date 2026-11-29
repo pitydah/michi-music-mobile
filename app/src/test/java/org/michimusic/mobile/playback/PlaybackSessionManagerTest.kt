@@ -1226,7 +1226,7 @@ class PlaybackSessionManagerTest {
                 queueId = "q1",
                 queueVersion = 2,
             ))
-        coEvery { linkClient.reorderQueueItems(any(), any()) } returns Result.success(Unit)
+        coEvery { linkClient.reorderQueueItems(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { linkClient.getPlaybackState() } returns Result.success(playStateDto)
         coEvery { linkClient.getQueue() } returns Result.success(queueDto1) andThen Result.success(queueDto1) andThen Result.success(queueDto2)
 
@@ -1280,7 +1280,7 @@ class PlaybackSessionManagerTest {
         // 4. moveQueueItem
         manager.moveQueueItem(0, 1)
         testDispatcher.scheduler.advanceUntilIdle()
-        coVerify { linkClient.reorderQueueItems(listOf("item-2", "item-1"), "q1") }
+        coVerify { linkClient.reorderQueueItems(listOf("item-2", "item-1"), "q1", 2L, null) }
         verify(exactly = 0) { audioController.moveQueueItem(any(), any()) }
 
         // 5. playQueue in Remote Mode with Remote-playable track:

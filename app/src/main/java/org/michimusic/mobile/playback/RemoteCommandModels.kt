@@ -25,6 +25,13 @@ data class RemoteCommandRecord(
     val param: String? = null,
     val status: RemoteCommandStatus = RemoteCommandStatus.PENDING,
     val resultMessage: String? = null,
+    /** Immutable gesture snapshot; never replaced by a later queue refresh. */
+    val serverMichiId: String? = null,
+    val queueId: String? = null,
+    val expectedQueueVersion: Long? = null,
+    val serverBootId: String? = null,
+    val expectedTrackId: String? = null,
+    val sessionGeneration: Long? = null,
     val timestampMs: Long = System.currentTimeMillis()
 )
 

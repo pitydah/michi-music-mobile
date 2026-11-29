@@ -56,6 +56,8 @@ data class HomeSessionLease(
     val generation: Long,
     val expiresAtMonotonicMs: Long,
     val roles: Set<String>,
+    /** Trust-anchor epoch; changes on invalidate/revoke even if session generation is reused. */
+    val trustGeneration: Long = 0L,
 ) {
     fun isValid(nowMonotonicMs: Long): Boolean = nowMonotonicMs < expiresAtMonotonicMs
 
@@ -99,6 +101,7 @@ class HomeSessionAuthority(
     /** Guards generation check + lease publication against invalidation/revocation. */
     private val stateLock = Any()
     private val generation = AtomicLong(0L)
+    private val trustEpoch = AtomicLong(0L)
     private val _state = MutableStateFlow(HomeSessionState())
     val state: StateFlow<HomeSessionState> = _state.asStateFlow()
 
@@ -138,11 +141,39 @@ class HomeSessionAuthority(
             authMutex.withLock {
                 currentCoroutineContext().ensureActive()
                 val now = monotonicClock()
-                activeLease?.takeIf {
-                    it.matches(anchor) && it.isValid(now) &&
-                        activeClient?.isHomeSessionValid(wallClock()) == true
+                val identity = identityProvider()
+                    ?: return@withLock failure(
+                        "IDENTITY_UNAVAILABLE", "La identidad local no está disponible",
+                    )
+                val membership = runCatching {
+                    membershipStore.loadMembership(anchor.homeId)
+                }.getOrNull()?.membership
+                val currentMembership = membership != null &&
+                    membership.homeId == anchor.homeId &&
+                    membership.deviceMichiId == identity.michiId &&
+                    membership.devicePublicKey == identity.publicKeyBase64Url
+                activeLease?.takeIf { lease ->
+                    lease.matches(anchor) && lease.isValid(now) &&
+                        lease.clientMichiId == identity.michiId &&
+                        lease.trustGeneration == trustEpoch.get() &&
+                        activeAnchor == anchor && activeClient != null &&
+                        activeClient?.isHomeSessionValid(wallClock()) == true &&
+                        currentMembership
                 }?.let { return@withLock Result.success(it) }
 
+                // A regenerated local identity or replaced membership can never
+                // inherit the old token. Drop the transport before any retry.
+                if (activeLease?.clientMichiId?.let { it != identity.michiId } == true) {
+                    invalidateLocked(
+                        anchor.homeId,
+                        "La identidad local cambió; se requiere nueva membresía",
+                        clearMembership = false,
+                    )
+                    return@withLock failure(
+                        "IDENTITY_CHANGED",
+                        "La identidad local cambió; no se reutiliza la sesión anterior",
+                    )
+                }
                 closeActive()
                 if (now < retryAtMonotonicMs) {
                     return@withLock failure(
@@ -161,11 +192,6 @@ class HomeSessionAuthority(
                     serverMichiId = anchor.sourceMichiId,
                     generation = requestGeneration,
                 )
-                val identity = identityProvider()
-                    ?: return@withLock failGeneration(
-                        requestGeneration, "IDENTITY_UNAVAILABLE", "La identidad local no está disponible",
-                        HomeSessionPhase.IDENTITY_MISMATCH, permanent = true,
-                    )
                 val client = try {
                     clientFactory(anchor, identity.michiId).also {
                         it.homeAnchorRequired = true
@@ -226,6 +252,7 @@ class HomeSessionAuthority(
                             expiresAtMonotonicMs = expiresAt,
                             roles = membershipStore.loadMembership(anchor.homeId)
                                 ?.membership?.roles?.toSet().orEmpty(),
+                            trustGeneration = trustEpoch.get(),
                         )
                         val published = synchronized(stateLock) {
                             if (requestGeneration != generation.get() ||
@@ -322,6 +349,7 @@ class HomeSessionAuthority(
     fun invalidate(homeId: String? = null, reason: String = "Sesión Home invalidada", clearMembership: Boolean = false) {
         synchronized(stateLock) {
             generation.incrementAndGet()
+            trustEpoch.incrementAndGet()
             closeActive()
             retryAtMonotonicMs = 0L
             failedAttempts = 0
@@ -354,9 +382,46 @@ class HomeSessionAuthority(
         revokeLocked(homeId, reason, clearMembership)
     }
 
+    /** Only invalidates if the failed request used the current session generation. */
+    fun invalidateIfGeneration(
+        homeId: String,
+        expectedGeneration: Long,
+        reason: String = "Sesión Home invalidada",
+    ) {
+        synchronized(stateLock) {
+            if (_state.value.homeId != homeId || _state.value.generation != expectedGeneration) return
+            generation.incrementAndGet()
+            trustEpoch.incrementAndGet()
+            closeActive()
+            _state.value = HomeSessionState(
+                phase = HomeSessionPhase.ERROR,
+                homeId = homeId,
+                generation = generation.get(),
+                lastError = reason,
+            )
+        }
+    }
+
+    private fun invalidateLocked(homeId: String, reason: String, clearMembership: Boolean) {
+        synchronized(stateLock) {
+            generation.incrementAndGet()
+            trustEpoch.incrementAndGet()
+            closeActive()
+            if (clearMembership) runCatching { membershipStore.clearMembership(homeId) }
+            _state.value = HomeSessionState(
+                phase = if (clearMembership) HomeSessionPhase.NOT_ENROLLED else HomeSessionPhase.ERROR,
+                homeId = homeId,
+                serverMichiId = _state.value.serverMichiId,
+                generation = generation.get(),
+                lastError = reason,
+            )
+        }
+    }
+
     private fun revokeLocked(homeId: String?, reason: String, clearMembership: Boolean) {
         synchronized(stateLock) {
             generation.incrementAndGet()
+            trustEpoch.incrementAndGet()
             closeActive()
             retryAtMonotonicMs = 0L
             failedAttempts = 0

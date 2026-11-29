@@ -135,7 +135,7 @@ class MichiAuthPolicyTest {
         val client = client("https://music.local:8443", engine, pinned = true)
         client.homeAnchorRequired = true
         client.pinnedServerMichiId = serverMichiId
-        client.acceptVerifiedHomeSession(verified())
+        client.acceptVerifiedHomeSession(verified(), trustSpkiSha256 = pin)
         val pinned = client.pinnedAirCatSession(pin)
         assertTrue(pinned.isHomeSessionValid())
         assertEquals(client.homeSessionServer, pinned.homeSessionServer)
@@ -151,13 +151,57 @@ class MichiAuthPolicyTest {
         val client = client("https://music.local:8443", engine, pinned = true)
         client.homeAnchorRequired = true
         client.pinnedServerMichiId = serverMichiId
-        client.acceptVerifiedHomeSession(verified())
+        client.acceptVerifiedHomeSession(verified(), trustSpkiSha256 = pin)
         var leaseValid = true
         val pinned = client.pinnedAirCatSession(pin) { leaseValid }
         assertTrue(pinned.authorizationFor(MichiAuthPolicy.HOME_SESSION) is AuthAttachment.Bearer)
         leaseValid = false
         assertTrue(pinned.authorizationFor(MichiAuthPolicy.HOME_SESSION) is AuthAttachment.Refused)
         pinned.close()
+    }
+
+    @Test
+    fun `pinned transport refuses a pin the verified lease did not authorize`() {
+        val engine = MockEngine { respond("{}", HttpStatusCode.OK) }
+        val client = client("https://music.local:8443", engine, pinned = true)
+        client.homeAnchorRequired = true
+        client.pinnedServerMichiId = serverMichiId
+        client.acceptVerifiedHomeSession(verified(), trustSpkiSha256 = pin)
+        val otherPin = "sha256/" + Base64.getEncoder().encodeToString(ByteArray(32) { 8 })
+        val failure = runCatching { client.pinnedAirCatSession(otherPin) }.exceptionOrNull()
+        assertEquals("HOME_SESSION_PIN_MISMATCH", failure?.message)
+    }
+
+    @Test
+    fun `raw AirCat source refuses a pin the verified lease did not authorize`() {
+        val engine = MockEngine { respond("{}", HttpStatusCode.OK) }
+        val client = client("https://music.local:8443", engine, pinned = true)
+        client.homeAnchorRequired = true
+        client.pinnedServerMichiId = serverMichiId
+        client.acceptVerifiedHomeSession(verified(), trustSpkiSha256 = pin)
+        val otherPin = "sha256/" + Base64.getEncoder().encodeToString(ByteArray(32) { 9 })
+        val failure = runCatching {
+            client.pinnedOriginalFileSource(otherPin, "YWJj")
+        }.exceptionOrNull()
+        assertEquals("HOME_SESSION_PIN_MISMATCH", failure?.message)
+    }
+
+    @Test
+    fun `pinned transport refuses a client identity different from the lease`() {
+        val engine = MockEngine { respond("{}", HttpStatusCode.OK) }
+        val client = LinkClient.createForTest(
+            baseUrl = "https://music.local:8443",
+            clientDeviceId = "different-client".padEnd(43, 'x'),
+            httpClient = HttpClient(engine) {
+                install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
+            },
+            assumePinnedAirCatForTest = true,
+        )
+        client.homeAnchorRequired = true
+        client.pinnedServerMichiId = serverMichiId
+        client.acceptVerifiedHomeSession(verified(), trustSpkiSha256 = pin)
+        val failure = runCatching { client.pinnedAirCatSession(pin) }.exceptionOrNull()
+        assertEquals("HOME_SESSION_CLIENT_MISMATCH", failure?.message)
     }
 
     @Test

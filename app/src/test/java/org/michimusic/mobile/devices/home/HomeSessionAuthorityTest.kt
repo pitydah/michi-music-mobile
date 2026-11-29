@@ -29,6 +29,7 @@ import org.junit.Test
 import org.michimusic.link.LinkClient
 import org.michimusic.link.home.HomeEd25519
 import org.michimusic.link.home.HomeMembershipDto
+import org.michimusic.link.home.MichiIdentityHash
 import org.michimusic.link.identity.MichiSigner
 import org.michimusic.mobile.devices.aircat.AirCatHomeAnchor
 
@@ -270,6 +271,75 @@ class HomeSessionAuthorityTest {
         assertTrue(second.generation > first.generation)
     }
 
+
+    @Test
+    fun `a regenerated local identity never inherits the previous Home lease`() = runTest {
+        var challenges = 0
+        var currentSigner: MichiSigner = signer
+        val store = FakePersistence().apply { saveMembership(record()) }
+        val authority = HomeSessionAuthority(
+            coordinator = HomeEnrollmentCoordinator({ currentSigner }, store),
+            membershipStore = store,
+            identityProvider = { currentSigner },
+            clientFactory = { _, _ -> authClient(successEngine { challenges++ }) },
+            monotonicClock = { 0L },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        assertTrue(authority.ensureAuthenticated(anchor).isSuccess)
+
+        val newSeed = ByteArray(32) { 0x55 }
+        val newSigner = object : MichiSigner {
+            private val key = Ed25519PrivateKeyParameters(newSeed, 0)
+            override val publicKeyBase64Url: String = java.util.Base64.getUrlEncoder()
+                .withoutPadding().encodeToString(org.bouncycastle.crypto.params.Ed25519PublicKeyParameters(
+                    key.generatePublicKey().encoded, 0,
+                ).encoded)
+            override val michiId: String = MichiIdentityHash.deriveMichiId(publicKeyBase64Url)!!
+            override fun signCanonicalPayload(payload: ByteArray): String = HomeEd25519.sign(key, payload)
+        }
+        currentSigner = newSigner
+
+        val result = authority.ensureAuthenticated(anchor)
+        assertEquals("IDENTITY_CHANGED", (result.exceptionOrNull() as HomeSessionException).code)
+        assertNull(authority.currentLease())
+        assertEquals(1, challenges)
+    }
+
+    @Test
+    fun `replaced membership cannot keep a previously published lease`() = runTest {
+        var challenges = 0
+        val store = FakePersistence().apply { saveMembership(record()) }
+        val authority = authority(successEngine { challenges++ }, store,
+            dispatcher = StandardTestDispatcher(testScheduler))
+        assertTrue(authority.ensureAuthenticated(anchor).isSuccess)
+        store.saveMembership(record().copy(
+            membership = membership.copy(deviceMichiId = "other".padEnd(43, 'x')),
+        ))
+
+        val result = authority.ensureAuthenticated(anchor)
+        val code = (result.exceptionOrNull() as HomeSessionException).code
+        assertTrue("unexpected $code", code == "IDENTITY_CHANGED" || code == "NOT_ENROLLED")
+        assertNull(authority.currentLease())
+        assertEquals(1, challenges)
+    }
+
+    @Test
+    fun `a stale 401 generation cannot invalidate a newly renewed lease`() = runTest {
+        var challenges = 0
+        val store = FakePersistence().apply { saveMembership(record()) }
+        val authority = authority(successEngine { challenges++ }, store,
+            dispatcher = StandardTestDispatcher(testScheduler))
+        val first = authority.ensureAuthenticated(anchor).getOrThrow()
+        authority.invalidateIfGeneration(anchor.homeId, first.generation - 1, "old 401")
+        assertTrue(authority.currentLease() === first)
+        assertEquals(1, challenges)
+
+        authority.invalidateIfGeneration(anchor.homeId, first.generation, "current 401")
+        assertNull(authority.currentLease())
+        val second = authority.ensureAuthenticated(anchor).getOrThrow()
+        assertEquals(2, challenges)
+        assertTrue(second.generation > first.generation)
+    }
 
     @Test
     fun `invalidation during authentication cannot publish a stale lease`() = runTest {

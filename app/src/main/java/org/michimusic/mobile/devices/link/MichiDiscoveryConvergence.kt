@@ -36,10 +36,28 @@ sealed interface MichiIdentityVerification {
 object MichiDiscoveryConvergence {
     const val TTL_MS = 90_000L
 
+    /**
+     * Legacy/entity-map overload. MIM06-01 callers must prefer the
+     * per-observation overload below so evidence is not reused across endpoints.
+     */
     fun converge(
         whisker: List<DiscoveredPeer>,
         mdns: List<DiscoveredPeer>,
         verified: Map<String, MichiIdentityVerification>,
+        nowMs: Long = System.currentTimeMillis(),
+        ttlMs: Long = TTL_MS,
+    ): List<DiscoveredPeer> = converge(
+        whisker = whisker,
+        mdns = mdns,
+        verificationFor = { peer -> verified[peer.michiId] },
+        nowMs = nowMs,
+        ttlMs = ttlMs,
+    )
+
+    fun converge(
+        whisker: List<DiscoveredPeer>,
+        mdns: List<DiscoveredPeer>,
+        verificationFor: (DiscoveredPeer) -> MichiIdentityVerification?,
         nowMs: Long = System.currentTimeMillis(),
         ttlMs: Long = TTL_MS,
     ): List<DiscoveredPeer> {
@@ -66,7 +84,9 @@ object MichiDiscoveryConvergence {
             groups.getOrPut("id:$id") { mutableListOf() }.addAll(hint)
         }
 
-        return groups.values.mapNotNull { observations -> mergeGroup(observations, verified) }
+        return groups.values.mapNotNull { observations ->
+            mergeGroup(observations, verificationFor)
+        }
             .distinctBy { peer ->
                 when {
                     peer.identityTrust == "SERVER_VERIFIED" && peer.michiId.isNotBlank() -> "id:${peer.michiId}"
@@ -79,13 +99,20 @@ object MichiDiscoveryConvergence {
 
     private fun mergeGroup(
         observations: List<DiscoveredPeer>,
-        verified: Map<String, MichiIdentityVerification>,
+        verificationFor: (DiscoveredPeer) -> MichiIdentityVerification?,
     ): DiscoveredPeer? {
         if (observations.isEmpty()) return null
+        // A verified endpoint owns the entity projection. A different endpoint
+        // of the same identity remains a locator until its own context is
+        // verified; it never inherits this verification.
+        val verifiedObservation = observations.firstOrNull {
+            verificationFor(it) is MichiIdentityVerification.Verified
+        }
         val signed = observations.firstOrNull {
             it.identityTrust == "VERIFIED" && it.michiId.isNotBlank()
         }
-        val base = signed
+        val base = verifiedObservation
+            ?: signed
             ?: observations.firstOrNull { it.discoverySource == "whisker" }
             ?: observations.first()
         val michiId = base.michiId.ifBlank {
@@ -105,7 +132,10 @@ object MichiDiscoveryConvergence {
             .sortedWith(compareByDescending<MichiEndpointHint> { it.source == "whisker" }
                 .thenByDescending { it.lastSeenMs })
 
-        val verification = michiId.takeIf { it.isNotBlank() }?.let { verified[it] }
+        val verification = verifiedObservation?.let(verificationFor)
+            ?: observations.asSequence()
+                .mapNotNull(verificationFor)
+                .firstOrNull { it is MichiIdentityVerification.Mismatch }
         val sources = observations.map { it.discoverySource }.distinct()
         return when (verification) {
             is MichiIdentityVerification.Verified -> base.copy(

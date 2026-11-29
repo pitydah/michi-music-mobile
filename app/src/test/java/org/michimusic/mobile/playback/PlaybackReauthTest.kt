@@ -114,7 +114,7 @@ class PlaybackReauthTest {
         dispatcher.scheduler.advanceUntilIdle()
 
         coVerify(exactly = 1) { old.getPlaybackState() }
-        verify(exactly = 1) { homeSession.invalidate(homeId, any(), false) }
+        verify(exactly = 1) { homeSession.invalidateIfGeneration(homeId, 1L, any()) }
         coVerify(exactly = 2) { homeSession.ensureAuthenticated(anchor) }
         coVerify(exactly = 1) { fresh.getPlaybackState() }
         assertEquals("remote_1", manager.sessionState.value.activeEndpoint.id)

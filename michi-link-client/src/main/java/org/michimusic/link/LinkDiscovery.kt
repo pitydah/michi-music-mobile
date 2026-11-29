@@ -32,6 +32,8 @@ open class LinkDiscovery(
         private const val PEER_TIMEOUT_MS = 90_000L
         // A31: receiver-local bound, never an instruction to broadcast/poll.
         private const val MAX_OBSERVED_PEERS = 128
+        private const val MAX_CLIENT_PRESENCE_BYTES = 2048
+        private const val CLIENT_PRESENCE_INTERVAL_MS = 25_000L
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -44,6 +46,8 @@ open class LinkDiscovery(
     private val _events = MutableSharedFlow<DiscoveryEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<DiscoveryEvent> = _events.asSharedFlow()
 
+    @Volatile private var clientPresenceProvider: (() -> String?)? = null
+    @Volatile private var lastClientPresenceAtMs = 0L
     private var multicastLock: WifiManager.MulticastLock? = null
     @Volatile private var socket: MulticastSocket? = null
     @Volatile private var isRunning = false
@@ -89,12 +93,14 @@ open class LinkDiscovery(
                     runCatching { it.joinGroup(java.net.InetSocketAddress(group, MULTICAST_PORT), iface) }
                         .onFailure { _ -> runCatching { it.joinGroup(group) } }
                 } ?: it.joinGroup(group)
-                runCatching { it.timeToLive = 1 }
+                // ML-006 requires IPv4 TTL 2 for the additive client presence.
+                runCatching { it.timeToLive = 2 }
                 it.soTimeout = 1000
                 socket = it
                 // R1.7 bounded fast-discovery probe: a late client can wake
                 // the standard signed announcement without a unicast reply.
                 sendProbe(it, group)
+                maybeSendClientPresence(it, group, force = true)
             }
         } catch (_: Exception) {
             isRunning = false
@@ -112,8 +118,10 @@ open class LinkDiscovery(
                 val msg = json.decodeFromString<AnnounceMessage>(data)
                 val host = packet.address?.hostAddress ?: "unknown"
                 processAnnounce(msg, host)
+                maybeSendClientPresence(sock, group)
             } catch (_: java.net.SocketTimeoutException) {
                 cleanStalePeers()
+                maybeSendClientPresence(sock, group)
             } catch (error: Exception) {
                 // A malformed/untrusted UDP advertisement must not kill discovery.
                 // A closed socket during stop is a legitimate lifecycle transition.
@@ -209,6 +217,32 @@ open class LinkDiscovery(
         }
     }
 
+    /**
+     * ML-006 foreground presence. The provider returns a signed JSON datagram
+     * or null when the app is not in a foreground presence session. The
+     * sender shares the existing multicast socket; it never opens a listener.
+     */
+    fun setClientPresenceProvider(provider: (() -> String?)?) {
+        clientPresenceProvider = provider
+    }
+
+    private fun maybeSendClientPresence(
+        sock: MulticastSocket,
+        group: InetAddress,
+        force: Boolean = false,
+    ) {
+        val provider = clientPresenceProvider ?: return
+        val now = System.currentTimeMillis()
+        if (!force && now - lastClientPresenceAtMs < CLIENT_PRESENCE_INTERVAL_MS) return
+        val payload = runCatching { provider() }.getOrNull() ?: return
+        val bytes = payload.toByteArray(Charsets.UTF_8)
+        if (bytes.isEmpty() || bytes.size > MAX_CLIENT_PRESENCE_BYTES) return
+        runCatching {
+            sock.send(DatagramPacket(bytes, bytes.size, group, MULTICAST_PORT))
+            lastClientPresenceAtMs = now
+        }
+    }
+
     /** R1.7: one bounded multicast probe; never unicast, never a trust proof. */
     suspend fun requestImmediateAnnounce() = withContext(Dispatchers.IO) {
         val sock = socket ?: return@withContext
@@ -229,6 +263,7 @@ open class LinkDiscovery(
 
     suspend fun stop(preservePeers: Boolean = false) = withContext(Dispatchers.IO) {
         isRunning = false
+        lastClientPresenceAtMs = 0L
         closeSocket()
         releaseMulticastLock()
         if (!preservePeers) {

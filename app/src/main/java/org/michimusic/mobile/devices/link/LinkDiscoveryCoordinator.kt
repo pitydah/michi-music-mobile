@@ -52,12 +52,15 @@ internal class LinkDiscoveryCoordinator(
     /** Continuous presence reception while Michi Devices is visible. */
     val isReceiving: StateFlow<Boolean> = _isReceiving.asStateFlow()
 
+    /** Discovery session generation; endpoint evidence is never reused across it. */
+    val discoveryGeneration: Long get() = epoch
+
     private val teardownScope = CoroutineScope(SupervisorJob() + teardownContext)
     private val closeMutex = Mutex()
     private var scanJob: Job? = null
     private var bootstrapJob: Job? = null
     private var stopJob: Job? = null
-    private var epoch = 0L
+    @Volatile private var epoch = 0L
     private var retainResultsOnStop = false
     private var closed = false
 

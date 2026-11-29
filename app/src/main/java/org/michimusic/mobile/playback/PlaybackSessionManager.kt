@@ -497,7 +497,9 @@ class PlaybackSessionManager(
             anchor != null && homeSession != null
         ) {
             val previousGeneration = currentHomeLease()?.generation ?: 0L
-            homeSession.invalidate(anchor.homeId, "401 al leer playback", clearMembership = false)
+            homeSession.invalidateIfGeneration(
+                anchor.homeId, previousGeneration, "401 al leer playback",
+            )
             val renewed = homeSession.ensureAuthenticated(anchor).getOrNull() ?: return false
             if (renewed.generation <= previousGeneration) return false
             activeClient = renewed.client
@@ -522,7 +524,9 @@ class PlaybackSessionManager(
         if (homeSession == null) return
         scope.launch(ioDispatcher) {
             val previousGeneration = currentHomeLease()?.generation ?: 0L
-            homeSession.invalidate(anchor.homeId, "401 remoto", clearMembership = false)
+            homeSession.invalidateIfGeneration(
+                anchor.homeId, previousGeneration, "401 remoto",
+            )
             val lease = homeSession.ensureAuthenticated(anchor).getOrNull() ?: return@launch
             if (lease.generation <= previousGeneration) return@launch
             if (!isRemoteSelected || _sessionState.value.activeEndpoint.id != deviceId) return@launch
@@ -871,15 +875,23 @@ class PlaybackSessionManager(
             originalResult(success, message)
         }
         val handoffEpoch = nextSessionEpoch()
+        // The gesture owns this snapshot. A later refresh cannot silently
+        // substitute a different queue or position during the transfer.
+        val handoffQueue = _sessionState.value.queue
+        val handoffIndex = _sessionState.value.queueIndex
+        val handoffPosition = _sessionState.value.position
         _activeQueuePlaybackOp.set(null)
         if (target.isLocal) {
             // Handoff Remote -> Local (K46D-32)
             val prevEndpoint = _sessionState.value.activeEndpoint
             val client = currentClient(prevEndpoint.id)
             val wasPlaying = _sessionState.value.isPlaying
-            val q = _sessionState.value.queue
-            val idx = _sessionState.value.queueIndex
-            val pos = _sessionState.value.position
+            // If the audio collector has not published the queue yet, take the
+            // first snapshot before any suspend point. Never replace a snapshot
+            // that was already available at the gesture.
+            val q = handoffQueue.ifEmpty { _sessionState.value.queue }
+            val idx = if (handoffQueue.isEmpty()) _sessionState.value.queueIndex else handoffIndex
+            val pos = if (handoffQueue.isEmpty()) _sessionState.value.position else handoffPosition
 
             scope.launch {
                 // 1. Pause remote first to avoid two simultaneous audible sources (K46D-38)
@@ -1104,9 +1116,9 @@ class PlaybackSessionManager(
             }
 
             scope.launch {
-                val q = _sessionState.value.queue
-                val idx = _sessionState.value.queueIndex
-                val pos = _sessionState.value.position
+                val q = handoffQueue.ifEmpty { _sessionState.value.queue }
+                val idx = if (handoffQueue.isEmpty()) _sessionState.value.queueIndex else handoffIndex
+                val pos = if (handoffQueue.isEmpty()) _sessionState.value.position else handoffPosition
                 
                 if (q.isNotEmpty()) {
                     // Resolve/map track IDs to server catalog via multi-criteria. Must abort if unmapped tracks exist!
@@ -1483,12 +1495,23 @@ class PlaybackSessionManager(
         if (state.lastRemoteCommand?.let {
                 it.endpointId == targetEndpoint.id && it.status == RemoteCommandStatus.PENDING
             } == true) return
+        val expectedVersion = state.remoteQueueVersion.takeIf { state.remoteQueueVersionKnown }
+        val capturedQueueId = state.remoteQueueId.ifBlank { null }
+        val capturedBootId = state.remoteServerBootId.ifBlank { null }
+        val capturedServerId = registry.getDevice(targetEndpoint.id)?.effectiveMichiId
+            ?.takeIf { it.isNotBlank() }
         val cmd = RemoteCommandRecord(
             endpointId = targetEndpoint.id,
             epoch = opEpoch,
             action = "jump_queue_item",
             param = itemId,
             status = RemoteCommandStatus.PENDING,
+            serverMichiId = capturedServerId,
+            queueId = capturedQueueId,
+            expectedQueueVersion = expectedVersion,
+            serverBootId = capturedBootId,
+            expectedTrackId = expectedTrackId,
+            sessionGeneration = opEpoch,
         )
         _sessionState.value = state.copy(lastRemoteCommand = cmd)
         scope.launch {
@@ -1499,10 +1522,9 @@ class PlaybackSessionManager(
             val client = currentClient(targetEndpoint.id)
             val result = client?.jumpQueueToItem(
                 itemId = itemId,
-                expectedQueueVersion = _sessionState.value.remoteQueueVersion
-                    .takeIf { _sessionState.value.remoteQueueVersionKnown },
-                queueId = _sessionState.value.remoteQueueId.ifBlank { null },
-                serverBootId = _sessionState.value.remoteServerBootId.ifBlank { null },
+                expectedQueueVersion = expectedVersion,
+                queueId = capturedQueueId,
+                serverBootId = capturedBootId,
             )
             if (!stillCurrent()) return@launch
             val outcome = if (result?.isSuccess == true) {
@@ -1676,13 +1698,23 @@ class PlaybackSessionManager(
     fun removeQueueItem(itemId: String, expectedTrackId: String) {
         if (!isRemotePlaybackHost) return
         val targetEndpoint = _sessionState.value.activeEndpoint
+        val gesture = _sessionState.value
         val opEpoch = _sessionEpoch.get()
+        val expectedVersion = gesture.remoteQueueVersion.takeIf { gesture.remoteQueueVersionKnown }
+        val capturedQueueId = gesture.remoteQueueId.ifBlank { null }
+        val capturedBootId = gesture.remoteServerBootId.ifBlank { null }
         val cmd = RemoteCommandRecord(
             endpointId = targetEndpoint.id,
             epoch = opEpoch,
             action = "remove_queue_item",
             param = itemId,
             status = RemoteCommandStatus.PENDING,
+            serverMichiId = registry.getDevice(targetEndpoint.id)?.effectiveMichiId,
+            queueId = capturedQueueId,
+            expectedQueueVersion = expectedVersion,
+            serverBootId = capturedBootId,
+            expectedTrackId = expectedTrackId,
+            sessionGeneration = opEpoch,
         )
         _sessionState.value = _sessionState.value.copy(lastRemoteCommand = cmd)
         scope.launch {
@@ -1703,7 +1735,12 @@ class PlaybackSessionManager(
             }
             val index = snapshot.itemIds.indexOf(itemId)
             val observedTrackId = snapshot.effectiveTracks.getOrNull(index)?.trackId
-            if (index < 0 || observedTrackId != expectedTrackId ||
+            val gestureUnchanged = (gesture.queueItemIds.isEmpty() ||
+                snapshot.itemIds == gesture.queueItemIds) &&
+                (!gesture.remoteQueueVersionKnown ||
+                    snapshot.queueVersion == gesture.remoteQueueVersion) &&
+                (capturedQueueId == null || snapshot.queueId == capturedQueueId)
+            if (!gestureUnchanged || index < 0 || observedTrackId != expectedTrackId ||
                 snapshot.itemIds.count { it == itemId } != 1) {
                 _sessionState.value = _sessionState.value.copy(
                     lastRemoteCommand = cmd.copy(
@@ -1713,7 +1750,12 @@ class PlaybackSessionManager(
                 )
                 return@launch
             }
-            val result = client.removeQueueItem(itemId)
+            val result = client.removeQueueItem(
+                queueItemId = itemId,
+                queueId = capturedQueueId,
+                expectedQueueVersion = expectedVersion,
+                serverBootId = capturedBootId,
+            )
             if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != targetEndpoint.id) return@launch
             val outcome = if (result.isSuccess) {
                 val fresh = client.getQueue().getOrNull()
@@ -2615,23 +2657,32 @@ class PlaybackSessionManager(
     fun addToQueue(track: Track) {
         if (isRemotePlaybackHost) {
             val targetEndpoint = _sessionState.value.activeEndpoint
+            val gesture = _sessionState.value
             val opEpoch = _sessionEpoch.get()
             val client = currentClient(targetEndpoint.id)
+            val capturedQueueId = gesture.remoteQueueId.ifBlank { null }
+            val expectedVersion = gesture.remoteQueueVersion.takeIf { gesture.remoteQueueVersionKnown }
+            val capturedBootId = gesture.remoteServerBootId.ifBlank { null }
             val cmd = RemoteCommandRecord(
                 endpointId = targetEndpoint.id,
                 epoch = opEpoch,
                 action = "add_to_queue",
                 param = track.id,
                 status = RemoteCommandStatus.PENDING,
+                serverMichiId = registry.getDevice(targetEndpoint.id)?.effectiveMichiId,
+                queueId = capturedQueueId,
+                expectedQueueVersion = expectedVersion,
+                serverBootId = capturedBootId,
+                expectedTrackId = track.id,
+                sessionGeneration = opEpoch,
             )
             _sessionState.value = _sessionState.value.copy(lastRemoteCommand = cmd)
             scope.launch {
                 val result = client?.addQueueNext(
                     listOf(track.id),
-                    queueId = _sessionState.value.remoteQueueId.ifBlank { null },
-                    expectedQueueVersion = _sessionState.value.remoteQueueVersion
-                    .takeIf { _sessionState.value.remoteQueueVersionKnown },
-                    serverBootId = _sessionState.value.remoteServerBootId.ifBlank { null },
+                    queueId = capturedQueueId,
+                    expectedQueueVersion = expectedVersion,
+                    serverBootId = capturedBootId,
                 )?.map { it.effectiveItemIds.firstOrNull().orEmpty() }
                 if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != targetEndpoint.id) return@launch
                 val outcome = if (result != null && result.isSuccess) {
@@ -2676,13 +2727,22 @@ class PlaybackSessionManager(
         if (!isRemotePlaybackHost) return
         if (direction !in -1..1) return
         val targetEndpoint = _sessionState.value.activeEndpoint
+        val gesture = _sessionState.value
         val opEpoch = _sessionEpoch.get()
+        val capturedQueueId = gesture.remoteQueueId.ifBlank { null }
+        val expectedVersion = gesture.remoteQueueVersion.takeIf { gesture.remoteQueueVersionKnown }
+        val capturedBootId = gesture.remoteServerBootId.ifBlank { null }
         val cmd = RemoteCommandRecord(
             endpointId = targetEndpoint.id,
             epoch = opEpoch,
             action = "reorder_queue",
             param = "$itemId:${if (direction < 0) "up" else "down"}",
             status = RemoteCommandStatus.PENDING,
+            serverMichiId = registry.getDevice(targetEndpoint.id)?.effectiveMichiId,
+            queueId = capturedQueueId,
+            expectedQueueVersion = expectedVersion,
+            serverBootId = capturedBootId,
+            sessionGeneration = opEpoch,
         )
         _sessionState.value = _sessionState.value.copy(lastRemoteCommand = cmd)
         scope.launch {
@@ -2697,9 +2757,13 @@ class PlaybackSessionManager(
                 )
                 return@launch
             }
+            val gestureUnchanged = (gesture.queueItemIds.isEmpty() ||
+                snapshot.itemIds == gesture.queueItemIds) &&
+                (expectedVersion == null || snapshot.queueVersion == expectedVersion) &&
+                (capturedQueueId == null || snapshot.queueId == capturedQueueId)
             val from = snapshot.itemIds.indexOf(itemId)
             val to = from + direction
-            if (from < 0 || to !in snapshot.itemIds.indices) {
+            if (!gestureUnchanged || from < 0 || to !in snapshot.itemIds.indices) {
                 _sessionState.value = _sessionState.value.copy(
                     lastRemoteCommand = cmd.copy(
                         status = RemoteCommandStatus.CONFLICT,
@@ -2712,7 +2776,12 @@ class PlaybackSessionManager(
                 val moved = removeAt(from)
                 add(to, moved)
             }
-            val result = client.reorderQueueItems(order, snapshot.queueId.ifBlank { null })
+            val result = client.reorderQueueItems(
+                order,
+                queueId = capturedQueueId ?: snapshot.queueId.ifBlank { null },
+                expectedQueueVersion = expectedVersion,
+                serverBootId = capturedBootId,
+            )
             if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != targetEndpoint.id) return@launch
             val outcome = if (result.isSuccess) {
                 val fresh = client.getQueue().getOrNull()
@@ -2755,14 +2824,23 @@ class PlaybackSessionManager(
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         if (isRemotePlaybackHost) {
             val targetEndpoint = _sessionState.value.activeEndpoint
+            val gesture = _sessionState.value
             val opEpoch = _sessionEpoch.get()
             val client = currentClient(targetEndpoint.id)
+            val capturedQueueId = gesture.remoteQueueId.ifBlank { null }
+            val expectedVersion = gesture.remoteQueueVersion.takeIf { gesture.remoteQueueVersionKnown }
+            val capturedBootId = gesture.remoteServerBootId.ifBlank { null }
             val cmd = RemoteCommandRecord(
                 endpointId = targetEndpoint.id,
                 epoch = opEpoch,
                 action = "reorder_queue",
                 param = "$fromIndex->$toIndex",
                 status = RemoteCommandStatus.PENDING,
+                serverMichiId = registry.getDevice(targetEndpoint.id)?.effectiveMichiId,
+                queueId = capturedQueueId,
+                expectedQueueVersion = expectedVersion,
+                serverBootId = capturedBootId,
+                sessionGeneration = opEpoch,
             )
             _sessionState.value = _sessionState.value.copy(lastRemoteCommand = cmd)
             scope.launch {
@@ -2777,10 +2855,28 @@ class PlaybackSessionManager(
                     )
                     return@launch
                 }
+                val gestureUnchanged = (gesture.queueItemIds.isEmpty() ||
+                    snapshot.itemIds == gesture.queueItemIds) &&
+                    (expectedVersion == null || snapshot.queueVersion == expectedVersion) &&
+                    (capturedQueueId == null || snapshot.queueId == capturedQueueId)
+                if (!gestureUnchanged) {
+                    _sessionState.value = _sessionState.value.copy(
+                        lastRemoteCommand = cmd.copy(
+                            status = RemoteCommandStatus.CONFLICT,
+                            resultMessage = "La cola cambió desde el gesto; no se reordenó",
+                        ),
+                    )
+                    return@launch
+                }
                 val order = snapshot.itemIds.toMutableList()
                 val moved = order.removeAt(fromIndex)
                 order.add(toIndex.coerceIn(0, order.size), moved)
-                val result = client.reorderQueueItems(order, snapshot.queueId.ifBlank { null })
+                val result = client.reorderQueueItems(
+                    order,
+                    queueId = capturedQueueId ?: snapshot.queueId.ifBlank { null },
+                    expectedQueueVersion = expectedVersion,
+                    serverBootId = capturedBootId,
+                )
                 if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != targetEndpoint.id) return@launch
                 val outcome = if (result.isSuccess) {
                     var queueSynced = false
@@ -2822,13 +2918,22 @@ class PlaybackSessionManager(
     fun clearQueue() {
         if (isRemotePlaybackHost) {
             val targetEndpoint = _sessionState.value.activeEndpoint
+            val gesture = _sessionState.value
             val opEpoch = _sessionEpoch.get()
             val client = currentClient(targetEndpoint.id)
+            val capturedQueueId = gesture.remoteQueueId.ifBlank { null }
+            val expectedVersion = gesture.remoteQueueVersion.takeIf { gesture.remoteQueueVersionKnown }
+            val capturedBootId = gesture.remoteServerBootId.ifBlank { null }
             val cmd = RemoteCommandRecord(
                 endpointId = targetEndpoint.id,
                 epoch = opEpoch,
                 action = "clear_queue",
                 status = RemoteCommandStatus.PENDING,
+                serverMichiId = registry.getDevice(targetEndpoint.id)?.effectiveMichiId,
+                queueId = capturedQueueId,
+                expectedQueueVersion = expectedVersion,
+                serverBootId = capturedBootId,
+                sessionGeneration = opEpoch,
             )
             _sessionState.value = _sessionState.value.copy(lastRemoteCommand = cmd)
             scope.launch {
@@ -2838,6 +2943,19 @@ class PlaybackSessionManager(
                         lastRemoteCommand = cmd.copy(
                             status = RemoteCommandStatus.UNSUPPORTED,
                             resultMessage = "La cola remota no expone IDs de elemento estables; no se vació nada",
+                        ),
+                    )
+                    return@launch
+                }
+                val gestureUnchanged = (gesture.queueItemIds.isEmpty() ||
+                    snapshot.itemIds == gesture.queueItemIds) &&
+                    (expectedVersion == null || snapshot.queueVersion == expectedVersion) &&
+                    (capturedQueueId == null || snapshot.queueId == capturedQueueId)
+                if (!gestureUnchanged) {
+                    _sessionState.value = _sessionState.value.copy(
+                        lastRemoteCommand = cmd.copy(
+                            status = RemoteCommandStatus.CONFLICT,
+                            resultMessage = "La cola cambió desde el gesto; no se vació nada",
                         ),
                     )
                     return@launch
@@ -2855,8 +2973,13 @@ class PlaybackSessionManager(
                 }
                 var removed = 0
                 var firstFailure: Throwable? = null
-                for (itemId in upcoming) {
-                    val result = client.removeQueueItem(itemId)
+                for ((index, itemId) in upcoming.withIndex()) {
+                    val result = client.removeQueueItem(
+                        queueItemId = itemId,
+                        queueId = capturedQueueId,
+                        expectedQueueVersion = if (index == 0) expectedVersion else null,
+                        serverBootId = capturedBootId,
+                    )
                     if (result.isSuccess) removed++ else {
                         firstFailure = result.exceptionOrNull()
                         break
@@ -2904,23 +3027,31 @@ class PlaybackSessionManager(
     fun setRepeatMode(mode: Int) {
         if (_sessionState.value.isRemoteActive) {
             val targetEndpoint = _sessionState.value.activeEndpoint
+            val gesture = _sessionState.value
             val opEpoch = _sessionEpoch.get()
             val client = currentClient(targetEndpoint.id)
             val repeatStr = when (mode) { 1 -> "one"; 2 -> "all"; else -> "off" }
+            val capturedQueueId = gesture.remoteQueueId.ifBlank { null }
+            val expectedVersion = gesture.remoteQueueVersion.takeIf { gesture.remoteQueueVersionKnown }
+            val capturedBootId = gesture.remoteServerBootId.ifBlank { null }
             val cmd = RemoteCommandRecord(
                 endpointId = targetEndpoint.id,
                 epoch = opEpoch,
                 action = "set_repeat_mode",
                 param = repeatStr,
                 status = RemoteCommandStatus.PENDING,
+                serverMichiId = registry.getDevice(targetEndpoint.id)?.effectiveMichiId,
+                queueId = capturedQueueId,
+                expectedQueueVersion = expectedVersion,
+                serverBootId = capturedBootId,
+                sessionGeneration = opEpoch,
             )
             _sessionState.value = _sessionState.value.copy(lastRemoteCommand = cmd)
             scope.launch {
                 val result = client?.setQueueRepeatMode(
                     repeatStr,
-                    expectedQueueVersion = _sessionState.value.remoteQueueVersion
-                    .takeIf { _sessionState.value.remoteQueueVersionKnown },
-                    serverBootId = _sessionState.value.remoteServerBootId.ifBlank { null },
+                    expectedQueueVersion = expectedVersion,
+                    serverBootId = capturedBootId,
                 )
                 if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != targetEndpoint.id) return@launch
                 val outcome = if (result != null && result.isSuccess) {
@@ -2955,22 +3086,30 @@ class PlaybackSessionManager(
     fun setShuffleMode(mode: Int) {
         if (_sessionState.value.isRemoteActive) {
             val targetEndpoint = _sessionState.value.activeEndpoint
+            val gesture = _sessionState.value
             val opEpoch = _sessionEpoch.get()
             val client = currentClient(targetEndpoint.id)
+            val capturedQueueId = gesture.remoteQueueId.ifBlank { null }
+            val expectedVersion = gesture.remoteQueueVersion.takeIf { gesture.remoteQueueVersionKnown }
+            val capturedBootId = gesture.remoteServerBootId.ifBlank { null }
             val cmd = RemoteCommandRecord(
                 endpointId = targetEndpoint.id,
                 epoch = opEpoch,
                 action = "set_shuffle_mode",
                 param = mode.toString(),
                 status = RemoteCommandStatus.PENDING,
+                serverMichiId = registry.getDevice(targetEndpoint.id)?.effectiveMichiId,
+                queueId = capturedQueueId,
+                expectedQueueVersion = expectedVersion,
+                serverBootId = capturedBootId,
+                sessionGeneration = opEpoch,
             )
             _sessionState.value = _sessionState.value.copy(lastRemoteCommand = cmd)
             scope.launch {
                 val result = client?.setQueueShuffle(
                     mode == 1,
-                    expectedQueueVersion = _sessionState.value.remoteQueueVersion
-                    .takeIf { _sessionState.value.remoteQueueVersionKnown },
-                    serverBootId = _sessionState.value.remoteServerBootId.ifBlank { null },
+                    expectedQueueVersion = expectedVersion,
+                    serverBootId = capturedBootId,
                 )
                 if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != targetEndpoint.id) return@launch
                 val outcome = if (result != null && result.isSuccess) {

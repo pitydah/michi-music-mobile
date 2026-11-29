@@ -8,6 +8,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -18,12 +20,15 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.michimusic.core.models.DiscoveredPeer
 import org.michimusic.core.models.SyncConnectionState
 import org.michimusic.data.repository.SyncedTrackRepository
 import org.michimusic.link.ConnectionManager
 import org.michimusic.link.LinkDiscovery
 import org.michimusic.link.PairedDeviceRegistry
 import org.michimusic.link.identity.MichiIdentity
+import org.michimusic.mobile.devices.link.MichiIdentityVerification
+import org.michimusic.mobile.devices.link.MichiVerificationCache
 import org.michimusic.mobile.rules.MainDispatcherRule
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -43,6 +48,7 @@ class SyncViewModelTest {
     private lateinit var connectionManager: ConnectionManager
     private lateinit var identity: MichiIdentity
     private lateinit var trackRepository: SyncedTrackRepository
+    private lateinit var peersFlow: MutableStateFlow<Map<String, DiscoveredPeer>>
 
     @Before
     fun setup() {
@@ -53,7 +59,8 @@ class SyncViewModelTest {
         identity = mockk(relaxed = true)
         trackRepository = mockk(relaxed = true)
 
-        every { linkDiscovery.peers } returns MutableStateFlow(emptyMap())
+        peersFlow = MutableStateFlow(emptyMap())
+        every { linkDiscovery.peers } returns peersFlow
         every { connectionManager.connectionStates } returns MutableStateFlow(emptyMap())
         every { registry.getAllDevices() } returns emptyList()
 
@@ -72,6 +79,142 @@ class SyncViewModelTest {
             // to own that scope to observe "stop then immediate start" in order.
             discoveryTeardownContext = testDispatcher,
         )
+    }
+
+    private val nodeId = "A".repeat(43)
+
+    private fun node(
+        host: String,
+        port: Int = 8400,
+        boot: String = "",
+        transport: String = "http",
+        trust: String = "PROVISIONAL",
+        key: String = "K".repeat(43),
+    ) = DiscoveredPeer(
+        alias = "Michi Node",
+        ip = host,
+        port = port,
+        michiId = nodeId,
+        identityTrust = trust,
+        transport = transport,
+        serverBootId = boot,
+        publicKeyHint = key,
+        lastSeenMs = System.currentTimeMillis(),
+    )
+
+    private fun verified(host: String) = MichiIdentityVerification.Verified(
+        michiId = nodeId,
+        name = "Verified $host",
+        service = "michi-micro-server",
+        roles = listOf("music_server"),
+    )
+
+    @Test
+    fun `whisker and mdns are converged with evidence for each endpoint`() = runTest(testDispatcher) {
+        val calls = mutableListOf<String>()
+        viewModel.setDiscoveryVerifierForTest { peer ->
+            calls += "${peer.transport}://${peer.ip}:${peer.port}"
+            verified(peer.ip)
+        }
+        backgroundScope.launch { viewModel.uiState.collect { } }
+        peersFlow.value = mapOf(
+            "whisker" to node("10.0.0.10", trust = "VERIFIED"),
+            "mdns" to node("10.0.0.10", port = 8443, transport = "https"),
+        )
+        advanceUntilIdle()
+
+        val entity = viewModel.uiState.value.unifiedDevices.single()
+        assertEquals("SERVER_VERIFIED", entity.discoveryTrust)
+        assertEquals(2, calls.size)
+        assertEquals(2, viewModel.uiState.value.peers.single().endpoints.size)
+    }
+
+    @Test
+    fun `a changed boot id requests once and does not loop`() = runTest(testDispatcher) {
+        val calls = mutableListOf<String>()
+        viewModel.setDiscoveryVerifierForTest { peer ->
+            calls += peer.serverBootId
+            verified(peer.ip)
+        }
+        backgroundScope.launch { viewModel.uiState.collect { } }
+        peersFlow.value = mapOf("node" to node("10.0.0.10", boot = "boot-1"))
+        advanceUntilIdle()
+        assertEquals(listOf("boot-1"), calls)
+
+        peersFlow.value = mapOf("node" to node("10.0.0.10", boot = "boot-2"))
+        advanceUntilIdle()
+        assertEquals(listOf("boot-1", "boot-2"), calls)
+
+        peersFlow.value = mapOf(
+            "node" to node("10.0.0.10", boot = "boot-2").copy(lastSeenMs = System.currentTimeMillis() + 1),
+        )
+        advanceUntilIdle()
+        assertEquals(2, calls.size)
+    }
+
+    @Test
+    fun `429 or transport failure backs off instead of storming`() = runTest(testDispatcher) {
+        viewModel.verificationCache = MichiVerificationCache(
+            ttlMs = 10_000,
+            baseBackoffMs = 500,
+            clock = { testScheduler.currentTime },
+        )
+        var calls = 0
+        viewModel.setDiscoveryVerifierForTest { calls++; null }
+        backgroundScope.launch { viewModel.uiState.collect { } }
+        peersFlow.value = mapOf("node" to node("10.0.0.10"))
+        runCurrent()
+        assertEquals(1, calls)
+
+        peersFlow.value = mapOf("node" to node("10.0.0.10").copy(lastSeenMs = System.currentTimeMillis() + 1))
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(1, calls)
+
+        advanceTimeBy(1_000)
+        peersFlow.value = mapOf("node" to node("10.0.0.10").copy(lastSeenMs = System.currentTimeMillis() + 2))
+        runCurrent()
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `a late response for an old endpoint cannot replace the current entity`() = runTest(testDispatcher) {
+        val first = kotlinx.coroutines.CompletableDeferred<MichiIdentityVerification?>()
+        val second = kotlinx.coroutines.CompletableDeferred<MichiIdentityVerification?>()
+        viewModel.setDiscoveryVerifierForTest { peer ->
+            if (peer.ip == "10.0.0.10") first.await() else second.await()
+        }
+        backgroundScope.launch { viewModel.uiState.collect { } }
+        peersFlow.value = mapOf("node" to node("10.0.0.10"))
+        runCurrent()
+        peersFlow.value = mapOf("node" to node("10.0.0.20"))
+        runCurrent()
+
+        second.complete(verified("10.0.0.20"))
+        advanceUntilIdle()
+        assertEquals("Verified 10.0.0.20", viewModel.uiState.value.unifiedDevices.single().name)
+
+        first.complete(verified("10.0.0.10"))
+        advanceUntilIdle()
+        assertEquals("Verified 10.0.0.20", viewModel.uiState.value.unifiedDevices.single().name)
+    }
+
+    @Test
+    fun `contradictory mdns never invalidates a signed whisker endpoint`() = runTest(testDispatcher) {
+        viewModel.setDiscoveryVerifierForTest { peer ->
+            if (peer.discoverySource == "whisker") verified(peer.ip)
+            else MichiIdentityVerification.Mismatch(nodeId, "PUBLIC_KEY_MISMATCH")
+        }
+        backgroundScope.launch { viewModel.uiState.collect { } }
+        peersFlow.value = mapOf(
+            "whisker" to node("10.0.0.10", trust = "VERIFIED"),
+            "mdns" to node("10.0.0.11", key = "Z".repeat(43)),
+        )
+        advanceUntilIdle()
+
+        val entity = viewModel.uiState.value.unifiedDevices.single()
+        assertEquals("SERVER_VERIFIED", entity.discoveryTrust)
+        assertEquals(2, viewModel.uiState.value.peers.single().endpoints.size)
     }
 
     @Test

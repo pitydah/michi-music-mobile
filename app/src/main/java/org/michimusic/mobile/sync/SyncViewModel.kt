@@ -142,8 +142,23 @@ class SyncViewModel(
     )
     private val verificationJobs = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.Job>()
     private val discoveryVerifier = MichiDiscoveryVerifier()
-    private val verificationCache = org.michimusic.mobile.devices.link.MichiVerificationCache()
+    internal var verificationCache = org.michimusic.mobile.devices.link.MichiVerificationCache()
+    @Volatile private var verificationOverride:
+        (suspend (DiscoveredPeer) -> MichiIdentityVerification?)? = null
+
+    /** Test seam: the production verifier remains the default. */
+    internal fun setDiscoveryVerifierForTest(
+        verifier: (suspend (DiscoveredPeer) -> MichiIdentityVerification?)?,
+    ) {
+        verificationOverride = verifier
+        verificationCache.invalidateAll()
+        verificationRevision.value += 1L
+    }
     private val verificationRevision = MutableStateFlow(0L)
+    private val clientPresence by lazy {
+        org.michimusic.mobile.devices.link.ClientPresencePublisher(context, identityAuthority)
+    }
+    private val presenceSession = java.util.concurrent.atomic.AtomicBoolean(false)
     private val discoveryCoordinator by lazy {
         org.michimusic.mobile.devices.link.LinkDiscoveryCoordinator(
             linkDiscovery = linkDiscovery,
@@ -153,6 +168,9 @@ class SyncViewModel(
             // MIM05-01: this fires only when the receiver itself ends (unexpected
             // completion or stop), never when the visible bootstrap ends.
             onWindowFinished = {
+                if (presenceSession.compareAndSet(true, false)) {
+                    viewModelScope.launch(Dispatchers.IO) { clientPresence.endSession() }
+                }
                 if (_connectionState.value == SyncConnectionState.DISCOVERING) {
                     _connectionState.value = SyncConnectionState.DISCONNECTED
                 }
@@ -196,12 +214,23 @@ class SyncViewModel(
             _connectionState,
             connectionManager.connectionStates,
         ) { whisker, mdns, _, connState, connStates ->
+            val generation = discoveryCoordinator.discoveryGeneration
+            val raw = whisker + mdns
+            val evidence = verificationCache.snapshot(raw, networkGeneration = generation)
+            val byContext = evidence.associateBy { it.context.key }
+            // MIM06-01: converge the ORIGINAL observations with evidence for
+            // each observation's own endpoint/context. A verification for
+            // IPv4/HTTP/boot-A is not reused for IPv6/HTTPS/boot-B.
             val converged = MichiDiscoveryConvergence.converge(
-                whisker,
-                mdns,
-                verificationCache.snapshot(peers = whisker + mdns),
+                whisker = whisker,
+                mdns = mdns,
+                verificationFor = { peer ->
+                    org.michimusic.mobile.devices.link.MichiVerificationContext
+                        .from(peer, generation)
+                        ?.let { byContext[it.key]?.result }
+                },
             )
-            requestDiscoveryVerification(converged)
+            requestDiscoveryVerification(raw, generation)
             Triple(converged, connState, connStates)
         },
         combine(
@@ -329,6 +358,10 @@ class SyncViewModel(
 
 
     init {
+        // ML-006: the provider is read only by the discovery IO loop, never on
+        // the main thread. It returns null unless a foreground session is active.
+        linkDiscovery.setClientPresenceProvider { clientPresence.payload() }
+
         // MIM05-08: ConnectionManager must not publish CONNECTED for a Home
         // device whose verified lease is absent. Legacy devices are unaffected.
         connectionManager.setSessionUsabilityProvider { deviceId ->
@@ -408,17 +441,24 @@ class SyncViewModel(
      * verified entry survives later discovery emissions; only a changed
      * endpoint/boot/public-key context or TTL schedules another request.
      */
-    private fun requestDiscoveryVerification(peers: List<DiscoveredPeer>) {
-        val requests = verificationCache.observe(peers)
+    private fun requestDiscoveryVerification(
+        peers: List<DiscoveredPeer>,
+        generation: Long,
+    ) {
+        val requests = verificationCache.observe(peers, networkGeneration = generation)
         requests.forEach { request ->
             if (verificationJobs[request.requestId]?.isActive == true) return@forEach
             verificationJobs[request.requestId] = viewModelScope.launch {
                 try {
                     val peer = peers.firstOrNull {
-                        org.michimusic.mobile.devices.link.MichiVerificationContext.from(it)?.key ==
-                            request.context.key
+                        org.michimusic.mobile.devices.link.MichiVerificationContext
+                            .from(it, generation)?.key == request.context.key
                     }
-                    val result = peer?.let { discoveryVerifier.verify(it) }
+                    val result = peer?.let { candidate ->
+                        val override = verificationOverride
+                        if (override != null) override.invoke(candidate)
+                        else discoveryVerifier.verify(candidate)
+                    }
                     if (verificationCache.complete(request, result)) {
                         verificationRevision.value = verificationRevision.value + 1L
                     }
@@ -431,6 +471,9 @@ class SyncViewModel(
 
     fun startDiscovery() {
         if (!discoveryCoordinator.start()) return
+        if (presenceSession.compareAndSet(false, true)) {
+            viewModelScope.launch(Dispatchers.IO) { clientPresence.beginSession() }
+        }
         _error.value = null
         if (_connectionState.value == SyncConnectionState.DISCONNECTED ||
             _connectionState.value == SyncConnectionState.ERROR) {
@@ -439,6 +482,12 @@ class SyncViewModel(
     }
 
     fun stopDiscovery(preserveResults: Boolean = false) {
+        verificationJobs.values.forEach { it.cancel() }
+        verificationJobs.clear()
+        verificationCache.cancelInFlight()
+        if (presenceSession.compareAndSet(true, false)) {
+            viewModelScope.launch(Dispatchers.IO) { clientPresence.endSession() }
+        }
         discoveryCoordinator.stop(preserveResults)
         if (_connectionState.value == SyncConnectionState.DISCOVERING) {
             _connectionState.value = SyncConnectionState.DISCONNECTED
@@ -1592,6 +1641,9 @@ class SyncViewModel(
 
 
     override fun onCleared() {
+        presenceSession.set(false)
+        clientPresence.endSession()
+        linkDiscovery.setClientPresenceProvider(null)
         discoveryCoordinator.close()
         super.onCleared()
         currentClient?.close()

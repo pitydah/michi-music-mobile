@@ -5,30 +5,35 @@ import java.util.concurrent.atomic.AtomicLong
 import org.michimusic.core.models.DiscoveredPeer
 
 /**
- * MIM05-02: bounded verification cache keyed by the full discovery context.
- *
- * A successful `/server/info` is evidence for an observed Michi ID + endpoint +
- * announced boot/public-key context, not for every future endpoint. Entries keep
- * their state across discovery emissions; a missing peer never erases a valid
- * entry before TTL. Only the matching request token may complete an entry, so a
- * late response from an older endpoint cannot overwrite a newer verification.
+ * MIM06-01: evidence belongs to one observed endpoint/context, never to a
+ * bare Michi ID. The same identity can legitimately appear on IPv4, IPv6,
+ * HTTP and HTTPS endpoints; a verification for one of them is not proof for
+ * another.
  */
 internal data class MichiVerificationContext(
     val michiId: String,
+    val scheme: String,
     val host: String,
     val port: Int,
+    val networkGeneration: Long,
     val serverBootIdHint: String,
     val publicKeyHint: String,
 ) {
-    val key: String get() = "$michiId|$host|$port|$serverBootIdHint|$publicKeyHint"
+    val key: String
+        get() = listOf(
+            michiId, scheme, host, port.toString(), networkGeneration.toString(),
+            serverBootIdHint, publicKeyHint,
+        ).joinToString("|")
 
     companion object {
-        fun from(peer: DiscoveredPeer): MichiVerificationContext? {
+        fun from(peer: DiscoveredPeer, networkGeneration: Long = 0L): MichiVerificationContext? {
             if (peer.michiId.isBlank() || peer.ip.isBlank()) return null
             return MichiVerificationContext(
                 michiId = peer.michiId,
+                scheme = if (peer.transport.equals("https", ignoreCase = true)) "https" else "http",
                 host = peer.ip,
                 port = peer.port,
+                networkGeneration = networkGeneration,
                 serverBootIdHint = peer.serverBootId,
                 publicKeyHint = peer.publicKeyHint,
             )
@@ -40,6 +45,7 @@ internal enum class MichiVerificationPhase {
     IN_PROGRESS,
     VERIFIED,
     MISMATCH,
+    FAILED,
 }
 
 internal data class MichiVerificationEntry(
@@ -49,6 +55,8 @@ internal data class MichiVerificationEntry(
     val observedAtMs: Long,
     val completedAtMs: Long = 0L,
     val result: MichiIdentityVerification? = null,
+    val attempts: Int = 0,
+    val retryAtMs: Long = 0L,
 )
 
 internal data class MichiVerificationRequest(
@@ -56,55 +64,88 @@ internal data class MichiVerificationRequest(
     val requestId: Long,
 )
 
+/** One completed evidence row for exactly one observed context. */
+internal data class MichiEndpointEvidence(
+    val context: MichiVerificationContext,
+    val result: MichiIdentityVerification,
+    val completedAtMs: Long,
+)
+
+/**
+ * Bounded, monotonic cache for endpoint evidence.
+ *
+ * - A missing peer never erases a valid entry before TTL.
+ * - Only the request token that currently owns a context may complete it.
+ * - A transient failure leaves the context in bounded backoff instead of
+ *   scheduling a new request on every discovery emission (429/network loop).
+ * - A request cap bounds a hostile LAN with many endpoints.
+ */
 internal class MichiVerificationCache(
     private val ttlMs: Long = 90_000L,
-    private val maxEntries: Int = 128,
-    private val clock: () -> Long = System::currentTimeMillis,
+    private val maxEntries: Int = 256,
+    private val maxRequestsPerPass: Int = 4,
+    private val baseBackoffMs: Long = 500L,
+    private val maxBackoffMs: Long = 30_000L,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     private val nextRequest = AtomicLong(0L)
     private val entries = LinkedHashMap<String, MichiVerificationEntry>()
 
     /**
-     * Register the currently observed contexts and return only the contexts that
-     * need a new HTTP verification. In-flight entries are single-flight.
+     * Register observed contexts and return the bounded set that needs a new
+     * verification. In-flight entries and backoff entries are not duplicated.
      */
     @Synchronized
-    fun observe(peers: List<DiscoveredPeer>, now: Long = clock()): List<MichiVerificationRequest> {
+    fun observe(
+        peers: List<DiscoveredPeer>,
+        networkGeneration: Long = 0L,
+        now: Long = clock(),
+    ): List<MichiVerificationRequest> {
         prune(now)
-        val currentKeys = peers.mapNotNull { MichiVerificationContext.from(it) }
-            .associateBy { it.key }
-        // An in-flight request whose endpoint is no longer observed cannot be
-        // allowed to publish later. Completed entries are retained until TTL.
+        val currentKeys = peers.mapNotNull {
+            MichiVerificationContext.from(it, networkGeneration)
+        }.associateBy { it.key }
+
+        // A request whose endpoint disappeared cannot publish later. A completed
+        // entry remains available until TTL because another surface may still
+        // need its evidence.
         entries.entries.removeIf { (key, entry) ->
             entry.phase == MichiVerificationPhase.IN_PROGRESS && key !in currentKeys
         }
+
         val requests = mutableListOf<MichiVerificationRequest>()
+        val alreadyInFlight = entries.values.count { it.phase == MichiVerificationPhase.IN_PROGRESS }
         currentKeys.values.forEach { context ->
+            if (alreadyInFlight + requests.size >= maxRequestsPerPass) return@forEach
             val existing = entries[context.key]
-            val usable = existing != null &&
-                existing.phase != MichiVerificationPhase.IN_PROGRESS &&
-                now - existing.completedAtMs <= ttlMs &&
-                !contextChanged(existing.context, context)
-            if (usable) {
-                entries[context.key] = existing!!.copy(observedAtMs = now)
-                return@forEach
+            when {
+                existing == null -> {
+                    requests += schedule(context, now)
+                }
+                existing.context != context -> {
+                    // Key includes every context field; this is a defensive
+                    // fail-closed branch for a malformed caller.
+                    requests += schedule(context, now)
+                }
+                existing.phase == MichiVerificationPhase.IN_PROGRESS -> {
+                    entries[context.key] = existing.copy(observedAtMs = now)
+                }
+                existing.phase == MichiVerificationPhase.FAILED -> {
+                    if (now >= existing.retryAtMs) {
+                        requests += schedule(context, now, attempts = existing.attempts)
+                    } else {
+                        entries[context.key] = existing.copy(observedAtMs = now)
+                    }
+                }
+                now - existing.completedAtMs > ttlMs -> {
+                    requests += schedule(context, now)
+                }
+                else -> {
+                    entries[context.key] = existing.copy(observedAtMs = now)
+                }
             }
-            if (existing?.phase == MichiVerificationPhase.IN_PROGRESS) {
-                entries[context.key] = existing.copy(observedAtMs = now)
-                return@forEach
-            }
-            val requestId = nextRequest.incrementAndGet()
-            val pending = MichiVerificationEntry(
-                context = context,
-                phase = MichiVerificationPhase.IN_PROGRESS,
-                requestId = requestId,
-                observedAtMs = now,
-            )
-            entries[context.key] = pending
-            requests.add(MichiVerificationRequest(context, requestId))
         }
-        // A context that disappeared is retained until TTL; it is never
-        // invalidated just because the current emission omitted it.
+
         while (entries.size > maxEntries) {
             val oldest = entries.minByOrNull { it.value.observedAtMs }?.key ?: break
             entries.remove(oldest)
@@ -128,10 +169,17 @@ internal class MichiVerificationCache(
             return false
         }
         if (result == null) {
-            // A transient network failure is not a trusted result; allow a later
-            // observation to retry rather than caching a false verdict.
-            entries.remove(request.context.key)
-            return false
+            // A transient failure is not a verdict. Retry with bounded
+            // exponential backoff; never create a hot request loop.
+            val attempts = (current.attempts + 1).coerceAtMost(8)
+            entries[request.context.key] = current.copy(
+                phase = MichiVerificationPhase.FAILED,
+                observedAtMs = now,
+                completedAtMs = now,
+                attempts = attempts,
+                retryAtMs = now + backoff(attempts),
+            )
+            return true
         }
         entries[request.context.key] = current.copy(
             phase = if (result is MichiIdentityVerification.Mismatch) {
@@ -142,47 +190,95 @@ internal class MichiVerificationCache(
             completedAtMs = now,
             observedAtMs = now,
             result = result,
+            attempts = 0,
+            retryAtMs = 0L,
         )
         return true
     }
 
-    /** Verified/mismatch result only for the exact observed endpoints. */
+    /** Exact endpoint evidence; never collapses multiple endpoints by michiId. */
     @Synchronized
-    fun snapshot(peers: List<DiscoveredPeer>, now: Long = clock()): Map<String, MichiIdentityVerification> {
+    fun snapshot(
+        peers: List<DiscoveredPeer>,
+        networkGeneration: Long = 0L,
+        now: Long = clock(),
+    ): List<MichiEndpointEvidence> {
         prune(now)
-        val result = LinkedHashMap<String, MichiIdentityVerification>()
-        peers.mapNotNull { MichiVerificationContext.from(it) }.forEach { context ->
+        val result = mutableListOf<MichiEndpointEvidence>()
+        peers.mapNotNull { MichiVerificationContext.from(it, networkGeneration) }.forEach { context ->
             val entry = entries[context.key] ?: return@forEach
-            if (entry.phase == MichiVerificationPhase.IN_PROGRESS) return@forEach
+            if (entry.phase != MichiVerificationPhase.VERIFIED &&
+                entry.phase != MichiVerificationPhase.MISMATCH
+            ) return@forEach
             if (now - entry.completedAtMs > ttlMs) return@forEach
             val value = entry.result ?: return@forEach
-            val previous = result[context.michiId]
+            result += MichiEndpointEvidence(context, value, entry.completedAtMs)
+        }
+        return result
+    }
+
+    /** Test/UI convenience only for a single entity projection; never used to authorize. */
+    @Synchronized
+    fun entitySnapshot(
+        peers: List<DiscoveredPeer>,
+        networkGeneration: Long = 0L,
+        now: Long = clock(),
+    ): Map<String, MichiIdentityVerification> {
+        val result = LinkedHashMap<String, MichiIdentityVerification>()
+        snapshot(peers, networkGeneration, now).forEach { evidence ->
+            val previous = result[evidence.context.michiId]
             if (previous !is MichiIdentityVerification.Verified ||
-                value is MichiIdentityVerification.Verified
+                evidence.result is MichiIdentityVerification.Verified
             ) {
-                result[context.michiId] = value
+                result[evidence.context.michiId] = evidence.result
             }
         }
         return result
     }
 
+    /** Cancellation: late responses can no longer complete any in-flight context. */
     @Synchronized
-    fun invalidateAll() { entries.clear() }
+    fun cancelInFlight() {
+        entries.entries.removeIf { it.value.phase == MichiVerificationPhase.IN_PROGRESS }
+    }
+
+    @Synchronized
+    fun invalidateAll() {
+        entries.clear()
+    }
 
     @Synchronized
     fun size(): Int = entries.size
 
-    private fun prune(now: Long) {
-        entries.entries.removeIf { (_, entry) ->
-            now - entry.observedAtMs > ttlMs &&
-                entry.phase != MichiVerificationPhase.IN_PROGRESS
-        }
+    private fun schedule(
+        context: MichiVerificationContext,
+        now: Long,
+        attempts: Int = 0,
+    ): MichiVerificationRequest {
+        val requestId = nextRequest.incrementAndGet()
+        entries[context.key] = MichiVerificationEntry(
+            context = context,
+            phase = MichiVerificationPhase.IN_PROGRESS,
+            requestId = requestId,
+            observedAtMs = now,
+            attempts = attempts,
+        )
+        return MichiVerificationRequest(context, requestId)
     }
 
-    private fun contextChanged(old: MichiVerificationContext, current: MichiVerificationContext): Boolean =
-        old.michiId != current.michiId ||
-            old.host != current.host ||
-            old.port != current.port ||
-            old.serverBootIdHint != current.serverBootIdHint ||
-            old.publicKeyHint != current.publicKeyHint
+    private fun backoff(attempts: Int): Long {
+        val shift = (attempts - 1).coerceIn(0, 10)
+        return (baseBackoffMs shl shift).coerceAtMost(maxBackoffMs)
+    }
+
+    private fun prune(now: Long) {
+        entries.entries.removeIf { (_, entry) ->
+            when (entry.phase) {
+                MichiVerificationPhase.IN_PROGRESS -> false
+                MichiVerificationPhase.FAILED ->
+                    now - entry.completedAtMs > maxBackoffMs
+                else -> now - entry.completedAtMs > ttlMs
+            }
+        }
+    }
 }

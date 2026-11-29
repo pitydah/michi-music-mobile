@@ -291,6 +291,16 @@ class LinkClient(
     /** MIM04-07: the pinned metadata transport must carry the verified Home lease. */
     internal fun importVerifiedHomeSessionFrom(source: LinkClient): Boolean {
         if (!source.isHomeSessionValid() || source.baseUrl != baseUrl) return false
+        if (source.homeSessionServerMichiId.isBlank() || source.homeSessionClientMichiId.isBlank()) {
+            return false
+        }
+        if (pinnedServerMichiId.isNotBlank() &&
+            pinnedServerMichiId != source.homeSessionServerMichiId
+        ) return false
+        if (clientDeviceId.isNotBlank() &&
+            clientDeviceId != source.homeSessionClientMichiId
+        ) return false
+        if (source.homeSessionSpkiSha256.isBlank()) return false
         homeSessionToken = source.homeSessionToken
         homeSessionExpiresAtMillis = source.homeSessionExpiresAtMillis
         homeSessionHomeId = source.homeSessionHomeId
@@ -1126,6 +1136,23 @@ class LinkClient(
         require(AirCatTlsPinPolicy.refusal(baseUrl, pinnedSpkiSha256) == null) {
             "AIRC_TLS_PIN_REQUIRED"
         }
+        val homeBound = homeAnchorRequired || homeSessionToken.isNotEmpty()
+        if (homeBound) {
+            require(homeSessionToken.isNotEmpty() && isHomeSessionValid()) {
+                "HOME_SESSION_REQUIRED"
+            }
+            require(baseUrl == homeSessionOrigin) { "HOME_SESSION_ORIGIN_MISMATCH" }
+            require(pinnedSpkiSha256 == homeSessionSpkiSha256) {
+                "HOME_SESSION_PIN_MISMATCH"
+            }
+            require(pinnedServerMichiId.isBlank() ||
+                pinnedServerMichiId == homeSessionServerMichiId) {
+                "HOME_SESSION_SERVER_MISMATCH"
+            }
+            require(clientDeviceId.isBlank() || clientDeviceId == homeSessionClientMichiId) {
+                "HOME_SESSION_CLIENT_MISMATCH"
+            }
+        }
         val secureHttp = createPinnedHttpsEngine(pinnedSpkiSha256)
         val session = LinkClient(baseUrl, sessionToken, deviceToken, clientDeviceId,
             pairedClientDeviceId)
@@ -1140,8 +1167,12 @@ class LinkClient(
         // authority. Losing this token made catalog/authorize fall back to no
         // bearer even though the lease was valid.
         session.homeAnchorRequired = homeAnchorRequired || homeSessionToken.isNotEmpty()
+        session.pinnedServerMichiId = homeSessionServerMichiId.ifBlank { pinnedServerMichiId }
+        session.clientDeviceId = clientDeviceId
         if (homeSessionToken.isNotEmpty()) {
-            require(session.importVerifiedHomeSessionFrom(this)) { "HOME_SESSION_ORIGIN_MISMATCH" }
+            require(session.importVerifiedHomeSessionFrom(this)) {
+                "HOME_SESSION_ORIGIN_MISMATCH"
+            }
         }
         return session
     }
@@ -1174,6 +1205,14 @@ class LinkClient(
     ): PinnedOriginalFileSource {
         require(AirCatTlsPinPolicy.refusal(baseUrl, pinnedSpkiSha256) == null) {
             "AIRC_TLS_PIN_REQUIRED: Home-enrolled HTTPS endpoint and pin mandatory"
+        }
+        val homeBound = homeAnchorRequired || homeSessionToken.isNotEmpty()
+        if (homeBound) {
+            require(isHomeSessionValid()) { "HOME_SESSION_REQUIRED" }
+            require(baseUrl == homeSessionOrigin) { "HOME_SESSION_ORIGIN_MISMATCH" }
+            require(pinnedSpkiSha256 == homeSessionSpkiSha256) {
+                "HOME_SESSION_PIN_MISMATCH"
+            }
         }
         // A46: reuse one ASCII/canonical Base64url policy for both the source
         // constructor and producer receipt; no duplicate Unicode predicates.

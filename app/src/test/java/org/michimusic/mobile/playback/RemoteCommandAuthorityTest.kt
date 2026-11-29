@@ -191,7 +191,7 @@ class RemoteCommandAuthorityTest {
         every { client.baseUrl } returns "http://192.168.1.50:8400"
         every { client.deviceToken } returns "valid-token"
 
-        coEvery { client.removeQueueItem("item-a") } returns Result.success(Unit)
+        coEvery { client.removeQueueItem("item-a", any(), any(), any()) } returns Result.success(Unit)
         coEvery { client.getQueue() } returns Result.success(
             QueueDto(
                 tracks = listOf(
@@ -400,7 +400,11 @@ class RemoteCommandAuthorityTest {
     fun removeQueueItem_targetsTheDuplicateInstanceAndConfirmsItsAbsence() = runTest(testDispatcher) {
         val client = mockk<LinkClient>(relaxed = true)
         every { connectionManager.getClient("desktop-node-1") } returns client
-        coEvery { client.removeQueueItem("item-1") } returns Result.success(Unit)
+        var removed = false
+        coEvery { client.removeQueueItem("item-1", any(), any(), any()) } coAnswers {
+            removed = true
+            Result.success(Unit)
+        }
         val before = QueueDto(
             tracks = listOf(
                 QueueTrackDto("trk-a", "Track A"),
@@ -417,15 +421,16 @@ class RemoteCommandAuthorityTest {
             queueVersion = 5,
             itemIds = listOf("item-2"),
         )
-        coEvery { client.getQueue() } returns Result.success(before)
+        coEvery { client.getQueue() } coAnswers {
+            Result.success(if (removed) after else before)
+        }
         sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
-        coEvery { client.getQueue() } returns Result.success(before) andThen Result.success(after)
 
         sessionManager.removeQueueItem("item-1", "trk-a")
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { client.removeQueueItem("item-1") }
-        coVerify(exactly = 0) { client.removeQueueItem("item-2") }
+        coVerify(exactly = 1) { client.removeQueueItem("item-1", any(), any(), any()) }
+        coVerify(exactly = 0) { client.removeQueueItem("item-2", any(), any(), any()) }
         assertEquals(RemoteCommandStatus.CONFIRMED, sessionManager.sessionState.value.lastRemoteCommand?.status)
         assertEquals(listOf("item-2"), sessionManager.sessionState.value.queueItemIds)
     }
@@ -450,7 +455,7 @@ class RemoteCommandAuthorityTest {
         sessionManager.removeQueueItem("item-1", "trk-a")
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { client.removeQueueItem(any()) }
+        coVerify(exactly = 0) { client.removeQueueItem(any(), any(), any(), any()) }
         assertEquals(RemoteCommandStatus.CONFLICT, sessionManager.sessionState.value.lastRemoteCommand?.status)
     }
 
@@ -471,14 +476,14 @@ class RemoteCommandAuthorityTest {
             itemIds = listOf("item-2", "item-1"),
         )
         coEvery { client.getQueue() } returns Result.success(before)
-        coEvery { client.reorderQueueItems(listOf("item-2", "item-1"), "q-1") } returns Result.success(Unit)
+        coEvery { client.reorderQueueItems(listOf("item-2", "item-1"), "q-1", any(), any()) } returns Result.success(Unit)
         sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
         coEvery { client.getQueue() } returns Result.success(before) andThen Result.success(after)
 
         sessionManager.moveQueueItem("item-2", -1)
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { client.reorderQueueItems(listOf("item-2", "item-1"), "q-1") }
+        coVerify(exactly = 1) { client.reorderQueueItems(listOf("item-2", "item-1"), "q-1", any(), any()) }
         assertEquals(RemoteCommandStatus.CONFIRMED, sessionManager.sessionState.value.lastRemoteCommand?.status)
         assertEquals(listOf("item-2", "item-1"), sessionManager.sessionState.value.queueItemIds)
     }
