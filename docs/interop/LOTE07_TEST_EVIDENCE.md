@@ -12,10 +12,12 @@
 | `:app:testNormalDebugUnitTest` | 3028 | 0 | 0 | 0 | 0042 |
 | `:michi-link-client:testDebugUnitTest` | 281 | 0 | 0 | 1 | 0042 |
 | `:aircat-transfer:testDebugUnitTest` | 414 | 0 | 0 | 0 | 0042 |
-| **Total** | **3723** | **0** | **0** | **1** | — |
+| `:app:connectedNormalDebugAndroidTest` (API 36) | 207 | 0 | 0 | 25 | 0046 |
+| **Total** | **3930** | **0** | **0** | **26** | — |
 
 - El skip de Link es el test opt-in de laboratorio TLS, no una regresión.
 - `:app:lintNormalDebug` **PASS** (run 0043, 1 m 35 s).
+- Instrumentado API 36 **PASS**: 207 ejecutados, 0 fallos, 25 skipped (run 0046, 4 m 53 s); el emulador no certifica LAN/multicast.
 - Los tests se ejecutaron con `StandardTestDispatcher` + Robolectric/Compose y un
   servidor HTTP local real (`ServerSocket`) para pairing/claim; no se sustituyó el
   transporte por mocks que oculten el defecto.

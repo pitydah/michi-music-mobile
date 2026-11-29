@@ -61,7 +61,7 @@
 - **Rama:** `fix/lote07-pairing-recovery`. **Commits:** `02c60262`, `fac276a9`, `904c08ec` + documentación.
 - **Micro/Link:** R1.7.2 `be9785cac5d1a464a9405d18d8516dc5f264e94a` / `c21692c8…`, solo lectura. No se consumió R1.7.3.
 - **Cambios:** clasificador Home/canónico/legacy; `SERVER_CODE` ya no llama `pair/start` anónimo; claim público del UUID; Home prioritario; TLS no confiable explícito; sesión de receptor antes del código; `CONNECTED` sólo con operación protegida; CA debug opt-in.
-- **Tests:** app 3028 + Link 281 (1 skip opt-in) + AirCat 414 = **3723 PASS**, 0 fallos; lint Normal Debug PASS. Workflow `a5615292173a231d298ccef17b151600`, runs 0042/0043.
+- **Tests:** app 3028 + Link 281 (1 skip opt-in) + AirCat 414 = **3723 JVM PASS**; instrumentado API 36 **207/0/25 PASS**; lint Normal Debug PASS. Workflow `a5615292173a231d298ccef17b151600`, runs 0042/0043/0046.
 - **APK:** Normal lab-CA `97c71225…`, Normal `5bb348d4…`, F-Droid `54a96e12…`; firma debug `ffc9339e…` compatible con LOTE 06.
 - **Estado:** `IMPLEMENTED_TESTED_JVM`; `ZIMAOS_PHYSICAL` **NOT_RUN**, instalación en `26dfb91d` **BLOCKED_HARDWARE**.
 - **Siguiente:** instalar el APK lab-CA en el teléfono físico, ejecutar `LOTE07_ZIMAOS_VALIDATION.md`, coordinar Micro R1.7.3 y no declarar PASS sin evidencia.

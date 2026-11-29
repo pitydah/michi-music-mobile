@@ -28,7 +28,7 @@
 6. **TLS de laboratorio:** `-PmichiLabCa` sólo en debug, con X.509/hostname/SPKI
    intactos; release y F-Droid release sin el ancla.
 7. **Pruebas:** 11 tests nuevos de `SyncViewModel`, 4 del clasificador, 3 Compose
-   del estado y el escáner actualizado; suites completas verdes.
+   del estado y el escáner actualizado; suites JVM e instrumentado API 36 verdes.
 
 ## Evidencia
 
