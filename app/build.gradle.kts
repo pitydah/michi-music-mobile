@@ -1,3 +1,4 @@
+import java.io.File
 import java.io.FileInputStream
 import java.util.Properties
 import org.michimusic.build.resolveMichiVersionCode
@@ -131,6 +132,51 @@ tasks.withType<AbstractArchiveTask>().configureEach {
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
 }
+
+// MIM07/M4: the physical lab CA is opt-in and debug-only. The path is supplied
+// with -PmichiLabCa=/... and is never committed. Without it, no debug override
+// is generated; release resources are never touched.
+val michiLabCaPath = providers.gradleProperty("michiLabCa").orNull
+val michiLabResRoot = layout.buildDirectory.dir("generated/michiLabCa/res")
+val generateMichiLabTrust = tasks.register("generateMichiLabTrust") {
+    val caPath = michiLabCaPath
+    val output = michiLabResRoot
+    // Without this input the task could be UP-TO-DATE after removing the
+    // property, leaving a previously generated debug CA in place.
+    inputs.property("michiLabCa", caPath ?: "")
+    outputs.dir(output)
+    doLast {
+        val root = output.get().asFile
+        root.deleteRecursively()
+        if (caPath.isNullOrBlank()) return@doLast
+        val ca = rootProject.file(caPath)
+        if (!ca.isFile) error("michiLabCa does not exist: ${ca.absolutePath}")
+        val raw = File(root, "raw").apply { mkdirs() }
+        ca.copyTo(File(raw, "michi_lab_ca.pem"), overwrite = true)
+        val xml = File(root, "xml").apply { mkdirs() }
+        File(xml, "network_security_config.xml").writeText(
+            """
+            <?xml version="1.0" encoding="utf-8"?>
+            <network-security-config>
+                <domain-config cleartextTrafficPermitted="true">
+                    <domain includeSubdomains="true">localhost</domain>
+                    <domain includeSubdomains="true">127.0.0.1</domain>
+                    <domain includeSubdomains="true">michi.local</domain>
+                </domain-config>
+                <base-config cleartextTrafficPermitted="true" />
+                <debug-overrides>
+                    <trust-anchors>
+                        <certificates src="system" />
+                        <certificates src="@raw/michi_lab_ca" />
+                    </trust-anchors>
+                </debug-overrides>
+            </network-security-config>
+            """.trimIndent() + "\n",
+        )
+    }
+}
+android.sourceSets.getByName("debug").res.srcDir(michiLabResRoot)
+tasks.named("preBuild").configure { dependsOn(generateMichiLabTrust) }
 
 dependencies {
     implementation(project(":core"))
