@@ -179,3 +179,25 @@ Pesos del mandato (suma 100; se miden aparte del global histórico):
 - **Laboratorio:** TLS real + SPKI + PoP con LinkClient de producción PASS contra Micro `f7d0923`; Home/AirCat/Android E2E **NOT_RUN**.
 - **Física/ZimaOS:** NOT_RUN.
 - **Pendiente:** MIM06-07 E2E completo en Android/ZimaOS; APK y cierre documental generados. ML-006 ya no es gap contractual.
+
+
+## Lote 07 — Pairing Recovery (2026-11-29, rama local)
+
+El mandato no define pesos; se reportan dimensiones separadas.
+
+| Área | Estado | Avance |
+|---|---|---:|
+| M1 PIN/sesión explícita | IMPLEMENTED_TESTED_JVM | 90% |
+| M2 Prioridad Home | IMPLEMENTED_TESTED_JVM (físico NOT_RUN) | 80% |
+| M3 QR Home/canónico/legacy | IMPLEMENTED_TESTED_JVM | 90% |
+| M4 TLS laboratorio debug-only | IMPLEMENTED (build verificado; TLS físico NOT_RUN) | 75% |
+| M5 UX de pairing | IMPLEMENTED_TESTED_JVM | 80% |
+| M6 MM01–MM18 | 12 PASS, 4 PARTIAL | 78% |
+| M7 Interoperabilidad real | NOT_RUN | 0% |
+| **Implementación correctiva** | | **85%** |
+| **Pruebas automatizadas** | | **78%** |
+| **Build/empaquetado** | | **100%** |
+| **Validación física** | BLOCKED_HARDWARE | **0%** |
+
+- **Global MIM:** 95.0/100 conservado; Lote 07 no se suma al denominador histórico.
+- **Pendiente:** ejecutar `LOTE07_ZIMAOS_VALIDATION.md` en `26dfb91d`; coordinación Micro R1.7.3; test dedicado de 429; TLS/Home/claim reales.

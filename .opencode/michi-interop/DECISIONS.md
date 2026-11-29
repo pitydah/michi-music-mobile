@@ -137,3 +137,19 @@ Mobile emite un datagrama firmado `client_presence` sobre `224.0.0.167:53318` co
 
 ## D046 — Control captura el gesto, no el estado posterior (MIM06-05)
 Jump/remove/reorder/add/clear/repeat/shuffle capturan endpoint, queue ID, item ID, track esperado, version (incluido 0), boot ID, generación de sesión y command ID al gesto. La corrutina no sustituye esos valores por un refresco posterior. El handoff captura cola/posición antes de suspender; una cola vacía en el instante del gesto usa el primer snapshot pre-suspend, nunca un refresco tardío. HTTP 200 no confirma postcondición.
+
+
+## D047 — `pair/start` es admin-only en R1.7.2 (LOTE 07)
+`crates/michi-api/src/auth.rs` incluye `/pair/start` y `/pair/qr` en `is_admin_route()`. Mobile no crea ni pide una sesión admin. Para Micro `SERVER_CODE` el único camino es un QR generado por el administrador y reclamado por el endpoint público `POST /api/v1/pair/qr/{uuid}/claim`. Se elimina `startCodePairing` y cualquier intento anónimo de `pairStart`.
+
+## D048 — Home tiene prioridad sobre SERVER_CODE (LOTE 07)
+Si `/server/info` anuncia `michi_home_id` no vacío, `home_tls_spki_pinned` o estrategia `HOME_MEMBERSHIP`, la UI abre el enrollment Home existente. `SERVER_CODE`/PIN nunca se presenta como sustituto. Si TLS no está configurado se muestra un diagnóstico específico; si el certificado no es confiable se muestra `BLOCKED_TLS_UNTRUSTED` y no se cae a HTTP.
+
+## D049 — El QR legacy es un UUID reclamado, no una sesión de PIN (LOTE 07)
+`PairingQrClassifier` separa Home, `michi://pair` y `legacy_server_code_v1` (UUID crudo o JSON con UUID) antes de cualquier decisión de confianza. El claim verifica identidad y capacidades del servidor, persiste sólo tras un token válido y no declara `CONNECTED` sin una operación protegida. El UUID no se envía a `pair/start` ni se combina con un PIN.
+
+## D050 — Sesión de receptor antes del código (LOTE 07)
+Para `RECEIVER_BUTTON` el código lo muestra el receptor después de entrar en modo pairing. Mobile abre la sesión con challenge (`pairStart` con prueba Ed25519), espera el código (`WAITING_FOR_PIN`) y confirma exactamente esa sesión. Inicio y confirmación tienen single-flight; un código incorrecto conserva la sesión para los intentos restantes y una expiración la descarta.
+
+## D051 — CA de laboratorio sólo en debug, opt-in (LOTE 07)
+`-PmichiLabCa=/ruta/ca.crt` inyecta el ancla y un `network_security_config.xml` con `debug-overrides` únicamente en el source set debug. Sin la propiedad no se genera nada y se borra el ancla previa (es un `input`). X.509, hostname/SAN y pin SPKI siguen activos; release Normal/F-Droid no contiene el archivo ni la configuración. No se commitea CA ni clave privada.

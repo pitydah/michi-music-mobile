@@ -1965,3 +1965,24 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 7. Documentación, informes 12–15, gates JVM/lint/instrumentado y APK debug/release unsigned generados.
 
 **Límites:** Home/AirCat/Control/biblioteca E2E, Android físico y ZimaOS NOT_RUN; release sin firma. No commit/push.
+
+
+---
+
+### MIM LOTE 07 — Pairing Recovery
+
+**Fecha:** 29 de noviembre de 2026
+**Base:** `55ab42bc628d6edd5c71d92caec9fdc6281b0f7e` + commits `02c60262`, `fac276a9`, `904c08ec`.
+**Estado:** IMPLEMENTED_TESTED_JVM; `ZIMAOS_PHYSICAL` **NOT_RUN**; instalación física **BLOCKED_HARDWARE**.
+**Avance:** implementación 85%; pruebas 78%; build 100%; física 0%; global MIM 95.0/100 conservado.
+
+**Implementado:**
+1. Clasificación estricta de QR Home, canónico y legacy UUID.
+2. `SERVER_CODE` sin `pair/start` anónimo; claim público y persistencia sólo tras token válido.
+3. Home prioritario con diagnóstico TLS específico y sin degradación a PIN.
+4. Sesión de receptor abierta antes del código, reutilizada al confirmar y con deduplicación.
+5. `CONNECTED` sólo tras operación protegida.
+6. CA de laboratorio debug-only opt-in; release sin ancla.
+7. Documentación, matriz MM01–MM18 y tres APK debug con SHA-256.
+
+**Límites:** sin PASS físico/ZimaOS; Home/claim/TLS reales NOT_RUN; R1.7.3 pendiente; sin push/merge.

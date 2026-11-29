@@ -1,6 +1,18 @@
 # Baseline
 
-## Última verificación: 2026-11-29 (LOTE 06, working tree)
+## LOTE 07 — Rama correctiva (2026-11-29)
+
+| Campo | Valor |
+|---|---|
+| Mobile | `55ab42bc628d6edd5c71d92caec9fdc6281b0f7e` + `02c60262` / `fac276a9` / `904c08ec` + docs |
+| Rama | `fix/lote07-pairing-recovery` (local, sin push/merge) |
+| Micro | R1.7.2 `be9785cac5d1a464a9405d18d8516dc5f264e94a` (solo lectura) |
+| Link | R1.7.2 `c21692c8a47e6d141df8d3a26fed619a1cc531ff` (solo lectura) |
+| Estado | IMPLEMENTED_TESTED_JVM; `ZIMAOS_PHYSICAL` NOT_RUN; instalación física BLOCKED_HARDWARE |
+
+No se modificó ningún repositorio externo ni se consumió R1.7.3.
+
+## Última verificación LOTE 06: 2026-11-29 (working tree)
 
 | Repositorio | Rama | HEAD verificado | Árbol | Rol |
 |---|---|---|---|---|

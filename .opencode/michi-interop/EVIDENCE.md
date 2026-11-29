@@ -266,3 +266,17 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **R1.7.2 observado al cierre:** Link avanzó de `3dcf34a` a `c21692c` (orden temporal ML-006 y vectores Unicode). Micro sigue vendorizando `3dcf34a`. No se consumió R1.7.2; el emisor ML-006 de Mobile mantiene el formato firmado R1.7.1. Convergencia, no blocker.
 
 - **Árboles externos al cierre:** Link avanzó a `c21692c` (R1.7.2) y quedó limpio; Micro conserva HEAD `f7d0923` pero su working tree tiene cambios upstream (events/discovery/scent/engine/vendor). No fueron realizados ni consumidos por Mobile; el laboratorio usó la imagen canónica construida desde `f7d0923`, no el working tree modificado.
+
+
+## LOTE 07 — 2026-11-29 (rama local, sin push)
+
+- **Base:** `55ab42bc628d6edd5c71d92caec9fdc6281b0f7e`. Micro R1.7.2 `be9785cac5d1a464a9405d18d8516dc5f264e94a`; Link `c21692c8a47e6d141df8d3a26fed619a1cc531ff`; solo lectura.
+- **Commits:** `02c60262` (`feat(link): classify Home, canonical and legacy pairing QR payloads`), `fac276a9` (`feat(sync): replace anonymous PIN pairing with explicit recovery flows`), `904c08ec` (`build(app): add debug-only lab CA trust for ZimaOS validation`).
+- **Workflow gradle-run:** `a5615292173a231d298ccef17b151600`; sin `./gradlew` directo.
+- **Implementación:** `PairingQrClassifier`; `PairingFlowModels`; `preparePairingDetailed` con identidad/PoP/Home/TLS; `claimLegacyServerQr` sobre el endpoint público; sesión de receptor `begin/confirm` con single-flight y reintento; `PairingFlowStatusCard`; guardas de bloqueo; CA debug `-PmichiLabCa`.
+- **Tests finales (run 0042):** app `3028/0/0/0`, Link `281/0/0/1` (skip opt-in de laboratorio), AirCat `414/0/0/0`; total **3723**, 0 fallos. Lint `:app:lintNormalDebug` **PASS** (run 0043).
+- **Tests nuevos:** 11 en `SyncViewModelTest` (MM01–MM06, MM08, MM09, MM17), 4 en `PairingQrClassifierTest`, 3 en `PairingFlowStatusCardTest`, actualización de `QrScannerDialogTest`/`QrPairingParserTest`.
+- **APK:** `app-normal-debug-labca.apk` `97c71225031697c222554f9766b51d0e6b1fa9e12bf166e6e48e4192c4c76de6` (CA `43f51795…` exacta); `app-normal-debug.apk` `5bb348d4a64e8e7e1e29fac9001b9fced5ef0a5dd54a2a610496de8ae8d36f1e`; `app-fdroid-debug.apk` `54a96e122ed8aa6b3fc6463d95a969e2b56ec5ae612e42de4a9b4fe1e65173c6`. Firma `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`, `applicationId org.michimusic.mobile.debug`, versionCode 822.
+- **Release:** `mergeNormalReleaseResources` y ambos debug estándar sin `res/raw/michi_lab_ca.pem`. La tarea borra el ancla al quitar la propiedad.
+- **NO-RUN:** `ZIMAOS_PHYSICAL`, `PHYSICAL_ANDROID`, `REAL_NETWORK`, Home/claim/TLS reales desde Android. Instalación en `25010PN30G` (`26dfb91d`): **BLOCKED_HARDWARE** (sólo emulador en `adb devices`).
+- **Docs:** `docs/interop/LOTE07_*.md` y `docs/implementation/MIM_INTEROP_LOTE_07.md`.
