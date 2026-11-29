@@ -74,7 +74,13 @@ Si el dispositivo no aparece, el paso queda **BLOCKED_HARDWARE**; no se usa
 3. En la app, tocar Vincular. Esperado: “Verificando identidad…” y luego Home/QR
    legacy según capacidades; **no** diálogo PIN.
 
-### B. QR legacy (si el servidor lo permite)
+### B. QR legacy (sólo servidores sin Home)
+
+> El Micro físico de este entorno es Home-capable (`michi_home_id` y
+> `home_tls_spki_pinned`). Por contrato, Mobile debe rutarlo a Home y **no** debe
+> reclamar un token legacy. Este apartado se conserva para un Micro sin Home; si se
+> escanea un UUID contra este servidor, la app debe rechazarlo con el mensaje de
+> prioridad Home.
 
 1. En la WebUI admin de Micro, generar el QR legacy (`qr_code` UUID).
 2. Escanearlo desde Michi Devices.
