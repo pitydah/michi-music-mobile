@@ -85,7 +85,7 @@ Cada binding remoto captura una época y un `LinkClient`; una reautenticación H
 Las pistas `STREAMING` se reutilizan sólo si su id no es un URI SAF/MediaStore ni un id numérico; en caso contrario se resuelven contra el catálogo remoto. Un id local nunca se envía como UUID de servidor. El handoff sigue confirmando track/índice/playing antes de pausar el origen.
 
 ## D029 — La evolución de Micro/Link es convergencia, no bloqueo
-R1.5, R1.6 y las publicaciones sucesivas de Micro Server y Michi Link son la línea de convergencia del ecosistema, no un blocker de Mobile. Mobile fija como objetivo el contrato publicado más reciente (hoy Link `2969493`, Micro `b8146eb` (R1.7)) y avanza de forma acumulativa; no espera a que el upstream “deje de moverse”. Un SHA externo nuevo se registra como baseline de convergencia y se compara contra lo implementado. Sólo es BLOCKED una carencia de contrato o un fallo reproducible atribuible a un tercero, no el hecho de que el upstream evolucione. Los NO-RUN por ausencia de servidor/red/hardware son límites de certificación, no del código Mobile.
+R1.5, R1.6 y las publicaciones sucesivas de Micro Server y Michi Link son la línea de convergencia del ecosistema, no un blocker de Mobile. Mobile fija como objetivo el contrato publicado más reciente (hoy Link `3dcf34a`, Micro `f7d0923` (R1.7.1)) y avanza de forma acumulativa; no espera a que el upstream “deje de moverse”. Un SHA externo nuevo se registra como baseline de convergencia y se compara contra lo implementado. Sólo es BLOCKED una carencia de contrato o un fallo reproducible atribuible a un tercero, no el hecho de que el upstream evolucione. Los NO-RUN por ausencia de servidor/red/hardware son límites de certificación, no del código Mobile.
 
 ## D030 — Discovery continuo con bootstrap visible (MIM05-01)
 `LinkDiscoveryCoordinator` mantiene Whisker/mDNS mientras Michi Devices está visible. El indicador de búsqueda dura 10 s, pero el socket y NSD siguen recibiendo; un Micro que arranca después se detecta. `stop`/`close` cancelan el scan y liberan socket, lock y NSD. Un refresh manual reinicia sólo el indicador, nunca crea un segundo listener.
@@ -122,3 +122,18 @@ El perfil `michi-mobile` de R1.7 sigue exigiendo `host`/`port` en el announce. M
 
 ## D041 — Lote 05 se publica como unidad verificada
 El commit `6231a8c3215fac13f36b3ea65927013359d7ed1c` agrupa código productivo y tests JVM de Lote 05. La documentación/evidencia se actualiza en un commit posterior con el SHA y el run de CI; no se reescribe el commit de implementación ni se usa force. La falta de entorno real sigue siendo NOT_RUN, no un blocker de código. El primer CI (`46199616828`) falló en `EventClientTest` por ocultar `ERROR` antes del backoff; `98c3ff17b99a0fb7a555a3dd86d6358741d79695` mantiene el error observable y el CI `46201374203` quedó 9/9 verde.
+
+## D042 — Evidencia de verificación por endpoint, no por Michi ID (MIM06-01)
+`MichiVerificationCache` liga cada resultado a `michi_id + scheme + host + port + network/discovery generation + server_boot_id hint + public_key hint`. `snapshot()` devuelve filas por contexto; `SyncViewModel` converge las observaciones originales de Whisker/mDNS con la evidencia de cada endpoint. Un resultado de IPv4/HTTP/boot-A no autoriza IPv6/HTTPS/boot-B. TTL monotónico, single-flight por contexto, límite de concurrencia, cancelación y backoff acotado; un fallo transitorio no crea un storm de requests.
+
+## D043 — ML-006 serverless presence (MIM06-02)
+Mobile emite un datagrama firmado `client_presence` sobre `224.0.0.167:53318` con `presence_mode=serverless_client`, sin `host`/`port`, roles `mobile_player|remote_controller|sync_client`, TTL 60, generación monotónica y emisión 20–30 s. Firma `michi-link-client-presence-v1\n` + JSON compacto ordenado sin `signature`. Solo foreground; no crea un servidor HTTP ni un receptor de streaming. Micro debe ver `reachable=false` y `receiver_available=false`; no autoriza Home.
+
+## D044 — Lease Home revalidada contra identidad y membership (MIM06-03)
+`ensureAuthenticated` no reutiliza un lease sin comprobar identidad local actual, `clientMichiId`, `serverMichiId`, Home ID, origen HTTPS, SPKI, trust epoch, generación de sesión, vigencia monotónica y membership vigente. Una identidad regenerada o membership reemplazada invalida el transporte y falla cerrado. `invalidateIfGeneration` evita que un 401 viejo invalide una sesión recién renovada.
+
+## D045 — AirCat derivado exige el pin del lease (MIM06-04)
+`pinnedAirCatSession` y `pinnedOriginalFileSource` solo aceptan el SPKI, origen, servidor y cliente autorizados por la sesión Home vigente. Un pin pasado por parámetro no es suficiente. La importación del bearer falla si falta el SPKI o el cliente/servidor no coinciden; el transporte derivado queda cerrado tras invalidar la autoridad.
+
+## D046 — Control captura el gesto, no el estado posterior (MIM06-05)
+Jump/remove/reorder/add/clear/repeat/shuffle capturan endpoint, queue ID, item ID, track esperado, version (incluido 0), boot ID, generación de sesión y command ID al gesto. La corrutina no sustituye esos valores por un refresco posterior. El handoff captura cola/posición antes de suspender; una cola vacía en el instante del gesto usa el primer snapshot pre-suspend, nunca un refresco tardío. HTTP 200 no confirma postcondición.

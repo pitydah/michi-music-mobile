@@ -195,6 +195,7 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 
 ### Evidencia y límites
 
+- **Commit de implementación:** `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b` (`feat(interop): close LOTE 06 verification and presence gaps`).
 - **Workflow gradle-run:** `a4606b507140139a83cf9b3771264ce6`.
 - **Comandos/resultados:**
   - `:michi-link-client:testDebugUnitTest` — **PASS**, 255 tests, 0 fallos.
@@ -241,3 +242,24 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **Lint/instrumentado/APK:** `./gradlew lint` **PASS** (run 0103); instrumentado API 36 **PASS** 232/0/25 (run 0104) y también en CI. APK post-fix debug **PASS** (run 0111), release Normal/F-Droid **PASS** (runs 0112/0113); SHA-256 en `09_MIM_ANDROID_INSTALLATION.md`. Release sin firma no publicable.
 - **NO-RUN:** REAL_NETWORK, PHYSICAL_ANDROID, ZIMAOS_PHYSICAL, E2E Home/AirCat real, TLS real.
 - **Límites:** bidirectional presence sigue gap contractual `ML-006`; handoff Player/Stream sin contrato (MP-001/MSTR-001). Enrollment/handoff tienen implementación y JVM, no certificación física.
+
+## LOTE 06 — 2026-11-29 (working tree, sin commit)
+
+- **Base:** `f07e53e8` (Lote 05 publicado, CI `46203961122` 9/9). Micro `f7d0923` (R1.7.1, vendor `3dcf34a`), Link `3dcf34a`, read-only.
+- **Workflow gradle-run:** `a4606b507140139a83cf9b3771264ce6`.
+- **MIM06-01:** `MichiVerificationCache` por contexto completo (scheme/host/port/generation/boot/key), snapshot por endpoint, backoff y límite de concurrencia. `SyncViewModel` converge observaciones originales; tests Whisker+mDNS, dos endpoints, boot nuevo, fallo/429, late response y contradicción mDNS vs Whisker.
+- **MIM06-02:** ML-006 `MichiClientPresence` con vector dorado byte-exacto (seed 0x44, firma `GjS-...`), sin host/port, `serverless_client`; `LinkDiscovery` TTL 2 y emisión 25 s; `ClientPresencePublisher` foreground-only y generación persistida.
+- **MIM06-03:** lease revalidada contra identidad/membership/ancla/SPKI/origen/trust epoch; tests de identidad regenerada, membership reemplazada y 401 de generación vieja.
+- **MIM06-04:** pin/origen/servidor/cliente del transporte AirCat ligados al lease; tests de pin/cliente distintos. E2E AirCat real NO-RUN.
+- **MIM06-05:** precondiciones capturadas en el gesto para jump/remove/reorder/add/clear/repeat/shuffle y handoff; tests de cola/gesto y reorder con `expectedQueueVersion` capturado.
+- **MIM06-06:** proyección enrollment y UI existentes preservadas; sin E2E real de biblioteca/Control.
+- **Tests JVM:** link 277 (1 skipped lab opt-in), app normal/fdroid 3013/3013, core 1095, data 1073, player 234, aircat 414; `./gradlew test` **PASS** (run 0141, 497 s); link re-run 0152 = 277 (1 skipped lab opt-in).
+- **Lint:** **PASS** (run 0151).
+- **Laboratorio real (TLS):** Micro R1.7.1 `f7d0923` en contenedor aislado `/tmp/opencode`, volúmenes sintéticos; `/health/ready`, `/server/info` con `commit=f7d0923...`, `tls_ready=true`; TLS con CA de laboratorio + SPKI pin **PASS**; `POST /api/v1/identity/prove` **PASS** (nonce/firma). `LinkClient` de producción contra TLS real: **PASS** (run 0146, test opt-in `Michi06LabTlsTest`). Contenedor detenido tras la evidencia.
+- **Instrumentado Android:** API 36 **PASS** 232/0/25 (run 0147).
+- **APK:** Normal/F-Droid debug **PASS** (run 0148), release Normal/F-Droid unsigned **PASS** (runs 0149/0150); SHA en `14_MIM06_APK_DELIVERY.md`.
+- **NO-RUN:** Home enrollment/approval real, biblioteca remota, Control, AirCat, Android físico, ZimaOS, suspensión real y revocación E2E. El emulador no certifica multicast/LAN.
+
+- **R1.7.2 observado al cierre:** Link avanzó de `3dcf34a` a `c21692c` (orden temporal ML-006 y vectores Unicode). Micro sigue vendorizando `3dcf34a`. No se consumió R1.7.2; el emisor ML-006 de Mobile mantiene el formato firmado R1.7.1. Convergencia, no blocker.
+
+- **Árboles externos al cierre:** Link avanzó a `c21692c` (R1.7.2) y quedó limpio; Micro conserva HEAD `f7d0923` pero su working tree tiene cambios upstream (events/discovery/scent/engine/vendor). No fueron realizados ni consumidos por Mobile; el laboratorio usó la imagen canónica construida desde `f7d0923`, no el working tree modificado.

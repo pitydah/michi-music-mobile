@@ -1,18 +1,26 @@
 # Estado MIM
 
-## Checkpoint actual — LOTE 05 en working tree (2026-11-28)
+## Checkpoint actual — LOTE 06 en working tree (2026-11-29)
 
-- **Estado global:** LOTE 04 publicado en `bebba958`; LOTE 05 implementado en `6231a8c3215fac13f36b3ea65927013359d7ed1c` y corregido en `98c3ff17b99a0fb7a555a3dd86d6358741d79695` (rama `master`). CI [run `46201374203`](https://github.com/pitydah/michi-music-mobile/actions/runs/46201374203) **9/9 PASS**. No reinstalar ni repetir Lotes 01–04.
-- **Baselines externos (convergencia, no blocker):** Micro `b8146eb` y Link `2969493` (R1.7 publicado), read-only; `vendor/michi-link` = `2969493`. Se adoptaron endpoint PoP y fast discovery probe como extensiones aditivas negociadas por capability.
-- **Avance Lote 05:** 84.0/100 del sprint (Discovery 10/10, caché 8/8, NSD 8/8, registro 7/10, Home 11/12, AirCat 10/12, enrollment 6/8, Control 7/8, handoff/eventos 7/8, integración 7/12, docs 3/4). Implementación con diff/wiring y tests JVM; **no** certificación física.
+- **Estado global:** LOTE 05 publicado en `f07e53e8e07d84e25cf63e962f837842ed6cd3c1`; CI `46203961122` 9/9 PASS. LOTE 06 implementado en `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b`; push/CI pendiente. No reinstalar ni repetir Lotes 01–05.
+- **Baselines externos (convergencia, no blocker):** Micro `f7d0923e1dcb388e8450b89a49702f81e2704c99` (R1.7.1, vendor Link `3dcf34a`) y Link `c21692c8a47e6d141df8d3a26fed619a1cc531ff` (R1.7.2), read-only. R1.7.2 apareció durante el lote y no se consumió; el emisor ML-006 implementado es compatible con el formato R1.7.1/R1.7.2. No tocado por Mobile; Micro/Link presentaron cambios upstream durante el cierre (HEAD sin cambios). R1.7.1 publica ML-006 serverless presence; Mobile la implementó.
+- **Avance Lote 05:** 84.0/100 (publicado). **Avance Lote 06:** 73.5/100 (caché 14/15, presencia ML-006 13/15, Home 14/15, AirCat 8/10, Control 7.5/10, enrollment/UX 7/10, integración Micro real 5/20 PARTIAL, APK/docs 5/5).
 - **Avance global MIM (implementación):** 95.0/100 conservado; Lote 05 se mide aparte y no se suma al denominador histórico para evitar doble conteo.
-- **Verificación JVM Lote 05:** link 269 PASS; app normal 3000 PASS; app fdroid 3000 PASS; core 1095; data 1073; player 234; aircat 414; `./gradlew test` repo-wide PASS (run 0102, 505 s). Lint completo PASS (run 0103); instrumentado API 36 PASS (232/0/25, run 0104). Tras el fix SSE: link 269 PASS (run 0109), app normal/fdroid 3000/3000 PASS (run 0110). CI `46201374203`: **9/9 PASS**, incluido instrumentado API 36 y `TECHNICAL_INTEGRATION_GO`; UI7 `RELEASE_CERTIFIED_GO` (artwork), release unsigned no publicable. APK post-fix: runs 0111/0112/0113.
-- **Lint/APK:** `./gradlew lint` PASS (run 0103); APK post-fix debug/release PASS (runs 0111/0112/0113). SHA-256 en `09_MIM_ANDROID_INSTALLATION.md`. **Arquitectura:** PASS.
-- **Instrumentado local:** `:app:connectedNormalDebugAndroidTest` API 36 — **PASS**, 232 tests, 0 fallos, 25 skipped, 5m04s (run 0104).
-- **Red real, AirCat E2E, Home E2E, físico y ZimaOS:** **NOT_RUN** (sin servidor autorizado vivo ni hardware físico). R1.7 ya publicado se adoptó de forma aditiva; la falta de entorno no es blocker de código.
-- **Trabajo pendiente exacto:** presencia bidireccional Mobile (ticket `ML-006`, sin endpoint ficticio), certificación `REAL_NETWORK`/`PHYSICAL_ANDROID`/`ZIMAOS_PHYSICAL` y artefactos firmados autorizados. Después, laboratorio A–O con Micro R1.7 (`b8146eb`).
-- **Repo:** `/home/cristian/michi-music-mobile`; solo Mobile modificado, **sin commit**. Micro/Link/Player/Stream intactos.
+- **Verificación JVM Lote 06:** link 277 (1 skipped lab opt-in, 0 fallos); app normal/fdroid 3013/3013; core 1095; data 1073; player 234; aircat 414; `./gradlew test` repo-wide PASS (run 0141, 497 s). Lint PASS (run 0151). Lab TLS real con LinkClient PASS (run 0146) contra Micro `f7d0923` (TLS+SPKI+PoP).
+- **Instrumentado/APK:** API 36 **PASS** 232/0/25 (run 0147); APK debug **PASS** (run 0148), release unsigned **PASS** (runs 0149/0150); SHA en `14_MIM06_APK_DELIVERY.md`.
+- **Certificación real:** `REAL_NETWORK` completo, `PHYSICAL_ANDROID`, `ZIMAOS_PHYSICAL`: **NOT_RUN**. Solo se verificó TLS/PoP del servidor de laboratorio; no Home/AirCat/Android E2E.
+- **Trabajo pendiente exacto:** MIM06-07 completo de Home/AirCat/Control/biblioteca en Android/ZimaOS; el APK y la documentación ya están generados. Luego laboratorio A–O con Micro R1.7.1.
+- **Repo:** `/home/cristian/michi-music-mobile`; solo Mobile modificado, **sin commit**. Micro/Link/Player/Stream intactos. Laboratorio efímero en `/tmp/opencode` con volúmenes sintéticos; no se tocó el repo Micro.
 - **Bloqueos reales:** ninguno P0 reproducido en Mobile. Límite de certificación: sin servidor LAN/ZimaOS ni físico (`REAL_NETWORK`/`PHYSICAL_ANDROID`/`ZIMAOS_PHYSICAL` = NOT_RUN). Sin commit/push/merge/force.
+
+## Cambios principales LOTE 06
+
+1. `MichiVerificationCache` guarda evidencia por `scheme+host+port+networkGeneration+boot+publicKeyHint`; `SyncViewModel` converge observaciones originales, no la lista ya reducida, con límite de concurrencia, TTL monotónico, backoff y cancelación.
+2. ML-006 R1.7.1: `MichiClientPresence` firma `client_presence` serverless sin host/port; `LinkDiscovery` emite cada 25 s con TTL 2/60 s; `ClientPresencePublisher` incrementa generación y solo emite en foreground.
+3. `HomeSessionAuthority.ensureAuthenticated` revalida identidad local, membership, ancla, pin, origen y trust generation; `invalidateIfGeneration` evita que 401 viejos maten una sesión nueva.
+4. AirCat derivado exige que el pin/origen/cliente/servidor coincidan con el lease Home y falla cerrado; tests de pin y cliente distintos.
+5. Control captura snapshot de gesto (queue/version/boot/item/track/generation) y no lo sustituye por refrescos; handoff captura cola/posición antes de suspender.
+6. Enrollment/biblioteca siguen soportados; se preservaron Media3, UI9, Metadata Editor, Artist Enrichment, Intelligence, Kitty y settings.
 
 ## Cambios principales LOTE 05
 

@@ -1944,3 +1944,23 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 9. APK Normal/F-Droid debug y release unsigned regenerados; SHA-256 en `09_MIM_ANDROID_INSTALLATION.md`.
 
 **Límites:** `REAL_NETWORK`, `PHYSICAL_ANDROID`, `ZIMAOS_PHYSICAL` = NOT_RUN; presencia Mobile serverless `ML-006`; handoff Player/Stream `MP-001`/`MSTR-001`; release sin firma autorizada. No se modificó Micro/Link/Player/Stream. No commit/push.
+
+---
+
+### MIM LOTE 06 — Final Corrective Closure & ZimaOS Readiness
+
+**Fecha:** 29 de noviembre de 2026
+**Base:** `f07e53e8e07d84e25cf63e962f837842ed6cd3c1` (Lote 05 publicado) + commit Lote 06 `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b`.
+**Estado:** IMPLEMENTATION_COMPLETE para MIM06-01..06; INTEGRATION_TESTED JVM/lint/TLS lab; `PHYSICAL_E2E_CERTIFIED` **no**.
+**Avance:** Lote 06 73.5/100; núcleo 63.5/75; global MIM 95.0/100 conservado.
+
+**Implementado:**
+1. Evidencia de verificación por endpoint/contexto y convergencia de observaciones originales, con TTL, backoff, concurrencia y fencing.
+2. ML-006 R1.7.1 serverless presence firmado, foreground-only, con vector dorado y lifecycle.
+3. Lease Home revalidada contra identidad/membership/ancla/pin/origen/trust epoch; `invalidateIfGeneration`.
+4. AirCat derivado con pin/origen/servidor/cliente exigidos del lease.
+5. Control con snapshot inmutable de gesto y handoff con cola/posición capturadas.
+6. Laboratorio TLS real R1.7.1 con LinkClient (server-info + SPKI + PoP) PASS.
+7. Documentación, informes 12–15, gates JVM/lint/instrumentado y APK debug/release unsigned generados.
+
+**Límites:** Home/AirCat/Control/biblioteca E2E, Android físico y ZimaOS NOT_RUN; release sin firma. No commit/push.

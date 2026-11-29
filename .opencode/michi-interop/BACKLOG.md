@@ -119,7 +119,7 @@ La evolución de Micro Server y Link es la línea de convergencia, no un blocker
 
 ## Siguiente tarea exacta
 
-Ejecutar la certificación real de Lote 05 contra Micro R1.7 `b8146eb` en LAN/ZimaOS con Android físico (laboratorio A–O, p50/p95). En paralelo, cerrar el gap contractual `ML-006` de presencia Mobile serverless y los tickets `MP-001`/`MSTR-001` antes de certificar handoff Player/Stream. No inventar firma de release.
+Completar MIM06-07: Home/AirCat/Control/biblioteca y ML-006 desde Android físico contra Micro R1.7.1 `f7d0923` en LAN/ZimaOS (Stages A–E, p50/p95). `ML-006` ya está publicado e implementado; `MP-001`/`MSTR-001` siguen fuera de alcance. No inventar firma de release.
 
 ## Cierre de convergencia R1.6 (2026-11-28)
 
@@ -157,3 +157,25 @@ Implementación commiteada en `6231a8c3215fac13f36b3ea65927013359d7ed1c` y corre
 - **MIM05-11:** tests de restart SSE, bearer releído, handshake no-SSE, evento malformado, cambio IP y recuperación offline.
 - **MIM05-12:** integración JVM sobre `HomeEnrollmentCoordinator`+`LinkClient`, `PlaybackSessionManager` y `ConnectionManager`; instrumentado/APK se ejecutan en el cierre.
 - **Pendiente:** `ML-006` (presencia Mobile serverless), `MP-001`/`MSTR-001` (handoff Player/Stream), certificación LAN/ZimaOS/física y firma de release.
+
+## Lote 06 — Final Corrective Closure & ZimaOS Readiness (2026-11-29, working tree)
+
+Pesos del mandato (suma 100; se miden aparte del global histórico):
+
+| Área | Peso | Estado | Avance |
+|---|---:|---|---:|
+| MIM06-01 Caché/convergencia por endpoint | 15% | IMPLEMENTED_TESTED_JVM | 14.0/15 |
+| MIM06-02 Discovery + ML-006 serverless | 15% | IMPLEMENTED_TESTED_JVM | 13.0/15 |
+| MIM06-03 HomeSessionAuthority final | 15% | IMPLEMENTED_TESTED_JVM | 14.0/15 |
+| MIM06-04 AirCat strictly pinned | 10% | IMPLEMENTED_TESTED_JVM | 8.0/10 |
+| MIM06-05 Control intención inmutable | 10% | IMPLEMENTED_TESTED_JVM | 7.5/10 |
+| MIM06-06 Enrollment/biblioteca/UX | 10% | PARTIAL_TESTED_JVM | 7.0/10 |
+| MIM06-07 Integración Micro real | 20% | PARTIAL_REAL_TLS | 5.0/20 |
+| MIM06-08 Docs/porcentajes/APK | 5% | IMPLEMENTED_TESTED | 5.0/5 |
+| **Total Lote 06** | **100%** | | **73.5/100** |
+
+- **Núcleo MIM06-01..06:** 63.5/75 (84.7% del peso del núcleo), JVM.
+- **Global MIM:** 95.0/100 conservado; Lote 06 no se suma al denominador histórico.
+- **Laboratorio:** TLS real + SPKI + PoP con LinkClient de producción PASS contra Micro `f7d0923`; Home/AirCat/Android E2E **NOT_RUN**.
+- **Física/ZimaOS:** NOT_RUN.
+- **Pendiente:** MIM06-07 E2E completo en Android/ZimaOS; APK y cierre documental generados. ML-006 ya no es gap contractual.
