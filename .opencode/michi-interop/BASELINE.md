@@ -4,7 +4,7 @@
 
 | Repositorio | Rama | HEAD verificado | Árbol | Rol |
 |---|---|---|---|---|
-| `pitydah/michi-music-mobile` | `master` | `f07e53e8e07d84e25cf63e962f837842ed6cd3c1` + LOTE 06 `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b` | LOTE 06 commiteado; push/CI pendiente | Único repo de desarrollo |
+| `pitydah/michi-music-mobile` | `master` | `f07e53e8e07d84e25cf63e962f837842ed6cd3c1` + LOTE 06 `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b` + docs `727bfdfd39e5618c96f8beb665a8ca13512731d0` | LOTE 06 publicado; CI `46215626283` 9/9 PASS | Único repo de desarrollo |
 | `pitydah/michi-micro-server` | `refactor/killcritic-interop-r1` (PR #26) | **`f7d0923e1dcb388e8450b89a49702f81e2704c99`** (R1.7.1; pin 3dcf34a) | modificado por upstream al cierre; no tocado por Mobile | Referencia SOLO LECTURA |
 | `pitydah/michi-link` | `main` | **`c21692c8a47e6d141df8d3a26fed619a1cc531ff`** (R1.7.2; contrato ML-006 base `3dcf34a`) | limpio; avance upstream durante Lote 06 | Referencia SOLO LECTURA / norma |
 

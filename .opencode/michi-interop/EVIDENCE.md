@@ -243,7 +243,10 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **NO-RUN:** REAL_NETWORK, PHYSICAL_ANDROID, ZIMAOS_PHYSICAL, E2E Home/AirCat real, TLS real.
 - **Límites:** bidirectional presence sigue gap contractual `ML-006`; handoff Player/Stream sin contrato (MP-001/MSTR-001). Enrollment/handoff tienen implementación y JVM, no certificación física.
 
-## LOTE 06 — 2026-11-29 (working tree, sin commit)
+## LOTE 06 — 2026-11-29 (publicado)
+
+- **Commits:** `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b` implementación; `727bfdfd39e5618c96f8beb665a8ca13512731d0` evidencia.
+- **CI:** [run `46215626283`](https://github.com/pitydah/michi-music-mobile/actions/runs/46215626283) **9/9 PASS**.
 
 - **Base:** `f07e53e8` (Lote 05 publicado, CI `46203961122` 9/9). Micro `f7d0923` (R1.7.1, vendor `3dcf34a`), Link `3dcf34a`, read-only.
 - **Workflow gradle-run:** `a4606b507140139a83cf9b3771264ce6`.

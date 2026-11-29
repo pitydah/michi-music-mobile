@@ -2,7 +2,7 @@
 
 ## Checkpoint actual — LOTE 06 en working tree (2026-11-29)
 
-- **Estado global:** LOTE 05 publicado en `f07e53e8e07d84e25cf63e962f837842ed6cd3c1`; CI `46203961122` 9/9 PASS. LOTE 06 implementado en `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b`; push/CI pendiente. No reinstalar ni repetir Lotes 01–05.
+- **Estado global:** LOTE 05 publicado en `f07e53e8e07d84e25cf63e962f837842ed6cd3c1`; CI `46203961122` 9/9 PASS. LOTE 06 implementado en `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b` y documentado en `727bfdfd39e5618c96f8beb665a8ca13512731d0`; CI [run `46215626283`](https://github.com/pitydah/michi-music-mobile/actions/runs/46215626283) **9/9 PASS**. No reinstalar ni repetir Lotes 01–05.
 - **Baselines externos (convergencia, no blocker):** Micro `f7d0923e1dcb388e8450b89a49702f81e2704c99` (R1.7.1, vendor Link `3dcf34a`) y Link `c21692c8a47e6d141df8d3a26fed619a1cc531ff` (R1.7.2), read-only. R1.7.2 apareció durante el lote y no se consumió; el emisor ML-006 implementado es compatible con el formato R1.7.1/R1.7.2. No tocado por Mobile; Micro/Link presentaron cambios upstream durante el cierre (HEAD sin cambios). R1.7.1 publica ML-006 serverless presence; Mobile la implementó.
 - **Avance Lote 05:** 84.0/100 (publicado). **Avance Lote 06:** 73.5/100 (caché 14/15, presencia ML-006 13/15, Home 14/15, AirCat 8/10, Control 7.5/10, enrollment/UX 7/10, integración Micro real 5/20 PARTIAL, APK/docs 5/5).
 - **Avance global MIM (implementación):** 95.0/100 conservado; Lote 05 se mide aparte y no se suma al denominador histórico para evitar doble conteo.
@@ -10,7 +10,7 @@
 - **Instrumentado/APK:** API 36 **PASS** 232/0/25 (run 0147); APK debug **PASS** (run 0148), release unsigned **PASS** (runs 0149/0150); SHA en `14_MIM06_APK_DELIVERY.md`.
 - **Certificación real:** `REAL_NETWORK` completo, `PHYSICAL_ANDROID`, `ZIMAOS_PHYSICAL`: **NOT_RUN**. Solo se verificó TLS/PoP del servidor de laboratorio; no Home/AirCat/Android E2E.
 - **Trabajo pendiente exacto:** MIM06-07 completo de Home/AirCat/Control/biblioteca en Android/ZimaOS; el APK y la documentación ya están generados. Luego laboratorio A–O con Micro R1.7.1.
-- **Repo:** `/home/cristian/michi-music-mobile`; solo Mobile modificado, **sin commit**. Micro/Link/Player/Stream intactos. Laboratorio efímero en `/tmp/opencode` con volúmenes sintéticos; no se tocó el repo Micro.
+- **Repo:** `/home/cristian/michi-music-mobile`; solo Mobile modificado y publicado. Micro/Link/Player/Stream intactos. Laboratorio efímero en `/tmp/opencode` con volúmenes sintéticos; no se tocó el repo Micro.
 - **Bloqueos reales:** ninguno P0 reproducido en Mobile. Límite de certificación: sin servidor LAN/ZimaOS ni físico (`REAL_NETWORK`/`PHYSICAL_ANDROID`/`ZIMAOS_PHYSICAL` = NOT_RUN). Sin commit/push/merge/force.
 
 ## Cambios principales LOTE 06

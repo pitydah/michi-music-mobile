@@ -1950,7 +1950,8 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 ### MIM LOTE 06 — Final Corrective Closure & ZimaOS Readiness
 
 **Fecha:** 29 de noviembre de 2026
-**Base:** `f07e53e8e07d84e25cf63e962f837842ed6cd3c1` (Lote 05 publicado) + commit Lote 06 `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b`.
+**Base:** `f07e53e8e07d84e25cf63e962f837842ed6cd3c1` (Lote 05 publicado) + commits Lote 06 `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b`/docs `727bfdfd39e5618c96f8beb665a8ca13512731d0`.
+**CI:** run `46215626283` — 9/9 PASS.
 **Estado:** IMPLEMENTATION_COMPLETE para MIM06-01..06; INTEGRATION_TESTED JVM/lint/TLS lab; `PHYSICAL_E2E_CERTIFIED` **no**.
 **Avance:** Lote 06 73.5/100; núcleo 63.5/75; global MIM 95.0/100 conservado.
 

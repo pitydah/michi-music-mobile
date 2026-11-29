@@ -1,7 +1,8 @@
 # MIM LOTE 06 — Final Corrective Closure & ZimaOS Readiness
 
 **Fecha:** 2026-11-29
-**Base Mobile:** `f07e53e8e07d84e25cf63e962f837842ed6cd3c1` (Lote 05 publicado) + commit Lote 06 `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b`; push/CI pendiente.
+**Base Mobile:** `f07e53e8e07d84e25cf63e962f837842ed6cd3c1` (Lote 05 publicado) + commit Lote 06 `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b` + docs `727bfdfd39e5618c96f8beb665a8ca13512731d0`.
+**CI:** [run `46215626283`](https://github.com/pitydah/michi-music-mobile/actions/runs/46215626283) — **9/9 PASS**.
 **Micro (read-only):** `f7d0923e1dcb388e8450b89a49702f81e2704c99` (R1.7.1, vendor Link `3dcf34a`).
 **Link (read-only):** `c21692c8a47e6d141df8d3a26fed619a1cc531ff` (R1.7.2 al cierre; contrato ML-006 base `3dcf34a`, CI `46201544017` 6/6).
 **Alcance:** MIM06-01..08. Solo Mobile escribible; Micro/Link/Player/Stream/Big Server read-only.
