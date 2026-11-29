@@ -1974,7 +1974,7 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 **Fecha:** 29 de noviembre de 2026
 **Base:** `55ab42bc628d6edd5c71d92caec9fdc6281b0f7e` + commits `02c60262`, `fac276a9`, `904c08ec`.
 **Estado:** IMPLEMENTED_TESTED_JVM; `ZIMAOS_PHYSICAL` **NOT_RUN**; instalación física **BLOCKED_HARDWARE**.
-**Avance:** implementación 85%; pruebas 78%; build 100%; física 0%; global MIM 95.0/100 conservado.
+**Avance:** implementación 85%; pruebas 85% (14/18 MM PASS, 4 PARTIAL); build 100%; física 0%; global MIM 95.0/100 conservado.
 
 **Implementado:**
 1. Clasificación estricta de QR Home, canónico y legacy UUID.

@@ -41,7 +41,7 @@
 | Dimensión | Avance | Base |
 |---|---:|---|
 | Implementación correctiva | **85%** | Flujos M1–M5 completos; falta coordinación R1.7.3 y validación física |
-| Pruebas automatizadas | **78%** | 12/18 MM PASS, 4 PARTIAL (429, TLS real, Home/revocación E2E) |
+| Pruebas automatizadas | **85%** | 14/18 MM PASS, 4 PARTIAL (429, TLS real, Home/revocación E2E); 3930 tests verdes |
 | Build / empaquetado | **100%** | 3 APK debug, firma compatible, CA lab verificada, lint PASS |
 | Validación física / ZimaOS | **0%** | BLOCKED_HARDWARE: `26dfb91d` ausente |
 | **Global MIM** | **95.0/100** | Conservado; LOTE 07 no se suma al denominador histórico |

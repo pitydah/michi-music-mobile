@@ -192,10 +192,10 @@ El mandato no define pesos; se reportan dimensiones separadas.
 | M3 QR Home/canónico/legacy | IMPLEMENTED_TESTED_JVM | 90% |
 | M4 TLS laboratorio debug-only | IMPLEMENTED (build verificado; TLS físico NOT_RUN) | 75% |
 | M5 UX de pairing | IMPLEMENTED_TESTED_JVM | 80% |
-| M6 MM01–MM18 | 12 PASS, 4 PARTIAL; JVM + instrumentado API 36 verde | 78% |
+| M6 MM01–MM18 | 14 PASS, 4 PARTIAL; JVM + instrumentado API 36 verde | 85% |
 | M7 Interoperabilidad real | NOT_RUN | 0% |
 | **Implementación correctiva** | | **85%** |
-| **Pruebas automatizadas** | | **78%** |
+| **Pruebas automatizadas** | | **85%** |
 | **Build/empaquetado** | | **100%** |
 | **Validación física** | BLOCKED_HARDWARE | **0%** |
 
