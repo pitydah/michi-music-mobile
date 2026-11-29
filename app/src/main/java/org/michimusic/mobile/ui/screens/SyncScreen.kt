@@ -72,6 +72,7 @@ import org.koin.androidx.compose.koinViewModel
 import org.michimusic.core.models.DiscoveredPeer
 import org.michimusic.core.models.SyncConnectionState
 import org.michimusic.mobile.sync.SyncProgress
+import org.michimusic.mobile.sync.PairingNextAction
 import org.michimusic.mobile.sync.SyncViewModel
 import org.michimusic.mobile.ui.components.GlassCard
 import org.michimusic.mobile.ui.components.AeroSurface
@@ -104,6 +105,7 @@ import org.michimusic.mobile.ui.theme.TertiaryCyanContainer
 @Composable
 fun SyncScreen(
     onNavigateToSynced: () -> Unit = {},
+    onNavigateToDevices: () -> Unit = {},
     viewModel: SyncViewModel = koinViewModel(),
     modifier: Modifier = Modifier,
 ) {
@@ -119,6 +121,22 @@ fun SyncScreen(
     var pendingPeerForReceiver by remember { mutableStateOf<Pair<DiscoveredPeer, String>?>(null) }
     var pendingPeerForPassword by remember { mutableStateOf<Pair<DiscoveredPeer, String>?>(null) }
     var pendingQrForPin by remember { mutableStateOf<String?>(null) }
+    var pairingNotice by remember { mutableStateOf<String?>(null) }
+    // MIM07/M5: a blocked preparation never opens an unrelated credential dialog.
+    val pairingBlockedAction: () -> Boolean = {
+        val action = viewModel.pairingFlow.value.action
+        val blocked = action == PairingNextAction.BLOCKED_IDENTITY ||
+            action == PairingNextAction.BLOCKED_ADMIN_ONLY ||
+            action == PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED ||
+            action == PairingNextAction.BLOCKED_TLS_UNTRUSTED ||
+            action == PairingNextAction.ERROR
+        if (blocked) {
+            pairingNotice = viewModel.pairingFlow.value.message.ifBlank {
+                "No se pudo preparar la vinculación."
+            }
+        }
+        blocked
+    }
 
     LaunchedEffect(Unit) {
         if (uiState.state == SyncConnectionState.DISCONNECTED) {
@@ -335,15 +353,26 @@ fun SyncScreen(
                             peer = peer,
                             onConnect = {
                                 viewModel.preparePairing(peer) { strategy, serverName ->
+                                    if (pairingBlockedAction()) return@preparePairing
                                     when (strategy) {
                                         org.michimusic.link.dto.PairingStrategy.SERVER_CODE -> {
+                                            if (viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR) {
+                                            showQrDialog = true
+                                        } else {
                                             pendingPeerForPin = peer to serverName
+                                        }
                                         }
                                         org.michimusic.link.dto.PairingStrategy.RECEIVER_BUTTON -> {
                                             if (isProvisionedMichiStream(peer.deviceType)) {
                                                 showStreamProvisioningNotice = true
                                             } else {
-                                                pendingPeerForReceiver = peer to serverName
+                                                viewModel.beginReceiverPairing(peer) { ready, message ->
+                                                    if (ready) {
+                                                        pendingPeerForReceiver = peer to serverName
+                                                    } else {
+                                                        pairingNotice = message
+                                                    }
+                                                }
                                             }
                                         }
                                         org.michimusic.link.dto.PairingStrategy.PLAYER_PASSWORD, org.michimusic.link.dto.PairingStrategy.LEGACY -> {
@@ -427,7 +456,20 @@ fun SyncScreen(
             QrScannerDialog(
                 onScanSuccess = { code ->
                     showQrDialog = false
-                    pendingQrForPin = code
+                    when (val classified =
+                        org.michimusic.link.identity.PairingQrClassifier.classify(code)
+                    ) {
+                        is org.michimusic.link.identity.PairingQrPayload.HomeEnrollment -> {
+                            showHomeMembershipNotice = true
+                        }
+                        is org.michimusic.link.identity.PairingQrPayload.LegacyServerCode -> {
+                            viewModel.pairWithQr(code, "") { _, _ -> }
+                        }
+                        is org.michimusic.link.identity.PairingQrPayload.CanonicalLink -> {
+                            pendingQrForPin = code
+                        }
+                        is org.michimusic.link.identity.PairingQrPayload.Invalid -> Unit
+                    }
                 },
                 onDismiss = { showQrDialog = false },
             )
@@ -471,13 +513,24 @@ fun SyncScreen(
                     // The discovered peer keeps its type/device ID; the ViewModel still
                     // resolves and authenticates the pairing strategy against Michi Link.
                     viewModel.preparePairing(peer) { strategy, serverName ->
+                        if (pairingBlockedAction()) return@preparePairing
                         when (strategy) {
-                            org.michimusic.link.dto.PairingStrategy.SERVER_CODE -> pendingPeerForPin = peer to serverName
+                            org.michimusic.link.dto.PairingStrategy.SERVER_CODE -> if (viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR) {
+                                            showQrDialog = true
+                                        } else {
+                                            pendingPeerForPin = peer to serverName
+                                        }
                             org.michimusic.link.dto.PairingStrategy.RECEIVER_BUTTON -> {
                                 when {
                                     isProvisionedMichiStream(peer.deviceType) -> showStreamProvisioningNotice = true
                                     !allowLegacyReceiverButton(peer.deviceType, discovered != null) -> showUnverifiedReceiverNotice = true
-                                    else -> pendingPeerForReceiver = peer to serverName
+                                    else -> viewModel.beginReceiverPairing(peer) { ready, message ->
+                                        if (ready) {
+                                            pendingPeerForReceiver = peer to serverName
+                                        } else {
+                                            pairingNotice = message
+                                        }
+                                    }
                                 }
                             }
                             org.michimusic.link.dto.PairingStrategy.PLAYER_PASSWORD, org.michimusic.link.dto.PairingStrategy.LEGACY -> pendingPeerForPassword = peer to serverName
@@ -521,9 +574,16 @@ fun SyncScreen(
             androidx.compose.material3.AlertDialog(
                 onDismissRequest = { showHomeMembershipNotice = false },
                 title = { Text("Enrollment Home requerido") },
-                text = { Text("Este nodo exige una membresía Home aprobada por su administrador. Escaneá el QR administrativo en Dispositivos y completá el enrollment; la app no degrada este nodo a un pairing legacy.") },
+                text = { Text(
+                    viewModel.pairingFlow.value.message.ifBlank {
+                        "Este nodo exige una membresía Home aprobada por su administrador. Escaneá el QR administrativo en Dispositivos y completá el enrollment; la app no degrada este nodo a un pairing legacy."
+                    },
+                ) },
                 confirmButton = {
-                    TextButton(onClick = { showHomeMembershipNotice = false }) { Text("Entendido") }
+                    TextButton(onClick = {
+                        showHomeMembershipNotice = false
+                        onNavigateToDevices()
+                    }) { Text("Abrir Michi Devices") }
                 },
             )
         }
@@ -539,13 +599,26 @@ fun SyncScreen(
             )
         }
 
+        if (pairingNotice != null) {
+            AlertDialog(
+                onDismissRequest = { pairingNotice = null },
+                title = { Text("Vinculación") },
+                text = { Text(pairingNotice.orEmpty()) },
+                confirmButton = {
+                    TextButton(onClick = { pairingNotice = null }) { Text("Entendido") }
+                },
+            )
+        }
+
         if (pendingPeerForReceiver != null) {
             val (peer, serverName) = pendingPeerForReceiver!!
             ReceiverButtonPairingDialog(
                 deviceName = serverName,
                 onConfirm = { pin ->
-                    viewModel.confirmPairing(pin = pin, peer = peer)
-                    pendingPeerForReceiver = null
+                    viewModel.confirmReceiverPairing(pin) { success, message ->
+                        if (success) pendingPeerForReceiver = null
+                        if (!success) pairingNotice = message
+                    }
                 },
                 onDismiss = { pendingPeerForReceiver = null },
             )

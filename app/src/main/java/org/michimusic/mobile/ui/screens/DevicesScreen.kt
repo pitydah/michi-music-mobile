@@ -112,6 +112,8 @@ import org.michimusic.mobile.playback.PlaybackSessionManager
 import org.michimusic.mobile.sync.DeviceAction
 import org.michimusic.mobile.sync.DeviceActionResolver
 import org.michimusic.mobile.sync.DeviceActionType
+import org.michimusic.mobile.sync.PairingFlowPhase
+import org.michimusic.mobile.sync.PairingNextAction
 import org.michimusic.mobile.sync.SyncViewModel
 import org.michimusic.mobile.ui.components.GlassCard
 import org.michimusic.mobile.ui.components.AeroSurface
@@ -125,6 +127,7 @@ import org.michimusic.mobile.ui.components.STREAM_PROVISIONING_GUIDANCE
 import org.michimusic.mobile.ui.components.airCatUiPresentation
 import org.michimusic.mobile.ui.components.AeroInfoPanel
 import org.michimusic.mobile.ui.components.AeroStatusPill
+import org.michimusic.mobile.ui.components.PairingFlowStatusCard
 import org.michimusic.mobile.ui.components.transferProgressPercent
 import org.michimusic.mobile.ui.components.linkOverviewSummary
 import org.michimusic.mobile.ui.components.ManualConnectionDialog
@@ -163,12 +166,32 @@ fun DevicesScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val pairingFlow by viewModel.pairingFlow.collectAsStateWithLifecycle()
     // Scanning remains visible even when a paired session is CONNECTED.
     val isSearching by viewModel.isDiscoveryActive.collectAsStateWithLifecycle()
     val homeSession by viewModel.homeSessionState.collectAsStateWithLifecycle()
     val homeEnrollmentPhases by viewModel.homeEnrollmentPhases.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    // MIM07/M5: a blocked preparation never opens an unrelated credential dialog.
+    val pairingBlockedAction: () -> Boolean = {
+        val action = viewModel.pairingFlow.value.action
+        val blocked = action == PairingNextAction.BLOCKED_IDENTITY ||
+            action == PairingNextAction.BLOCKED_ADMIN_ONLY ||
+            action == PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED ||
+            action == PairingNextAction.BLOCKED_TLS_UNTRUSTED ||
+            action == PairingNextAction.ERROR
+        if (blocked) {
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    viewModel.pairingFlow.value.message.ifBlank {
+                        "No se pudo preparar la vinculación."
+                    },
+                )
+            }
+        }
+        blocked
+    }
 
     val homeEnrollment: AirCatHomeEnrollmentStore = koinInject()
     val homeEnrollmentCoordinator: org.michimusic.mobile.devices.home.HomeEnrollmentCoordinator = koinInject()
@@ -290,15 +313,35 @@ fun DevicesScreen(
                         }
                     if (peer != null) {
                         viewModel.preparePairing(peer) { strategy, serverName ->
+                            if (pairingBlockedAction()) return@preparePairing
                             when (strategy) {
                                 org.michimusic.link.dto.PairingStrategy.SERVER_CODE -> {
-                                    pendingPeerForPin = peer to serverName
+                                    if (viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                viewModel.pairingFlow.value.message.ifBlank {
+                                                    "Escaneá el QR legacy generado por el administrador."
+                                                },
+                                            )
+                                        }
+                                        showQrDialog = true
+                                    } else {
+                                        pendingPeerForPin = peer to serverName
+                                    }
                                 }
                                 org.michimusic.link.dto.PairingStrategy.RECEIVER_BUTTON -> {
                                     if (isProvisionedMichiStream(peer.deviceType)) {
                                         scope.launch { snackbarHostState.showSnackbar(STREAM_PROVISIONING_GUIDANCE) }
                                     } else {
-                                        pendingPeerForReceiver = peer to serverName
+                                        viewModel.beginReceiverPairing(peer) { ready, message ->
+                                            if (ready) {
+                                                pendingPeerForReceiver = peer to serverName
+                                            } else {
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(message)
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                                 org.michimusic.link.dto.PairingStrategy.PLAYER_PASSWORD, org.michimusic.link.dto.PairingStrategy.LEGACY -> {
@@ -308,10 +351,19 @@ fun DevicesScreen(
                                     viewModel.confirmPairing(pin = "", peer = peer)
                                 }
                                 org.michimusic.link.dto.PairingStrategy.HOME_MEMBERSHIP -> {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            "Este nodo requiere enrollment Home aprobado por el administrador; no se degrada a un pairing legacy",
-                                        )
+                                    if (viewModel.pairingFlow.value.action ==
+                                        PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED
+                                    ) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                viewModel.pairingFlow.value.message.ifBlank {
+                                                    "TLS no configurado: Home/AirCat no disponibles"
+                                                },
+                                            )
+                                        }
+                                    } else {
+                                        homeAdminQrMode = true
+                                        showQrDialog = true
                                     }
                                 }
                             }
@@ -395,6 +447,16 @@ fun DevicesScreen(
                 contentPadding = PaddingValues(bottom = 24.dp, top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(MichiSpacing.md),
             ) {
+                if (pairingFlow.phase != PairingFlowPhase.IDLE) {
+                    item(key = "pairing_flow_status") {
+                        PairingFlowStatusCard(
+                            flow = pairingFlow,
+                            onCancel = { viewModel.cancelPairing() },
+                            onDismiss = { viewModel.dismissPairingFlow() },
+                        )
+                    }
+                }
+
                 // M60: AirCat is a first-class Devices action; reachable before the fold.
                 // Destination eligibility and actual transfer callbacks remain unchanged.
                 item(key = "aircat_sync_shortcut") {
@@ -678,18 +740,35 @@ fun DevicesScreen(
                     val wasHome = homeAdminQrMode
                     showQrDialog = false
                     homeAdminQrMode = false
-                    val type = runCatching {
-                        Json.parseToJsonElement(code).let { obj ->
-                            (obj as? kotlinx.serialization.json.JsonObject)
-                                ?.get("type")?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                    when (val classified =
+                        org.michimusic.link.identity.PairingQrClassifier.classify(code)
+                    ) {
+                        is org.michimusic.link.identity.PairingQrPayload.HomeEnrollment -> {
+                            if (wasHome) pendingHomeEnrollmentQr = code
+                            else {
+                                homeAdminQrMode = true
+                                pendingHomeEnrollmentQr = code
+                            }
                         }
-                    }.getOrNull()
-                    when {
-                        type == "michi.aircat.home.enrollment.v1" -> pendingHomeEnrollmentQr = code
-                        wasHome -> scope.launch {
-                            snackbarHostState.showSnackbar("Este código no es una autorización administrativa Home")
+                        is org.michimusic.link.identity.PairingQrPayload.LegacyServerCode -> {
+                            viewModel.pairWithQr(code, "") { _, message ->
+                                scope.launch { snackbarHostState.showSnackbar(message) }
+                            }
                         }
-                        else -> pendingQrForPin = code
+                        is org.michimusic.link.identity.PairingQrPayload.CanonicalLink -> {
+                            if (wasHome) {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        "Este código no es una autorización administrativa Home",
+                                    )
+                                }
+                            } else {
+                                pendingQrForPin = code
+                            }
+                        }
+                        is org.michimusic.link.identity.PairingQrPayload.Invalid -> {
+                            scope.launch { snackbarHostState.showSnackbar(classified.message) }
+                        }
                     }
                 },
                 onDismiss = { showQrDialog = false; homeAdminQrMode = false },
@@ -829,8 +908,10 @@ fun DevicesScreen(
             ReceiverButtonPairingDialog(
                 deviceName = serverName,
                 onConfirm = { pin ->
-                    viewModel.confirmPairing(pin = pin, peer = peer)
-                    pendingPeerForReceiver = null
+                    viewModel.confirmReceiverPairing(pin) { success, message ->
+                        if (success) pendingPeerForReceiver = null
+                        scope.launch { snackbarHostState.showSnackbar(message) }
+                    }
                 },
                 onDismiss = { pendingPeerForReceiver = null },
             )
@@ -982,21 +1063,52 @@ fun DevicesScreen(
                         port = endpoint.port,
                     )
                     viewModel.preparePairing(peer) { strategy, serverName ->
+                        if (pairingBlockedAction()) return@preparePairing
                         when (strategy) {
-                            org.michimusic.link.dto.PairingStrategy.SERVER_CODE -> pendingPeerForPin = peer to serverName
+                            org.michimusic.link.dto.PairingStrategy.SERVER_CODE -> if (viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR) {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                viewModel.pairingFlow.value.message.ifBlank {
+                                                    "Escaneá el QR legacy generado por el administrador."
+                                                },
+                                            )
+                                        }
+                                        showQrDialog = true
+                                    } else {
+                                        pendingPeerForPin = peer to serverName
+                                    }
                             org.michimusic.link.dto.PairingStrategy.RECEIVER_BUTTON -> {
                                 when {
                                     isProvisionedMichiStream(peer.deviceType) -> scope.launch { snackbarHostState.showSnackbar(STREAM_PROVISIONING_GUIDANCE) }
                                     !allowLegacyReceiverButton(peer.deviceType, discovered != null) -> showUnverifiedReceiverNotice = true
-                                    else -> pendingPeerForReceiver = peer to serverName
+                                    else -> viewModel.beginReceiverPairing(peer) { ready, message ->
+                                        if (ready) {
+                                            pendingPeerForReceiver = peer to serverName
+                                        } else {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(message)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             org.michimusic.link.dto.PairingStrategy.PLAYER_PASSWORD, org.michimusic.link.dto.PairingStrategy.LEGACY -> pendingPeerForPassword = peer to serverName
                             org.michimusic.link.dto.PairingStrategy.ED25519_CHALLENGE -> viewModel.confirmPairing(pin = "", peer = peer)
-                            org.michimusic.link.dto.PairingStrategy.HOME_MEMBERSHIP -> scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    "Este nodo requiere enrollment Home aprobado por el administrador; no se degrada a un pairing legacy",
-                                )
+                            org.michimusic.link.dto.PairingStrategy.HOME_MEMBERSHIP -> {
+                                if (viewModel.pairingFlow.value.action ==
+                                    PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED
+                                ) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            viewModel.pairingFlow.value.message.ifBlank {
+                                                "TLS no configurado: Home/AirCat no disponibles"
+                                            },
+                                        )
+                                    }
+                                } else {
+                                    homeAdminQrMode = true
+                                    showQrDialog = true
+                                }
                             }
                         }
                     }

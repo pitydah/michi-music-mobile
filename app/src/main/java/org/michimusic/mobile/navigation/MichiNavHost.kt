@@ -481,7 +481,12 @@ fun MichiNavHost(
                         onBack = { navController.popBackStack() },
                     )
                 }
-                composable("sync") { SyncScreen(onNavigateToSynced = { navController.navigate("synced") }) }
+                composable("sync") {
+                    SyncScreen(
+                        onNavigateToSynced = { navController.navigate("synced") },
+                        onNavigateToDevices = { navController.navigate("devices") },
+                    )
+                }
             }
 
                     // Player artwork uses local transitions only. The shared
