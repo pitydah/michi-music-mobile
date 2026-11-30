@@ -1,6 +1,7 @@
 import java.io.File
 import java.io.FileInputStream
 import java.util.Properties
+import org.michimusic.build.MichiLabCaPolicy
 import org.michimusic.build.resolveMichiVersionCode
 
 plugins {
@@ -133,46 +134,33 @@ tasks.withType<AbstractArchiveTask>().configureEach {
     isReproducibleFileOrder = true
 }
 
-// MIM07/M4: the physical lab CA is opt-in and debug-only. The path is supplied
-// with -PmichiLabCa=/... and is never committed. Without it, no debug override
-// is generated; release resources are never touched.
+// M71-04: the physical lab CA is opt-in and debug-only. The path and the file
+// content are task inputs, so replacing the CA at the same path invalidates the
+// generated resources, removing the property removes the anchor, and invalid
+// material fails closed. Release resources are never touched.
 val michiLabCaPath = providers.gradleProperty("michiLabCa").orNull
+val michiLabCaFile = michiLabCaPath?.let { rootProject.file(it) }
 val michiLabResRoot = layout.buildDirectory.dir("generated/michiLabCa/res")
 val generateMichiLabTrust = tasks.register("generateMichiLabTrust") {
-    val caPath = michiLabCaPath
+    val caFile = michiLabCaFile
     val output = michiLabResRoot
-    // Without this input the task could be UP-TO-DATE after removing the
-    // property, leaving a previously generated debug CA in place.
-    inputs.property("michiLabCa", caPath ?: "")
+    inputs.property("michiLabCaPath", caFile?.absolutePath ?: "")
+    if (caFile != null && caFile.exists()) {
+        inputs.file(caFile)
+    }
     outputs.dir(output)
     doLast {
         val root = output.get().asFile
         root.deleteRecursively()
-        if (caPath.isNullOrBlank()) return@doLast
-        val ca = rootProject.file(caPath)
-        if (!ca.isFile) error("michiLabCa does not exist: ${ca.absolutePath}")
+        val file = caFile ?: return@doLast
+        val ca = MichiLabCaPolicy.load(file).getOrElse { failure ->
+            error(failure.message ?: "michiLabCa is invalid")
+        }
         val raw = File(root, "raw").apply { mkdirs() }
-        ca.copyTo(File(raw, "michi_lab_ca.pem"), overwrite = true)
+        File(raw, "michi_lab_ca.pem").writeBytes(ca.bytes)
         val xml = File(root, "xml").apply { mkdirs() }
-        File(xml, "network_security_config.xml").writeText(
-            """
-            <?xml version="1.0" encoding="utf-8"?>
-            <network-security-config>
-                <domain-config cleartextTrafficPermitted="true">
-                    <domain includeSubdomains="true">localhost</domain>
-                    <domain includeSubdomains="true">127.0.0.1</domain>
-                    <domain includeSubdomains="true">michi.local</domain>
-                </domain-config>
-                <base-config cleartextTrafficPermitted="true" />
-                <debug-overrides>
-                    <trust-anchors>
-                        <certificates src="system" />
-                        <certificates src="@raw/michi_lab_ca" />
-                    </trust-anchors>
-                </debug-overrides>
-            </network-security-config>
-            """.trimIndent() + "\n",
-        )
+        File(xml, "network_security_config.xml")
+            .writeText(MichiLabCaPolicy.networkSecurityConfig())
     }
 }
 android.sourceSets.getByName("debug").res.srcDir(michiLabResRoot)
@@ -244,6 +232,8 @@ dependencies {
     testImplementation(libs.room.testing)
     testImplementation(libs.mockk)
     testImplementation(libs.ktor.client.mock)
+    testImplementation(libs.ktor.client.okhttp)
+    testImplementation(libs.okhttp)
     testImplementation(libs.ktor.client.content.negotiation)
     testImplementation(libs.ktor.serialization.kotlinx.json)
     testImplementation("androidx.test:core:1.6.1")
