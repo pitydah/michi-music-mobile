@@ -146,6 +146,11 @@ class SyncViewModel(
     @Volatile private var verificationOverride:
         (suspend (DiscoveredPeer) -> MichiIdentityVerification?)? = null
 
+    /** M71-02 test seam: exercise the Home routing without a live authority. */
+    internal var homePairingRouteOverride:
+        (suspend (serverMichiId: String, homeId: String) ->
+            org.michimusic.mobile.devices.home.HomePairingRoute)? = null
+
     /** Test seam: the production verifier remains the default. */
     internal fun setDiscoveryVerifierForTest(
         verifier: (suspend (DiscoveredPeer) -> MichiIdentityVerification?)?,
@@ -632,6 +637,7 @@ class SyncViewModel(
     ) {
         _error.value = null
         stopDiscovery()
+        val epoch = pairingEpoch.incrementAndGet()
         _connectionState.value = SyncConnectionState.CONNECTING
         pairingTargetIsMichiStream = isProvisionedMichiStream(peer.deviceType) ||
             peer.deviceType.equals("stream", ignoreCase = true)
@@ -645,7 +651,7 @@ class SyncViewModel(
         pairingRequestJob = viewModelScope.launch {
             val identity = identityAuthority.await()
             if (identity == null) {
-                finishPairingPreparation(
+                finishPairingPreparation(epoch,
                     PairingPreparation(
                         PairingStrategy.LEGACY, peer.alias.ifBlank { "Michi Node" },
                         PairingNextAction.BLOCKED_IDENTITY,
@@ -671,7 +677,7 @@ class SyncViewModel(
                     cause?.cause is javax.net.ssl.SSLException ||
                     cause?.message.orEmpty().contains("certificate", ignoreCase = true) ||
                     cause?.message.orEmpty().contains("SSL", ignoreCase = true)
-                finishPairingPreparation(
+                finishPairingPreparation(epoch,
                     PairingPreparation(
                         PairingStrategy.LEGACY, peer.alias.ifBlank { "Michi Node" },
                         if (tlsProblem) {
@@ -699,7 +705,7 @@ class SyncViewModel(
                 !identity.verifyServerIdentity(remoteMichiId, remotePublicKey)
             ) {
                 client.close()
-                finishPairingPreparation(
+                finishPairingPreparation(epoch,
                     PairingPreparation(
                         PairingStrategy.LEGACY, serverInfo.effectiveName,
                         PairingNextAction.BLOCKED_IDENTITY,
@@ -719,7 +725,7 @@ class SyncViewModel(
                 )
                 if (proof.isFailure) {
                     client.close()
-                    finishPairingPreparation(
+                    finishPairingPreparation(epoch,
                         PairingPreparation(
                             PairingStrategy.LEGACY, serverInfo.effectiveName,
                             PairingNextAction.BLOCKED_IDENTITY,
@@ -747,18 +753,44 @@ class SyncViewModel(
                         message = "Este Home no tiene TLS configurado; Home/AirCat no están disponibles.",
                     )
                 } else {
+                    val route = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        homePairingRouteOverride?.invoke(remoteMichiId, serverInfo.michiHomeId)
+                            ?: resolveHomePairingRoute(remoteMichiId, serverInfo.michiHomeId)
+                    }
+                    val action = when (route) {
+                        org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE ->
+                            PairingNextAction.CONNECTED
+                        org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY ->
+                            PairingNextAction.HOME_SESSION_RETRY
+                        org.michimusic.mobile.devices.home.HomePairingRoute.HOME_MEMBERSHIP_REVOKED ->
+                            PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED
+                        org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR ->
+                            PairingNextAction.HOME_ENROLLMENT_QR
+                    }
+                    if (route == org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE) {
+                        _connectionState.value = SyncConnectionState.CONNECTED
+                    }
                     PairingPreparation(
                         PairingStrategy.HOME_MEMBERSHIP, serverInfo.effectiveName,
-                        PairingNextAction.HOME_ENROLLMENT_QR,
+                        action,
                         serverMichiId = remoteMichiId,
                         homeId = serverInfo.michiHomeId,
                         tlsReady = serverInfo.tlsReady,
-                        message = "Este servidor requiere Home. Escaneá el QR administrativo Home; no se usa PIN legacy.",
+                        message = when (route) {
+                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE ->
+                                "Membresía y sesión Home verificadas; no hace falta un QR nuevo."
+                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY ->
+                                "Ya existe una membresía Home. No se pide otro QR; reintentá la sesión Home desde el detalle del dispositivo."
+                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_MEMBERSHIP_REVOKED ->
+                                "La membresía Home fue revocada; necesitás un QR administrativo nuevo."
+                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR ->
+                                "Este servidor requiere Home. Escaneá el QR administrativo Home; no se usa PIN legacy."
+                        },
                     )
                 }
                 client.close()
                 if (currentClient === client) currentClient = null
-                finishPairingPreparation(prep, onPreparation)
+                finishPairingPreparation(epoch, prep, onPreparation)
                 return@launch
             }
 
@@ -772,7 +804,7 @@ class SyncViewModel(
                 // access through a protected operation before CONNECTED.
                 if (client.getPlaybackState().isSuccess) {
                     _connectionState.value = SyncConnectionState.CONNECTED
-                    finishPairingPreparation(
+                    finishPairingPreparation(epoch,
                         PairingPreparation(
                             PairingStrategy.SERVER_CODE, serverInfo.effectiveName,
                             PairingNextAction.CONNECTED,
@@ -802,7 +834,7 @@ class SyncViewModel(
                     peer.deviceType, serverInfo.service, strategy.name,
                 )) {
                 client.close()
-                finishPairingPreparation(
+                finishPairingPreparation(epoch,
                     PairingPreparation(
                         strategy, serverInfo.effectiveName,
                         PairingNextAction.BLOCKED_ADMIN_ONLY,
@@ -862,22 +894,77 @@ class SyncViewModel(
             if (prep.action != PairingNextAction.CONNECTED) {
                 _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
             }
-            finishPairingPreparation(prep, onPreparation)
+            finishPairingPreparation(epoch, prep, onPreparation)
         }
     }
 
+
+    /**
+     * M71-02: prefer a durable Home membership over a new QR. The protected
+     * read is the only thing that can turn a lease into CONNECTED.
+     */
+    private suspend fun resolveHomePairingRoute(
+        serverMichiId: String,
+        homeId: String,
+    ): org.michimusic.mobile.devices.home.HomePairingRoute {
+        val anchor = airCatHomeTrust?.anchorForSource(serverMichiId)
+            ?: return org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR
+        if (homeId.isNotBlank() && anchor.homeId != homeId) {
+            return org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR
+        }
+        val authority = homeSessionAuthority
+            ?: return org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY
+        val state = authority.state.value
+        val revokedNow = state.phase ==
+            org.michimusic.mobile.devices.home.HomeSessionPhase.REVOKED &&
+            (state.homeId.orEmpty().isBlank() || state.homeId == anchor.homeId)
+        val membership = runCatching {
+            homeMembershipStore.loadMembership(anchor.homeId)
+        }.getOrNull() != null
+        if (!membership) {
+            return org.michimusic.mobile.devices.home.decideHomePairingRoute(
+                hasAnchor = true,
+                hasMembership = false,
+                revoked = revokedNow,
+                protectedOperationVerified = false,
+            )
+        }
+        if (revokedNow) {
+            return org.michimusic.mobile.devices.home.HomePairingRoute.HOME_MEMBERSHIP_REVOKED
+        }
+        val lease = authority.ensureAuthenticated(anchor)
+        val leaseVerified = lease.getOrNull()?.let { current ->
+            current.client.getPlaybackState().isSuccess
+        } == true
+        val revokedAfter = authority.state.value.phase ==
+            org.michimusic.mobile.devices.home.HomeSessionPhase.REVOKED &&
+            (authority.state.value.homeId.orEmpty().isBlank() ||
+                authority.state.value.homeId == anchor.homeId)
+        return org.michimusic.mobile.devices.home.decideHomePairingRoute(
+            hasAnchor = true,
+            hasMembership = true,
+            revoked = revokedAfter,
+            protectedOperationVerified = leaseVerified,
+        )
+    }
+
     private fun finishPairingPreparation(
+        expectedEpoch: Long,
         prep: PairingPreparation,
         onPreparation: (PairingPreparation) -> Unit,
     ) {
+        if (expectedEpoch != pairingEpoch.get()) return
         pairingPreparation = prep
         _pairingFlow.value = PairingFlowState(
             phase = when (prep.action) {
                 PairingNextAction.HOME_ENROLLMENT_QR -> PairingFlowPhase.WAITING_FOR_HOME_QR
                 PairingNextAction.LEGACY_ADMIN_QR -> PairingFlowPhase.WAITING_FOR_LEGACY_QR
                 PairingNextAction.CONNECTED -> PairingFlowPhase.AUTHENTICATED
+                PairingNextAction.HOME_SESSION_RETRY -> PairingFlowPhase.ERROR
+                PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED -> PairingFlowPhase.REJECTED
                 PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED,
                 PairingNextAction.BLOCKED_TLS_UNTRUSTED,
+                PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED,
                 PairingNextAction.BLOCKED_IDENTITY,
                 PairingNextAction.BLOCKED_ADMIN_ONLY,
                 PairingNextAction.ERROR -> PairingFlowPhase.REJECTED
@@ -893,6 +980,7 @@ class SyncViewModel(
         )
         if (prep.action == PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED ||
             prep.action == PairingNextAction.BLOCKED_TLS_UNTRUSTED ||
+            prep.action == PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED ||
             prep.action == PairingNextAction.BLOCKED_IDENTITY ||
             prep.action == PairingNextAction.BLOCKED_ADMIN_ONLY ||
             prep.action == PairingNextAction.ERROR
@@ -900,6 +988,41 @@ class SyncViewModel(
             _error.value = prep.message
         }
         onPreparation(prep)
+    }
+
+
+    /**
+     * M71-01: syntactic + local binding check for the URL declared by the real
+     * R1.7.3 legacy QR. The URL is only compared with the discovered peer; it is
+     * never used to create a client or to send the one-time code.
+     */
+    private fun legacyQrMatchesPeer(declaredUrl: String, peer: DiscoveredPeer): Boolean {
+        if (!org.michimusic.link.identity.PairingQrClassifier.isSafeDeclaredUrl(declaredUrl)) {
+            return false
+        }
+        val uri = runCatching { java.net.URI(declaredUrl) }.getOrNull() ?: return false
+        val expectedScheme = if (peer.serverTlsReady == true ||
+            peer.transport.equals("https", ignoreCase = true)
+        ) {
+            "https"
+        } else {
+            "http"
+        }
+        val expectedPort = if (peer.serverTlsReady == true) {
+            peer.serverTlsPort ?: peer.port
+        } else {
+            peer.port
+        }
+        val declaredHost = uri.host.orEmpty().trim('[', ']').lowercase()
+        val peerHost = peer.ip.trim('[', ']').lowercase()
+        val declaredPort = if (uri.port == -1) {
+            if (uri.scheme.equals("https", ignoreCase = true)) 443 else 80
+        } else {
+            uri.port
+        }
+        return uri.scheme.equals(expectedScheme, ignoreCase = true) &&
+            declaredHost == peerHost &&
+            declaredPort == expectedPort
     }
 
     private fun formatPairingHost(host: String): String =
@@ -1058,6 +1181,9 @@ class SyncViewModel(
     // MIM07/M1/MM04: exactly one start and one confirm in flight. A duplicate
     // tap or a recomposition must never open a second pairing session.
     private val canonicalStartInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    // M71-07: a late response from a previous preparation must never overwrite a
+    // newer pairing attempt for another server.
+    private val pairingEpoch = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile private var canonicalConfirmInFlight = false
     @Volatile private var canonicalPairSession: CanonicalPairSession? = null
 
@@ -1273,6 +1399,12 @@ class SyncViewModel(
         val raw = error.message.orEmpty()
         val code = (error as? LinkException.ServerError)?.code.orEmpty()
         return when {
+            error is LinkException.RateLimited -> {
+                val retry = error.retryAfterSeconds
+                val whenText = if (retry != null) " Reintentá en $retry s." else ""
+                PairingFlowPhase.REJECTED to
+                    "Demasiados intentos.$whenText"
+            }
             error is LinkException.Unauthorized ||
                 error is LinkException.Forbidden ||
                 error is LinkException.InvalidCredentials ||
@@ -1360,7 +1492,15 @@ class SyncViewModel(
             phase = PairingFlowPhase.REJECTED,
             message = e?.message ?: "Emparejamiento rechazado",
         )
-        if (e is LinkException.InvalidCredentials) {
+        if (e is LinkException.RateLimited) {
+            val retry = e.retryAfterSeconds
+            _error.value = if (retry != null) {
+                "Demasiados intentos; reintentá en $retry s."
+            } else {
+                "Demasiados intentos; esperá antes de reintentar."
+            }
+            _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
+        } else if (e is LinkException.InvalidCredentials) {
             _error.value = "Credenciales inválidas"
             _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
         } else {
@@ -1379,6 +1519,7 @@ class SyncViewModel(
 
     /** MIM07/M1: explicit cancellation closes the unverified transport. */
     fun cancelPairing() {
+        pairingEpoch.incrementAndGet()
         pairingRequestJob?.cancel()
         pairingRequestJob = null
         canonicalPairSession = null
@@ -2035,23 +2176,49 @@ class SyncViewModel(
             action = PairingNextAction.LEGACY_ADMIN_QR,
             message = "Reclamando QR legacy…",
         )
-        viewModelScope.launch {
+        val claimEpoch = pairingEpoch.incrementAndGet()
+        pairingRequestJob?.cancel()
+        pairingRequestJob = viewModelScope.launch {
             val identity = identityAuthority.await()
             if (identity == null) {
                 report(false, "La identidad del dispositivo no está disponible.")
                 return@launch
             }
-            val peer = _connectedPeer.value
-                ?: uiState.value.peers.singleOrNull()
-                ?: uiState.value.peers.firstOrNull { it.service.equals("michi-micro-server", true) }
+            val declaredUrl = payload.declaredUrl
+            val connected = _connectedPeer.value
+            val peer = when {
+                connected != null -> connected
+                declaredUrl != null -> uiState.value.peers.firstOrNull {
+                    legacyQrMatchesPeer(declaredUrl, it)
+                }
+                else -> uiState.value.peers.singleOrNull()
+                    ?: uiState.value.peers.firstOrNull {
+                        it.service.equals("michi-micro-server", true)
+                    }
+            }
             if (peer == null) {
-                report(false, "No hay un servidor descubierto al que asociar este QR. Abrí Michi Devices o ingresá la IP del servidor.")
+                report(
+                    false,
+                    "No hay un servidor descubierto que coincida con este QR. " +
+                        "Abrí Michi Devices, esperá el descubrimiento y reintentá.",
+                )
+                return@launch
+            }
+            // M71-01: the URL declared inside the QR is never dialled. It must
+            // describe the already discovered peer exactly; otherwise a QR could
+            // redirect a one-time secret to a different host or port.
+            if (declaredUrl != null && !legacyQrMatchesPeer(declaredUrl, peer)) {
+                report(
+                    false,
+                    "El QR declara un servidor distinto del descubierto " +
+                        "(${peer.ip}:${peer.port}). No se envía el código a otro endpoint.",
+                )
                 return@launch
             }
             val base = if (peer.serverTlsReady == true && peer.serverTlsPort != null) {
                 "https://${formatPairingHost(peer.ip)}:${peer.serverTlsPort}"
             } else {
-                "http://${formatPairingHost(peer.ip)}:${peer.port}"
+                "${peer.transport.ifBlank { "http" }}://${formatPairingHost(peer.ip)}:${peer.port}"
             }
             val client = LinkClient(baseUrl = base, clientDeviceId = identity.michiId)
             try {
@@ -2068,6 +2235,21 @@ class SyncViewModel(
                     report(false, "La identidad pública del servidor no coincide con su Michi ID.")
                     return@launch
                 }
+                val infoFeatures = info.verifiedFeatures.orEmpty()
+                if ("endpoint_identity_proof_v1" in infoFeatures) {
+                    val proof = client.requestEndpointIdentityProof(
+                        expectedMichiId = infoId,
+                        expectedPublicKey = infoKey,
+                        expectedServerBootId = info.serverBootId,
+                    )
+                    if (proof.isFailure) {
+                        report(
+                            false,
+                            "El servidor no demostró posesión de su clave en este endpoint.",
+                        )
+                        return@launch
+                    }
+                }
                 if (info.michiHomeId.isNotBlank() ||
                     "home_tls_spki_pinned" in info.verifiedFeatures.orEmpty() ||
                     info.effectiveAuthStrategy == PairingStrategy.HOME_MEMBERSHIP
@@ -2080,9 +2262,16 @@ class SyncViewModel(
                     org.michimusic.link.dto.QrClaimRequest(clientDeviceId = identity.michiId),
                 ).getOrElse { error ->
                     val message = when {
+                        error is LinkException.RateLimited -> {
+                            val retry = error.retryAfterSeconds
+                            if (retry != null) {
+                                "Demasiados intentos; esperá $retry s y generá un QR nuevo."
+                            } else {
+                                "Demasiados intentos; esperá y generá un QR nuevo."
+                            }
+                        }
                         error.message?.contains("404") == true -> "QR legacy expirado o no encontrado."
                         error.message?.contains("410") == true -> "QR legacy ya fue reclamado."
-                        error.message?.contains("429") == true -> "Demasiados intentos; esperá y generá un QR nuevo."
                         else -> "No se pudo reclamar el QR legacy: ${error.message.orEmpty()}"
                     }
                     report(false, message)
@@ -2091,6 +2280,10 @@ class SyncViewModel(
                 val token = claim.deviceToken
                 if (token.isBlank()) {
                     report(false, "El claim no devolvió un token de dispositivo.")
+                    return@launch
+                }
+                if (claimEpoch != pairingEpoch.get()) {
+                    report(false, "La vinculación quedó obsoleta porque cambió el servidor objetivo.")
                     return@launch
                 }
                 val remoteSrvId = info.effectiveServerId.ifEmpty { peer.deviceId }
@@ -2106,7 +2299,8 @@ class SyncViewModel(
                     features = info.effectiveFeatures,
                     featuresMap = info.features.orEmpty(),
                     authStrategy = PairingStrategy.SERVER_CODE,
-                    tokenRefreshSupported = client.tokenRefreshSupported ?: false,
+                    tokenRefreshSupported = claim.refreshToken.isNotBlank() &&
+                        (client.tokenRefreshSupported ?: false),
                     pairedAt = System.currentTimeMillis(),
                     lastUrl = base,
                     serverId = remoteSrvId,

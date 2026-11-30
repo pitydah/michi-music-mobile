@@ -180,6 +180,7 @@ fun DevicesScreen(
             action == PairingNextAction.BLOCKED_ADMIN_ONLY ||
             action == PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED ||
             action == PairingNextAction.BLOCKED_TLS_UNTRUSTED ||
+            action == PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED ||
             action == PairingNextAction.ERROR
         if (blocked) {
             scope.launch {
@@ -351,19 +352,33 @@ fun DevicesScreen(
                                     viewModel.confirmPairing(pin = "", peer = peer)
                                 }
                                 org.michimusic.link.dto.PairingStrategy.HOME_MEMBERSHIP -> {
-                                    if (viewModel.pairingFlow.value.action ==
-                                        PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED
-                                    ) {
-                                        scope.launch {
+                                    when (viewModel.pairingFlow.value.action) {
+                                        PairingNextAction.CONNECTED -> scope.launch {
                                             snackbarHostState.showSnackbar(
                                                 viewModel.pairingFlow.value.message.ifBlank {
-                                                    "TLS no configurado: Home/AirCat no disponibles"
+                                                    "Sesión Home ya verificada"
                                                 },
                                             )
                                         }
-                                    } else {
-                                        homeAdminQrMode = true
-                                        showQrDialog = true
+                                        PairingNextAction.HOME_SESSION_RETRY -> scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                viewModel.pairingFlow.value.message.ifBlank {
+                                                    "Reintentá la sesión Home desde el detalle del dispositivo"
+                                                },
+                                            )
+                                        }
+                                        PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED,
+                                        PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED -> scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                viewModel.pairingFlow.value.message.ifBlank {
+                                                    "Home no disponible; revisá TLS o la membresía"
+                                                },
+                                            )
+                                        }
+                                        else -> {
+                                            homeAdminQrMode = true
+                                            showQrDialog = true
+                                        }
                                     }
                                 }
                             }
@@ -1095,19 +1110,33 @@ fun DevicesScreen(
                             org.michimusic.link.dto.PairingStrategy.PLAYER_PASSWORD, org.michimusic.link.dto.PairingStrategy.LEGACY -> pendingPeerForPassword = peer to serverName
                             org.michimusic.link.dto.PairingStrategy.ED25519_CHALLENGE -> viewModel.confirmPairing(pin = "", peer = peer)
                             org.michimusic.link.dto.PairingStrategy.HOME_MEMBERSHIP -> {
-                                if (viewModel.pairingFlow.value.action ==
-                                    PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED
-                                ) {
-                                    scope.launch {
+                                when (viewModel.pairingFlow.value.action) {
+                                    PairingNextAction.CONNECTED -> scope.launch {
                                         snackbarHostState.showSnackbar(
                                             viewModel.pairingFlow.value.message.ifBlank {
-                                                "TLS no configurado: Home/AirCat no disponibles"
+                                                "Sesión Home ya verificada"
                                             },
                                         )
                                     }
-                                } else {
-                                    homeAdminQrMode = true
-                                    showQrDialog = true
+                                    PairingNextAction.HOME_SESSION_RETRY -> scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            viewModel.pairingFlow.value.message.ifBlank {
+                                                "Reintentá la sesión Home desde el detalle del dispositivo"
+                                            },
+                                        )
+                                    }
+                                    PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED,
+                                    PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED -> scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            viewModel.pairingFlow.value.message.ifBlank {
+                                                "Home no disponible; revisá TLS o la membresía"
+                                            },
+                                        )
+                                    }
+                                    else -> {
+                                        homeAdminQrMode = true
+                                        showQrDialog = true
+                                    }
                                 }
                             }
                         }

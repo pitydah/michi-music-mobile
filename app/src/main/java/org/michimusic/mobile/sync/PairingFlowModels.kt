@@ -22,6 +22,8 @@ enum class PairingFlowPhase {
 /** The exact next action a surface must offer; never inferred from a generic flag. */
 enum class PairingNextAction {
     HOME_ENROLLMENT_QR,
+    HOME_SESSION_RETRY,
+    BLOCKED_MEMBERSHIP_REVOKED,
     LEGACY_ADMIN_QR,
     SERVER_PIN,
     RECEIVER_BUTTON,

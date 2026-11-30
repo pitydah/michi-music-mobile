@@ -129,6 +129,7 @@ fun SyncScreen(
             action == PairingNextAction.BLOCKED_ADMIN_ONLY ||
             action == PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED ||
             action == PairingNextAction.BLOCKED_TLS_UNTRUSTED ||
+            action == PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED ||
             action == PairingNextAction.ERROR
         if (blocked) {
             pairingNotice = viewModel.pairingFlow.value.message.ifBlank {
@@ -535,7 +536,14 @@ fun SyncScreen(
                             }
                             org.michimusic.link.dto.PairingStrategy.PLAYER_PASSWORD, org.michimusic.link.dto.PairingStrategy.LEGACY -> pendingPeerForPassword = peer to serverName
                             org.michimusic.link.dto.PairingStrategy.ED25519_CHALLENGE -> viewModel.confirmPairing(pin = "", peer = peer)
-                            org.michimusic.link.dto.PairingStrategy.HOME_MEMBERSHIP -> showHomeMembershipNotice = true
+                            org.michimusic.link.dto.PairingStrategy.HOME_MEMBERSHIP -> {
+                                pairingNotice = viewModel.pairingFlow.value.message.ifBlank {
+                                    "Home requiere una sesión válida"
+                                }
+                                showHomeMembershipNotice =
+                                    viewModel.pairingFlow.value.action ==
+                                    PairingNextAction.HOME_ENROLLMENT_QR
+                            }
                         }
                     }
                     }

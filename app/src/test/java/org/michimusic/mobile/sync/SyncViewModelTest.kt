@@ -419,6 +419,9 @@ class SyncViewModelTest {
         @Volatile var confirmStatus: Int = 200,
         private val authStrategy: String = "SERVER_CODE",
         private val rejectTls: Boolean = false,
+        private val tlsReady: Boolean = true,
+        private val infoDelayMs: Long = 0L,
+        private val serverName: String = "Lab Server",
     ) : AutoCloseable {
         val pairStarts = AtomicInteger()
         val pairConfirms = AtomicInteger()
@@ -487,8 +490,11 @@ class SyncViewModelTest {
                     val requestSession = Regex("\"session_id\"\\s*:\\s*\"([^\"]+)\"")
                         .find(bodyText)?.groupValues?.get(1)
                     val (status, body) = when (path) {
-                        "/api/v1/server/info" -> 200 to
-                            """{"service":"michi-micro-server","name":"Lab Server","server_id":"srv-lab","server_boot_id":"boot-lab","michi_id":"rz2gnw8LRcZPMln7OHAknoEL5Dg8TFyJ7utfFKJyPlE","public_key":"F8t5-ytBIPKx7GXkGY1uCLKOgT_rAeSkAIObheGAgM4","identity_scheme":"ed25519-blake3-v1","michi_home_id":"$homeId","tls_ready":true,"tls_port":19443,"auth":{"strategy":"$authStrategy","required":true}}"""
+                        "/api/v1/server/info" -> {
+                            if (infoDelayMs > 0) Thread.sleep(infoDelayMs)
+                            200 to
+                            """{"service":"michi-micro-server","name":"$serverName","server_id":"srv-lab","server_boot_id":"boot-lab","michi_id":"rz2gnw8LRcZPMln7OHAknoEL5Dg8TFyJ7utfFKJyPlE","public_key":"F8t5-ytBIPKx7GXkGY1uCLKOgT_rAeSkAIObheGAgM4","identity_scheme":"ed25519-blake3-v1","michi_home_id":"$homeId","tls_ready":$tlsReady,"tls_port":19443,"auth":{"strategy":"$authStrategy","required":true}}"""
+                        }
                         "/api/v1/pair/start" -> {
                             pairStarts.incrementAndGet()
                             val session = "11111111-1111-4111-8111-111111111111"
@@ -529,7 +535,9 @@ class SyncViewModelTest {
                     }
                     val bytes = body.toByteArray()
                     it.getOutputStream().apply {
+                        val retryAfter = if (status == 429) "Retry-After: 42\r\n" else ""
                         write(("HTTP/1.1 $status OK\r\nContent-Type: application/json\r\n" +
+                            retryAfter +
                             "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n")
                             .toByteArray())
                         write(bytes)
@@ -819,6 +827,258 @@ class SyncViewModelTest {
                 assertEquals(0, server.pairStarts.get())
             } finally {
                 server.close()
+            }
+        }
+
+    @Test
+    fun `M71-01 real legacy v1 QR claims only against the matching discovered peer`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "", playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "R1.7.3 Micro", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-lab", authRequired = true,
+                )
+                viewModel.preparePairingDetailed(peer) { }
+                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR }
+                val payload =
+                    """{"michi":"v1","url":"http://127.0.0.1:${server.port}","code":"550e8400-e29b-41d4-a716-446655440099"}"""
+                var success: Boolean? = null
+                var message = ""
+                viewModel.pairWithQr(payload, "9999") { ok, msg ->
+                    success = ok
+                    message = msg
+                }
+                waitForPairing { success != null }
+                assertTrue(message, success == true)
+                assertEquals(1, server.qrClaims.get())
+                assertEquals(0, server.pairStarts.get())
+                assertEquals(0, server.pairConfirms.get())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `M71-01 a legacy v1 QR declaring another host or port is rejected before the claim`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "", playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "R1.7.3 Micro", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-lab", authRequired = true,
+                )
+                viewModel.preparePairingDetailed(peer) { }
+                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR }
+                val mismatched =
+                    """{"michi":"v1","url":"http://127.0.0.1:${server.port + 1}","code":"550e8400-e29b-41d4-a716-446655440099"}"""
+                var success = true
+                var message = ""
+                viewModel.pairWithQr(mismatched, "9999") { ok, msg ->
+                    success = ok
+                    message = msg
+                }
+                waitForPairing { message.isNotBlank() }
+                assertTrue(!success)
+                assertTrue(message.contains("distinto") || message.contains("coincida"))
+                assertEquals(0, server.qrClaims.get())
+                assertEquals(0, server.pairStarts.get())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `M71-01 a Home-capable server rejects the legacy v1 QR without claiming`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "H".repeat(43), playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Home Micro", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-home", authRequired = true,
+                )
+                viewModel.preparePairingDetailed(peer) { }
+                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.HOME_ENROLLMENT_QR }
+                val payload =
+                    """{"michi":"v1","url":"http://127.0.0.1:${server.port}","code":"550e8400-e29b-41d4-a716-446655440099"}"""
+                var success = true
+                var message = ""
+                viewModel.pairWithQr(payload, "9999") { ok, msg ->
+                    success = ok
+                    message = msg
+                }
+                waitForPairing { message.isNotBlank() }
+                assertTrue(!success)
+                assertTrue(message.contains("Home"))
+                assertEquals(0, server.qrClaims.get())
+                assertEquals(0, server.pairStarts.get())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `M71-02 an existing verified Home session is reused without a new QR`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "H".repeat(43), playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                viewModel.homePairingRouteOverride = { _, _ ->
+                    org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE
+                }
+                backgroundScope.launch { viewModel.uiState.collect { } }
+                val peer = DiscoveredPeer(
+                    alias = "Home Micro", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-home", authRequired = true,
+                )
+                var prep: org.michimusic.mobile.sync.PairingPreparation? = null
+                viewModel.preparePairingDetailed(peer) { prep = it }
+                waitForPairing { prep != null }
+                advanceUntilIdle()
+                assertEquals(PairingNextAction.CONNECTED, prep?.action)
+                assertEquals(SyncConnectionState.CONNECTED, viewModel.uiState.value.state)
+                assertTrue(!viewModel.pairingFlow.value.message.contains("Escaneá"))
+                assertEquals(0, server.pairStarts.get())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `M71-02 membership without a protected operation is not CONNECTED`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "H".repeat(43), playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                viewModel.homePairingRouteOverride = { _, _ ->
+                    org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY
+                }
+                val peer = DiscoveredPeer(
+                    alias = "Home Micro", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-home", authRequired = true,
+                )
+                var prep: org.michimusic.mobile.sync.PairingPreparation? = null
+                viewModel.preparePairingDetailed(peer) { prep = it }
+                waitForPairing { prep != null }
+                assertEquals(PairingNextAction.HOME_SESSION_RETRY, prep?.action)
+                assertTrue(viewModel.uiState.value.state != SyncConnectionState.CONNECTED)
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `M71-02 a revoked Home membership is explicit and never falls back to legacy QR`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "H".repeat(43), playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                viewModel.homePairingRouteOverride = { _, _ ->
+                    org.michimusic.mobile.devices.home.HomePairingRoute.HOME_MEMBERSHIP_REVOKED
+                }
+                val peer = DiscoveredPeer(
+                    alias = "Home Micro", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-home", authRequired = true,
+                )
+                var prep: org.michimusic.mobile.sync.PairingPreparation? = null
+                viewModel.preparePairingDetailed(peer) { prep = it }
+                waitForPairing { prep != null }
+                assertEquals(PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED, prep?.action)
+                assertTrue(viewModel.pairingFlow.value.message.contains("revocada"))
+                assertEquals(0, server.pairStarts.get())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `M71-05 a 429 exposes Retry-After and does not retry aggressively`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "", playbackStatus = 200, confirmStatus = 429)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Lab Receiver", ip = "127.0.0.1", port = server.port,
+                    deviceType = "receiver", deviceId = "rcv-429",
+                )
+                var ready = false
+                viewModel.beginReceiverPairing(peer) { success, _ -> ready = success }
+                waitForPairing { ready }
+                var rejected: Boolean? = null
+                var message = ""
+                viewModel.confirmReceiverPairing("1234") { success, msg ->
+                    rejected = success
+                    message = msg
+                }
+                waitForPairing { rejected != null }
+                assertEquals(false, rejected)
+                assertTrue(message, message.contains("42"))
+                assertEquals(PairingFlowPhase.REJECTED, viewModel.pairingFlow.value.phase)
+                assertEquals(1, server.pairConfirms.get())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `M71-02 Home without TLS is blocked with an explicit diagnostic`() = runTest(testDispatcher) {
+        val server = TestHttpServer(
+            homeId = "H".repeat(43),
+            playbackStatus = 200,
+            tlsReady = false,
+        )
+        try {
+            every { identity.verifyServerIdentity(any(), any()) } returns true
+            val peer = DiscoveredPeer(
+                alias = "Home No TLS", ip = "127.0.0.1", port = server.port,
+                deviceType = "server", deviceId = "srv-home", authRequired = true,
+            )
+            var prep: org.michimusic.mobile.sync.PairingPreparation? = null
+            viewModel.preparePairingDetailed(peer) { prep = it }
+            waitForPairing { prep != null }
+            assertEquals(PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED, prep?.action)
+            assertTrue(viewModel.pairingFlow.value.message.contains("TLS"))
+            assertEquals(0, server.pairStarts.get())
+        } finally {
+            server.close()
+        }
+    }
+
+    @Test
+    fun `M71-07 a late preparation response cannot overwrite a newer server`() =
+        runTest(testDispatcher) {
+            val slow = TestHttpServer(
+                homeId = "", playbackStatus = 200, infoDelayMs = 600,
+                serverName = "Slow Server",
+            )
+            val fast = TestHttpServer(homeId = "", playbackStatus = 200, serverName = "Fast Server")
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val slowPeer = DiscoveredPeer(
+                    alias = "Slow Server", ip = "127.0.0.1", port = slow.port,
+                    deviceType = "server", deviceId = "srv-slow", authRequired = true,
+                )
+                val fastPeer = DiscoveredPeer(
+                    alias = "Fast Server", ip = "127.0.0.1", port = fast.port,
+                    deviceType = "server", deviceId = "srv-fast", authRequired = true,
+                )
+                viewModel.preparePairingDetailed(slowPeer) { }
+                Thread.sleep(50)
+                viewModel.preparePairingDetailed(fastPeer) { }
+                waitForPairing {
+                    viewModel.pairingFlow.value.serverName == "Fast Server" &&
+                        viewModel.pairingFlow.value.action != null
+                }
+                Thread.sleep(700)
+                testDispatcher.scheduler.runCurrent()
+                assertEquals("Fast Server", viewModel.pairingFlow.value.serverName)
+                assertEquals(PairingNextAction.LEGACY_ADMIN_QR, viewModel.pairingFlow.value.action)
+            } finally {
+                slow.close()
+                fast.close()
             }
         }
 
