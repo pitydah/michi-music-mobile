@@ -757,6 +757,11 @@ class SyncViewModel(
                         homePairingRouteOverride?.invoke(remoteMichiId, serverInfo.michiHomeId)
                             ?: resolveHomePairingRoute(remoteMichiId, serverInfo.michiHomeId)
                     }
+                    if (epoch != pairingEpoch.get()) {
+                        client.close()
+                        if (currentClient === client) currentClient = null
+                        return@launch
+                    }
                     val action = when (route) {
                         org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE ->
                             PairingNextAction.CONNECTED
@@ -797,6 +802,11 @@ class SyncViewModel(
             val existingDevice = registry.getDevice(
                 serverInfo.effectiveServerId.ifEmpty { peer.deviceId },
             )
+            if (epoch != pairingEpoch.get()) {
+                client.close()
+                if (currentClient === client) currentClient = null
+                return@launch
+            }
             if (existingDevice != null && existingDevice.deviceToken.isNotEmpty()) {
                 client.deviceToken = existingDevice.deviceToken
                 client.sessionToken = existingDevice.deviceToken
@@ -961,7 +971,6 @@ class SyncViewModel(
                 PairingNextAction.LEGACY_ADMIN_QR -> PairingFlowPhase.WAITING_FOR_LEGACY_QR
                 PairingNextAction.CONNECTED -> PairingFlowPhase.AUTHENTICATED
                 PairingNextAction.HOME_SESSION_RETRY -> PairingFlowPhase.ERROR
-                PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED -> PairingFlowPhase.REJECTED
                 PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED,
                 PairingNextAction.BLOCKED_TLS_UNTRUSTED,
                 PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED,
