@@ -1082,4 +1082,41 @@ class SyncViewModelTest {
             }
         }
 
+    @Test
+    fun `R1731 Ed25519 challenge opens a PIN session before asking for the code`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(
+                homeId = "",
+                playbackStatus = 200,
+                authStrategy = "ED25519_CHALLENGE",
+            )
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Challenge Server", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-challenge", authRequired = true,
+                )
+                var prep: org.michimusic.mobile.sync.PairingPreparation? = null
+                viewModel.preparePairingDetailed(peer) { prep = it }
+                waitForPairing { prep != null }
+                assertEquals(PairingNextAction.ED25519_CHALLENGE, prep?.action)
+
+                var ready = false
+                viewModel.beginChallengePairing(peer) { success, _ -> ready = success }
+                waitForPairing { ready }
+                assertEquals(1, server.pairStarts.get())
+                assertEquals(0, server.pairConfirms.get())
+                assertEquals(PairingFlowPhase.WAITING_FOR_PIN, viewModel.pairingFlow.value.phase)
+
+                var confirmed: Boolean? = null
+                viewModel.confirmReceiverPairing("1234") { success, _ -> confirmed = success }
+                waitForPairing { confirmed != null }
+                assertEquals(true, confirmed)
+                assertEquals(1, server.pairStarts.get())
+                assertEquals(1, server.pairConfirms.get())
+            } finally {
+                server.close()
+            }
+        }
+
 }

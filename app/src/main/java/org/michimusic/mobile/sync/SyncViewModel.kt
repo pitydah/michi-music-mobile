@@ -1090,8 +1090,11 @@ class SyncViewModel(
                 }
             }
             PairingStrategy.ED25519_CHALLENGE -> {
-                // Cryptographic challenge pairing (no PIN required)
-                startCanonicalChallengePairing(client, strategy, peer)
+                // R1.7.3 still requires the server-displayed PIN after the
+                // Ed25519 challenge. The UI starts the session and asks for it.
+                confirmReceiverPairing(pin) { success, message ->
+                    if (!success) _error.value = message
+                }
             }
             PairingStrategy.PLAYER_PASSWORD, PairingStrategy.LEGACY -> {
                 startLegacyPairing(client, username, password, peer)
@@ -1204,6 +1207,22 @@ class SyncViewModel(
     fun beginReceiverPairing(
         peer: DiscoveredPeer,
         onSessionReady: (Boolean, String) -> Unit,
+    ) = beginCanonicalPairing(peer, PairingStrategy.RECEIVER_BUTTON, onSessionReady)
+
+    /**
+     * M71-03/D: R1.7.3 pair/start always opens a PIN session, including the
+     * Ed25519 challenge strategy. Open it first, then let the authorized UI ask
+     * for the server-displayed code; never send a synthetic PIN.
+     */
+    fun beginChallengePairing(
+        peer: DiscoveredPeer,
+        onSessionReady: (Boolean, String) -> Unit,
+    ) = beginCanonicalPairing(peer, PairingStrategy.ED25519_CHALLENGE, onSessionReady)
+
+    private fun beginCanonicalPairing(
+        peer: DiscoveredPeer,
+        strategy: PairingStrategy,
+        onSessionReady: (Boolean, String) -> Unit,
     ) {
         val phase = _pairingFlow.value.phase
         if (phase == PairingFlowPhase.STARTING_PAIRING ||
@@ -1219,7 +1238,7 @@ class SyncViewModel(
             clientDeviceId = clientId,
         )
         if (currentClient == null) currentClient = client
-        requestCanonicalPairStart(client, PairingStrategy.RECEIVER_BUTTON, peer) {
+        requestCanonicalPairStart(client, strategy, peer) {
             onSessionReady(true, "")
         }
     }
@@ -1317,7 +1336,7 @@ class SyncViewModel(
                         phase = PairingFlowPhase.WAITING_FOR_PIN,
                         strategy = strategy,
                         serverMichiId = startResp.serverMichiId,
-                        message = "Sesión iniciada. Ingresá el código que muestra el receptor.",
+                        message = "Sesión iniciada. Ingresá el código que muestra el servidor.",
                     )
                     onStarted(session)
                 }.onFailure { e ->
@@ -1331,7 +1350,7 @@ class SyncViewModel(
 
     private fun confirmCanonicalSession(
         session: CanonicalPairSession,
-        pin: String?,
+        pin: String,
         onResult: (Boolean, String) -> Unit = { _, _ -> },
     ) {
         if (canonicalConfirmInFlight) {
@@ -1479,21 +1498,6 @@ class SyncViewModel(
         _connectionState.value = SyncConnectionState.PAIRED
         return device
     }
-
-    private fun startCanonicalChallengePairing(
-        client: LinkClient,
-        strategy: PairingStrategy,
-        peer: DiscoveredPeer?,
-    ) {
-        requestCanonicalPairStart(client, strategy, peer) { session ->
-            // ED25519 has no PIN: the challenge signature already proved both
-            // sides, so the confirmation reuses the session just created.
-            confirmCanonicalSession(session, pin = null) { success, message ->
-                if (!success) _error.value = message
-            }
-        }
-    }
-
 
     private fun handlePairingFailure(result: Result<*>) {
         val e = result.exceptionOrNull()

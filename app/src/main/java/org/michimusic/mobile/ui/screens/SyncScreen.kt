@@ -380,7 +380,13 @@ fun SyncScreen(
                                             pendingPeerForPassword = peer to serverName
                                         }
                                         org.michimusic.link.dto.PairingStrategy.ED25519_CHALLENGE -> {
-                                            viewModel.confirmPairing(pin = "", peer = peer)
+                                            viewModel.beginChallengePairing(peer) { ready, message ->
+                                                if (ready) {
+                                                    pendingPeerForPin = peer to serverName
+                                                } else {
+                                                    pairingNotice = message
+                                                }
+                                            }
                                         }
                                         org.michimusic.link.dto.PairingStrategy.HOME_MEMBERSHIP -> {
                                             showHomeMembershipNotice = true
@@ -535,7 +541,14 @@ fun SyncScreen(
                                 }
                             }
                             org.michimusic.link.dto.PairingStrategy.PLAYER_PASSWORD, org.michimusic.link.dto.PairingStrategy.LEGACY -> pendingPeerForPassword = peer to serverName
-                            org.michimusic.link.dto.PairingStrategy.ED25519_CHALLENGE -> viewModel.confirmPairing(pin = "", peer = peer)
+                            org.michimusic.link.dto.PairingStrategy.ED25519_CHALLENGE ->
+                                viewModel.beginChallengePairing(peer) { ready, message ->
+                                    if (ready) {
+                                        pendingPeerForPin = peer to serverName
+                                    } else {
+                                        pairingNotice = message
+                                    }
+                                }
                             org.michimusic.link.dto.PairingStrategy.HOME_MEMBERSHIP -> {
                                 pairingNotice = viewModel.pairingFlow.value.message.ifBlank {
                                     "Home requiere una sesión válida"
