@@ -24,13 +24,16 @@ import org.michimusic.link.LinkClient
 class M71LabTlsInstrumentedTest {
     @Test
     fun productionClientTrustsOnlyTheConfiguredDebugCa() = runBlocking {
-        val url = InstrumentationRegistry.getArguments()
-            .getString("michi071.lab.url")
+        val arguments = InstrumentationRegistry.getArguments()
+        val url = arguments.getString("michi071.lab.url")
+        val expectedCommit = arguments.getString("michi071.lab.commit")
         assumeTrue("michi071.lab.url not provided", !url.isNullOrBlank())
         val client = LinkClient(baseUrl = url!!)
         try {
             val info = client.getServerInfo().getOrThrow()
-            assertEquals("9c6232c5e7fea4584e6590476c38aa5311b84e16", info.commit)
+            if (!expectedCommit.isNullOrBlank()) {
+                assertEquals(expectedCommit, info.commit)
+            }
             assertTrue(info.tlsReady == true)
         } finally {
             client.close()

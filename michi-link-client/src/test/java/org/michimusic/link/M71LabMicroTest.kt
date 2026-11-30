@@ -80,7 +80,9 @@ class M71LabMicroTest {
         )
         try {
             val info = client.getServerInfo().getOrThrow()
-            assertEquals("9c6232c5e7fea4584e6590476c38aa5311b84e16", info.commit)
+            val expectedCommit = labValue("michi071.lab.commit", "MICHI071_LAB_COMMIT")
+                ?: "9c6232c5e7fea4584e6590476c38aa5311b84e16"
+            assertEquals(expectedCommit, info.commit)
             assertTrue(info.tlsReady == true)
             val claimResult = client.claimQr(
                 code!!,
