@@ -296,3 +296,17 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **APK:** `app-normal-debug-labca.apk` `f7b4173abbdabc67579a02a02ac56d38dd69268312eabf8d47abb835bb17ce90`; `app-normal-debug.apk` `1f60d26f8df389cc87b8fc1a2553e1c7e4abc68d82eb2a2f8a8249eb3438f25b`; `app-fdroid-debug.apk` `fe051bc0f165ebd7b4a6e4788c5d8f9d44dce1afd81c383cc816e84e44653317`; versionCode 835; firma `ffc9339e…`.
 - **CI:** run `46339744461` sobre `69ed438b496674cdab81ce80f34425d3f1379a6d` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46339744461): Lint, Unit Normal/F-Droid, Room, Build Normal/F-Droid, Instrumented API 36, UI7 Release Gate, Quality Gate.
 - **NO-RUN/BLOCKED:** `ZIMAOS_PHYSICAL`, `PHYSICAL_ANDROID`, instalación en `26dfb91d` BLOCKED_HARDWARE. Release unsigned. HEAD documental se valida al publicar.
+
+
+## LOTE 07.3.1 — 2026-11-30 (commits publicados)
+
+- **Base:** `a427f22f3c1f17db7a69ec4a9ff1a2945091a727`; Micro R1.7.3.1 `a1d04ec7a696521452f5c5069e4bc82fd43dc5bb`; Link `c21692c8…`, solo lectura.
+- **P0 corregido:** `ED25519_CHALLENGE` ya no confirma con `pin=null`; abre sesión (`pairStart`) y la UI pide el PIN del servidor; `PairConfirmRequestDto.pin` es `String` obligatorio. Test `R1731 Ed25519 challenge opens a PIN session...`.
+- **Fixtures:** `R1731ContractFixtureTest` (server-info/QR legacy/serialización/Home defaults), `R1731HomeQrFixtureTest` (10 campos Home), `M71LabMicroTest`/`M71LabTlsInstrumentedTest` con commit 3.1 configurable.
+- **JVM run 0028/0027:** app `3043/0/0/1`, Link `296/0/0/2`, AirCat `416/0/0/0`; total **3755**, 0 fallos.
+- **Instrumentado run 0021:** 234 tests, 208 ejecutados, 26 skipped, 0 fallos. El primer run 0018 falló en un test visual ajeno por emulador; aislado y rerun PASS.
+- **Lab R1.7.3.1 imagen `r1.7.3.1-a1d04ec7a6`:** QR legacy claim + protected read PASS; Home enrollment/aprobación/auth/revocación PASS (lectura revocada `INVALID_TOKEN`); TLS Android 3.1 PASS.
+- **Gates:** lint 0017 PASS; F-Droid 0022 PASS; Room 0026 PASS; arquitectura PASS; builds 0023/0024 PASS.
+- **APK:** versionCode 838; lab-CA `2121bc88fddbcd1d882f31c42b169b4ba5df3c5dfa252adb68f17e17b57d2193`; Normal `bc2809ff4ace911b79ef17fa4523e1e37d768cf1d048543fae5fc4712d44c703`; F-Droid `fe6784186ba2a1532044cbc252f5fcc34c18202284e3d048739eea0220c0d445`; release unsigned sin CA.
+- **CI código:** run `46522797740` sobre `26e46e2f39f3fa235b9bd766b8382361ba5ab140` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46522797740): Lint, Unit Normal/F-Droid, Room, Build Normal/F-Droid, Instrumented API 36, UI7 Release Gate y Quality Gate.
+- **NO-RUN/BLOCKED:** `ZIMAOS_PHYSICAL`, `PHYSICAL_ANDROID`, WSS, AirCat físico, instalación `26dfb91d`; HEAD documental CI al publicar.

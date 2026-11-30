@@ -79,3 +79,13 @@
 - **Estado:** `IMPLEMENTED_TESTED_REAL_LAB`; `ZIMAOS_PHYSICAL` **NOT_RUN**, teléfono `26dfb91d` **BLOCKED_HARDWARE**. Release sin firma.
 - **CI código:** run `46339744461` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46339744461); HEAD documental se valida al publicar.
 - **Siguiente:** instalar lab-CA en el teléfono físico, validar Home/QR en ZimaOS y registrar el CI del HEAD documental.
+
+
+## LOTE 07.3.1 KILLCRITIC — R1.7.3.1 Final Closure (2026-11-30, commits publicados)
+
+- **Base:** `a427f22f` (07.1). **Código:** `26e46e2f39f3fa235b9bd766b8382361ba5ab140` (commits `2a4d31a9`, `26e46e2f39f3fa235b9bd766b8382361ba5ab140`). **Micro:** R1.7.3.1 `a1d04ec7a696521452f5c5069e4bc82fd43dc5bb` (read-only). **Link:** `c21692c8…` (read-only).
+- **Cambios locales:** `ED25519_CHALLENGE` abre sesión y pide PIN (antes confirmaba con `pin=null`); `PairConfirmRequestDto.pin` no nullable; fixtures canónicos R1.7.3.1 (server-info, QR legacy, Home QR, serialización); tests de contrato.
+- **Tests:** app 3043 + Link 296 (2 skip opt-in) + AirCat 416 = **3755 JVM PASS**; instrumentado **208/0/26**; TLS Android 3.1 **1/1**; lab 3.1 QR claim + Home auth/revoke **PASS**; lint/F-Droid/Room/arquitectura **PASS**.
+- **APK:** `lote0731-apk` versionCode 838, lab-CA `2121bc88…`, Normal `bc2809ff…`, F-Droid `fe678418…`; firma `ffc9339e…`, release unsigned sin CA.
+- **Estado:** `IMPLEMENTED_TESTED_REAL_LAB`; `ZIMAOS_PHYSICAL` **NOT_RUN**, `26dfb91d` **BLOCKED_HARDWARE**. CI código run `46522797740` **9/9 PASS**; HEAD documental se valida al publicar.
+- **Siguiente:** CI del HEAD documental, upgrade ZimaOS R1.7.3.1 y prueba física Home/QR/revocación.

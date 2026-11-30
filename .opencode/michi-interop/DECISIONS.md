@@ -180,3 +180,20 @@ Cada preparación/claim captura un epoch monotónico; cancelar o iniciar otro se
 
 ## D059 — LOTE 07.1 se publica en PR #33 y CI 9/9 (2026-11-30)
 La rama `fix/lote07-pairing-recovery` se actualiza con push normal; el PR #33 sigue draft. El HEAD de código `69ed438b` obtuvo **9/9 jobs PASS** en el run `46339744461` (Lint, Unit Normal/F-Droid, Room, Build Normal/F-Droid, Instrumented API 36, UI7 Release Gate y Quality Gate). No se mergea ni se usa force/admin. El commit documental posterior se valida con el mismo workflow.
+
+
+## D060 — ED25519 también exige PIN en R1.7.3.1 (LOTE 07.3.1)
+`PairConfirmRequest.pin` es `String` obligatorio para toda estrategia y Micro muestra el PIN sólo por el canal admin HTTPS. Mobile abre la sesión con challenge Ed25519, deja el flujo en `WAITING_FOR_PIN` y confirma esa misma sesión; no auto-confirma, no sintetiza ni registra PIN. La UI de Devices/Sync pide el código real.
+
+## D061 — Fixtures R1.7.3.1 compartidos, no inventados (LOTE 07.3.1)
+Los tests usan el server-info, QR legacy y QR Home exportados por Micro R1.7.3.1. Cualquier cambio silencioso de nombre/tipo/estructura rompe el test de contrato antes de una prueba física.
+
+## D062 — Divergencias toleradas se documentan, no se “arreglan” cambiando Link (LOTE 07.3.1)
+`QrClaimRequest.client_device_id` no es el campo nominal del `QrClaimBody` 3.1 (`device_name/device_type`); serde ignora el desconocido y devuelve un `device_id` autoritativo. No se cambia el contrato Link unilateralmente. El body legacy de `/pair/start` queda delimitado a servidores `PLAYER_PASSWORD/LEGACY`, nunca Micro.
+
+## D063 — SSE vigente; WSS no se inventa (LOTE 07.3.1)
+Mobile consume `/api/v1/events/sse`; Micro también expone `/api/ws`, pero no hay consumidor Mobile ni requisito funcional actual. No se añade un segundo canal ni se certifica WSS sin prueba real.
+
+
+## D064 — LOTE 07.3.1 publica código y CI 9/9 (2026-11-30)
+La rama `fix/lote07-pairing-recovery` recibe los commits `2a4d31a9` (PIN Ed25519) y `26e46e2f39f3fa235b9bd766b8382361ba5ab140` (fixtures/tests) con push normal. El run `46522797740` sobre `26e46e2f39f3fa235b9bd766b8382361ba5ab140` quedó **9/9 PASS**. PR #33 sigue draft; no se mergea ni se usa force/admin. La documentación se publica en un commit posterior y su HEAD se valida con el mismo workflow.

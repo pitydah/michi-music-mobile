@@ -2008,3 +2008,21 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 8. APK versionCode 835 y documentación/test evidence.
 
 **Límites:** sin PASS físico/ZimaOS; release unsigned; CI del HEAD documental se registra al publicar; no se modificó Micro/Link/Player/Stream.
+
+
+---
+
+### MIM LOTE 07.3.1 — R1.7.3.1 Final Closure (commits `2a4d31a9`, `26e46e2f39f3fa235b9bd766b8382361ba5ab140`)
+
+**Fecha:** 30 de noviembre de 2026
+**Base:** `a427f22f3c1f17db7a69ec4a9ff1a2945091a727`; **Micro:** `a1d04ec7a696521452f5c5069e4bc82fd43dc5bb`; **Link:** `c21692c8…`.
+**Estado:** IMPLEMENTED_TESTED_REAL_LAB; físico **NOT_RUN**; CI código run `46522797740` 9/9 PASS (26e46e2f39f3fa235b9bd766b8382361ba5ab140); docs al publicar.
+
+**Implementado:**
+1. P0: Ed25519 challenge abre sesión y pide el PIN mostrado por el servidor; `pin` no nullable; confirmación sobre la misma sesión.
+2. Fixtures canónicos R1.7.3.1 de server-info, QR legacy y Home QR; tests de serialización y defaults Home.
+3. Matriz de contrato Mobile↔Micro↔Link y divergencias silenciosas documentadas.
+4. Verificación JVM/instrumentada/lint/Room/F-Droid, TLS Android y lab R1.7.3.1 real.
+5. APK versionCode 838 y evidencia de CA/firma.
+
+**Límites:** CI remoto del delta no ejecutado (sin commit/push); WSS, AirCat físico y ZimaOS físico NOT_RUN; release unsigned. No se modificó Micro/Link/Player/Stream.

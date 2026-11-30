@@ -1,5 +1,16 @@
 # Baseline
 
+## LOTE 07.3.1 — Working tree (2026-11-30)
+
+| Campo | Valor |
+|---|---|
+| Mobile base | `a427f22f3c1f17db7a69ec4a9ff1a2945091a727` (07.1) + cambios locales sin commit |
+| Micro | R1.7.3.1 `a1d04ec7a696521452f5c5069e4bc82fd43dc5bb` (read-only) |
+| Link | `c21692c8a47e6d141df8d3a26fed619a1cc531ff` (read-only) |
+| Rama / PR | `fix/lote07-pairing-recovery` / PR #33 draft, sin merge |
+| Estado | IMPLEMENTED_TESTED_REAL_LAB; físico NOT_RUN; CI al cierre |
+
+
 ## LOTE 07.1 — Cierre correctivo (2026-11-30)
 
 | Campo | Valor |

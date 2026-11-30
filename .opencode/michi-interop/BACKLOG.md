@@ -227,3 +227,25 @@ El mandato no define pesos; se reportan dimensiones separadas.
 
 - **Global MIM:** 95.0/100 conservado; Lote 07.1 no se suma al denominador histórico.
 - **Pendiente:** CI del HEAD final, física ZimaOS, coordinación Antigravity R1.7.3, release firmada.
+
+
+## Lote 07.3.1 — R1.7.3.1 Final Closure (commits publicados)
+
+| Fase | Estado | Avance |
+|---|---|---:|
+| A Contrato/fixtures | IMPLEMENTED_TESTED | 90% |
+| B Discovery/identidad | AUDITED_TESTED | 85% |
+| C TLS/HTTPS/SSE | AUDITED_TESTED (WSS NOT_RUN) | 80% |
+| D Pairing/PIN | P0 corregido y testeado | 95% |
+| E Home/epochs/revocación | TESTED lab 3.1 | 90% |
+| F AirCat | AUDITED_TESTED (físico NOT_RUN) | 65% |
+| G UI/UX | ED25519 PIN real; sin refactor visual | 85% |
+| H Verificación | JVM/instrumentado/lint/APK PASS | 95% |
+| **Implementación correctiva** | | **90%** |
+| **Tests automatizados** | | **93%** |
+| **Empaquetado** | | **100%** |
+| **CI código** | run `46522797740` 9/9 PASS; docs al publicar | **100%** |
+| **Validación física** | BLOCKED_HARDWARE | **0%** |
+
+- **Global MIM:** 95.0/100 conservado.
+- **Pendiente:** commit/push autorizado + CI, upgrade ZimaOS 3.1, física, WSS/AirCat real.
