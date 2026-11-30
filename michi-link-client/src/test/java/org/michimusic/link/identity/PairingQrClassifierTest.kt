@@ -40,6 +40,33 @@ class PairingQrClassifierTest {
     }
 
     @Test
+    fun `the real R1_7_3 legacy v1 payload is accepted with its declared url`() {
+        val payload = """{"michi":"v1","url":"https://192.168.31.69:19443","code":"$uuid"}"""
+        val classified = PairingQrClassifier.classify(payload)
+        assertTrue(classified is PairingQrPayload.LegacyServerCode)
+        val legacy = classified as PairingQrPayload.LegacyServerCode
+        assertEquals(uuid, legacy.code)
+        assertEquals("https://192.168.31.69:19443", legacy.declaredUrl)
+    }
+
+    @Test
+    fun `legacy v1 rejects unsupported versions and unsafe urls`() {
+        val bad = listOf(
+            """{"michi":"v2","url":"https://192.168.31.69:19443","code":"$uuid"}""",
+            """{"michi":"v1","url":"https://user:pass@192.168.31.69:19443","code":"$uuid"}""",
+            """{"michi":"v1","url":"https://192.168.31.69:19443/path","code":"$uuid"}""",
+            """{"michi":"v1","url":"https://192.168.31.69:19443?x=1","code":"$uuid"}""",
+            """{"michi":"v1","url":"https://192.168.31.69:19443#frag","code":"$uuid"}""",
+            """{"michi":"v1","url":"ftp://192.168.31.69:19443","code":"$uuid"}""",
+            """{"michi":"v1","url":"not a url","code":"$uuid"}""",
+            """{"michi":"v1","url":"https://192.168.31.69:19443","code":"not-a-uuid"}""",
+        )
+        bad.forEach { payload ->
+            assertTrue(payload, PairingQrClassifier.classify(payload) is PairingQrPayload.Invalid)
+        }
+    }
+
+    @Test
     fun `unknown or oversized payloads never fall back`() {
         assertTrue(PairingQrClassifier.classify("MLINK-1234") is PairingQrPayload.Invalid)
         assertTrue(

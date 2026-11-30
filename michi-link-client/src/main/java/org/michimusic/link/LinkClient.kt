@@ -534,6 +534,15 @@ class LinkClient(
     internal suspend fun HttpResponse.errorOrNull(): LinkException? {
         if (status.value < 400) return null
         val body = runCatching { bodyAsText() }.getOrNull()
+        if (status.value == 429) {
+            val retryAfter = headers["Retry-After"]?.trim()?.toLongOrNull()
+            val detail = parseErrorOrNull(body)
+            return LinkException.RateLimited(
+                retryAfterSeconds = retryAfter,
+                message = detail?.message?.takeIf { it.isNotBlank() }
+                    ?: "Demasiados intentos; esperá antes de reintentar.",
+            )
+        }
         return parseErrorOrNull(body) ?: status.checkError(body)
     }
 

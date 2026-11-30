@@ -75,6 +75,30 @@ class QrPairingParserTest {
     }
 
     @Test
+    fun `legacy v1 parser accepts the exact R1_7_3 payload`() {
+        val payload = """{"michi":"v1","url":"https://192.168.31.69:19443","code":"550e8400-e29b-41d4-a716-446655440000"}"""
+        val result = QrPairingParser.parseLegacyServerCodeV1(payload)
+        assertTrue(result.isSuccess)
+        val parsed = result.getOrThrow()
+        assertEquals("550e8400-e29b-41d4-a716-446655440000", parsed.code)
+        assertEquals("https://192.168.31.69:19443", parsed.declaredUrl)
+    }
+
+    @Test
+    fun `legacy v1 parser rejects canonical and unsafe payloads`() {
+        assertTrue(
+            QrPairingParser.parseLegacyServerCodeV1(
+                "michi://pair?format=michi-link-pairing&version=1",
+            ).isFailure,
+        )
+        assertTrue(
+            QrPairingParser.parseLegacyServerCodeV1(
+                """{"michi":"v1","url":"https://user@host:19443","code":"550e8400-e29b-41d4-a716-446655440000"}""",
+            ).isFailure,
+        )
+    }
+
+    @Test
     fun `parseAndValidate rejects identity mismatch`() {
         val futureExpires = Instant.now().plusSeconds(300).toString()
         val qrUri = "michi://pair?format=michi-link-pairing&version=1&server_michi_id=SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS&server_public_key=PPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPP&session_id=550e8400-e29b-41d4-a716-446655440000&expires_at=$futureExpires&endpoint=http://192.168.1.50:7331"
