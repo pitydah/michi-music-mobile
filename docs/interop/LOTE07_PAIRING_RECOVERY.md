@@ -4,7 +4,8 @@
 **Rama:** `fix/lote07-pairing-recovery`
 **Base:** `55ab42bc628d6edd5c71d92caec9fdc6281b0f7e` (LOTE 06 publicado)
 **Implementación:** `fac276a9` · **Build debug-only CA:** `904c08ec`
-**Estado:** `IMPLEMENTED_TESTED_JVM`; `ZIMAOS_PHYSICAL` = **NOT_RUN**.
+**Estado:** `PUSHED_CI_GREEN` (código); `ZIMAOS_PHYSICAL` = **NOT_RUN**.
+**CI:** run `46328202852` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46328202852). **PR draft:** https://github.com/pitydah/michi-music-mobile/pull/33 (sin merge).
 
 ## 1. Defecto reproducido
 
@@ -110,7 +111,14 @@ No se tocaron Metadata Editor, Artist Enrichment, Michi Intelligence, Music Atla
 UI7/UI8/UI9, Kitty AI, biblioteca, reproducción local ni playlists. Los cambios se
 limitan a pairing/QR/TLS debug y a su UI.
 
-## 5. Límites honestos
+## 5. Publicación
+
+La rama se empujó a `origin` sin force. El PR draft #33 contra `master` existe sólo
+para disparar CI, porque el workflow no corre en push a ramas de trabajo. El run
+`46328202852` sobre `a5e34023` quedó **9/9 PASS**; no se mergeó ni se usó admin
+bypass. El commit documental posterior se valida con el mismo workflow.
+
+## 6. Límites honestos
 
 - La instalación y re-prueba física en `25010PN30G` (`26dfb91d`) no se ejecutó:
   el dispositivo no estaba en `adb devices` al cerrar el lote. Estado:
@@ -118,4 +126,4 @@ limitan a pairing/QR/TLS debug y a su UI.
 - El enrollment Home real, el claim QR real y la cadena TLS desde Android quedan
   `NOT_RUN`.
 - La coordinación con Micro R1.7.3 (M7) sigue pendiente.
-- No se publicó ni mergeó nada; los commits quedan en la rama local.
+- La rama está publicada y el PR draft abierto; no se mergeó ni se publicó release.

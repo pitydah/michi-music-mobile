@@ -5,7 +5,8 @@
 **Base:** `55ab42bc628d6edd5c71d92caec9fdc6281b0f7e`
 **Commits:** `02c60262` (clasificación QR), `fac276a9` (pairing), `904c08ec`
 (CA debug) + documentación.
-**Estado:** `IMPLEMENTED_TESTED_JVM`; físico **NOT_RUN**.
+**Estado:** `PUSHED_CI_GREEN` (código); físico **NOT_RUN**.
+**CI:** run `46328202852` sobre `a5e340234a18539383e0809ccdeded7ff94a0e3e` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46328202852). PR draft: https://github.com/pitydah/michi-music-mobile/pull/33.
 
 ## Implementado
 
@@ -52,3 +53,14 @@
 - Home enrollment real, claim real y TLS desde Android quedan NOT_RUN.
 - Release sin firma autorizada; no se publicó, mergeó ni hizo push.
 - No se modificó Micro Server, Link, Player ni Stream.
+
+
+## Publicación
+
+- Rama `fix/lote07-pairing-recovery` empujada a `origin` sin force.
+- PR draft #33 contra `master`, sólo para disparar CI; **no mergeado**.
+- Run `46328202852` sobre `a5e340234a18539383e0809ccdeded7ff94a0e3e`: **9/9 PASS**
+  (Lint, Unit Normal, Unit F-Droid, Room, Build Normal, Build F-Droid,
+  Instrumented API 36, UI7 Release Gate, Quality Gate).
+- Sin cambios de código tras el run; el commit documental se valida con el mismo
+  workflow al actualizar el PR.

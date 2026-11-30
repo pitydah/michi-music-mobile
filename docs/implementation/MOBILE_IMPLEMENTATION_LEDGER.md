@@ -1973,7 +1973,7 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 
 **Fecha:** 29 de noviembre de 2026
 **Base:** `55ab42bc628d6edd5c71d92caec9fdc6281b0f7e` + commits `02c60262`, `fac276a9`, `904c08ec`.
-**Estado:** IMPLEMENTED_TESTED_JVM; `ZIMAOS_PHYSICAL` **NOT_RUN**; instalación física **BLOCKED_HARDWARE**.
+**Estado:** PUSHED_CI_GREEN (run `46328202852`, 9/9 PASS sobre `a5e340234a18539383e0809ccdeded7ff94a0e3e`); `ZIMAOS_PHYSICAL` **NOT_RUN**; instalación física **BLOCKED_HARDWARE**. PR draft #33 sin merge.
 **Avance:** implementación 85%; pruebas 85% (14/18 MM PASS, 4 PARTIAL); build 100%; física 0%; global MIM 95.0/100 conservado.
 
 **Implementado:**

@@ -153,3 +153,7 @@ Para `RECEIVER_BUTTON` el código lo muestra el receptor después de entrar en m
 
 ## D051 — CA de laboratorio sólo en debug, opt-in (LOTE 07)
 `-PmichiLabCa=/ruta/ca.crt` inyecta el ancla y un `network_security_config.xml` con `debug-overrides` únicamente en el source set debug. Sin la propiedad no se genera nada y se borra el ancla previa (es un `input`). X.509, hostname/SAN y pin SPKI siguen activos; release Normal/F-Droid no contiene el archivo ni la configuración. No se commitea CA ni clave privada.
+
+
+## D052 — LOTE 07 se publica en rama y PR draft, sin merge (2026-11-29)
+La rama `fix/lote07-pairing-recovery` se empuja a `origin` sin force y se abre el PR draft #33 contra `master` únicamente para disparar CI (el workflow no corre en push a ramas de trabajo). El merge queda prohibido en este lote; no se usa admin bypass ni se reescribe historia. El HEAD de código `a5e34023` obtuvo 9/9 jobs verdes en el run `46328202852`; el commit documental posterior se valida con el mismo workflow al actualizar el PR.

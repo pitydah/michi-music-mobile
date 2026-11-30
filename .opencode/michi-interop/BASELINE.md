@@ -5,10 +5,11 @@
 | Campo | Valor |
 |---|---|
 | Mobile | `55ab42bc628d6edd5c71d92caec9fdc6281b0f7e` + `02c60262` / `fac276a9` / `904c08ec` + docs |
-| Rama | `fix/lote07-pairing-recovery` (local, sin push/merge) |
+| Rama | `fix/lote07-pairing-recovery` publicada; PR draft #33 (https://github.com/pitydah/michi-music-mobile/pull/33); sin merge |
 | Micro | R1.7.2 `be9785cac5d1a464a9405d18d8516dc5f264e94a` (solo lectura) |
 | Link | R1.7.2 `c21692c8a47e6d141df8d3a26fed619a1cc531ff` (solo lectura) |
-| Estado | IMPLEMENTED_TESTED_JVM; `ZIMAOS_PHYSICAL` NOT_RUN; instalación física BLOCKED_HARDWARE |
+| HEAD código | `a5e340234a18539383e0809ccdeded7ff94a0e3e`; CI run `46328202852` **9/9 PASS** |
+| Estado | PUSHED_CI_GREEN; `ZIMAOS_PHYSICAL` NOT_RUN; instalación física BLOCKED_HARDWARE |
 
 No se modificó ningún repositorio externo ni se consumió R1.7.3.
 

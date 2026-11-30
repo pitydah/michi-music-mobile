@@ -17,6 +17,8 @@
 
 - El skip de Link es el test opt-in de laboratorio TLS, no una regresión.
 - `:app:lintNormalDebug` **PASS** (run 0043, 1 m 35 s).
+- **CI remoto GitHub Actions:** run `46328202852` sobre `a5e340234a18539383e0809ccdeded7ff94a0e3e` — **9/9 jobs PASS**
+  (https://github.com/pitydah/michi-music-mobile/actions/runs/46328202852).
 - Instrumentado API 36 **PASS**: 207 ejecutados, 0 fallos, 25 skipped (run 0046, 4 m 53 s); el emulador no certifica LAN/multicast.
 - Los tests se ejecutaron con `StandardTestDispatcher` + Robolectric/Compose y un
   servidor HTTP local real (`ServerSocket`) para pairing/claim; no se sustituyó el
@@ -97,7 +99,24 @@ Directorio: `build/verification/lote07-apk/` (no versionado).
 ./gradlew :app:assembleNormalDebug :app:assembleFdroidDebug
 ```
 
-## 6. NO-RUN / BLOCKED
+## 6. CI remoto
+
+| Job | Resultado |
+|---|---|
+| Job A — Lint | PASS |
+| Job B — Unit Tests (Normal) | PASS |
+| Job C — Unit Tests (F-Droid) | PASS |
+| Job D — Room Migrations & Schemas | PASS |
+| Job E — Build Normal | PASS |
+| Job F — Build F-Droid | PASS |
+| Job G — Instrumented Tests (API 36) | PASS |
+| Job H — UI7 Release Gate | PASS |
+| Quality Gate — Release Candidate Stability | PASS |
+
+- Run: `46328202852`, SHA `a5e340234a18539383e0809ccdeded7ff94a0e3e`, PR draft https://github.com/pitydah/michi-music-mobile/pull/33.
+- El PR no se mergea; el commit documental posterior se valida con el mismo workflow.
+
+## 7. NO-RUN / BLOCKED
 
 - `ZIMAOS_PHYSICAL`, `PHYSICAL_ANDROID`, `REAL_NETWORK`: **NOT_RUN**.
 - Instalación/actualización en `25010PN30G` (`26dfb91d`): **BLOCKED_HARDWARE**

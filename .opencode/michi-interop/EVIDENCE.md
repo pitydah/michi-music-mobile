@@ -268,11 +268,13 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **Árboles externos al cierre:** Link avanzó a `c21692c` (R1.7.2) y quedó limpio; Micro conserva HEAD `f7d0923` pero su working tree tiene cambios upstream (events/discovery/scent/engine/vendor). No fueron realizados ni consumidos por Mobile; el laboratorio usó la imagen canónica construida desde `f7d0923`, no el working tree modificado.
 
 
-## LOTE 07 — 2026-11-29 (rama local, sin push)
+## LOTE 07 — 2026-11-29 (publicada, PR #33)
 
 - **Base:** `55ab42bc628d6edd5c71d92caec9fdc6281b0f7e`. Micro R1.7.2 `be9785cac5d1a464a9405d18d8516dc5f264e94a`; Link `c21692c8a47e6d141df8d3a26fed619a1cc531ff`; solo lectura.
 - **Commits:** `02c60262` (`feat(link): classify Home, canonical and legacy pairing QR payloads`), `fac276a9` (`feat(sync): replace anonymous PIN pairing with explicit recovery flows`), `904c08ec` (`build(app): add debug-only lab CA trust for ZimaOS validation`).
 - **Workflow gradle-run:** `a5615292173a231d298ccef17b151600`; sin `./gradlew` directo.
+- **Publicación:** `origin/fix/lote07-pairing-recovery` en `a5e340234a18539383e0809ccdeded7ff94a0e3e`; PR draft https://github.com/pitydah/michi-music-mobile/pull/33; sin merge.
+- **CI:** run `46328202852` sobre `a5e340234a18539383e0809ccdeded7ff94a0e3e` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46328202852). Jobs: Lint, Unit Normal, Unit F-Droid, Room, Build Normal, Build F-Droid, Instrumented API 36, UI7 Release Gate, Quality Gate.
 - **Implementación:** `PairingQrClassifier`; `PairingFlowModels`; `preparePairingDetailed` con identidad/PoP/Home/TLS; `claimLegacyServerQr` sobre el endpoint público; sesión de receptor `begin/confirm` con single-flight y reintento; `PairingFlowStatusCard`; guardas de bloqueo; CA debug `-PmichiLabCa`.
 - **Tests finales (run 0042):** app `3028/0/0/0`, Link `281/0/0/1` (skip opt-in de laboratorio), AirCat `414/0/0/0`; total **3723 JVM**, 0 fallos. Instrumentado API 36 `207/0/25` **PASS** (run 0046). Lint `:app:lintNormalDebug` **PASS** (run 0043).
 - **Tests nuevos:** 11 en `SyncViewModelTest` (MM01–MM06, MM08, MM09, MM17), 4 en `PairingQrClassifierTest`, 3 en `PairingFlowStatusCardTest`, actualización de `QrScannerDialogTest`/`QrPairingParserTest`.

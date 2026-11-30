@@ -181,7 +181,7 @@ Pesos del mandato (suma 100; se miden aparte del global histórico):
 - **Pendiente:** MIM06-07 E2E completo en Android/ZimaOS; APK y cierre documental generados. ML-006 ya no es gap contractual.
 
 
-## Lote 07 — Pairing Recovery (2026-11-29, rama local)
+## Lote 07 — Pairing Recovery (2026-11-29, publicada — PR #33)
 
 El mandato no define pesos; se reportan dimensiones separadas.
 
@@ -199,5 +199,6 @@ El mandato no define pesos; se reportan dimensiones separadas.
 | **Build/empaquetado** | | **100%** |
 | **Validación física** | BLOCKED_HARDWARE | **0%** |
 
+- **CI:** run `46328202852` sobre `a5e340234a18539383e0809ccdeded7ff94a0e3e` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46328202852); PR draft #33 sin merge.
 - **Global MIM:** 95.0/100 conservado; Lote 07 no se suma al denominador histórico.
 - **Pendiente:** ejecutar `LOTE07_ZIMAOS_VALIDATION.md` en `26dfb91d`; coordinación Micro R1.7.3; test dedicado de 429; TLS/Home/claim reales.

@@ -4,7 +4,8 @@
 **Objetivo:** validar en el servidor físico el pairing recuperado, sin desinstalar
 la app ni borrar datos, y sin declarar PASS sin ejecución real.
 **Estado:** **NOT_RUN / BLOCKED_HARDWARE**. Este documento define el protocolo y
-los criterios; no es evidencia de una ejecución.
+los criterios; no es evidencia de una ejecución. La rama se publicó y el código
+obtuvo CI 9/9 (run `46328202852`, SHA `a5e340234a18539383e0809ccdeded7ff94a0e3e`), pero eso no sustituye la prueba física.
 
 ## 1. Entorno observado (LOTE 06)
 
