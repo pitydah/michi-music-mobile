@@ -202,3 +202,28 @@ El mandato no define pesos; se reportan dimensiones separadas.
 - **CI:** run `46328202852` sobre `a5e340234a18539383e0809ccdeded7ff94a0e3e` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46328202852); PR draft #33 sin merge.
 - **Global MIM:** 95.0/100 conservado; Lote 07 no se suma al denominador histórico.
 - **Pendiente:** ejecutar `LOTE07_ZIMAOS_VALIDATION.md` en `26dfb91d`; coordinación Micro R1.7.3; test dedicado de 429; TLS/Home/claim reales.
+
+
+## Lote 07.1 — Pairing Recovery Corrective Closure (2026-11-30)
+
+| Área | Estado | Avance |
+|---|---|---:|
+| M71-01 QR legacy R1.7.3 | IMPLEMENTED_TESTED_REAL_LAB | 95% |
+| M71-02 Home primero/reuse | IMPLEMENTED_TESTED (lab) | 90% |
+| M71-03 Matriz SERVER_CODE R1.7.3 | IMPLEMENTED_DOCUMENTED | 90% |
+| M71-04 CA incremental/validación | IMPLEMENTED_TESTED | 100% |
+| M71-05 MM06/11/13/14 | 4 PASS (2 con lab real) | 90% |
+| M71-06 Micro R1.7.3 real | QR + Home + revocación PASS | 85% |
+| M71-07 concurrencia/fencing | IMPLEMENTED_TESTED | 90% |
+| M71-08 gates | JVM/lint/Room/instrumentado/APK PASS | 95% |
+| M71-09 APK | 3 debug + release unsigned | 100% |
+| M71-10 docs/CI | run `46339744461` 9/9 PASS; docs finales | 95% |
+| **Implementación correctiva** | | **90%** |
+| **Tests automatizados** | | **92%** |
+| **Seguridad/fencing** | | **90%** |
+| **Empaquetado** | | **100%** |
+| **CI** | run `46339744461` 9/9 PASS | **100%** (código) |
+| **Validación física** | BLOCKED_HARDWARE | **0%** |
+
+- **Global MIM:** 95.0/100 conservado; Lote 07.1 no se suma al denominador histórico.
+- **Pendiente:** CI del HEAD final, física ZimaOS, coordinación Antigravity R1.7.3, release firmada.

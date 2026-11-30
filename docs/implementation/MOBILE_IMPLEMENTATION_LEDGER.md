@@ -1986,3 +1986,25 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 7. Documentación, matriz MM01–MM18 y tres APK debug con SHA-256.
 
 **Límites:** sin PASS físico/ZimaOS; Home/claim/TLS reales NOT_RUN; R1.7.3 pendiente; sin push/merge.
+
+
+---
+
+### MIM LOTE 07.1 KILLCRITIC — Pairing Recovery Corrective Closure
+
+**Fecha:** 30 de noviembre de 2026
+**Base:** `b49b2b48e5fb40a025e93561e71e753d66cb6ec1` + commits `b4697305`, `bd580881`, `a22b2b53`, `b783161c`, `69ed438b`.
+**Estado:** IMPLEMENTED/TESTED con Micro R1.7.3 real en laboratorio; `ZIMAOS_PHYSICAL` **NOT_RUN**; teléfono **BLOCKED_HARDWARE**.
+**Avance:** implementación 90%; tests 92%; seguridad/fencing 90%; empaquetado 100%; física 0%; global MIM 95.0/100.
+
+**Implementado:**
+1. QR legacy R1.7.3 `michi/v1` estricto; URL no confiable y claim atado al peer verificado/PoP; Home rechaza legacy.
+2. Home membership/sesión reutilizada antes de QR; `CONNECTED` sólo con operación protegida; revocación explícita.
+3. Serialización Home compatible (`purpose`, `version`, `roles`); rate limit 429 con Retry-After.
+4. CA debug incremental con validación PEM/X.509 y fallo explícito; release sin ancla.
+5. Epoch de pairing/claim; cancelación y respuestas tardías no pisan el estado nuevo.
+6. Laboratorio real R1.7.3: QR claim, enrollment, aprobación, auth, protected read y revocación.
+7. TLS real JVM + Android/emulador con CA explícita; matriz de hostname/SPKI/certificado expirado.
+8. APK versionCode 835 y documentación/test evidence.
+
+**Límites:** sin PASS físico/ZimaOS; release unsigned; CI del HEAD documental se registra al publicar; no se modificó Micro/Link/Player/Stream.

@@ -64,3 +64,17 @@
   Instrumented API 36, UI7 Release Gate, Quality Gate).
 - Sin cambios de código tras el run; el commit documental se valida con el mismo
   workflow al actualizar el PR.
+
+---
+
+## LOTE 07.1 — Corrective closure (2026-11-30)
+
+**Base:** `b49b2b48` · **HEAD código:** `69ed438b` · **Micro:** R1.7.3 `9c6232c5…` (read-only).
+
+- QR legacy real `michi/v1` aceptado con validación estricta; URL no confiable y claim atado al peer descubierto, identidad y PoP; Home rechaza el atajo legacy.
+- Home membership existente se reutiliza antes de pedir un QR; `CONNECTED` sólo con operación protegida; revocación explícita.
+- Serialización Home corregida (`purpose`, `membership.version/roles`) tras el rechazo real de Micro R1.7.3.
+- `429` tipado con Retry-After; epoch de pairing/claim contra respuestas tardías.
+- CA lab como input de contenido/X.509, sólo debug; release sin ancla.
+- Lab real: QR claim, Home enrollment/aprobación/auth/revocación y TLS Android PASS. Físico `26dfb91d` **BLOCKED_HARDWARE**; `ZIMAOS_PHYSICAL` **NOT_RUN**.
+- CI código: run `46339744461` **9/9 PASS** sobre `69ed438b496674cdab81ce80f34425d3f1379a6d`; PR #33 draft, sin merge.

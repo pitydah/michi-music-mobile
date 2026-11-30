@@ -276,9 +276,23 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **Publicación:** `origin/fix/lote07-pairing-recovery` en `a5e340234a18539383e0809ccdeded7ff94a0e3e`; PR draft https://github.com/pitydah/michi-music-mobile/pull/33; sin merge.
 - **CI:** run `46328202852` sobre `a5e340234a18539383e0809ccdeded7ff94a0e3e` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46328202852). Jobs: Lint, Unit Normal, Unit F-Droid, Room, Build Normal, Build F-Droid, Instrumented API 36, UI7 Release Gate, Quality Gate.
 - **Implementación:** `PairingQrClassifier`; `PairingFlowModels`; `preparePairingDetailed` con identidad/PoP/Home/TLS; `claimLegacyServerQr` sobre el endpoint público; sesión de receptor `begin/confirm` con single-flight y reintento; `PairingFlowStatusCard`; guardas de bloqueo; CA debug `-PmichiLabCa`.
-- **Tests finales (run 0042):** app `3028/0/0/0`, Link `281/0/0/1` (skip opt-in de laboratorio), AirCat `414/0/0/0`; total **3723 JVM**, 0 fallos. Instrumentado API 36 `207/0/25` **PASS** (run 0046). Lint `:app:lintNormalDebug` **PASS** (run 0043).
+- **Tests finales (run 0042):** app `3028/0/0/0`, Link `281/0/0/1` (skip opt-in de laboratorio), AirCat `414/0/0/0`; total **3723 JVM**, 0 fallos. Instrumentado API 36 `208/0/26` **PASS** (run 0046). Lint `:app:lintNormalDebug` **PASS** (run 0043).
 - **Tests nuevos:** 11 en `SyncViewModelTest` (MM01–MM06, MM08, MM09, MM17), 4 en `PairingQrClassifierTest`, 3 en `PairingFlowStatusCardTest`, actualización de `QrScannerDialogTest`/`QrPairingParserTest`.
 - **APK:** `app-normal-debug-labca.apk` `97c71225031697c222554f9766b51d0e6b1fa9e12bf166e6e48e4192c4c76de6` (CA `43f51795…` exacta); `app-normal-debug.apk` `5bb348d4a64e8e7e1e29fac9001b9fced5ef0a5dd54a2a610496de8ae8d36f1e`; `app-fdroid-debug.apk` `54a96e122ed8aa6b3fc6463d95a969e2b56ec5ae612e42de4a9b4fe1e65173c6`. Firma `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`, `applicationId org.michimusic.mobile.debug`, versionCode 822.
 - **Release:** `mergeNormalReleaseResources` y ambos debug estándar sin `res/raw/michi_lab_ca.pem`. La tarea borra el ancla al quitar la propiedad.
 - **NO-RUN:** `ZIMAOS_PHYSICAL`, `PHYSICAL_ANDROID`, `REAL_NETWORK`, Home/claim/TLS reales desde Android. Instalación en `25010PN30G` (`26dfb91d`): **BLOCKED_HARDWARE** (sólo emulador en `adb devices`).
 - **Docs:** `docs/interop/LOTE07_*.md` y `docs/implementation/MIM_INTEROP_LOTE_07.md`.
+
+
+## LOTE 07.1 — 2026-11-30 (código `69ed438b`, PR #33)
+
+- **Base:** `b49b2b48e5fb40a025e93561e71e753d66cb6ec1`. Micro R1.7.3 `9c6232c5e7fea4584e6590476c38aa5311b84e16`; Link `c21692c8a47e6d141df8d3a26fed619a1cc531ff`; solo lectura.
+- **Commits:** `b4697305` (QR v1/rate limit), `bd580881` (claim/Home reuse/epoch), `a22b2b53` (CA input), `b783161c` (TLS/R1.7.3 lab tests), `69ed438b` (fence stale Home/prep).
+- **Tests JVM:** app `3042/0/0/0`, Link `292/0/0/2`, AirCat `414/0/0/0`; total **3748**, 0 fallos (run 0063). `:app:lint` **PASS** (0055), arquitectura PASS, Room 3→4/10→11/11→12 PASS (0050).
+- **Instrumentado:** API 36 234 tests, 208 ejecutados, 26 skipped, 0 fallos (run 0066). **TLS Android** con APK lab: `M71LabTlsInstrumentedTest` **1/1 PASS** contra `https://10.0.2.2:19443` y CA debug (sin bypass de hostname/SPKI).
+- **Micro R1.7.3 real:** QR real `0x660b5c0c…` reclamado por `LinkClient` y lectura protegida **PASS**; `M71HomeLabTest` enrollment→aprobación→membership→auth→`/playback/state` **PASS**; revocación admin → `INVALID_TOKEN` **PASS**.
+- **Defectos R1.7.3 descubiertos:** `purpose` y `membership.version/roles` se omitían por serialización; corregidos con `@EncodeDefault`.
+- **CA:** mismo path con contenido cambiado re-ejecuta (0014/0015); quitar propiedad borra (0016); private key falla explícito (0017); release y debug estándar sin `michi_lab_ca.pem`.
+- **APK:** `app-normal-debug-labca.apk` `f7b4173abbdabc67579a02a02ac56d38dd69268312eabf8d47abb835bb17ce90`; `app-normal-debug.apk` `1f60d26f8df389cc87b8fc1a2553e1c7e4abc68d82eb2a2f8a8249eb3438f25b`; `app-fdroid-debug.apk` `fe051bc0f165ebd7b4a6e4788c5d8f9d44dce1afd81c383cc816e84e44653317`; versionCode 835; firma `ffc9339e…`.
+- **CI:** run `46339744461` sobre `69ed438b496674cdab81ce80f34425d3f1379a6d` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46339744461): Lint, Unit Normal/F-Droid, Room, Build Normal/F-Droid, Instrumented API 36, UI7 Release Gate, Quality Gate.
+- **NO-RUN/BLOCKED:** `ZIMAOS_PHYSICAL`, `PHYSICAL_ANDROID`, instalación en `26dfb91d` BLOCKED_HARDWARE. Release unsigned. HEAD documental se valida al publicar.

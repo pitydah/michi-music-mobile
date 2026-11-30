@@ -1,5 +1,16 @@
 # Baseline
 
+## LOTE 07.1 — Cierre correctivo (2026-11-30)
+
+| Campo | Valor |
+|---|---|
+| Mobile base | `b49b2b48e5fb40a025e93561e71e753d66cb6ec1` (LOTE 07) |
+| Mobile HEAD código | `69ed438b` + documentación |
+| Rama / PR | `fix/lote07-pairing-recovery` / PR #33 draft, sin merge |
+| Micro auditado | R1.7.3 `9c6232c5e7fea4584e6590476c38aa5311b84e16` (read-only) |
+| Link | `c21692c8a47e6d141df8d3a26fed619a1cc531ff` (read-only) |
+| Estado | IMPLEMENTED_TESTED_REAL_LAB; `ZIMAOS_PHYSICAL` NOT_RUN; `26dfb91d` BLOCKED_HARDWARE |
+
 ## LOTE 07 — Rama correctiva (2026-11-29)
 
 | Campo | Valor |

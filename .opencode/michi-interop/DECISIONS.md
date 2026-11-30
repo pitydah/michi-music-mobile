@@ -157,3 +157,26 @@ Para `RECEIVER_BUTTON` el código lo muestra el receptor después de entrar en m
 
 ## D052 — LOTE 07 se publica en rama y PR draft, sin merge (2026-11-29)
 La rama `fix/lote07-pairing-recovery` se empuja a `origin` sin force y se abre el PR draft #33 contra `master` únicamente para disparar CI (el workflow no corre en push a ramas de trabajo). El merge queda prohibido en este lote; no se usa admin bypass ni se reescribe historia. El HEAD de código `a5e34023` obtuvo 9/9 jobs verdes en el run `46328202852`; el commit documental posterior se valida con el mismo workflow al actualizar el PR.
+
+
+## D053 — El QR `michi/v1` declara, no dirige (LOTE 07.1)
+Se acepta el payload real de R1.7.3 sólo con versión `v1`, UUID y URL sintáctica segura. La URL nunca se usa como endpoint ni para crear un cliente: debe coincidir con el peer descubierto (host, esquema y puerto TLS/HTTP). Un origen distinto se rechaza antes del claim. El claim se hace contra el peer con identidad Ed25519 y PoP verificados.
+
+## D054 — Home membership se reutiliza antes de pedir QR (LOTE 07.1)
+`preparePairingDetailed` consulta anchor, membership y lease Home antes de devolver `HOME_ENROLLMENT_QR`. Sólo una operación protegida convierte una lease en `CONNECTED`; membership sin operación queda en reintento, y revocación es explícita. Un QR legacy nunca sustituye Home.
+
+## D055 — `pair/start` R1.7.3 no es fallback (LOTE 07.1)
+R1.7.3 acepta `pair/start` anónimo con challenge Ed25519, pero crea una sesión con PIN administrativo. Mobile lo usa sólo en receptores compatibles con sesión previa al código; Micro Home-capable va a Home y Micro legacy va al QR público. Android no recibe credenciales admin.
+
+## D056 — La CA de laboratorio es input de contenido, no sólo ruta (LOTE 07.1)
+`MichiLabCaPolicy` valida PEM/X.509, rechaza claves privadas y archivos inválidos; el task declara el archivo como input y borra el ancla si se quita la propiedad. Sólo debug; release/F-Droid release no contienen el ancla. X.509, hostname/SAN y pin SPKI siguen activos.
+
+## D057 — Epoch de pairing y claim (LOTE 07.1)
+Cada preparación/claim captura un epoch monotónico; cancelar o iniciar otro servidor lo invalida. Una respuesta tardía no puede marcar `CONNECTED`, persistir un token ni pisar el flujo nuevo. El claim consume el QR en servidor, pero si queda obsoleto no se persiste.
+
+## D058 — R1.7.3 exige serializar defaults Home (LOTE 07.1)
+`purpose=home_enrollment`, `membership.version` y `membership.roles` no pueden omitirse. Se anotan con `@EncodeDefault`; el enrollment/auth real contra Micro R1.7.3 lo confirma. No se cambió el contrato Link, sólo la codificación de DTOs existentes.
+
+
+## D059 — LOTE 07.1 se publica en PR #33 y CI 9/9 (2026-11-30)
+La rama `fix/lote07-pairing-recovery` se actualiza con push normal; el PR #33 sigue draft. El HEAD de código `69ed438b` obtuvo **9/9 jobs PASS** en el run `46339744461` (Lint, Unit Normal/F-Droid, Room, Build Normal/F-Droid, Instrumented API 36, UI7 Release Gate y Quality Gate). No se mergea ni se usa force/admin. El commit documental posterior se valida con el mismo workflow.

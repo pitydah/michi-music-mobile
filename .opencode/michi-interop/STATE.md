@@ -67,3 +67,15 @@
 - **APK:** Normal lab-CA `97c71225…`, Normal `5bb348d4…`, F-Droid `54a96e12…`; firma debug `ffc9339e…` compatible con LOTE 06.
 - **Estado:** `PUSHED_CI_GREEN` (código); `ZIMAOS_PHYSICAL` **NOT_RUN**, instalación en `26dfb91d` **BLOCKED_HARDWARE**.
 - **Siguiente:** instalar el APK lab-CA en el teléfono físico, ejecutar `LOTE07_ZIMAOS_VALIDATION.md`, coordinar Micro R1.7.3 y no declarar PASS sin evidencia.
+
+
+## LOTE 07.1 KILLCRITIC — Clarificación correctiva (2026-11-30, PR #33)
+
+- **Base:** `b49b2b48e5fb40a025e93561e71e753d66cb6ec1` (LOTE 07 publicado). **HEAD código:** `69ed438b`. Rama `fix/lote07-pairing-recovery`; PR #33 draft, sin merge.
+- **Micro auditado:** R1.7.3 `9c6232c5e7fea4584e6590476c38aa5311b84e16` (read-only). Link `c21692c8…` (read-only).
+- **Corregido:** QR legacy real `michi/v1` con URL no confiable; claim atado al peer verificado+PoP y rechazo Home; reutilización de membership Home antes de QR; serialización `purpose`/`membership.version/roles`; CA como input de contenido; 429+Retry-After; epoch de pairing/claim.
+- **Tests:** app 3042 + Link 292 (2 skip opt-in) + AirCat 414 = **3748 JVM PASS**; instrumentado API 36 **208/0/26** (run 0066); TLS Android lab **1/1**; Home/QR lab reales **PASS** (revocación `INVALID_TOKEN`).
+- **APK:** Normal lab-CA `f7b4173a…`, Normal `1f60d26f…`, F-Droid `fe051bc0…`; versionCode 835; firma `ffc9339e…` compatible.
+- **Estado:** `IMPLEMENTED_TESTED_REAL_LAB`; `ZIMAOS_PHYSICAL` **NOT_RUN**, teléfono `26dfb91d` **BLOCKED_HARDWARE**. Release sin firma.
+- **CI código:** run `46339744461` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46339744461); HEAD documental se valida al publicar.
+- **Siguiente:** instalar lab-CA en el teléfono físico, validar Home/QR en ZimaOS y registrar el CI del HEAD documental.
