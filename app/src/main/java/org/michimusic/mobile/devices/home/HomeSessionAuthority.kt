@@ -25,6 +25,7 @@ enum class HomeSessionPhase {
     AUTHENTICATED,
     BACKOFF,
     REVOKED,
+    MEMBERSHIP_STALE,
     TLS_ERROR,
     IDENTITY_MISMATCH,
     ERROR,
@@ -293,6 +294,22 @@ class HomeSessionAuthority(
                                 revokeLocked(anchor.homeId, "La membresía fue revocada por el Home", clearMembership = true)
                                 failure("MEMBER_REVOKED", "La membresía de este Home fue revocada")
                             }
+                            "MEMBERSHIP_STALE" -> {
+                                // The server has a newer membership serial. The
+                                // local certificate can never be reused; clear it
+                                // and require a fresh administrative QR, but do
+                                // not label the membership as revoked.
+                                membershipStore.clearMembership(anchor.homeId)
+                                membershipStore.clearPending(anchor.homeId)
+                                _state.value = HomeSessionState(
+                                    phase = HomeSessionPhase.MEMBERSHIP_STALE,
+                                    homeId = anchor.homeId,
+                                    serverMichiId = anchor.sourceMichiId,
+                                    generation = requestGeneration,
+                                    lastError = outcome.message,
+                                )
+                                failure(outcome.code, outcome.message)
+                            }
                             "NOT_ENROLLED", "NO_PENDING_ENROLLMENT" -> {
                                 _state.value = HomeSessionState(
                                     phase = HomeSessionPhase.ENROLLED_OFFLINE,
@@ -323,7 +340,7 @@ class HomeSessionAuthority(
                                 )
                                 failure(outcome.code, outcome.message)
                             }
-                            "REVOCATION_STORE_UNAVAILABLE", "NETWORK_ERROR", "BACKOFF" -> {
+                            "REVOCATION_STORE_UNAVAILABLE", "MEMBERSHIP_STORE_UNAVAILABLE", "NETWORK_ERROR", "BACKOFF" -> {
                                 failGeneration(
                                     requestGeneration, outcome.code, outcome.message,
                                     HomeSessionPhase.BACKOFF, permanent = false,

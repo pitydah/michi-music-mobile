@@ -66,6 +66,7 @@ internal data class AirCatSourceUi(
             homePhase == HomeEnrollmentSurfacePhase.AUTHENTICATED -> "Home autenticado"
             homePhase == HomeEnrollmentSurfacePhase.RECONNECTING -> "Membership Home · reconectando"
             homePhase == HomeEnrollmentSurfacePhase.REJECTED -> "Solicitud Home rechazada o expirada"
+            homePhase == HomeEnrollmentSurfacePhase.STALE -> "Membresía Home desactualizada; reenrolá"
             homePhase == HomeEnrollmentSurfacePhase.ERROR -> "Sesión Home con error"
             homePhase == HomeEnrollmentSurfacePhase.IDENTITY_CHANGED -> "Identidad/raíz Home cambiada"
             revoked -> "Autorización revocada"

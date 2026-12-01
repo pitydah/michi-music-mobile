@@ -149,4 +149,15 @@ class HomeEnrollmentProjectionTest {
             }
         }
     }
+    @Test
+    fun `stale membership is distinct from revocation and asks for a fresh QR`() {
+        val phase = project(
+            membership = true,
+            homeAuthorized = true,
+            sessionPhase = HomeSessionPhase.MEMBERSHIP_STALE,
+        )
+        assertEquals(HomeEnrollmentSurfacePhase.STALE, phase)
+        assertEquals("La membresía local está desactualizada; reenrolá desde un QR nuevo", phase.nextAction)
+    }
+
 }

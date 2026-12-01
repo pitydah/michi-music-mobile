@@ -20,6 +20,7 @@ enum class HomeEnrollmentSurfacePhase {
     RECONNECTING,
     REJECTED,
     REVOKED,
+    STALE,
     IDENTITY_CHANGED,
     ERROR,
     ;
@@ -38,6 +39,7 @@ enum class HomeEnrollmentSurfacePhase {
             RECONNECTING -> "Reconectando con Home…"
             REJECTED -> "La solicitud fue rechazada; reenrolá desde un QR nuevo"
             REVOKED -> "Reenrolá desde un QR nuevo"
+            STALE -> "La membresía local está desactualizada; reenrolá desde un QR nuevo"
             IDENTITY_CHANGED -> "Revisá la identidad/raíz Home"
             ERROR -> "Reintentá la sesión Home"
         }
@@ -67,6 +69,7 @@ fun projectHomeEnrollment(
     sessionPhase == HomeSessionPhase.IDENTITY_MISMATCH ->
         HomeEnrollmentSurfacePhase.IDENTITY_CHANGED
     sessionPhase == HomeSessionPhase.REVOKED -> HomeEnrollmentSurfacePhase.REVOKED
+    sessionPhase == HomeSessionPhase.MEMBERSHIP_STALE -> HomeEnrollmentSurfacePhase.STALE
     sessionPhase == HomeSessionPhase.TLS_ERROR ->
         HomeEnrollmentSurfacePhase.TLS_NOT_CONFIGURED
     !hasVerifiedIdentity -> HomeEnrollmentSurfacePhase.IDENTITY_UNKNOWN

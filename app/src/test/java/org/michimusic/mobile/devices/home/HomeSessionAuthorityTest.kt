@@ -390,4 +390,30 @@ class HomeSessionAuthorityTest {
             memberships.remove(homeId); return true
         }
     }
+    @Test
+    fun `MEMBERSHIP_STALE clears the local certificate without marking it revoked`() = runTest {
+        val store = FakePersistence().apply { saveMembership(record()) }
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/auth/challenge" -> respond(
+                    """{"challenge_id":"$authChallengeId","challenge_nonce":"$authNonce",
+                       "server_michi_id":"$serverMichiId","server_public_key":"$serverPublicKey",
+                       "expires_in":60}""",
+                    HttpStatusCode.OK, headers(),
+                )
+                "/api/v1/auth/session" -> respond(
+                    """{"error":{"code":"MEMBERSHIP_STALE","message":"serial is older than server","details":{}}}""",
+                    HttpStatusCode.Forbidden, headers(),
+                )
+                else -> respond("{}", HttpStatusCode.NotFound, headers())
+            }
+        }
+        val authority = authority(engine, store, dispatcher = StandardTestDispatcher(testScheduler))
+        val result = authority.ensureAuthenticated(anchor)
+        assertTrue(result.isFailure)
+        assertEquals("MEMBERSHIP_STALE", (result.exceptionOrNull() as HomeSessionException).code)
+        assertEquals(HomeSessionPhase.MEMBERSHIP_STALE, authority.state.value.phase)
+        assertNull(store.loadMembership(homeId))
+    }
+
 }

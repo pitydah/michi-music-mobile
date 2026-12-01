@@ -88,6 +88,7 @@ data class DeviceUiItem(
             HomeEnrollmentSurfacePhase.NOT_LINKED,
             HomeEnrollmentSurfacePhase.IDENTITY_UNKNOWN,
             HomeEnrollmentSurfacePhase.ANCHORED,
+            HomeEnrollmentSurfacePhase.STALE,
             HomeEnrollmentSurfacePhase.REJECTED -> MichiDevicePhase.NOT_LINKED
             HomeEnrollmentSurfacePhase.ENROLLED -> MichiDevicePhase.MEMBER
             HomeEnrollmentSurfacePhase.AUTHENTICATED, null -> phase
