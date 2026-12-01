@@ -2,7 +2,8 @@
 
 **Fecha:** 1 de diciembre de 2026
 **Código:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (`03df176f`, `cfd1d8fa`, `a3bced8a`), sobre `c01631d9` (funcional `b5c9af5f`).
-**CI código:** run `46746783142`, intento 3 **9/9 PASS**; intentos 1/2 fallaron en tests instrumentados no relacionados y pasaron localmente. CI documental se valida en el push de docs.
+**Docs:** `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`; **Docs CI:** run `46757233378` (intento 2) 9/9 PASS.
+**CI código:** run `46746783142`, intento 3 **9/9 PASS**; intentos 1/2 fallaron en tests instrumentados no relacionados y pasaron localmente. CI documental: run `46757233378` (intento 2) **9/9 PASS** en `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`.
 **Micro definitivo:** `64d831a1425ae7dfeb70c2094a0172502c9984f9`,
 imagen `r1.7.3.2-64d831a142`, tarball `318df524…`.
 
@@ -75,7 +76,7 @@ JVM con lab activo ejecutó `M71HomeLabTest` y `R1732PinLabTest` (0 skips en app
 | CA lab sólo debug; release sin CA | **PASS** |
 | CI del código `a3bced8a` | **PASS 9/9**, run `46746783142` (intento 3) |
 | CI intentos 1/2 | fallos instrumentados no relacionados (`GenreLibraryPanelComposeTest`, `MetadataEditor...`), local PASS, sin cambio de código |
-| CI documental | se valida en el push de docs |
+| CI documental | **PASS 9/9**, run `46757233378` (intento 2), commit `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb` |
 | ZimaOS / `26dfb91d` | **NOT_RUN / BLOCKED_HARDWARE** |
 
 ## 6. No ejecutado y causa

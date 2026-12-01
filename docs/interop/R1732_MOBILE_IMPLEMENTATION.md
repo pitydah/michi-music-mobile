@@ -5,7 +5,8 @@
 **Código funcional base:** `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`
 (`62a4e6d0` Home stale, `b5c9af5f` PIN lab).
 **Micro definitivo:** `64d831a1425ae7dfeb70c2094a0172502c9984f9`.
-**Estado:** código publicado en `a3bced8a`; docs commit posterior. CI código: run `46746783142` (intento 3) **9/9 PASS**; intentos 1/2 fallaron en tests instrumentados no relacionados, sin cambio de código. CI documental se valida al publicar docs.
+**Docs:** `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`; **Docs CI:** run `46757233378` (intento 2) 9/9 PASS.
+**Estado:** código publicado en `a3bced8a`; docs `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`. CI código: run `46746783142` (intento 3) **9/9 PASS**; intentos 1/2 fallaron en tests instrumentados no relacionados, sin cambio de código. CI documental: run `46757233378` (intento 2) **9/9 PASS** en `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`.
 
 ## 1. Cambios de producción
 
@@ -82,7 +83,7 @@
 
 ## 4. Límites
 
-- CI documental se valida en el push de docs.
+- CI documental: run `46757233378` (intento 2) **9/9 PASS** en `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`.
 - Control real play/pause/resume/seek/queue/handoff **NOT_RUN**: el lab no tiene
   output/receptor pareado (`NO_OUTPUT_SELECTED`).
 - AirCat cancelación/interrupción/resume/archivo modificado/mid-stream

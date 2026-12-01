@@ -2,6 +2,7 @@
 
 **Fecha:** 1 de diciembre de 2026
 **Código:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (`03df176f`, `cfd1d8fa`, `a3bced8a`); APK construidos del mismo contenido de producción.
+**Docs:** `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`; **Docs CI:** run `46757233378` (intento 2) 9/9 PASS.
 **Micro certificado:** `64d831a1425ae7dfeb70c2094a0172502c9984f9`.
 **Micro imagen/tarball:** `r1.7.3.2-64d831a142` (`sha256:56134e4f…`) /
 `318df52493131ce35bd1374ce84a57e354c1f9dcab42c999d68d4a4a6cc211cf`.

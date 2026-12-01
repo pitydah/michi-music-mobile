@@ -2,7 +2,7 @@
 
 ## Checkpoint actual — R1.7.3.2 FINAL CLOSURE (2026-12-01)
 
-- Mobile `a3bced8a` (commits `03df176f`, `cfd1d8fa`, `a3bced8a`); docs commit posterior; Micro `64d831a1` (doc `6c65f7ca`); Link `c21692c8…`.
+- Mobile `a3bced8a` (commits `03df176f`, `cfd1d8fa`, `a3bced8a`); docs `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`; Micro `64d831a1` (doc `6c65f7ca`); Link `c21692c8…`.
 - Lab real parcial PASS (QR/Home/PIN/TLS/AirCat/SSE); Control play NOT_RUN por `NO_OUTPUT_SELECTED`.
 - JVM 3763/0/1; instrumentado 208/0/26; APK versionCode 843; CI código 9/9 (run `46746783142`, intento 3); CI docs pendiente.
 - Físico `ZIMAOS_PHYSICAL` NOT_RUN; `26dfb91d` BLOCKED_HARDWARE. Ver sección FINAL CLOSURE al final.
@@ -112,12 +112,12 @@
 
 ## LOTE 07.3.2 FINAL CLOSURE — R1.7.3.2 KILLCRITIC (2026-12-01, working tree sin commit)
 
-- **Base:** `c01631d9`; **código publicado:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (`03df176f`, `cfd1d8fa`, `a3bced8a`); docs commit posterior.
+- **Base:** `c01631d9`; **código publicado:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (`03df176f`, `cfd1d8fa`, `a3bced8a`); docs `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`.
 - **Micro funcional definitivo:** `64d831a1425ae7dfeb70c2094a0172502c9984f9`; doc `6c65f7ca92061f7615176e0b687d33bc0f4efdd9`; imagen `r1.7.3.2-64d831a142` (`sha256:56134e4f…`); tarball `318df524…`. Link `c21692c8…`.
 - **Nuevos estados:** `MEMBERSHIP_STORE_CORRUPT` (fail-closed, sin lease, membresía conservada, backoff 60 s); `SESSION_STORE_UNAVAILABLE` → BACKOFF; `MEMBERSHIP_STALE`/`MEMBER_REVOKED` con compare-and-clear y `MEMBERSHIP_SUPERSEDED`.
 - **Lab real:** `/server/info` 64d, QR legacy, Home enrollment/auth/revoke, PIN wrong/replay/429, TLS Android, AirCat manifest/authorize/download/SHA-256/nonce replay/post-revocación, SSE evento/cierre por revocación **PASS**.
 - **Control:** play real bloqueado por `409 NO_OUTPUT_SELECTED`; volume/stop PASS; convergencia play/pause/seek/queue/handoff **NOT_RUN**.
 - **Tests:** app 3051 + Link 296 (1 skip) + AirCat 416 = **3763 JVM**, 0 fallos, 1 skip; F-Droid 3051/0/0; instrumentado 208/0/26; lint/Room/arquitectura PASS.
 - **APK:** `lote0732-apk` versionCode 843; lab `5ff682d3…`, Normal `a9002d21…`, F-Droid `3cd6dcd3…`; release unsigned `79d70a36…`/`37c5f4d2…`; CA lab sólo debug.
-- **CI código:** run `46746783142` (intento 3) **9/9 PASS** en `a3bced8a`; intentos 1/2 fallaron en tests instrumentados no relacionados y pasaron localmente. CI documental se valida al publicar docs. **Físico:** `ZIMAOS_PHYSICAL` NOT_RUN; `26dfb91d` BLOCKED_HARDWARE.
+- **CI código:** run `46746783142` (intento 3) **9/9 PASS** en `a3bced8a`; intentos 1/2 fallaron en tests instrumentados no relacionados y pasaron localmente. CI documental: run `46757233378` (intento 2) **9/9 PASS** en `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`. **Físico:** `ZIMAOS_PHYSICAL` NOT_RUN; `26dfb91d` BLOCKED_HARDWARE.
 - **Siguiente:** CI documental, certificación física ZimaOS/teléfono y output real para Control.

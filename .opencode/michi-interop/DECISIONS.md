@@ -253,3 +253,7 @@ relacionados (`GenreLibraryPanelComposeTest` y `MetadataEditorLibraryReopenInstr
 ambos pasaron enfocados/localmente y la suite completa local, sin cambios de
 código ni debilitamiento de tests. La documentación se publica en un commit
 posterior y su CI se valida por separado.
+
+
+## D076 — CI documental de R1.7.3.2 (2026-12-01)
+El commit documental `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb` pasó CI run `46757233378` en intento 2, **9/9**. El intento 1 falló en `TrackAvailabilityCheckerTest` por un `IOException` de descarga de artefacto Robolectric (infraestructura), no por código; el rerun quedó verde. HEAD final de publicación 9aefe0371ff5b23ad5d0f82ee0b869879f0321cb; PR #33 sigue draft.

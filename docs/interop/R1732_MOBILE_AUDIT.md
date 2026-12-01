@@ -1,7 +1,8 @@
 # R1.7.3.2 — Mobile Interoperability Audit (FINAL CLOSURE)
 
 **Fecha:** 1 de diciembre de 2026
-**Mobile:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (commits `03df176f`, `cfd1d8fa`, `a3bced8a`); docs commit posterior.
+**Mobile:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (commits `03df176f`, `cfd1d8fa`, `a3bced8a`); docs `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`.
+**Docs:** `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`; **Docs CI:** run `46757233378` (intento 2) 9/9 PASS.
 **CI Mobile:** run `46746783142`, intento 3 **9/9 PASS**.
 **Micro funcional definitivo:** `64d831a1425ae7dfeb70c2094a0172502c9984f9`.
 **Micro doc HEAD:** `6c65f7ca92061f7615176e0b687d33bc0f4efdd9`.
@@ -95,7 +96,7 @@ mínimas de interop y tests de laboratorio.
 - Lint, Room 3→4/10→11/11→12, arquitectura Settings y builds PASS.
 - APK versionCode **843**, misma firma/applicationId, CA lab sólo debug, release
   unsigned sin CA; hashes reales en `R1732_MOBILE_APK_DELIVERY.md`.
-- CI del código `a3bced8a`: run `46746783142`, intento 3 **9/9 PASS**. Los intentos 1/2 fallaron en tests instrumentados no relacionados; ambos pasaron enfocados/localmente y la suite completa local, sin cambios de código. CI documental se valida en el push de docs.
+- CI del código `a3bced8a`: run `46746783142`, intento 3 **9/9 PASS**. Los intentos 1/2 fallaron en tests instrumentados no relacionados; ambos pasaron enfocados/localmente y la suite completa local, sin cambios de código. CI documental: run `46757233378` (intento 2) **9/9 PASS** en `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`.
 
 ## 8. Fase K/L y veredicto
 

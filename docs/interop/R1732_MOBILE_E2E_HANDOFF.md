@@ -2,10 +2,11 @@
 
 **Estado:** `ZIMAOS_PHYSICAL` **NOT_RUN**; teléfono `26dfb91d`
 **BLOCKED_HARDWARE**.
+**Docs:** `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`; **Docs CI:** run `46757233378` (intento 2) 9/9 PASS.
 **Lab real:** Micro `64d831a1`, imagen `r1.7.3.2-64d831a142`,
 tarball `318df524…`, PASS para QR legacy, Home, PIN real, TLS Android, AirCat
 con integridad, SSE connect/event/revoke.
-**Código:** `a3bced8a` (`03df176f`, `cfd1d8fa`, `a3bced8a`); CI `46746783142` (intento 3) **9/9 PASS**; docs commit posterior.
+**Código:** `a3bced8a` (`03df176f`, `cfd1d8fa`, `a3bced8a`); CI `46746783142` (intento 3) **9/9 PASS**; docs `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`.
 
 ## 1. Artefactos
 
@@ -62,5 +63,4 @@ firma/applicationId y versionCode monotónico.
 
 El lab es un contenedor aislado de host, no ZimaOS físico. Control real sin
 output, AirCat cancel/resume/mid-stream y SSE reconnect/reauth/IP/restart no se
-ejecutaron. CI código `a3bced8a` run `46746783142` (intento 3) 9/9; CI documental
-pendiente. Los APK son artefactos del código `a3bced8a` con versionCode 843.
+ejecutaron. CI código `a3bced8a` run `46746783142` (intento 3) 9/9; CI documental: run `46757233378` (intento 2) **9/9 PASS** en `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`. Los APK son artefactos del código `a3bced8a` con versionCode 843.

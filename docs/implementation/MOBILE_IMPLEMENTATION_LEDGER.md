@@ -2049,7 +2049,7 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 ### MIM LOTE 07.3.2 FINAL CLOSURE — R1.7.3.2 KILLCRITIC (2026-12-01, código publicado `a3bced8a`)
 
 **Base:** `c01631d9` (funcional `b5c9af5f`); **Micro:** doc `6c65f7ca`, funcional `64d831a1`, imagen `r1.7.3.2-64d831a142` (`sha256:56134e4f…`), tarball `318df524…`; **Link:** `c21692c8…`.
-**Estado:** LAB PASS parcial; código `a3bced8a`; CI código run `46746783142` (intento 3) **9/9 PASS**; docs commit posterior; físico NOT_RUN.
+**Estado:** LAB PASS parcial; código `a3bced8a`; CI código run `46746783142` (intento 3) **9/9 PASS**; docs `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`; físico NOT_RUN.
 
 **Implementado:**
 1. `MEMBERSHIP_STORE_CORRUPT` propio: fail-closed, sin lease, membresía/pending conservados, backoff 60 s, proyección `STORE_CORRUPT` y superficie AirCat.

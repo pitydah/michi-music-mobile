@@ -332,5 +332,5 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **Control:** `NO_OUTPUT_SELECTED` real; `set_volume=35` y `stop` PASS; play/pause/seek/queue/handoff NOT_RUN por falta de output pareado.
 - **JVM:** app `3051/0/0/0`, Link `296/0/0/1`, AirCat `416/0/0/0` = **3763**, 0 fallos; F-Droid `3051/0/0/0`; instrumentado API 36 `234` (208/0/26); lint/Room/arquitectura PASS.
 - **APK:** versionCode 843; lab `5ff682d3…`, Normal `a9002d21…`, F-Droid `3cd6dcd3…`; release unsigned `79d70a36…`/`37c5f4d2…`; firma debug `ffc9339e…`; CA `43f51795…` sólo lab.
-- **CI:** código `a3bced8a` run `46746783142` (intento 3) 9/9; intentos 1/2 fallaron en tests instrumentados no relacionados (`GenreLibraryPanelComposeTest`, `MetadataEditorLibraryReopenInstrumentedTest`), local PASS, sin cambio de código. CI documental pendiente.
+- **CI:** código `a3bced8a` run `46746783142` (intento 3) 9/9; intentos 1/2 fallaron en tests instrumentados no relacionados (`GenreLibraryPanelComposeTest`, `MetadataEditorLibraryReopenInstrumentedTest`), local PASS, sin cambio de código. CI documental: run `46757233378` (intento 2) **9/9 PASS** en `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`.
 - **NO-RUN/BLOCKED:** Control play real, AirCat cancel/resume/mid-stream, SSE reconnect/reauth/IP/restart, `ZIMAOS_PHYSICAL`, `26dfb91d`.
