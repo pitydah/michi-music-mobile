@@ -7,7 +7,7 @@
 **Micro imagen/tarball:** `r1.7.3.2-64d831a142` (`sha256:56134e4f…`) /
 `318df52493131ce35bd1374ce84a57e354c1f9dcab42c999d68d4a4a6cc211cf`.
 **Directorio:** `build/verification/lote0732-apk/` (no versionado).
-**Nota de build:** el `versionCode` 843 es el `git rev-list --count HEAD` natural del repositorio. No se usó override. El APK se construyó antes de los commits pero el código de producción no cambió después; los hashes siguen vigentes para `a3bced8a`.
+**Nota de build:** el `versionCode` 843 se fijó al construir, cuando era el conteo natural del repositorio. Los commits posteriores son tests/docs y elevan el conteo de commits, pero no cambian el código de producción; 843 sigue siendo monotónico sobre 841. No se usó override y los hashes siguen vigentes para `a3bced8a`.
 
 | Artefacto | SHA-256 | CA lab | Firma |
 |---|---|---:|---|
@@ -41,7 +41,7 @@ supera al 841/838. Teléfono ausente: **BLOCKED_HARDWARE**.
 ## Reproducción
 
 ```bash
-# Código de producción; versionCode 843 es el conteo natural de commits.
+# Código de producción; versionCode 843 se fijó al construir (monotónico sobre 841).
 ./gradlew :app:assembleNormalDebug -PmichiLabCa="$HOME/MICHI-R172-TLS/ca.crt"
 ./gradlew :app:assembleNormalDebug :app:assembleFdroidDebug \
   :app:assembleNormalRelease :app:assembleFdroidRelease
