@@ -197,3 +197,25 @@ Mobile consume `/api/v1/events/sse`; Micro también expone `/api/ws`, pero no ha
 
 ## D064 — LOTE 07.3.1 publica código y CI 9/9 (2026-11-30)
 La rama `fix/lote07-pairing-recovery` recibe los commits `2a4d31a9` (PIN Ed25519) y `26e46e2f39f3fa235b9bd766b8382361ba5ab140` (fixtures/tests) con push normal. El run `46522797740` sobre `26e46e2f39f3fa235b9bd766b8382361ba5ab140` quedó **9/9 PASS**. PR #33 sigue draft; no se mergea ni se usa force/admin. La documentación se publica en un commit posterior y su HEAD se valida con el mismo workflow.
+
+
+## D065 — `MEMBERSHIP_STALE` no es revocación (LOTE 07.3.2)
+El Micro final rechaza memberships con `serial` menor al durable (`403 MEMBERSHIP_STALE`). Mobile limpia el certificado/pending local, publica `HomeSessionPhase.MEMBERSHIP_STALE`/`HomeEnrollmentSurfacePhase.STALE` y exige un QR nuevo; no lo etiqueta como `MEMBER_REVOKED` ni conserva una lease utilizable. `MEMBERSHIP_STORE_UNAVAILABLE` es BACKOFF temporal y no borra membership.
+
+## D066 — Certificación sólo contra el commit final (LOTE 07.3.2)
+La convergencia se ejecutó contra Micro `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920` y su imagen `r1.7.3.1-6b2dc75e02`; `/server/info` debía anunciar ese commit. Los resultados de `a1d04ec7`/`9c6232c` son históricos y no certifican 07.3.2.
+
+## D067 — PIN real, no simulado (LOTE 07.3.2)
+El test se ejecutó contra `6b2dc75` y quedó en el commit `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`.
+`R1732PinLabTest` usa un challenge Ed25519 real, lee el PIN del endpoint admin HTTPS y confirma exactamente la sesión iniciada. Un segundo confirm falla. No se sintetiza, registra ni persiste el PIN.
+
+
+## D068 — LOTE 07.3.2 publica código y CI 9/9 (2026-11-30)
+La rama `fix/lote07-pairing-recovery` recibe `62a4e6d0` (stale/revocation) y
+`b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b` (PIN lab test) con push normal. El
+run `46544195795`, intento 2, sobre `b5c9af5f` quedó **9/9 PASS**
+(https://github.com/pitydah/michi-music-mobile/actions/runs/46544195795). El
+intento 1 falló sólo en Job A por HTTP 429 de Maven Central; el rerun `--failed`
+pasó sin cambio de código. PR #33 sigue draft; no se mergea ni se usa
+force/admin. La documentación se publica en un commit posterior y se valida con
+el mismo workflow.

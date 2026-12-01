@@ -89,3 +89,14 @@
 - **APK:** `lote0731-apk` versionCode 838, lab-CA `2121bc88…`, Normal `bc2809ff…`, F-Droid `fe678418…`; firma `ffc9339e…`, release unsigned sin CA.
 - **Estado:** `IMPLEMENTED_TESTED_REAL_LAB`; `ZIMAOS_PHYSICAL` **NOT_RUN**, `26dfb91d` **BLOCKED_HARDWARE**. CI código run `46522797740` **9/9 PASS**; HEAD documental se valida al publicar.
 - **Siguiente:** CI del HEAD documental, upgrade ZimaOS R1.7.3.1 y prueba física Home/QR/revocación.
+
+
+## LOTE 07.3.2 — R1.7.3.2 FINAL CONVERGENCE (2026-11-30, commits publicados)
+
+- **Base:** `97a327d6`; **código:** `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b` (commits `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`); **Micro final:** `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920` (imagen `r1.7.3.1-6b2dc75e02`); **Link:** `c21692c8…` read-only.
+- **Cambio de producción:** `MEMBERSHIP_STALE` explícito (limpia certificado/pending, fase y proyección propias, QR nuevo), `MEMBERSHIP_STORE_UNAVAILABLE` como BACKOFF no revocatorio; UI no muestra CONNECTED falso.
+- **Lab final:** QR legacy claim, Home enrollment/aprobación/auth, PIN Ed25519 real con PIN leído del admin HTTPS, revocación y TLS Android contra `6b2dc75` **PASS**.
+- **Tests:** app 3046 + Link 296 + AirCat 416 = **3758 JVM PASS**, 0 fallos, 4 skips opt-in sin lab; con lab activo PIN real PASS. Instrumentado **208/0/26**; lint/F-Droid/Room/arquitectura PASS.
+- **APK:** `lote0732-apk` versionCode 841; lab-CA `09bdb91f…`, Normal `1cfae87c…`, F-Droid `40f75d31…`; release unsigned sin CA.
+- **Estado:** IMPLEMENTED_TESTED_REAL_LAB; `ZIMAOS_PHYSICAL` NOT_RUN; `26dfb91d` BLOCKED_HARDWARE. CI de código: **PASS 9/9**, run 46544195795 (intento 2).
+- **Siguiente:** CI del HEAD documental, upgrade ZimaOS y certificación física. PR #33 sigue draft.

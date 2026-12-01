@@ -310,3 +310,13 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **APK:** versionCode 838; lab-CA `2121bc88fddbcd1d882f31c42b169b4ba5df3c5dfa252adb68f17e17b57d2193`; Normal `bc2809ff4ace911b79ef17fa4523e1e37d768cf1d048543fae5fc4712d44c703`; F-Droid `fe6784186ba2a1532044cbc252f5fcc34c18202284e3d048739eea0220c0d445`; release unsigned sin CA.
 - **CI código:** run `46522797740` sobre `26e46e2f39f3fa235b9bd766b8382361ba5ab140` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46522797740): Lint, Unit Normal/F-Droid, Room, Build Normal/F-Droid, Instrumented API 36, UI7 Release Gate y Quality Gate.
 - **NO-RUN/BLOCKED:** `ZIMAOS_PHYSICAL`, `PHYSICAL_ANDROID`, WSS, AirCat físico, instalación `26dfb91d`; HEAD documental CI al publicar.
+
+
+## LOTE 07.3.2 — 2026-11-30 (commits publicados)
+
+- **Base:** `97a327d6`; **commits:** `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`; Micro final `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920`; Link `c21692c8…`.
+- **P1 corregido:** `MEMBERSHIP_STALE` deja de ser ERROR genérico: limpia membership/pending local, fase `MEMBERSHIP_STALE`, proyección `STALE`, re-enrollment QR; `MEMBERSHIP_STORE_UNAVAILABLE` BACKOFF. Tests `HomeSessionAuthorityTest`/`HomeEnrollmentProjectionTest`.
+- **Lab Micro final** (imagen `r1.7.3.1-6b2dc75e02`, commit verificado): QR legacy claim PASS; Home enrollment/aprobación/auth PASS; PIN Ed25519 real (`R1732PinLabTest`, PIN admin HTTPS, misma sesión, replay FAIL) PASS; revocación PASS; TLS Android PASS.
+- **JVM:** app `3046/0/0/2`, Link `296/0/0/2`, AirCat `416/0/0/0` = **3758**, 0 fallos, 4 skips opt-in sin lab; con lab activo `R1732PinLabTest` PASS. Instrumentado API 36 `234` (208/0/26) run 0011; Lint 0006, F-Droid 0007, Room 0012.
+- **APK:** versionCode 841; lab `09bdb91f4f23b09ea7b29d0d5035790702d7a25838e3d58ffb26d63624ed52d3`; Normal `1cfae87c12e7561c870397a976f0f88b1e775d737406b3a9d49fef55e57c2c8d`; F-Droid `40f75d31e6c20a9e1292239d01f5706c206e6bd8aa796e6e9890cf0734dec067`; release unsigned sin CA.
+- **NO-RUN/BLOCKED:** WSS Mobile, AirCat/Control real, discovery multicast físico, `ZIMAOS_PHYSICAL`, `26dfb91d`; CI del código: **PASS 9/9**, run 46544195795 (intento 2).

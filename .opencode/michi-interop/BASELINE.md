@@ -1,5 +1,16 @@
 # Baseline
 
+## LOTE 07.3.2 — Publicado (2026-11-30)
+
+| Campo | Valor |
+|---|---|
+| Mobile base | `97a327d6` + commits `62a4e6d0`/`b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b` |
+| Micro final | `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920` (imagen `r1.7.3.1-6b2dc75e02`) |
+| Link | `c21692c8a47e6d141df8d3a26fed619a1cc531ff` read-only |
+| Rama / PR | `fix/lote07-pairing-recovery` / #33 draft |
+| Estado | IMPLEMENTED_TESTED_REAL_LAB; físico NOT_RUN; CI código PASS 9/9 (run `46544195795`, intento 2) |
+
+
 ## LOTE 07.3.1 — Working tree (2026-11-30)
 
 | Campo | Valor |

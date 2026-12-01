@@ -2025,4 +2025,21 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 4. Verificación JVM/instrumentada/lint/Room/F-Droid, TLS Android y lab R1.7.3.1 real.
 5. APK versionCode 838 y evidencia de CA/firma.
 
-**Límites:** CI remoto del delta no ejecutado (sin commit/push); WSS, AirCat físico y ZimaOS físico NOT_RUN; release unsigned. No se modificó Micro/Link/Player/Stream.
+**Límites:** CI del código PASS 9/9 (run 46544195795, intento 2); WSS, AirCat físico y ZimaOS físico NOT_RUN; release unsigned. No se modificó Micro/Link/Player/Stream.
+
+---
+
+### MIM LOTE 07.3.2 — R1.7.3.2 Final Convergence (commits `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`)
+
+**Fecha:** 30 de noviembre de 2026
+**Base:** `97a327d6`; **Micro final:** `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920` (imagen `r1.7.3.1-6b2dc75e02`); **Link:** `c21692c8…`.
+**Estado:** IMPLEMENTED_TESTED_REAL_LAB; físico **NOT_RUN**; CI de código: run [46544195795](https://github.com/pitydah/michi-music-mobile/actions/runs/46544195795) (intento 2), 9/9 jobs PASS.
+
+**Implementado:**
+1. `MEMBERSHIP_STALE` explícito: limpia certificado/pending local, fase y proyección propias, re-enrollment QR; no se confunde con revocación.
+2. `MEMBERSHIP_STORE_UNAVAILABLE` como BACKOFF no revocatorio; revocación sólo con `MEMBER_REVOKED`.
+3. Prueba real de PIN Ed25519 contra Micro final (PIN leído del admin HTTPS, misma sesión, replay FAIL).
+4. Verificación real del Micro final para QR legacy, Home auth/revocación y TLS Android; commit anunciado en `/server/info`.
+5. Documentación R1732, estado, matriz de contrato y APK versionCode 841.
+
+**Límites:** WSS Mobile, AirCat/Control/destino real, discovery multicast físico y ZimaOS/teléfono NOT_RUN; release unsigned; CI del código: **PASS 9/9**, run 46544195795 (intento 2).

@@ -249,3 +249,29 @@ El mandato no define pesos; se reportan dimensiones separadas.
 
 - **Global MIM:** 95.0/100 conservado.
 - **Pendiente:** commit/push autorizado + CI, upgrade ZimaOS 3.1, física, WSS/AirCat real.
+
+
+## Lote 07.3.2 — R1.7.3.2 Final Convergence (commits publicados)
+
+| Fase | Estado | Avance |
+|---|---|---:|
+| A Preservación | PASS | 100% |
+| B Convergencia Micro final | LAB PASS (6b2) | 95% |
+| C PIN Ed25519 | REAL LAB PASS | 95% |
+| D Home stale/revocación | IMPLEMENTED_TESTED | 90% |
+| E Divergencia claim | DOCUMENTED | 85% |
+| F TLS/SSE | JVM+Android PASS; WSS NOT_RUN | 85% |
+| G Discovery | JVM; físico NOT_RUN | 70% |
+| H AirCat/Control | contrato/JVM; real NOT_RUN | 65% |
+| I Verificación | JVM/instrumentado/lint/APK PASS | 95% |
+| J Artifacts | 3 debug + release unsigned | 100% |
+| K Docs/state | docs + state + ledger + Desktop; sin commit docs aún | 95% |
+| L Físico | BLOCKED_HARDWARE | 0% |
+| **Desarrollo realizable** | | **93%** |
+| **Tests automatizados** | | **95%** |
+| **Certificación cruzada lab** | | **90%** |
+| **Física** | | **0%** |
+| **Artefactos** | | **100%** |
+
+- **Global MIM:** 95.0/100 conservado; no se altera el denominador histórico.
+- **Pendiente:** commit docs + CI del HEAD documental, WSS/AirCat/Control reales, discovery físico y ZimaOS.
