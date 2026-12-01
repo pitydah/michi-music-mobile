@@ -150,6 +150,19 @@ class HomeEnrollmentProjectionTest {
         }
     }
     @Test
+    fun `corrupt server membership store is a recoverable diagnostic, not reenrollment`() {
+        val phase = project(
+            membership = true,
+            sessionPhase = HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT,
+        )
+        assertEquals(HomeEnrollmentSurfacePhase.STORE_CORRUPT, phase)
+        assertEquals(
+            "El almacén de membresías del Home está corrupto; revisá el servidor y reintentá",
+            phase.nextAction,
+        )
+    }
+
+    @Test
     fun `stale membership is distinct from revocation and asks for a fresh QR`() {
         val phase = project(
             membership = true,
