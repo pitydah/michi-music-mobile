@@ -227,3 +227,29 @@ El run documental `46548541776` falló en Job G por `ComposeTimeoutException` en
 5/5 en el emulador local y el rerun `--failed` del workflow quedó **9/9 PASS**
 sin cambios de código ni de test. No se relajó el timeout ni se excluyó la
 prueba.
+
+
+## D070 — `MEMBERSHIP_STORE_CORRUPT` es fail-closed recuperable (2026-12-01)
+Un `503 MEMBERSHIP_STORE_CORRUPT` no es revocación ni stale: Mobile conserva la membresía local, no publica lease, expone `HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT`/`STORE_CORRUPT` y aplica un backoff de 60 s para diagnóstico. No se reintenta agresivamente ni se borra persistencia.
+
+## D071 — `SESSION_STORE_UNAVAILABLE` es BACKOFF (2026-12-01)
+Un lock/envenenamiento del store de sesiones del servidor es temporal: `BACKOFF` acotado, credenciales conservadas, sin `REVOKED`.
+
+## D072 — Limpieza stale/revocada con CAS (2026-12-01)
+`clearMembershipIf` compara el `HomeMembershipDto` completo bajo lock. Si una membresía más nueva reemplazó la observada, no se borra; se devuelve `MEMBERSHIP_SUPERSEDED` y se reintenta. La revocación tardía tampoco borra una membresía nueva.
+
+## D073 — Certificación contra `64d831a1` (2026-12-01)
+La imagen `r1.7.3.2-64d831a142`, su digest, el tarball `318df524…` y `/server/info` deben coincidir con `64d831a1425ae7dfeb70c2094a0172502c9984f9`. `6b2dc75`/`a1d04ec7` son históricos y no certifican este cierre.
+
+## D074 — Control real no se simula (2026-12-01)
+El lab no tiene output/receptor pareado; `play` devuelve `409 NO_OUTPUT_SELECTED`. Se verifican volume/stop, pero play/pause/resume/seek/queue/handoff real quedan NOT_RUN hasta disponer de un output real.
+
+
+## D075 — Publicación de R1.7.3.2 y estabilidad instrumentada (2026-12-01)
+El cierre se publicó en `03df176f` (Home corrupt/CAS), `cfd1d8fa` (tests Home) y
+`a3bced8a` (lab AirCat/SSE/PIN). CI código `46746783142` quedó **9/9 PASS** en el
+intento 3. Los intentos 1 y 2 fallaron en tests instrumentados distintos y no
+relacionados (`GenreLibraryPanelComposeTest` y `MetadataEditorLibraryReopenInstrumentedTest`);
+ambos pasaron enfocados/localmente y la suite completa local, sin cambios de
+código ni debilitamiento de tests. La documentación se publica en un commit
+posterior y su CI se valida por separado.

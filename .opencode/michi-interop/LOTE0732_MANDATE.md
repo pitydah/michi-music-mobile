@@ -37,3 +37,27 @@ Separate percentages: (1) realizable interoperability development, (2) realizabl
 ## Closure
 
 Target 100% of technically realizable R1.7.3.2 development. Never declare 100% from green CI, never physical certification from mocks. Execute, correct, verify and document until local work is exhausted. Finish with Mobile prepared for the definitive Micro Server and reproducible convergence evidence.
+
+---
+
+## R1.7.3.2 FINAL CLOSURE — actualización vigente 2026-12-01
+
+El baseline anterior (`6b2dc75`, APK 839) queda histórico. El cierre se ejecuta
+contra Micro funcional `64d831a1425ae7dfeb70c2094a0172502c9984f9` (doc
+`6c65f7ca92061f7615176e0b687d33bc0f4efdd9`), imagen
+`michi-micro-server:r1.7.3.2-64d831a142` (`sha256:56134e4f…`) y tarball
+`318df52493131ce35bd1374ce84a57e354c1f9dcab42c999d68d4a4a6cc211cf`. Link sigue
+`c21692c8…` (`v1+r1.7.2+ml006-locked`).
+
+Alcance residual obligatorio: `MEMBERSHIP_STORE_CORRUPT` fail-closed y
+recuperable; `SESSION_STORE_UNAVAILABLE` backoff sin borrar credenciales;
+`MEMBERSHIP_STALE` con compare-and-clear para no borrar una membresía nueva;
+revocación tardía sin resurrección ni borrado de una membresía nueva;
+certificación real PIN/QR/Home/TLS/AirCat/SSE; Control real sólo con output
+pareado; APK versionCode >841; documentación/estado/ledger/Desktop actualizados.
+Sin commit/push/merge/force. Físico `ZIMAOS_PHYSICAL` NOT_RUN y `26dfb91d`
+BLOCKED_HARDWARE.
+
+**Publicación 2026-12-01:** código `a3bced8a` (`03df176f`, `cfd1d8fa`,
+`a3bced8a`), CI `46746783142` intento 3 **9/9 PASS**. Documentación en commit
+posterior. PR #33 sigue draft; sin merge.

@@ -1,6 +1,20 @@
 # Baseline
 
-## LOTE 07.3.2 — Publicado (2026-11-30)
+## LOTE 07.3.2 FINAL CLOSURE — Publicado (2026-12-01, docs pendientes)
+
+| Campo | Valor |
+|---|---|
+| Mobile código | `a3bced8a02d5fbf587665e6b89e10339e776ca69` (`03df176f`, `cfd1d8fa`, `a3bced8a`) |
+| Mobile docs | commit posterior; CI pendiente |
+| Código funcional | `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`; Home fix `62a4e6d0` |
+| Micro funcional | `64d831a1425ae7dfeb70c2094a0172502c9984f9`; doc `6c65f7ca` |
+| Imagen | `michi-micro-server:r1.7.3.2-64d831a142` (`sha256:56134e4f…`) |
+| Tarball | `318df52493131ce35bd1374ce84a57e354c1f9dcab42c999d68d4a4a6cc211cf` |
+| Link | `c21692c8a47e6d141df8d3a26fed619a1cc531ff` (`v1+r1.7.2+ml006-locked`) |
+| Rama / PR | `fix/lote07-pairing-recovery` / #33 draft |
+| Estado | LAB PASS parcial; CI código 9/9 (run `46746783142`, intento 3); CI docs pendiente; físico NOT_RUN |
+
+## LOTE 07.3.2 — Publicado (2026-11-30, histórico; ver FINAL CLOSURE 2026-12-01)
 
 | Campo | Valor |
 |---|---|

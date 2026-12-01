@@ -1,73 +1,105 @@
-# R1.7.3.2 — Mobile Interoperability Audit
+# R1.7.3.2 — Mobile Interoperability Audit (FINAL CLOSURE)
 
-**Fecha:** 30 de noviembre de 2026
-**Mobile:** `97a327d6` + commits `62a4e6d0` (stale) / `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b` (PIN lab); PR #33.
-**Micro definitivo:** `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920` (R1.7.3.1 final, imagen `r1.7.3.1-6b2dc75e02`).
-**Link:** `c21692c8a47e6d141df8d3a26fed619a1cc531ff` (`v1+r1.7.2+ml006-locked`, solo lectura).
-**CI Mobile:** run `46544195795` (intento 2), 9/9 PASS; PR #33 draft.
+**Fecha:** 1 de diciembre de 2026
+**Mobile:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (commits `03df176f`, `cfd1d8fa`, `a3bced8a`); docs commit posterior.
+**CI Mobile:** run `46746783142`, intento 3 **9/9 PASS**.
+**Micro funcional definitivo:** `64d831a1425ae7dfeb70c2094a0172502c9984f9`.
+**Micro doc HEAD:** `6c65f7ca92061f7615176e0b687d33bc0f4efdd9`.
+**Imagen:** `michi-micro-server:r1.7.3.2-64d831a142`,
+`sha256:56134e4f06e3488ed8c0a7a128ac5339a528cf4c053a28f9f567f3541fd69349`.
+**Tarball:** `318df52493131ce35bd1374ce84a57e354c1f9dcab42c999d68d4a4a6cc211cf`.
+**Link:** `c21692c8a47e6d141df8d3a26fed619a1cc531ff`, contrato `v1+r1.7.2+ml006-locked`.
 
 ## 1. Hallazgos P0–P3
 
-| ID | Prioridad | Hallazgo | Estado 07.3.2 |
+| ID | Prioridad | Hallazgo | Estado |
 |---|---|---|---|
-| R1732-P0-01 | **P0** | El Micro definitivo añade anti-rollback de membership (`serial` monotónico, `403 MEMBERSHIP_STALE`). Mobile no distinguía stale de revocación y conservaba el certificado viejo. | **Corregido:** `HomeSessionPhase.MEMBERSHIP_STALE`, limpieza del certificado/pending, proyección `STALE`, re-enrollment QR; no se etiqueta como revocación. Test de autoridad y proyección. |
-| R1732-P0-02 | **P0** | El Micro definitivo sólo es válido si `/server/info` anuncia `6b2dc75…`; una imagen/tag stale no certifica. | **Verificado:** lab con imagen `r1.7.3.1-6b2dc75e02` y commit exacto antes de QR/Home/PIN/TLS. |
-| R1732-P0-03 | P0 | PIN Ed25519 debía abrir sesión, mostrar PIN real y confirmar la misma sesión contra el Micro final. | **PASS real:** `R1732PinLabTest` leyó el PIN del endpoint admin HTTPS y confirmó una sola vez; replay falló. |
-| R1732-P1-01 | P1 | `MEMBERSHIP_STORE_UNAVAILABLE` no debía tratarse como revocación. | **Corregido:** mapeado a BACKOFF no permanente; la revocación sólo se declara con `MEMBER_REVOKED`. |
-| R1732-P1-02 | P1 | El servidor final expone WSS/live PIN push; Mobile usa SSE. | **Delimitado:** no se añade un segundo cliente WSS; el PIN se obtiene del servidor y la UI lo pide. WSS real **NOT_RUN** en Mobile. |
-| R1732-P2-01 | P2 | `QrClaimRequest.client_device_id` frente a `QrClaimBody.device_name/device_type`. | **Documentado:** `device_id` del servidor es autoritativo, el campo desconocido se ignora; no se modifica Link sin ticket. |
-| R1732-P2-02 | P2 | `/pair/start` legacy helper conserva body antiguo. | Sólo para `PLAYER_PASSWORD/LEGACY` no-Micro; no se usa en Micro. |
-| R1732-P3-01 | P3 | Sin teléfono/ZimaOS físico. | **BLOCKED_HARDWARE / NOT_RUN**. |
+| R1732-C01 | **P0** | El Micro `64d831a1` añade `503 MEMBERSHIP_STORE_CORRUPT` para un serial durable negativo. Mobile lo trataba como `ERROR` genérico, sin estado propio ni backoff no agresivo. | **CORREGIDO:** `HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT`, sin lease, membresía local conservada, backoff de 60 s, proyección `STORE_CORRUPT` y superficie AirCat. Test determinista. |
+| R1732-C02 | **P1** | `503 SESSION_STORE_UNAVAILABLE` (lock del store de sesiones) caía en `ERROR`; no era explícitamente retryable. | **CORREGIDO:** mapeado a `BACKOFF` acotado, sin borrar membresía/pending. Test determinista. |
+| R1732-C03 | **P0** | La limpieza de `MEMBERSHIP_STALE` podía borrar una membresía más reciente guardada por un reenrollment concurrente. | **CORREGIDO:** compare-and-clear atómico en `HomeMembershipStore.clearMembershipIf`; si cambió, `MEMBERSHIP_SUPERSEDED` y no se borra nada. Test concurrente. |
+| R1732-C04 | **P1** | Una respuesta tardía `MEMBER_REVOKED` podía borrar una membresía nueva y marcar el Home revocado. | **CORREGIDO:** misma comparación; si la membresía ya cambió, se conserva y se reintenta con la nueva. Test concurrente. |
+| R1732-B01 | **P0** | La certificación anterior usaba Micro `6b2dc75`, no el definitivo `64d831a1`; el `/server/info` debe anunciar el commit exacto. | **REVALIDADO:** lab real contra `64d831a1`, commit comprobado en vivo. Evidencia de `6b2dc75` queda histórica y no certifica esta fase. |
+| R1732-B02 | **P1** | APK 839 y documentación de CI pendiente estaban obsoletos. | **CORREGIDO:** APK versionCode 843, hashes nuevos; CI del código `a3bced8a` **9/9** (run `46746783142`, intento 3). |
+| R1732-A01 | P1 | El PIN real sólo tenía camino feliz + replay. | **AMPLIADO:** PIN incorrecto rechazado, misma sesión confirmada una vez, replay rechazado y 429 + `Retry-After: 60` real. |
+| R1732-A02 | P1 | AirCat/SSE reales no estaban certificados. | **PARCIAL:** AirCat manifest→grant→download de 2 pistas con SHA-256, nonce replay y denegación post-revocación **PASS**; SSE autenticado con evento y cierre por revocación **PASS**. Control real bloqueado por `NO_OUTPUT_SELECTED`. |
+| R1732-P3-01 | P3 | Teléfono/ZimaOS físico ausente. | **NOT_RUN / BLOCKED_HARDWARE**. |
 
 ## 2. Fase A — preservación
 
-No se revirtió ninguna corrección 07/07.1/07.3.1. El working tree parte de `97a327d6` (docs) y código `26e46e2f`; los únicos cambios nuevos son el manejo stale, tests y documentación. No se tocaron Metadata Editor, Artist Enrichment, Intelligence, Music Atlas, UI7/UI8/UI9, Kitty, Signal Truth, Media3, biblioteca, playlists ni playback.
+El delta parte de `c01631d9` (código funcional `b5c9af5f`, Home fix `62a4e6d0`).
+No se revirtió ninguna corrección 07/07.1/07.3.1. No se tocaron UI7/UI8/UI9,
+Metadata Editor, Artist Enrichment, Michi Intelligence, Music Atlas, Kitty AI,
+Signal Truth, Media3 general, Player, Stream, biblioteca, playlists ni playback
+local. Los únicos cambios son estados Home, CAS de persistencia, superficies
+mínimas de interop y tests de laboratorio.
 
-## 3. Fase B — convergencia real
+## 3. Fase B — convergencia exacta
 
-El Micro auditado es `6b2dc75`, no `a1d04ec7`. La imagen Docker `michi-micro-server:r1.7.3.1-6b2dc75e02` se arrancó en red host con TLS 19443/CA lab; `/api/v1/server/info` devolvió commit `6b2dc75…`. Se ejecutaron QR legacy claim, Home enrollment/aprobación/auth/revocación, PIN Ed25519 real y TLS Android contra ese commit.
+- Micro doc `6c65f7ca`, funcional `64d831a1`; repo local limpio.
+- Imagen canónica `r1.7.3.2-64d831a142`, digest `sha256:56134e4f…`.
+- Tarball OCI `318df524…`, tamaño `224,882,176` bytes; `sha256sum -c` PASS.
+- `/api/v1/server/info` devolvió `commit=64d831a1425ae7dfeb70c2094a0172502c9984f9`,
+  `tls_ready=true`, versión `1.0.0-rc.4`.
+- Laboratorio aislado con host network, HTTP 19090/HTTPS 19443, CA privada de
+  laboratorio y SAN para `127.0.0.1`, `192.168.31.224` y `10.0.2.2`.
+- Se rechazaron como certificación los artefactos `6b2dc75`/`a1d04ec7`.
 
-## 4. Fase C — PIN/pairing
+## 4. Fase C — nuevos errores Home
 
-- `pair/start` final: challenge Ed25519, anti-replay, rate limit, PIN nunca en la respuesta.
-- Mobile: `beginChallengePairing` abre sesión; `WAITING_FOR_PIN`; la UI pide el PIN; `confirmCanonicalSession` reutiliza `session_id`; no hay PIN sintético ni persistido.
-- `R1732PinLabTest` contra Micro final: sesión real, PIN leído del admin HTTPS, confirm único, replay rechazado.
-- Cobertura negativa local: PIN vacío/incorrecto, 429/Retry-After, expiración, cancelación, taps duplicados, respuestas tardías y cambio de servidor (tests existentes + epoch).
-- Home-capable nunca cae a PIN automático; la prueba PIN se hizo sobre el protocolo legacy explícito, no sobre la ruta Home.
+- `MEMBERSHIP_STORE_CORRUPT`: fail-closed, sin lease, sin `CONNECTED`;
+  `HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT`; membresía y pending se conservan;
+  `retryAt` 60 s; UI `STORE_CORRUPT` con acción de diagnóstico, no de reenrollment.
+- `SESSION_STORE_UNAVAILABLE`: `BACKOFF` (500 ms→30 s con jitter), sin borrar
+  credenciales; no se declara revocación.
+- `MEMBERSHIP_STORE_UNAVAILABLE` y `REVOCATION_STORE_UNAVAILABLE` siguen el mismo
+  camino retryable.
+- `MEMBERSHIP_STALE`: limpia sólo el certificado observado y pending; si hay una
+  membresía más nueva, no la toca y devuelve `MEMBERSHIP_SUPERSEDED`.
+- `MEMBER_REVOKED`: sólo revoca el certificado exacto rechazado; una respuesta
+  tardía no borra una membresía más nueva. La revocación vigente sigue sin
+  resucitar por reinicio/rollback/token viejo.
 
-## 5. Fase D — Home/revocación
+## 5. Fases D/E — persistencia, PIN y QR
 
-- Membership + lease + `/playback/state` protegido PASS en lab final.
-- Revocación admin: lectura protegida falla (`INVALID_TOKEN`), no se reutiliza token.
-- `MEMBERSHIP_STALE`: certificado local eliminado, estado distinto, QR nuevo; no resurrección.
-- `MEMBERSHIP_STORE_UNAVAILABLE`: BACKOFF no permanente, sin borrar membership.
-- `MEMBER_REVOKED`: borra membership/lease y UI revocada.
-- `HOME_SESSION_REQUIRED` se conserva como límite de token legacy; AirCat/Home no aceptan token SERVER_CODE.
+- `clearMembershipIf` compara el DTO completo (serial/firma/roles) y ejecuta la
+  limpieza bajo el lock de persistencia; no hay ventana load→remove en producción.
+- Tests de dos auth concurrentes, invalidación durante auth, expiración,
+  identidad cambiada, membresía reemplazada y 401 tardío siguen verdes.
+- PIN real: challenge Ed25519, PIN leído del admin HTTPS, PIN incorrecto,
+  confirmación única de la misma sesión, replay y 429/`Retry-After: 60` PASS.
+- QR legacy real `michi/v1` con claim single-use y lectura protegida PASS.
+- Home QR/enrollment/aprobación/auth/revoke PASS; la divergencia
+  `client_device_id` vs `device_name/device_type` sigue documentada, con
+  `device_id` autoritativo del servidor. Sin cambio unilateral de Link.
 
-## 6. Fase E — divergencia QR
+## 6. Fases F/G/H — TLS, SSE, AirCat, Control
 
-El campo `client_device_id` no es el nombre contractual de Micro 3.1; el servidor ignora el desconocido y devuelve `device_id`. El claim real funciona. Cambiar el DTO sin Link sería un protocolo paralelo; queda como ticket P2.
+- TLS Android real con CA debug PASS; sin CA en estándar/release.
+- SSE autenticado real: conexión, evento de scan y cierre del stream al revocar
+  PASS. Reconnect/reauth/cambio IP/restart real **NOT_RUN** (tests JVM existentes).
+- AirCat real con cliente Kotlin de producción: manifest de 2 pistas, grant
+  Ed25519 verificado, download de bytes originales, SHA-256 por archivo,
+  rechazo de nonce duplicado y denegación post-revocación PASS.
+- AirCat cancelación/interrupción/resume/archivo modificado a mitad de stream
+  real **NOT_RUN**; cubierto por tests JVM deterministas.
+- Control: el servidor real devolvió `409 NO_OUTPUT_SELECTED` porque el lab no
+  tiene receptor/output pareado. Se verificaron `set_volume=35` y `stop`; la
+  convergencia play/pause/resume/seek/queue/handoff real queda **NOT_RUN** por
+  ausencia de output, no por un fallo de Mobile.
+- Descubrimiento multicast físico **NOT_RUN**; mDNS/Whisker JVM sin cambios.
 
-## 7. Fases F/G — TLS/SSE/discovery
+## 7. Fase I/J — regresión y artefactos
 
-- HTTPS real con CA lab, SAN y SPKI; TLS Android contra 6b2 PASS.
-- SSE `/api/v1/events/sse` es el canal Mobile; WSS `/api/v1/events` del servidor no se consume (no se añade cliente especulativo).
-- mDNS/Whisker sin cambios; descubrimiento multicast físico **NOT_RUN**; la identidad no se deriva de IP.
-- Release/estándar sin CA lab; CA sólo debug.
+- JVM: app `3051`, Link `296` (1 skip opt-in), AirCat `416` = **3763**, 0 fallos,
+  1 skip; F-Droid `3051/0/0`; instrumentado API 36 `234` (208/0/26).
+- Lint, Room 3→4/10→11/11→12, arquitectura Settings y builds PASS.
+- APK versionCode **843**, misma firma/applicationId, CA lab sólo debug, release
+  unsigned sin CA; hashes reales en `R1732_MOBILE_APK_DELIVERY.md`.
+- CI del código `a3bced8a`: run `46746783142`, intento 3 **9/9 PASS**. Los intentos 1/2 fallaron en tests instrumentados no relacionados; ambos pasaron enfocados/localmente y la suite completa local, sin cambios de código. CI documental se valida en el push de docs.
 
-## 8. Fases H/I/J
+## 8. Fase K/L y veredicto
 
-- AirCat/Control: contrato y tests JVM existentes; transferencia real y revocación en vuelo **NOT_RUN**.
-- JVM: 3046 app + 296 Link + 416 AirCat = **3758**, 0 fallos, 2 skips opt-in; instrumentado 208/0/26; lint/F-Droid/Room/arquitectura PASS.
-- APK versionCode **841**, firmas compatibles; hashes en `R1732_MOBILE_APK_DELIVERY.md`.
-
-## 9. Fases K/L
-
-Documentos R1732 completos; estado/ledger actualizados. `ZIMAOS_PHYSICAL` y `26dfb91d` siguen **NOT_RUN / BLOCKED_HARDWARE**. Sin commit/push por mandato.
-
-## 10. Riesgos residuales
-
-1. WSS no usado ni probado desde Mobile.
-2. AirCat/Control real y revocación en transferencia no ejecutados.
-3. `client_device_id` tolerado por serde; si Micro endurece el body, requiere ticket Link.
-4. Certificación física y upgrade ZimaOS no ejecutados.
+Documentación R1732 corregida; estado/ledger/Desktop actualizados. `ZIMAOS_PHYSICAL`
+y `26dfb91d` siguen **NOT_RUN / BLOCKED_HARDWARE**. Veredicto: **GO técnico local
+para revisión**; **CONDITIONAL GO** para commit/CI autorizado; **NO-GO físico**
+hasta ejecutar ZimaOS/teléfono y un output de Control real.

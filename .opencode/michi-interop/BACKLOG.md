@@ -275,3 +275,29 @@ El mandato no define pesos; se reportan dimensiones separadas.
 
 - **Global MIM:** 95.0/100 conservado; no se altera el denominador histórico.
 - **Pendiente:** WSS/AirCat/Control reales, discovery físico y ZimaOS.
+
+
+## Lote 07.3.2 FINAL CLOSURE — 2026-12-01 (working tree)
+
+| Fase | Estado | Avance |
+|---|---|---:|
+| A Preservación | PASS | 100% |
+| B Convergencia Micro 64d | LAB PASS exacto | 100% |
+| C Nuevos errores Home | IMPLEMENTED_TESTED | 100% |
+| D Persistencia/revocación CAS | IMPLEMENTED_TESTED | 95% |
+| E PIN/QR | REAL LAB PASS; cancel/expiry JVM | 95% |
+| F AirCat real | manifest/grant/download/SHA PASS; bordes JVM | 85% |
+| G Control real | BLOCKED por falta de output | 40% |
+| H SSE/discovery | SSE connect/revoke PASS; resto JVM/NOT_RUN | 75% |
+| I Regresión | JVM/instrumentado/lint/Room/build PASS | 100% |
+| J APK | versionCode 843, 5 artefactos | 100% |
+| K Docs/state | docs en commit posterior; CI docs pendiente | 95% |
+| L Físico | BLOCKED_HARDWARE / NOT_RUN | 0% |
+| **Desarrollo realizable** | | **95%** |
+| **Tests automatizados realizables** | | **98%** |
+| **Certificación cruzada lab** | | **92%** |
+| **Física** | | **0%** |
+| **Artefactos** | | **100%** |
+
+- **Global MIM:** 95.0/100 conservado; no se altera el denominador histórico.
+- **Pendiente real:** CI docs; output real para Control; AirCat cancel/resume/mid-stream; SSE reconnect/IP/restart; ZimaOS/teléfono.

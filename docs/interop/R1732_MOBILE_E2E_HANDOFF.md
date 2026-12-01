@@ -1,10 +1,11 @@
-# R1.7.3.2 — Mobile E2E Handoff
+# R1.7.3.2 — Mobile E2E Handoff (FINAL CLOSURE)
 
 **Estado:** `ZIMAOS_PHYSICAL` **NOT_RUN**; teléfono `26dfb91d`
 **BLOCKED_HARDWARE**.
-**Lab ejecutado:** Micro `6b2dc75…`, imagen `r1.7.3.1-6b2dc75e02`, PASS para
-QR legacy, Home, PIN real, revocación y TLS Android.
-**Código:** `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b` (commits `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`).
+**Lab real:** Micro `64d831a1`, imagen `r1.7.3.2-64d831a142`,
+tarball `318df524…`, PASS para QR legacy, Home, PIN real, TLS Android, AirCat
+con integridad, SSE connect/event/revoke.
+**Código:** `a3bced8a` (`03df176f`, `cfd1d8fa`, `a3bced8a`); CI `46746783142` (intento 3) **9/9 PASS**; docs commit posterior.
 
 ## 1. Artefactos
 
@@ -12,10 +13,13 @@ QR legacy, Home, PIN real, revocación y TLS Android.
 build/verification/lote0732-apk/app-normal-debug-labca.apk
 build/verification/lote0732-apk/app-normal-debug.apk
 build/verification/lote0732-apk/app-fdroid-debug.apk
+build/verification/lote0732-apk/app-normal-release-unsigned.apk
+build/verification/lote0732-apk/app-fdroid-release-unsigned.apk
 ```
 
-`versionCode 841`, `org.michimusic.mobile.debug`, firma debug
-`ffc9339e…1fcf`, CA lab `43f51795…`; estándar/release sin CA.
+`versionCode 843`, `org.michimusic.mobile.debug`, firma debug `ffc9339e…1fcf`,
+CA lab `43f51795…`; estándar/F-Droid/release sin CA. Release unsigned no
+publicable.
 
 ## 2. Instalación sin pérdida
 
@@ -24,33 +28,39 @@ adb devices
 adb -s 26dfb91d install -r build/verification/lote0732-apk/app-normal-debug-labca.apk
 ```
 
-No `pm clear`, no uninstall, no wipe. Actualización sobre 838/837 compatible por
+No `pm clear`, no uninstall, no wipe. Actualización sobre 841/838 compatible por
 firma/applicationId y versionCode monotónico.
 
 ## 3. Prueba física (cuando exista autorización)
 
-1. Confirmar ZimaOS con `/server/info` commit esperado (`6b2dc75…` o el que el
-   operador declare). Rechazar tags/imágenes sin procedencia.
+1. Confirmar ZimaOS con `/server/info` commit esperado. Rechazar tags/imágenes
+   sin procedencia; verificar imagen/digest y tarball.
 2. Verificar CA privada + SPKI del QR; nunca `curl -k` ni trust-all.
 3. Home-capable: QR Home → aprobación admin → membership → auth → operación
    protegida. No PIN automático.
-4. Legacy/no-Home: QR `michi/v1` o PIN explícito; el PIN se lee sólo del admin.
+4. Legacy/no-Home: QR `michi/v1` o PIN explícito; PIN sólo del admin.
 5. Revocación admin: la app debe dejar de operar; reinicio/rollback no debe
-   resucitar. `MEMBERSHIP_STALE` debe mostrar re-enrollment, no “revocado”.
+   resucitar. `MEMBERSHIP_STALE` debe pedir QR nuevo, no “revocado”.
+   `MEMBERSHIP_STORE_CORRUPT` debe mostrar diagnóstico y no borrar la membresía.
 6. AirCat: manifest/authorize/download con lease Home, SHA-256 de archivo,
    cancelación/revocación en vuelo; no Stream-as-file-server.
-7. Discovery real multicast/mDNS y cambio IP; separar de la certificación lab.
+7. Control: requiere un output/receptor pareado real. El lab devolvió
+   `NO_OUTPUT_SELECTED`; no declarar PLAY/PAUSE/SEEK/HANDOFF sin ese output.
+8. Discovery real multicast/mDNS y cambio IP; separar de la certificación lab.
+9. SSE: reconnect/reauth/cambio IP/restart real; el lab sólo cubrió
+   connect/event/revoke.
 
 ## 4. Evidencia a capturar
 
 - `/server/info` commit/capacidades; `adb logcat` sin PIN/tokens.
-- Capturas de estados Home/QR/PIN/revocado/stale.
-- `sha256sum` del APK y `apksigner verify --print-certs`.
-- Resultado de `/playback/state` protegido y de AirCat.
+- Capturas de Home/QR/PIN/revocado/stale/corrupt-store.
+- `sha256sum` de APK y `apksigner verify --print-certs`.
+- Resultado de `/playback/state` protegido, AirCat SHA-256 y SSE.
 - `adb devices` con `26dfb91d`; no simular.
 
 ## 5. Límites
 
-El lab es un contenedor aislado de host, no ZimaOS físico. WSS Mobile, AirCat
-real, Control real y discovery físico no se ejecutaron. CI del código **PASS
-9/9** (run `46544195795`, intento 2); los APK son artefactos del código publicado.
+El lab es un contenedor aislado de host, no ZimaOS físico. Control real sin
+output, AirCat cancel/resume/mid-stream y SSE reconnect/reauth/IP/restart no se
+ejecutaron. CI código `a3bced8a` run `46746783142` (intento 3) 9/9; CI documental
+pendiente. Los APK son artefactos del código `a3bced8a` con versionCode 843.

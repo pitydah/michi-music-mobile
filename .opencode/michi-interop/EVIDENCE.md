@@ -303,7 +303,7 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **Base:** `a427f22f3c1f17db7a69ec4a9ff1a2945091a727`; Micro R1.7.3.1 `a1d04ec7a696521452f5c5069e4bc82fd43dc5bb`; Link `c21692c8…`, solo lectura.
 - **P0 corregido:** `ED25519_CHALLENGE` ya no confirma con `pin=null`; abre sesión (`pairStart`) y la UI pide el PIN del servidor; `PairConfirmRequestDto.pin` es `String` obligatorio. Test `R1731 Ed25519 challenge opens a PIN session...`.
 - **Fixtures:** `R1731ContractFixtureTest` (server-info/QR legacy/serialización/Home defaults), `R1731HomeQrFixtureTest` (10 campos Home), `M71LabMicroTest`/`M71LabTlsInstrumentedTest` con commit 3.1 configurable.
-- **JVM run 0028/0027:** app `3043/0/0/1`, Link `296/0/0/2`, AirCat `416/0/0/0`; total **3755**, 0 fallos.
+- **JVM run 0028/0027:** app `3043/0/0/1`, Link `296/0/0/1`, AirCat `416/0/0/0`; total **3755**, 0 fallos.
 - **Instrumentado run 0021:** 234 tests, 208 ejecutados, 26 skipped, 0 fallos. El primer run 0018 falló en un test visual ajeno por emulador; aislado y rerun PASS.
 - **Lab R1.7.3.1 imagen `r1.7.3.1-a1d04ec7a6`:** QR legacy claim + protected read PASS; Home enrollment/aprobación/auth/revocación PASS (lectura revocada `INVALID_TOKEN`); TLS Android 3.1 PASS.
 - **Gates:** lint 0017 PASS; F-Droid 0022 PASS; Room 0026 PASS; arquitectura PASS; builds 0023/0024 PASS.
@@ -312,7 +312,7 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **NO-RUN/BLOCKED:** `ZIMAOS_PHYSICAL`, `PHYSICAL_ANDROID`, WSS, AirCat físico, instalación `26dfb91d`; HEAD documental CI al publicar.
 
 
-## LOTE 07.3.2 — 2026-11-30 (commits publicados)
+## LOTE 07.3.2 — 2026-11-30 (histórico; ver FINAL CLOSURE 2026-12-01)
 
 - **Base:** `97a327d6`; **commits:** `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`; Micro final `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920`; Link `c21692c8…`.
 - **P1 corregido:** `MEMBERSHIP_STALE` deja de ser ERROR genérico: limpia membership/pending local, fase `MEMBERSHIP_STALE`, proyección `STALE`, re-enrollment QR; `MEMBERSHIP_STORE_UNAVAILABLE` BACKOFF. Tests `HomeSessionAuthorityTest`/`HomeEnrollmentProjectionTest`.
@@ -321,3 +321,16 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **APK:** versionCode 841; lab `09bdb91f4f23b09ea7b29d0d5035790702d7a25838e3d58ffb26d63624ed52d3`; Normal `1cfae87c12e7561c870397a976f0f88b1e775d737406b3a9d49fef55e57c2c8d`; F-Droid `40f75d31e6c20a9e1292239d01f5706c206e6bd8aa796e6e9890cf0734dec067`; release unsigned sin CA.
 - **CI:** código run `46544195795` (intento 2) **9/9 PASS**. Docs commit `26355cfb1f0fcf21b0e802233bed1a56b086f968` con run `46548541776` (intento 2) **9/9 PASS**; intento 1 Job G falló por timeout de `GenreDetailHeaderComposeTest`, que pasó 5/5 en emulador local y en el rerun.
 - **NO-RUN/BLOCKED:** WSS Mobile, AirCat/Control real, discovery multicast físico, `ZIMAOS_PHYSICAL`, `26dfb91d`.
+
+
+## LOTE 07.3.2 FINAL CLOSURE — 2026-12-01 (código publicado, docs pendientes)
+
+- **Base:** `c01631d9`; **código:** `a3bced8a` (`03df176f`, `cfd1d8fa`, `a3bced8a`); **Micro:** doc `6c65f7ca`, funcional `64d831a1`; **imagen:** `r1.7.3.2-64d831a142`, digest `sha256:56134e4f06e3488ed8c0a7a128ac5339a528cf4c053a28f9f567f3541fd69349`; **tarball:** `318df52493131ce35bd1374ce84a57e354c1f9dcab42c999d68d4a4a6cc211cf` (224,882,176 bytes, `sha256sum -c` PASS); **Link:** `c21692c8…`.
+- **`/server/info`:** `commit=64d831a1425ae7dfeb70c2094a0172502c9984f9`, `tls_ready=true`, `1.0.0-rc.4`.
+- **Home nuevos errores:** `MEMBERSHIP_STORE_CORRUPT` sin lease/backoff 60 s/membresía conservada; `SESSION_STORE_UNAVAILABLE` BACKOFF; `MEMBERSHIP_STALE` y revocación tardía con CAS; tests deterministas PASS.
+- **Lab real:** QR legacy fresh PASS; Home enrollment/approve/auth/protected read/revoke PASS; PIN wrong + same-session + replay + 429/Retry-After PASS; TLS Android 1/1 PASS; AirCat 2 pistas manifest/authorize/download/SHA-256 + nonce replay + post-revocación PASS; SSE connect/event/revoke PASS.
+- **Control:** `NO_OUTPUT_SELECTED` real; `set_volume=35` y `stop` PASS; play/pause/seek/queue/handoff NOT_RUN por falta de output pareado.
+- **JVM:** app `3051/0/0/0`, Link `296/0/0/1`, AirCat `416/0/0/0` = **3763**, 0 fallos; F-Droid `3051/0/0/0`; instrumentado API 36 `234` (208/0/26); lint/Room/arquitectura PASS.
+- **APK:** versionCode 843; lab `5ff682d3…`, Normal `a9002d21…`, F-Droid `3cd6dcd3…`; release unsigned `79d70a36…`/`37c5f4d2…`; firma debug `ffc9339e…`; CA `43f51795…` sólo lab.
+- **CI:** código `a3bced8a` run `46746783142` (intento 3) 9/9; intentos 1/2 fallaron en tests instrumentados no relacionados (`GenreLibraryPanelComposeTest`, `MetadataEditorLibraryReopenInstrumentedTest`), local PASS, sin cambio de código. CI documental pendiente.
+- **NO-RUN/BLOCKED:** Control play real, AirCat cancel/resume/mid-stream, SSE reconnect/reauth/IP/restart, `ZIMAOS_PHYSICAL`, `26dfb91d`.

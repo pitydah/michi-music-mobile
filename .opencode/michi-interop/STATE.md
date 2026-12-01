@@ -1,5 +1,12 @@
 # Estado MIM
 
+## Checkpoint actual — R1.7.3.2 FINAL CLOSURE (2026-12-01)
+
+- Mobile `a3bced8a` (commits `03df176f`, `cfd1d8fa`, `a3bced8a`); docs commit posterior; Micro `64d831a1` (doc `6c65f7ca`); Link `c21692c8…`.
+- Lab real parcial PASS (QR/Home/PIN/TLS/AirCat/SSE); Control play NOT_RUN por `NO_OUTPUT_SELECTED`.
+- JVM 3763/0/1; instrumentado 208/0/26; APK versionCode 843; CI código 9/9 (run `46746783142`, intento 3); CI docs pendiente.
+- Físico `ZIMAOS_PHYSICAL` NOT_RUN; `26dfb91d` BLOCKED_HARDWARE. Ver sección FINAL CLOSURE al final.
+
 ## Checkpoint actual — LOTE 06 en working tree (2026-11-29)
 
 - **Estado global:** LOTE 05 publicado en `f07e53e8e07d84e25cf63e962f837842ed6cd3c1`; CI `46203961122` 9/9 PASS. LOTE 06 implementado en `8e27cf57d5fbcabc9c0174f7241b0412d43a6d1b` y documentado en `727bfdfd39e5618c96f8beb665a8ca13512731d0`; CI [run `46215626283`](https://github.com/pitydah/michi-music-mobile/actions/runs/46215626283) **9/9 PASS**. No reinstalar ni repetir Lotes 01–05.
@@ -91,7 +98,7 @@
 - **Siguiente:** CI del HEAD documental, upgrade ZimaOS R1.7.3.1 y prueba física Home/QR/revocación.
 
 
-## LOTE 07.3.2 — R1.7.3.2 FINAL CONVERGENCE (2026-11-30, commits publicados)
+## LOTE 07.3.2 — R1.7.3.2 FINAL CONVERGENCE (2026-11-30, histórico; ver FINAL CLOSURE 2026-12-01)
 
 - **Base:** `97a327d6`; **código:** `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b` (commits `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`); **Micro final:** `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920` (imagen `r1.7.3.1-6b2dc75e02`); **Link:** `c21692c8…` read-only.
 - **Cambio de producción:** `MEMBERSHIP_STALE` explícito (limpia certificado/pending, fase y proyección propias, QR nuevo), `MEMBERSHIP_STORE_UNAVAILABLE` como BACKOFF no revocatorio; UI no muestra CONNECTED falso.
@@ -101,3 +108,16 @@
 - **Estado:** IMPLEMENTED_TESTED_REAL_LAB; `ZIMAOS_PHYSICAL` NOT_RUN; `26dfb91d` BLOCKED_HARDWARE. CI de código: **PASS 9/9**, run 46544195795 (intento 2).
 - **Docs:** commit `26355cfb1f0fcf21b0e802233bed1a56b086f968`; CI documental run `46548541776` (intento 2) **9/9 PASS**. Intento 1: Job G falló por timeout flaky de `GenreDetailHeaderComposeTest`; el test local pasó 5/5 y el rerun verde.
 - **Siguiente:** upgrade ZimaOS y certificación física. PR #33 sigue draft.
+
+
+## LOTE 07.3.2 FINAL CLOSURE — R1.7.3.2 KILLCRITIC (2026-12-01, working tree sin commit)
+
+- **Base:** `c01631d9`; **código publicado:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (`03df176f`, `cfd1d8fa`, `a3bced8a`); docs commit posterior.
+- **Micro funcional definitivo:** `64d831a1425ae7dfeb70c2094a0172502c9984f9`; doc `6c65f7ca92061f7615176e0b687d33bc0f4efdd9`; imagen `r1.7.3.2-64d831a142` (`sha256:56134e4f…`); tarball `318df524…`. Link `c21692c8…`.
+- **Nuevos estados:** `MEMBERSHIP_STORE_CORRUPT` (fail-closed, sin lease, membresía conservada, backoff 60 s); `SESSION_STORE_UNAVAILABLE` → BACKOFF; `MEMBERSHIP_STALE`/`MEMBER_REVOKED` con compare-and-clear y `MEMBERSHIP_SUPERSEDED`.
+- **Lab real:** `/server/info` 64d, QR legacy, Home enrollment/auth/revoke, PIN wrong/replay/429, TLS Android, AirCat manifest/authorize/download/SHA-256/nonce replay/post-revocación, SSE evento/cierre por revocación **PASS**.
+- **Control:** play real bloqueado por `409 NO_OUTPUT_SELECTED`; volume/stop PASS; convergencia play/pause/seek/queue/handoff **NOT_RUN**.
+- **Tests:** app 3051 + Link 296 (1 skip) + AirCat 416 = **3763 JVM**, 0 fallos, 1 skip; F-Droid 3051/0/0; instrumentado 208/0/26; lint/Room/arquitectura PASS.
+- **APK:** `lote0732-apk` versionCode 843; lab `5ff682d3…`, Normal `a9002d21…`, F-Droid `3cd6dcd3…`; release unsigned `79d70a36…`/`37c5f4d2…`; CA lab sólo debug.
+- **CI código:** run `46746783142` (intento 3) **9/9 PASS** en `a3bced8a`; intentos 1/2 fallaron en tests instrumentados no relacionados y pasaron localmente. CI documental se valida al publicar docs. **Físico:** `ZIMAOS_PHYSICAL` NOT_RUN; `26dfb91d` BLOCKED_HARDWARE.
+- **Siguiente:** CI documental, certificación física ZimaOS/teléfono y output real para Control.

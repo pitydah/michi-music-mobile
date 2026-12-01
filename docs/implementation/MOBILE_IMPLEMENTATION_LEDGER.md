@@ -2029,7 +2029,7 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 
 ---
 
-### MIM LOTE 07.3.2 — R1.7.3.2 Final Convergence (commits `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`)
+### MIM LOTE 07.3.2 — R1.7.3.2 Final Convergence (histórico 2026-11-30; commits `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`)
 
 **Fecha:** 30 de noviembre de 2026
 **Base:** `97a327d6`; **Micro final:** `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920` (imagen `r1.7.3.1-6b2dc75e02`); **Link:** `c21692c8…`.
@@ -2043,3 +2043,22 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 5. Documentación R1732, estado, matriz de contrato y APK versionCode 841.
 
 **Límites:** WSS Mobile, AirCat/Control/destino real, discovery multicast físico y ZimaOS/teléfono NOT_RUN; release unsigned. CI código **9/9** (run `46544195795`, intento 2) y CI documental **9/9** (run `46548541776`, intento 2, commit `26355cfb1f0fcf21b0e802233bed1a56b086f968`). El intento 1 documental falló sólo por timeout flaky de `GenreDetailHeaderComposeTest`; local 5/5 PASS y rerun verde.
+
+---
+
+### MIM LOTE 07.3.2 FINAL CLOSURE — R1.7.3.2 KILLCRITIC (2026-12-01, código publicado `a3bced8a`)
+
+**Base:** `c01631d9` (funcional `b5c9af5f`); **Micro:** doc `6c65f7ca`, funcional `64d831a1`, imagen `r1.7.3.2-64d831a142` (`sha256:56134e4f…`), tarball `318df524…`; **Link:** `c21692c8…`.
+**Estado:** LAB PASS parcial; código `a3bced8a`; CI código run `46746783142` (intento 3) **9/9 PASS**; docs commit posterior; físico NOT_RUN.
+
+**Implementado:**
+1. `MEMBERSHIP_STORE_CORRUPT` propio: fail-closed, sin lease, membresía/pending conservados, backoff 60 s, proyección `STORE_CORRUPT` y superficie AirCat.
+2. `SESSION_STORE_UNAVAILABLE` → BACKOFF acotado; `MEMBERSHIP_STORE_UNAVAILABLE`/`REVOCATION_STORE_UNAVAILABLE` preservados.
+3. Compare-and-clear en persistencia: stale y revocación tardía no borran una membresía más nueva; `MEMBERSHIP_SUPERSEDED`.
+4. Lab real contra `64d831a1`: QR legacy, Home enrollment/auth/revoke, PIN wrong/replay/429, TLS Android, AirCat manifest/authorize/download/SHA-256, SSE event/revocation.
+5. APK versionCode 843, hashes nuevos, CA lab sólo debug; documentación/state/ledger/Desktop.
+
+**Tests:** app 3051 + Link 296 (1 skip) + AirCat 416 = **3763 JVM/0 fallos**; F-Droid 3051/0/0; instrumentado 208/0/26; lint/Room/arquitectura PASS.
+**APK:** lab `5ff682d3…`, Normal `a9002d21…`, F-Droid `3cd6dcd3…`; release unsigned `79d70a36…`/`37c5f4d2…`.
+
+**Límites:** Control play/seek/queue/handoff real NOT_RUN por `NO_OUTPUT_SELECTED`; AirCat cancel/resume/mid-stream y SSE reconnect/reauth/IP/restart NOT_RUN; `ZIMAOS_PHYSICAL` NOT_RUN; `26dfb91d` BLOCKED_HARDWARE; CI docs pendiente.

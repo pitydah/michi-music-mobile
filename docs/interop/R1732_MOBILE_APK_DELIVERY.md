@@ -1,31 +1,31 @@
-# R1.7.3.2 — Mobile APK Delivery
+# R1.7.3.2 — Mobile APK Delivery (FINAL CLOSURE)
 
-**Fecha:** 30 de noviembre de 2026
-**Código:** `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b` (commits `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`); APK reconstruidos después de publicar el código, sin reutilizar hashes del borrador 839.
-**Micro final verificado:** `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920`.
+**Fecha:** 1 de diciembre de 2026
+**Código:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (`03df176f`, `cfd1d8fa`, `a3bced8a`); APK construidos del mismo contenido de producción.
+**Micro certificado:** `64d831a1425ae7dfeb70c2094a0172502c9984f9`.
+**Micro imagen/tarball:** `r1.7.3.2-64d831a142` (`sha256:56134e4f…`) /
+`318df52493131ce35bd1374ce84a57e354c1f9dcab42c999d68d4a4a6cc211cf`.
 **Directorio:** `build/verification/lote0732-apk/` (no versionado).
+**Nota de build:** el `versionCode` 843 es el `git rev-list --count HEAD` natural del repositorio. No se usó override. El APK se construyó antes de los commits pero el código de producción no cambió después; los hashes siguen vigentes para `a3bced8a`.
 
 | Artefacto | SHA-256 | CA lab | Firma |
 |---|---|---:|---|
-| `app-normal-debug-labca.apk` | `09bdb91f4f23b09ea7b29d0d5035790702d7a25838e3d58ffb26d63624ed52d3` | Sí | Android Debug |
-| `app-normal-debug.apk` | `1cfae87c12e7561c870397a976f0f88b1e775d737406b3a9d49fef55e57c2c8d` | No | Android Debug |
-| `app-fdroid-debug.apk` | `40f75d31e6c20a9e1292239d01f5706c206e6bd8aa796e6e9890cf0734dec067` | No | Android Debug |
+| `app-normal-debug-labca.apk` | `5ff682d3b0160b3ee4aa35ac510f4532a0e9f6b2c04d28eb7d40188e757d41a1` | Sí | Android Debug |
+| `app-normal-debug.apk` | `a9002d219d6a647834da5faf3fb833508cfd24f4e15a36dde531f701bc1f30f6` | No | Android Debug |
+| `app-fdroid-debug.apk` | `3cd6dcd3258a8944a41bef4d9361e82fd0f322cbafee689618f72c9227438645` | No | Android Debug |
+| `app-normal-release-unsigned.apk` | `79d70a36eb74a051cd171410179c4f5278149013dedf78e9a7cd40c37b08e7da` | No | Sin firmar |
+| `app-fdroid-release-unsigned.apk` | `37c5f4d250359ee16efc917e11e4d7b0b44457c0d8dada1bac55830742af64df` | No | Sin firmar |
 
-- `versionCode`: **841** (monotónico > 838 de 07.3.1; incrementado por los commits `62a4e6d0`/`b5c9af5f`).
-- `applicationId`: `org.michimusic.mobile.debug`.
-- Certificado: `C=US, O=Android, CN=Android Debug`,
+- `versionCode`: **843**; `versionName`: `0.1.0-alpha` / `0.1.0-alpha-fdroid`.
+- `applicationId` debug: `org.michimusic.mobile.debug`; release:
+  `org.michimusic.mobile`.
+- Firma debug: `C=US, O=Android, CN=Android Debug`,
   SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
 - CA embebida idéntica a `~/MICHI-R172-TLS/ca.crt`:
   `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438`.
-- APK estándar/F-Droid sin `res/raw/michi_lab_ca.pem`.
-- Release Normal unsigned `adef18416cf463eec3567bef8916b29ad3f206f8fc5260c862ef01b7a0e0f398`;
-  F-Droid unsigned `4b8e5c90272c7398d55289be83bd10024159e9f460460264619e5fa357884c8b`.
-  No publicables; sin CA lab.
-
-Los cinco APK están en `build/verification/lote0732-apk/`. La compilación release
-sufrió un crash transitorio del detector `GradleDetector` de lint-vital en el
-primer intento; el rerun del mismo comando terminó **PASS** sin desactivar lint
-ni relajar gates. CI de código: **9/9 PASS**, run `46544195795` (intento 2); CI documental **9/9 PASS**, run `46548541776` (intento 2).
+- Sólo el APK lab-CA contiene `res/raw/michi_lab_ca.pem`; estándar, F-Droid y
+  release no contienen CA.
+- Release unsigned: **no publicable**.
 
 ## Instalación
 
@@ -34,15 +34,17 @@ adb devices
 adb -s 26dfb91d install -r build/verification/lote0732-apk/app-normal-debug-labca.apk
 ```
 
-No desinstalar ni borrar datos. Misma firma/applicationId; versionCode 841 supera
-al 838 instalado. Teléfono no disponible: **BLOCKED_HARDWARE**.
+No `pm clear`, no uninstall, no wipe. Misma firma/applicationId; versionCode 843
+supera al 841/838. Teléfono ausente: **BLOCKED_HARDWARE**.
 
 ## Reproducción
 
 ```bash
+# Código de producción; versionCode 843 es el conteo natural de commits.
 ./gradlew :app:assembleNormalDebug -PmichiLabCa="$HOME/MICHI-R172-TLS/ca.crt"
 ./gradlew :app:assembleNormalDebug :app:assembleFdroidDebug \
   :app:assembleNormalRelease :app:assembleFdroidRelease
+sha256sum build/verification/lote0732-apk/*.apk
 ```
 
-Los APK se generaron con el código de producción idéntico a `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b` (el segundo commit es test-only). No se reutilizaron hashes de lotes anteriores.
+Los hashes son de esta reconstrucción; no se reutilizaron los del borrador 841. CI del código `a3bced8a`: run `46746783142` (intento 3) 9/9.

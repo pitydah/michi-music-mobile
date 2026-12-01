@@ -1,76 +1,90 @@
-# R1.7.3.2 — Mobile Test Report
+# R1.7.3.2 — Mobile Test Report (FINAL CLOSURE)
 
-**Fecha:** 30 de noviembre de 2026
-**Código:** `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b` (commits `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`) sobre `97a327d6`; CI de código: run [46544195795](https://github.com/pitydah/michi-music-mobile/actions/runs/46544195795) (intento 2), 9/9 jobs PASS.
-**Micro final:** `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920`, imagen `r1.7.3.1-6b2dc75e02`.
+**Fecha:** 1 de diciembre de 2026
+**Código:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (`03df176f`, `cfd1d8fa`, `a3bced8a`), sobre `c01631d9` (funcional `b5c9af5f`).
+**CI código:** run `46746783142`, intento 3 **9/9 PASS**; intentos 1/2 fallaron en tests instrumentados no relacionados y pasaron localmente. CI documental se valida en el push de docs.
+**Micro definitivo:** `64d831a1425ae7dfeb70c2094a0172502c9984f9`,
+imagen `r1.7.3.2-64d831a142`, tarball `318df524…`.
 
 ## 1. JVM
 
-| Suite | Ejecutados | Fallos | Errores | Skipped | Run |
+| Suite | Ejecutados | Fallos | Errores | Skipped | Nota |
 |---|---:|---:|---:|---:|---|
-| `:app:testNormalDebugUnitTest` | 3046 | 0 | 0 | 2 | rerun final 0005 |
-| `:michi-link-client:testDebugUnitTest` | 296 | 0 | 0 | 2 | full 0005 |
-| `:aircat-transfer:testDebugUnitTest` | 416 | 0 | 0 | 0 | full 0005 |
-| **Total** | **3758** | **0** | **0** | **4** | — |
+| `:app:testNormalDebugUnitTest` | 3051 | 0 | 0 | 0 | lab activo; incluye Home/AirCat/SSE/PIN |
+| `:michi-link-client:testDebugUnitTest` | 296 | 0 | 0 | 1 | TLS JVM opt-in |
+| `:aircat-transfer:testDebugUnitTest` | 416 | 0 | 0 | 0 | contrato/negativas |
+| **Total** | **3763** | **0** | **0** | **1** | — |
+| `:app:testFdroidDebugUnitTest` | 3051 | 0 | 0 | 0 | lab activo |
 
-La corrida final se ejecutó sin el laboratorio levantado: los 4 skips son
-opt-in (`M71HomeLabTest`, `R1732PinLabTest`, `M71LabMicroTest`,
-`Michi06LabTlsTest`). Con el lab activo, `R1732PinLabTest` ejecutó el PIN real
-(PASS) y el total de app fue 3046/0/0/0. Ningún skip es un fallo.
+El skip de Link es opt-in (TLS JVM) en esa corrida; no es un fallo. La corrida
+JVM con lab activo ejecutó `M71HomeLabTest` y `R1732PinLabTest` (0 skips en app).
 
 ## 2. Instrumentado Android
 
-- `:app:connectedNormalDebugAndroidTest` API 36 (run 0011): **234 tests, 208
-  ejecutados, 26 skipped, 0 failed**.
-- TLS Android real contra Micro final (commit 6b2, `https://10.0.2.2:19443`, CA
-  debug): `M71LabTlsInstrumentedTest` **1/1 PASS**, tras instalar el APK lab-CA
-  final (un primer intento con el APK estándar falló por trust anchor ausente;
-  se corrigió la instalación, no se relajó TLS).
+- `:app:connectedNormalDebugAndroidTest` API 36:
+  **234 tests, 208 ejecutados, 26 skipped, 0 failed**.
+- TLS Android real con CA debug y SPKI contra Micro `64d831a1`
+  (`https://10.0.2.2:19443`): `M71LabTlsInstrumentedTest` **1/1 PASS**.
+- El crash de `GenreDetailHeaderComposeTest` de una corrida CI anterior no se
+  reprodujo: la suite completa y el test focalizado pasaron.
 
 ## 3. Laboratorio real definitivo
 
 | Prueba | Resultado |
 |---|---|
-| `/server/info` commit `6b2dc75…` | PASS |
+| `/server/info` commit `64d831a1` | PASS |
 | QR legacy real + claim + protected read | PASS |
-| Home QR 10 campos | PASS |
 | Home enrollment → approve → membership | PASS |
 | Home auth + `/playback/state` | PASS |
-| Revocación admin | PASS (`INVALID_TOKEN`) |
-| PIN Ed25519 real (`R1732PinLabTest`) | PASS: PIN admin HTTPS, misma sesión, replay FAIL |
-| TLS Android final | PASS |
+| Home revocación | PASS |
+| AirCat manifest/authorize/download + SHA-256 (2 pistas) | PASS |
+| AirCat nonce replay | PASS (rechazado) |
+| AirCat post-revocación | PASS (falla) |
+| SSE connect + evento real | PASS |
+| SSE cierre por revocación | PASS |
+| PIN real: wrong PIN, misma sesión, replay | PASS |
+| PIN 429 + `Retry-After: 60` | PASS |
+| Control play | **NOT_RUN** (`NO_OUTPUT_SELECTED`) |
+| Control volume/stop | PASS |
+| WSS Mobile | **NOT_RUN** |
+| AirCat cancel/resume/interrupción/mid-stream | **NOT_RUN** |
+| SSE reconnect/reauth/IP/restart | **NOT_RUN** |
+| Discovery multicast físico | **NOT_RUN** |
 
-## 4. Tests nuevos 07.3.2
+## 4. Tests nuevos
 
-- `HomeEnrollmentProjectionTest`: `MEMBERSHIP_STALE` distinto de revocación y
-  acción de re-enrollment.
-- `HomeSessionAuthorityTest`: `MEMBERSHIP_STALE` limpia certificado/pending y no
-  publica lease; `MEMBERSHIP_STORE_UNAVAILABLE` no revoca.
-- `R1732PinLabTest`: PIN real del Micro final, mismo `session_id`, single-use.
+- `HomeSessionAuthorityTest`: corrupt store, session store unavailable, stale CAS,
+  revocación tardía CAS.
+- `HomeEnrollmentProjectionTest`: `STORE_CORRUPT` y diagnóstico.
+- `M71HomeLabTest`: AirCat real con integridad, nonce replay, SSE real/revocación,
+  Control precondition y AirCat post-revocación.
+- `R1732PinLabTest`: PIN incorrecto + 429/Retry-After real.
 
 ## 5. Gates
 
 | Gate | Resultado |
 |---|---|
-| JVM app/Link/AirCat | **PASS** 3758/0, 4 skip opt-in |
-| Lint app (Normal/F-Droid/release) | **PASS** (run 0006) |
-| F-Droid unit | **PASS** (run 0007) |
-| Room migrations 3→4/10→11/11→12 | **PASS** (run 0012, rerun) |
+| JVM app/Link/AirCat | **PASS** 3763/0, 1 skip |
+| F-Droid unit | **PASS** 3051/0, 0 skip |
+| Lint | **PASS** |
+| Room 3→4/10→11/11→12 | **PASS** |
 | Arquitectura Settings | **PASS** |
 | Instrumentado API 36 | **PASS** 208/0/26 |
-| TLS Android final | **PASS** 1/1 |
+| TLS Android `64d831a1` | **PASS** 1/1 |
 | APK debug/release | **PASS**; release unsigned |
 | CA lab sólo debug; release sin CA | **PASS** |
-| CI remoto del código | **PASS 9/9**, run `46544195795` (intento 2) |
-| CI intento 1 | Job A falló por HTTP 429 de Maven Central (dependencias), no por código; rerun `--failed` verde |
-| URL CI | https://github.com/pitydah/michi-music-mobile/actions/runs/46544195795 |
-| CI del HEAD documental | **PASS 9/9**, run `46548541776` (intento 2), commit `26355cfb1f0fcf21b0e802233bed1a56b086f968` |
-| Intento 1 docs | Job G falló por timeout flaky de `GenreDetailHeaderComposeTest`; local 5/5 PASS; rerun verde |
-| ZimaOS físico / `26dfb91d` | **NOT_RUN / BLOCKED_HARDWARE** |
+| CI del código `a3bced8a` | **PASS 9/9**, run `46746783142` (intento 3) |
+| CI intentos 1/2 | fallos instrumentados no relacionados (`GenreLibraryPanelComposeTest`, `MetadataEditor...`), local PASS, sin cambio de código |
+| CI documental | se valida en el push de docs |
+| ZimaOS / `26dfb91d` | **NOT_RUN / BLOCKED_HARDWARE** |
 
-## 6. No ejecutado
+## 6. No ejecutado y causa
 
-- WSS Mobile, AirCat transfer real, Control remoto real, discovery multicast
-  físico, revocación durante transferencia, upgrade ZimaOS y teléfono físico.
-- `MEMBERSHIP_STALE` real contra el servidor: cubierto por test unitario; no se
-  forzó un rollback de serial en el lab.
+- Control play/pause/resume/seek/queue/handoff real: el servidor no tiene output
+  pareado y devuelve `409 NO_OUTPUT_SELECTED`.
+- AirCat cancelación/resume/archivo modificado/mid-stream real: el lab sólo
+  ejecutó descargas completas de 2 archivos pequeños; los bordes quedan en JVM.
+- SSE reconnect/reauth/cambio IP/restart real: sólo connect/event/revoke real.
+- `MEMBERSHIP_STORE_CORRUPT`/`SESSION_STORE_UNAVAILABLE` reales: no se corrompió
+  SQLite ni se envenenó el lock del servidor; tests deterministas por código.
+- Físico: teléfono ausente y ZimaOS no desplegado.

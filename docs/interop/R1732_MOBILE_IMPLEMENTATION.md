@@ -1,64 +1,92 @@
-# R1.7.3.2 — Mobile Implementation
+# R1.7.3.2 — Mobile Implementation (FINAL CLOSURE)
 
-**Fecha:** 30 de noviembre de 2026
-**Base:** `97a327d6` (docs 07.3.1) / código `26e46e2f`.
-**Micro definitivo:** `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920`.
-**Estado:** commits `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b` y docs `26355cfb1f0fcf21b0e802233bed1a56b086f968` en `fix/lote07-pairing-recovery`; CI código run [46544195795](https://github.com/pitydah/michi-music-mobile/actions/runs/46544195795) y docs run [46548541776](https://github.com/pitydah/michi-music-mobile/actions/runs/46548541776), ambos 9/9 PASS (intento 2).
+**Fecha:** 1 de diciembre de 2026
+**Base:** `c01631d9ec088e4a21534214fa0a93b4b3255d40`; **código de cierre:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (`03df176f`, `cfd1d8fa`, `a3bced8a`).
+**Código funcional base:** `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`
+(`62a4e6d0` Home stale, `b5c9af5f` PIN lab).
+**Micro definitivo:** `64d831a1425ae7dfeb70c2094a0172502c9984f9`.
+**Estado:** código publicado en `a3bced8a`; docs commit posterior. CI código: run `46746783142` (intento 3) **9/9 PASS**; intentos 1/2 fallaron en tests instrumentados no relacionados, sin cambio de código. CI documental se valida al publicar docs.
 
-## 1. Cambio de convergencia
+## 1. Cambios de producción
 
-El único cambio de producción nuevo de 07.3.2 es el tratamiento explícito del
-anti-rollback de membership introducido por el Micro final:
+### 1.1 `HomeSessionAuthority`
 
-- `HomeSessionPhase.MEMBERSHIP_STALE`.
-- `HomeSessionAuthority` mapea `MEMBERSHIP_STALE` a ese estado, limpia el
-  certificado/pending local y no publica lease. No lo etiqueta como revocado.
-- `MEMBERSHIP_STORE_UNAVAILABLE` se trata como BACKOFF temporal, no como
-  revocación.
-- `HomeEnrollmentSurfacePhase.STALE` + `DeviceUiModels`/AirCat status muestran
-  “membresía desactualizada; reenrolá” sin falso CONNECTED.
-- Re-enrollment queda disponible sólo vía QR administrativo; el certificado
-  viejo no puede reintentarse.
+- Nuevo `HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT`.
+- `MEMBERSHIP_STORE_CORRUPT`:
+  - no publica lease;
+  - conserva membresía local y pending;
+  - `retryAt = now + 60_000 ms`;
+  - no se etiqueta como revocación;
+  - UI/AirCat exponen diagnóstico recuperable.
+- `SESSION_STORE_UNAVAILABLE` se une a `MEMBERSHIP_STORE_UNAVAILABLE` y
+  `REVOCATION_STORE_UNAVAILABLE` en `BACKOFF` acotado (500 ms→30 s, jitter),
+  sin borrar persistencia.
+- `MEMBERSHIP_STALE` ahora hace compare-and-clear:
+  - si la membresía local sigue siendo la observada, limpia certificado/pending;
+  - si cambió, devuelve `MEMBERSHIP_SUPERSEDED` y no borra la nueva.
+- `MEMBER_REVOKED` usa el mismo CAS:
+  - sólo revoca el certificado exacto rechazado;
+  - una respuesta tardía no borra una membresía más nueva;
+  - si la membresía es la vigente, limpia y mantiene `REVOKED` sin resurrección.
 
-Esto evita que un certificado con `serial` menor al del servidor quede en un
-bucle de auth o se reutilice tras reinicio/rollback.
+### 1.2 Persistencia
 
-## 2. Prueba real de PIN final
+- `HomeMembershipPersistence.clearMembershipIf(homeId, expected)`.
+- `HomeMembershipStore` implementa el compare-and-clear bajo `mutationLock`,
+  comparando el `HomeMembershipDto` completo y eliminando membership/pending/
+  outcome sólo si coincide. No hay ventana load→remove en producción.
 
-Se añadió `R1732PinLabTest`:
+### 1.3 Superficies Android
 
-1. `/server/info` debe anunciar `6b2dc75…`.
-2. `pair/start` con challenge Ed25519 real.
-3. Lee el PIN del endpoint admin HTTPS `/api/v1/pair/sessions`.
-4. `pair/confirm` con **la misma sesión** y el PIN real.
-5. Segundo `pair/confirm` falla (single-use).
+- `HomeEnrollmentSurfacePhase.STORE_CORRUPT` + acción de diagnóstico.
+- `DeviceUiModels` proyecta `STORE_CORRUPT` como `PROTOCOL_ERROR`, nunca
+  `CONNECTED`.
+- `AirCatExperienceModels` muestra “Almacén de membresías Home corrupto;
+  diagnóstico del servidor”.
+- `HomeEnrollmentPhase.STALE`/`STORE_CORRUPT` en la pantalla AirCat/trust, con
+  textos distintos de revocación y sin botón de reenrollment para corrupción.
 
-No hay PIN sintético, ni log, ni almacenamiento. Es una prueba opt-in; CI sin
-lab la marca skipped.
+### 1.4 LinkClient
+
+- Seam de test para el transporte pinned de AirCat: `createForTest` reutiliza el
+  `HttpClient` con CA privada del lab, con `followRedirects=false`. Producción
+  sigue creando su propio engine OkHttp con pin SPKI; no se relaja TLS.
+- No se añadió WSS; SSE sigue siendo el canal Mobile.
+
+## 2. Tests añadidos
+
+- `HomeSessionAuthorityTest`:
+  - `MEMBERSHIP_STORE_CORRUPT` sin lease, membresía conservada, backoff 60 s;
+  - `SESSION_STORE_UNAVAILABLE` → BACKOFF, membresía conservada;
+  - stale concurrente no borra membresía nueva;
+  - revocación tardía no borra membresía nueva.
+- `HomeEnrollmentProjectionTest`: `STORE_CORRUPT` y acción de diagnóstico.
+- `M71HomeLabTest` ampliado:
+  - AirCat manifest/authorize/download real, SHA-256 por archivo;
+  - nonce de autorización duplicado rechazado;
+  - SSE autenticado con evento real y cierre por revocación;
+  - Control: `NO_OUTPUT_SELECTED` exacto, `set_volume=35` y `stop`;
+  - denegación AirCat post-revocación.
+- `R1732PinLabTest` ampliado: PIN incorrecto, misma sesión, replay y
+  429/`Retry-After: 60` real.
 
 ## 3. Compatibilidad preservada
 
-- Home QR/Home auth/lease/reuse de 07.1/07.3.1.
-- QR legacy `michi/v1`, URL no confiable, binding a peer, PoP.
-- TLS/SPKI, CA debug incremental, 429/Retry-After, epoch fencing.
-- Revocación y `INVALID_TOKEN`; AirCat/SSE sin cambios.
-- No se modificó Micro, Link, Player ni Stream.
+- QR legacy real `michi/v1`, claim single-use y `device_id` autoritativo.
+- Home QR, enrollment, aprobación, auth, lease, revocación y anti-rollback.
+- `MEMBERSHIP_STALE` no es revocación.
+- `MEMBER_REVOKED` no resucita por reinicio, rollback, token viejo ni respuesta
+  tardía.
+- TLS/SPKI, CA lab sólo debug, TLS Android, PIN Ed25519, 429/Retry-After.
+- SSE, AirCat, Control, Media3 local, biblioteca y playlists sin rediseño.
 
-## 4. Matriz de estrategia
+## 4. Límites
 
-| Servidor | Acción |
-|---|---|
-| Micro Home-capable + TLS | Home QR; membership/lease reutilizable; nunca PIN automático |
-| Home sin TLS | Diagnóstico bloqueado |
-| Micro sin Home / legacy autorizado | QR legacy o PIN explícito; nunca Home |
-| Ed25519 challenge | Sesión → PIN visible → misma sesión |
-| Receiver | Sesión → código → misma sesión |
-| Stream preprovisionado | Guía, sin pairing por botón |
-
-## 5. Límites
-
-- CI del código **PASS 9/9** (run `46544195795`, intento 2); HEAD documental se valida en su propio push.
-- WSS no se consume desde Mobile.
-- AirCat/Control real y transferencia no certificados.
-- Físico ZimaOS/teléfono **NOT_RUN / BLOCKED_HARDWARE**.
+- CI documental se valida en el push de docs.
+- Control real play/pause/resume/seek/queue/handoff **NOT_RUN**: el lab no tiene
+  output/receptor pareado (`NO_OUTPUT_SELECTED`).
+- AirCat cancelación/interrupción/resume/archivo modificado/mid-stream
+  **NOT_RUN**; tests JVM cubren esos bordes.
+- SSE reconnect/reauth/cambio IP/restart real **NOT_RUN**; tests JVM cubren.
+- `ZIMAOS_PHYSICAL` **NOT_RUN**; `26dfb91d` **BLOCKED_HARDWARE**.
 - Release unsigned; no publicable.
