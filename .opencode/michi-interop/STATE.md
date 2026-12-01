@@ -99,4 +99,5 @@
 - **Tests:** app 3046 + Link 296 + AirCat 416 = **3758 JVM PASS**, 0 fallos, 4 skips opt-in sin lab; con lab activo PIN real PASS. Instrumentado **208/0/26**; lint/F-Droid/Room/arquitectura PASS.
 - **APK:** `lote0732-apk` versionCode 841; lab-CA `09bdb91f…`, Normal `1cfae87c…`, F-Droid `40f75d31…`; release unsigned sin CA.
 - **Estado:** IMPLEMENTED_TESTED_REAL_LAB; `ZIMAOS_PHYSICAL` NOT_RUN; `26dfb91d` BLOCKED_HARDWARE. CI de código: **PASS 9/9**, run 46544195795 (intento 2).
-- **Siguiente:** CI del HEAD documental, upgrade ZimaOS y certificación física. PR #33 sigue draft.
+- **Docs:** commit `26355cfb1f0fcf21b0e802233bed1a56b086f968`; CI documental run `46548541776` (intento 2) **9/9 PASS**. Intento 1: Job G falló por timeout flaky de `GenreDetailHeaderComposeTest`; el test local pasó 5/5 y el rerun verde.
+- **Siguiente:** upgrade ZimaOS y certificación física. PR #33 sigue draft.

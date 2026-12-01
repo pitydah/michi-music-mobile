@@ -219,3 +219,11 @@ intento 1 falló sólo en Job A por HTTP 429 de Maven Central; el rerun `--faile
 pasó sin cambio de código. PR #33 sigue draft; no se mergea ni se usa
 force/admin. La documentación se publica en un commit posterior y se valida con
 el mismo workflow.
+
+
+## D069 — El timeout de `GenreDetailHeaderComposeTest` fue flaky, no regresión (LOTE 07.3.2)
+El run documental `46548541776` falló en Job G por `ComposeTimeoutException` en
+`detailHeaderAndRowsStayInsideTheBandAt480DpAndTwoXFont`. El mismo test pasó
+5/5 en el emulador local y el rerun `--failed` del workflow quedó **9/9 PASS**
+sin cambios de código ni de test. No se relajó el timeout ni se excluyó la
+prueba.

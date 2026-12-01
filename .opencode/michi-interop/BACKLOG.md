@@ -265,7 +265,7 @@ El mandato no define pesos; se reportan dimensiones separadas.
 | H AirCat/Control | contrato/JVM; real NOT_RUN | 65% |
 | I Verificación | JVM/instrumentado/lint/APK PASS | 95% |
 | J Artifacts | 3 debug + release unsigned | 100% |
-| K Docs/state | docs + state + ledger + Desktop; sin commit docs aún | 95% |
+| K Docs/state | docs + state + ledger + Desktop publicados; CI docs 9/9 | 100% |
 | L Físico | BLOCKED_HARDWARE | 0% |
 | **Desarrollo realizable** | | **93%** |
 | **Tests automatizados** | | **95%** |
@@ -274,4 +274,4 @@ El mandato no define pesos; se reportan dimensiones separadas.
 | **Artefactos** | | **100%** |
 
 - **Global MIM:** 95.0/100 conservado; no se altera el denominador histórico.
-- **Pendiente:** commit docs + CI del HEAD documental, WSS/AirCat/Control reales, discovery físico y ZimaOS.
+- **Pendiente:** WSS/AirCat/Control reales, discovery físico y ZimaOS.

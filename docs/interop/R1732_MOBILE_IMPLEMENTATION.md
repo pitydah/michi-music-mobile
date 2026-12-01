@@ -3,7 +3,7 @@
 **Fecha:** 30 de noviembre de 2026
 **Base:** `97a327d6` (docs 07.3.1) / código `26e46e2f`.
 **Micro definitivo:** `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920`.
-**Estado:** commits `62a4e6d0` y `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b` en `fix/lote07-pairing-recovery`; CI de código: run [46544195795](https://github.com/pitydah/michi-music-mobile/actions/runs/46544195795) (intento 2), 9/9 jobs PASS.
+**Estado:** commits `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b` y docs `26355cfb1f0fcf21b0e802233bed1a56b086f968` en `fix/lote07-pairing-recovery`; CI código run [46544195795](https://github.com/pitydah/michi-music-mobile/actions/runs/46544195795) y docs run [46548541776](https://github.com/pitydah/michi-music-mobile/actions/runs/46548541776), ambos 9/9 PASS (intento 2).
 
 ## 1. Cambio de convergencia
 

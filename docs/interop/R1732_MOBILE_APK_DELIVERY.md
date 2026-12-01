@@ -25,7 +25,7 @@
 Los cinco APK están en `build/verification/lote0732-apk/`. La compilación release
 sufrió un crash transitorio del detector `GradleDetector` de lint-vital en el
 primer intento; el rerun del mismo comando terminó **PASS** sin desactivar lint
-ni relajar gates. CI de código: **9/9 PASS**, run `46544195795` (intento 2).
+ni relajar gates. CI de código: **9/9 PASS**, run `46544195795` (intento 2); CI documental **9/9 PASS**, run `46548541776` (intento 2).
 
 ## Instalación
 

@@ -2042,4 +2042,4 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 4. Verificación real del Micro final para QR legacy, Home auth/revocación y TLS Android; commit anunciado en `/server/info`.
 5. Documentación R1732, estado, matriz de contrato y APK versionCode 841.
 
-**Límites:** WSS Mobile, AirCat/Control/destino real, discovery multicast físico y ZimaOS/teléfono NOT_RUN; release unsigned; CI del código: **PASS 9/9**, run 46544195795 (intento 2).
+**Límites:** WSS Mobile, AirCat/Control/destino real, discovery multicast físico y ZimaOS/teléfono NOT_RUN; release unsigned. CI código **9/9** (run `46544195795`, intento 2) y CI documental **9/9** (run `46548541776`, intento 2, commit `26355cfb1f0fcf21b0e802233bed1a56b086f968`). El intento 1 documental falló sólo por timeout flaky de `GenreDetailHeaderComposeTest`; local 5/5 PASS y rerun verde.

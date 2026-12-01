@@ -8,7 +8,8 @@
 | Micro final | `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920` (imagen `r1.7.3.1-6b2dc75e02`) |
 | Link | `c21692c8a47e6d141df8d3a26fed619a1cc531ff` read-only |
 | Rama / PR | `fix/lote07-pairing-recovery` / #33 draft |
-| Estado | IMPLEMENTED_TESTED_REAL_LAB; físico NOT_RUN; CI código PASS 9/9 (run `46544195795`, intento 2) |
+| Docs HEAD | `26355cfb1f0fcf21b0e802233bed1a56b086f968` |
+| Estado | IMPLEMENTED_TESTED_REAL_LAB; físico NOT_RUN; CI código y docs PASS 9/9 (runs `46544195795`/`46548541776`, intento 2) |
 
 
 ## LOTE 07.3.1 — Working tree (2026-11-30)

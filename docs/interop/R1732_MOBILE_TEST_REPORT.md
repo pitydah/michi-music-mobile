@@ -64,6 +64,8 @@ opt-in (`M71HomeLabTest`, `R1732PinLabTest`, `M71LabMicroTest`,
 | CI remoto del código | **PASS 9/9**, run `46544195795` (intento 2) |
 | CI intento 1 | Job A falló por HTTP 429 de Maven Central (dependencias), no por código; rerun `--failed` verde |
 | URL CI | https://github.com/pitydah/michi-music-mobile/actions/runs/46544195795 |
+| CI del HEAD documental | **PASS 9/9**, run `46548541776` (intento 2), commit `26355cfb1f0fcf21b0e802233bed1a56b086f968` |
+| Intento 1 docs | Job G falló por timeout flaky de `GenreDetailHeaderComposeTest`; local 5/5 PASS; rerun verde |
 | ZimaOS físico / `26dfb91d` | **NOT_RUN / BLOCKED_HARDWARE** |
 
 ## 6. No ejecutado
