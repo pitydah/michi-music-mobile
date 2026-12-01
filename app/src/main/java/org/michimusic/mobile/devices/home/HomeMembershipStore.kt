@@ -131,6 +131,19 @@ class HomeMembershipStore(context: Context) : HomeMembershipPersistence {
             .commit()
     }
 
+    override fun clearMembershipIf(
+        homeId: String,
+        expected: HomeMembershipDto,
+    ): Boolean = synchronized(mutationLock) {
+        val current = read<MembershipRecord>(membershipKey(homeId))
+        if (current?.membership != expected) return@synchronized false
+        prefs.edit()
+            .remove(membershipKey(homeId))
+            .remove(pendingKey(homeId))
+            .remove(outcomeKey(homeId))
+            .commit()
+    }
+
     fun clearAll(): Boolean = synchronized(mutationLock) {
         prefs.edit().clear().commit()
     }

@@ -119,6 +119,8 @@ enum class HomeEnrollmentPhase {
     AUTHENTICATED_ONLINE,
     REJECTED,
     REVOKED,
+    STALE,
+    STORE_CORRUPT,
     ERROR,
 }
 

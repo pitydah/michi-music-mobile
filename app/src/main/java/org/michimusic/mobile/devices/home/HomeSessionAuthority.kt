@@ -26,6 +26,7 @@ enum class HomeSessionPhase {
     BACKOFF,
     REVOKED,
     MEMBERSHIP_STALE,
+    MEMBERSHIP_STORE_CORRUPT,
     TLS_ERROR,
     IDENTITY_MISMATCH,
     ERROR,
@@ -291,22 +292,69 @@ class HomeSessionAuthority(
                         client.close()
                         when (outcome.code) {
                             "MEMBER_REVOKED" -> {
-                                revokeLocked(anchor.homeId, "La membresía fue revocada por el Home", clearMembership = true)
-                                failure("MEMBER_REVOKED", "La membresía de este Home fue revocada")
+                                // A concurrent re-enrollment may have replaced
+                                // the certificate while this old request was in
+                                // flight. Revoke only the exact certificate the
+                                // server refused; otherwise preserve the newer
+                                // one and retry with it.
+                                val cleared = membership == null ||
+                                    membershipStore.clearMembershipIf(anchor.homeId, membership)
+                                if (!cleared && membershipSuperseded(anchor.homeId, membership)) {
+                                    failGeneration(
+                                        requestGeneration, "MEMBERSHIP_SUPERSEDED",
+                                        "Una membresía más reciente reemplazó la revocada; reintentando",
+                                        HomeSessionPhase.BACKOFF, permanent = false,
+                                    )
+                                } else {
+                                    revokeLocked(
+                                        anchor.homeId,
+                                        "La membresía fue revocada por el Home",
+                                        clearMembership = false,
+                                    )
+                                    failure("MEMBER_REVOKED", "La membresía de este Home fue revocada")
+                                }
                             }
                             "MEMBERSHIP_STALE" -> {
                                 // The server has a newer membership serial. The
                                 // local certificate can never be reused; clear it
                                 // and require a fresh administrative QR, but do
-                                // not label the membership as revoked.
-                                membershipStore.clearMembership(anchor.homeId)
-                                membershipStore.clearPending(anchor.homeId)
+                                // not label the membership as revoked. Compare
+                                // and clear so a concurrent newer enrollment is
+                                // never deleted by this stale response.
+                                val cleared = membership == null ||
+                                    membershipStore.clearMembershipIf(anchor.homeId, membership)
+                                if (!cleared && membershipSuperseded(anchor.homeId, membership)) {
+                                    failGeneration(
+                                        requestGeneration, "MEMBERSHIP_SUPERSEDED",
+                                        "Una membresía más reciente reemplazó la obsoleta; reintentando",
+                                        HomeSessionPhase.BACKOFF, permanent = false,
+                                    )
+                                } else {
+                                    _state.value = HomeSessionState(
+                                        phase = HomeSessionPhase.MEMBERSHIP_STALE,
+                                        homeId = anchor.homeId,
+                                        serverMichiId = anchor.sourceMichiId,
+                                        generation = requestGeneration,
+                                        lastError = outcome.message,
+                                    )
+                                    failure(outcome.code, outcome.message)
+                                }
+                            }
+                            "MEMBERSHIP_STORE_CORRUPT" -> {
+                                // The server's durable membership store is
+                                // corrupt and refused the session. Keep the
+                                // local certificate for diagnosis/recovery, do
+                                // not publish a lease, and do not hammer the
+                                // server: a long bounded backoff applies.
+                                failedAttempts = 0
+                                retryAtMonotonicMs = monotonicClock() + 60_000L
                                 _state.value = HomeSessionState(
-                                    phase = HomeSessionPhase.MEMBERSHIP_STALE,
+                                    phase = HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT,
                                     homeId = anchor.homeId,
                                     serverMichiId = anchor.sourceMichiId,
                                     generation = requestGeneration,
                                     lastError = outcome.message,
+                                    retryAtMonotonicMs = retryAtMonotonicMs,
                                 )
                                 failure(outcome.code, outcome.message)
                             }
@@ -340,7 +388,11 @@ class HomeSessionAuthority(
                                 )
                                 failure(outcome.code, outcome.message)
                             }
-                            "REVOCATION_STORE_UNAVAILABLE", "MEMBERSHIP_STORE_UNAVAILABLE", "NETWORK_ERROR", "BACKOFF" -> {
+                            "REVOCATION_STORE_UNAVAILABLE", "MEMBERSHIP_STORE_UNAVAILABLE",
+                            "SESSION_STORE_UNAVAILABLE", "NETWORK_ERROR", "BACKOFF" -> {
+                                // Temporary server persistence/session-store
+                                // failures are retryable and must never erase
+                                // the local membership or look like revocation.
                                 failGeneration(
                                     requestGeneration, outcome.code, outcome.message,
                                     HomeSessionPhase.BACKOFF, permanent = false,
@@ -491,6 +543,14 @@ class HomeSessionAuthority(
         val base = 500L shl exponent
         val capped = base.coerceAtMost(30_000L)
         return capped + random.nextLong(0L, 250L)
+    }
+
+    private fun membershipSuperseded(
+        homeId: String,
+        expected: org.michimusic.link.home.HomeMembershipDto?,
+    ): Boolean {
+        if (expected == null) return false
+        return membershipStore.loadMembership(homeId)?.membership?.let { it != expected } == true
     }
 
     private fun closeActive() {

@@ -21,6 +21,7 @@ enum class HomeEnrollmentSurfacePhase {
     REJECTED,
     REVOKED,
     STALE,
+    STORE_CORRUPT,
     IDENTITY_CHANGED,
     ERROR,
     ;
@@ -40,6 +41,7 @@ enum class HomeEnrollmentSurfacePhase {
             REJECTED -> "La solicitud fue rechazada; reenrolá desde un QR nuevo"
             REVOKED -> "Reenrolá desde un QR nuevo"
             STALE -> "La membresía local está desactualizada; reenrolá desde un QR nuevo"
+            STORE_CORRUPT -> "El almacén de membresías del Home está corrupto; revisá el servidor y reintentá"
             IDENTITY_CHANGED -> "Revisá la identidad/raíz Home"
             ERROR -> "Reintentá la sesión Home"
         }
@@ -70,6 +72,8 @@ fun projectHomeEnrollment(
         HomeEnrollmentSurfacePhase.IDENTITY_CHANGED
     sessionPhase == HomeSessionPhase.REVOKED -> HomeEnrollmentSurfacePhase.REVOKED
     sessionPhase == HomeSessionPhase.MEMBERSHIP_STALE -> HomeEnrollmentSurfacePhase.STALE
+    sessionPhase == HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT ->
+        HomeEnrollmentSurfacePhase.STORE_CORRUPT
     sessionPhase == HomeSessionPhase.TLS_ERROR ->
         HomeEnrollmentSurfacePhase.TLS_NOT_CONFIGURED
     !hasVerifiedIdentity -> HomeEnrollmentSurfacePhase.IDENTITY_UNKNOWN

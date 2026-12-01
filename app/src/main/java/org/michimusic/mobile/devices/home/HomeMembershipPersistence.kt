@@ -13,6 +13,19 @@ interface HomeMembershipPersistence {
     fun loadMembership(homeId: String): HomeMembershipStore.MembershipRecord?
     fun clearMembership(homeId: String): Boolean
 
+    /**
+     * Compare-and-clear: removes the membership only if it is still the exact
+     * certificate the caller observed. A concurrent newer enrollment must win.
+     */
+    fun clearMembershipIf(
+        homeId: String,
+        expected: org.michimusic.link.home.HomeMembershipDto,
+    ): Boolean {
+        val current = loadMembership(homeId) ?: return false
+        if (current.membership != expected) return false
+        return clearMembership(homeId)
+    }
+
     /** Last terminal enrollment result, so a rejection survives a restart. */
     fun saveLastOutcome(outcome: HomeMembershipStore.LastEnrollmentOutcome): Boolean = false
     fun loadLastOutcome(homeId: String): HomeMembershipStore.LastEnrollmentOutcome? = null
