@@ -4,6 +4,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.serialization.kotlinx.json.json
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.net.HttpURLConnection
@@ -11,12 +12,26 @@ import java.net.URL
 import java.security.KeyStore
 import java.security.SecureRandom
 import java.security.cert.CertificateFactory
+import java.security.MessageDigest
+import java.util.Base64
 import java.util.Properties
+import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.CertificatePinner
 import org.junit.Assert.assertEquals
@@ -31,7 +46,18 @@ import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
 import org.michimusic.link.identity.MichiSigner
+import org.michimusic.mobile.devices.aircat.AirCatGrantRequest
 import org.michimusic.mobile.devices.aircat.AirCatHomeAnchor
+import org.michimusic.mobile.devices.aircat.AirCatHomeAuthorityProvider
+import org.michimusic.mobile.devices.aircat.AirCatManifest
+import org.michimusic.mobile.devices.aircat.AirCatManifestItem
+import org.michimusic.mobile.devices.aircat.AirCatSignedGrant
+import org.michimusic.mobile.devices.aircat.AirCatSignedGrantSecurity
+import org.michimusic.mobile.devices.aircat.TransferIntent
+import org.michimusic.link.EventConnectionState
+import org.michimusic.link.ServerEvent
+import org.michimusic.link.dto.PlaybackStateDto
+import org.michimusic.link.port.PinnedOriginalFileSource
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -95,9 +121,26 @@ class M71HomeLabTest {
         assertTrue(auth.toString(), auth is HomeEnrollmentCoordinator.AuthOutcome.Authenticated)
         assertTrue(authClient.getPlaybackState().isSuccess)
 
-        // MM14: an administrator revokes the member. The same token must not
-        // keep authorizing protected operations.
-        revoke(url, token, identity.michiId, caPath)
+        val (airCatSource, airCatItem) = exerciseAirCat(
+            authClient, anchor, identity, pin,
+        )
+        val controlGap = exerciseControl(authClient, airCatItem.remoteTrackId)
+        assertEquals(
+            "The lab must either converge playback or report the exact missing output",
+            "NO_OUTPUT_SELECTED",
+            controlGap,
+        )
+        exerciseSse(authClient, url, token, caPath, identity.michiId)
+
+        // MM14: exerciseSse revoked the member and observed the SSE stream
+        // close. The same token must not keep authorizing protected Home/AirCat.
+        val afterRevokeHome = authClient.getPlaybackState()
+        assertTrue(afterRevokeHome.toString(), afterRevokeHome.isFailure)
+        val afterRevokeAirCat = airCatSource.streamTrackRange(
+            airCatItem.remoteTrackId, ByteArrayOutputStream(), 0, null, 64 * 1024,
+        )
+        assertTrue(afterRevokeAirCat.toString(), afterRevokeAirCat.isFailure)
+        airCatSource.close()
         val afterRevoke = authClient.getPlaybackState()
         assertTrue(afterRevoke.isFailure)
         assertTrue(
@@ -109,6 +152,186 @@ class M71HomeLabTest {
                     ?.code == "INVALID_TOKEN",
         )
         authClient.close()
+    }
+
+    private suspend fun exerciseSse(
+        client: LinkClient,
+        url: String,
+        token: String,
+        caPath: String,
+        michiId: String,
+    ): ServerEvent {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val eventClient = client.createEventClient()
+        val connected = CompletableDeferred<Unit>()
+        val received = CompletableDeferred<ServerEvent>()
+        val collector = scope.launch {
+            launch {
+                eventClient.connectionState.first { it == EventConnectionState.CONNECTED }
+                connected.complete(Unit)
+            }
+            eventClient.events.collect { event ->
+                if (event.type == "scan_start" || event.type == "scan_done") {
+                    received.complete(event)
+                }
+            }
+        }
+        try {
+            eventClient.connect(scope)
+            withTimeout(15_000) { connected.await() }
+            adminRequest(
+                url = "$url/api/v1/library/scan",
+                token = token,
+                caPath = caPath,
+                body = "{}",
+            )
+            val event = withTimeout(15_000) { received.await() }
+            // Revocation must close the authenticated SSE stream, not leave a
+            // stale CONNECTED channel consuming events for a revoked member.
+            revoke(url, token, michiId, caPath)
+            withTimeout(15_000) {
+                eventClient.connectionState.first {
+                    it == EventConnectionState.ERROR ||
+                        it == EventConnectionState.DISCONNECTED
+                }
+            }
+            return event
+        } finally {
+            eventClient.disconnect()
+            collector.cancel()
+            scope.cancel()
+        }
+    }
+
+    private suspend fun exerciseControl(client: LinkClient, trackId: String): String? {
+        val before = client.getPlaybackState().getOrThrow()
+        assertTrue(before.effectiveState.isNotBlank())
+
+        val play = client.sendPlayTrack(trackId, 0)
+        val playError = play.exceptionOrNull()
+        if (playError is org.michimusic.link.errors.LinkException.ServerError &&
+            playError.code == "NO_OUTPUT_SELECTED"
+        ) {
+            // The lab has no paired output target. Verify the honest refusal and
+            // the output-independent volume/stop contract instead of pretending
+            // that playback control converged.
+            client.sendSetVolume(35).getOrThrow()
+            val volume = awaitPlaybackState(client) { it.effectiveVolume == 35 }
+            assertEquals(35, volume.effectiveVolume)
+            client.sendPlaybackCommand("stop").getOrThrow()
+            return playError.code
+        }
+        play.getOrThrow()
+        val playing = awaitPlaybackState(client) { it.effectiveTrackId == trackId }
+        assertEquals(trackId, playing.effectiveTrackId)
+
+        client.sendPlaybackCommand("pause").getOrThrow()
+        awaitPlaybackState(client) {
+            it.effectiveState == "paused" || it.effectiveState == "stopped"
+        }
+        client.sendResume().getOrThrow()
+        client.sendSeek(1_000).getOrThrow()
+        client.sendSetVolume(35).getOrThrow()
+        assertEquals(35, awaitPlaybackState(client) { it.effectiveVolume == 35 }.effectiveVolume)
+        val queue = client.getQueue().getOrThrow()
+        assertTrue("queue is empty after play", queue.tracks.isNotEmpty())
+        assertEquals(trackId, queue.currentTrackId)
+        assertTrue(queue.queueVersion > 0)
+        client.sendPlaybackCommand("stop").getOrThrow()
+        awaitPlaybackState(client) { it.effectiveState == "stopped" }
+        return null
+    }
+
+    private suspend fun awaitPlaybackState(
+        client: LinkClient,
+        predicate: (PlaybackStateDto) -> Boolean,
+    ): PlaybackStateDto {
+        repeat(40) {
+            val state = client.getPlaybackState().getOrThrow()
+            if (predicate(state)) return state
+            delay(250)
+        }
+        return client.getPlaybackState().getOrThrow()
+    }
+
+    private suspend fun exerciseAirCat(
+        client: LinkClient,
+        anchor: AirCatHomeAnchor,
+        identity: TestSigner,
+        pin: String,
+    ): Pair<PinnedOriginalFileSource, AirCatManifestItem> {
+        val catalog = client.fetchAirCatManifest().getOrThrow()
+        assertTrue("AirCat catalog is empty", catalog.tracks.isNotEmpty())
+        val items = catalog.tracks.map { track ->
+            AirCatManifestItem(
+                logicalTrackId = track.effectiveAirCatLogicalId,
+                remoteTrackId = track.effectiveAirCatRemoteId,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                format = track.format,
+                size = track.size,
+                sha256 = track.checksum!!,
+            )
+        }
+        val total = items.sumOf { it.size }
+        assertEquals(catalog.tracks.size, catalog.totalTracks)
+        assertEquals(total, catalog.totalSize)
+        val manifest = AirCatManifest(
+            transferId = UUID.randomUUID().toString(),
+            sourceDeviceId = catalog.deviceId,
+            totalTracks = items.size,
+            totalBytes = total,
+            items = items,
+        )
+        val intent = TransferIntent(
+            transferId = manifest.transferId,
+            sourceMichiId = anchor.sourceMichiId,
+            destinationMichiId = identity.michiId,
+            sourceLibraryId = "lab-source",
+            destinationLibraryId = "lab-destination",
+            expiresAt = System.currentTimeMillis() + 600_000L,
+        )
+        val request = AirCatGrantRequest.create(intent, manifest)
+        val requestJson = Json.encodeToString(request)
+        val grantJson = client.requestAirCatAuthorization(requestJson).getOrThrow()
+        val replay = client.requestAirCatAuthorization(requestJson)
+        assertTrue("duplicate authorize must be refused", replay.isFailure)
+        val json = Json { ignoreUnknownKeys = true }
+        val grant = json.decodeFromString<AirCatSignedGrant>(grantJson)
+        val provider = object : AirCatHomeAuthorityProvider {
+            override fun anchorFor(homeId: String): AirCatHomeAnchor? =
+                anchor.takeIf { it.homeId == homeId }
+
+            override fun anchorForSource(sourceMichiId: String): AirCatHomeAnchor? =
+                anchor.takeIf { it.sourceMichiId == sourceMichiId }
+        }
+        // The authorize request carries the challenge separately; the signed
+        // grant must answer exactly that nonce.
+        val verifiedIntent = intent.copy(
+            authorizationNonceBase64Url = request.clientNonceBase64Url,
+        )
+        val verified = AirCatSignedGrantSecurity(provider)
+            .verify(verifiedIntent, manifest, grant, System.currentTimeMillis()).getOrThrow()
+        assertEquals(manifest.transferId, verified.transferId)
+        assertEquals(pin, verified.tlsPin)
+
+        val grantHeader = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(json.encodeToString(grant).toByteArray(Charsets.UTF_8))
+        val source = client.pinnedOriginalFileSource(anchor.tlsSpkiSha256, grantHeader) {
+            client.isHomeSessionValid()
+        }
+        for (item in items) {
+            val out = ByteArrayOutputStream()
+            source.streamTrackRange(
+                item.remoteTrackId, out, 0, null, 64 * 1024,
+            ).getOrThrow()
+            assertEquals(item.size, out.size().toLong())
+            val digest = MessageDigest.getInstance("SHA-256").digest(out.toByteArray())
+            val hex = digest.joinToString("") { "%02x".format(it) }
+            assertEquals(item.sha256.lowercase(), hex)
+        }
+        return source to items.first()
     }
 
     private fun labClient(

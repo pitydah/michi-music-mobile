@@ -164,6 +164,12 @@ class LinkClient(
     private val json = Json { ignoreUnknownKeys = true }
     private var ownsClient = true
     private var pinnedAirCatMetadata = false
+    /**
+     * Test-only transport for the pinned raw-file phase. Production always
+     * creates a fresh OkHttp engine below; lab JVM tests need the same private
+     * CA trust they configured for the metadata client.
+     */
+    private var testPinnedHttpClient: HttpClient? = null
 
     // A25: a dedicated HTTP client derived from the same engine/configuration but
     // WITHOUT redirects. No redirect may forward a bearer before validation.
@@ -193,9 +199,14 @@ class LinkClient(
             httpClient: HttpClient,
             assumePinnedAirCatForTest: Boolean = false,
         ): LinkClient = LinkClient(baseUrl, sessionToken, deviceToken, clientDeviceId, httpClient).also {
-            // Only tests with MockEngine use this seam; production obtains the
-            // attestation from pinnedAirCatSession and an actual OkHttp pinner.
+            // Only tests use this seam; production obtains the attestation from
+            // pinnedAirCatSession and an actual OkHttp pinner.
             it.pinnedAirCatMetadata = assumePinnedAirCatForTest
+            it.testPinnedHttpClient = if (assumePinnedAirCatForTest) {
+                httpClient.config { followRedirects = false }
+            } else {
+                null
+            }
         }
     }
 
@@ -1187,6 +1198,7 @@ class LinkClient(
     }
 
     private fun createPinnedHttpsEngine(pinnedSpkiSha256: String): HttpClient {
+        testPinnedHttpClient?.let { return it }
         val hostname = URI(baseUrl).host
         val pinner = CertificatePinner.Builder().add(hostname, pinnedSpkiSha256).build()
         return HttpClient(OkHttp) {

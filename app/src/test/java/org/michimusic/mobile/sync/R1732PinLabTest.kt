@@ -88,6 +88,22 @@ class R1732PinLabTest {
 
             val adminPin = readAdminPin(url, token!!, caPath, start.sessionId)
             assertTrue(adminPin.isNotBlank())
+            val wrongPin = if (adminPin == "000000") "000001" else "000000"
+            val wrong = client.pairConfirm(
+                PairConfirmRequestDto(
+                    sessionId = start.sessionId,
+                    pin = wrongPin,
+                    michiId = signer.michiId,
+                    publicKey = signer.publicKeyBase64Url,
+                ),
+            )
+            assertTrue(wrong.isFailure)
+            assertTrue(
+                wrong.exceptionOrNull().toString(),
+                wrong.exceptionOrNull() is org.michimusic.link.errors.LinkException.InvalidCredentials ||
+                    (wrong.exceptionOrNull() as? org.michimusic.link.errors.LinkException.ServerError)
+                        ?.code == "PAIRING_PIN_MISMATCH",
+            )
             val confirm = client.pairConfirm(
                 PairConfirmRequestDto(
                     sessionId = start.sessionId,
@@ -107,6 +123,42 @@ class R1732PinLabTest {
                 ),
             )
             assertTrue(replay.isFailure)
+
+            // The per-IP gate allows five pairing operations per minute. The
+            // four above (start + wrong + correct + replay) plus this start
+            // reach the limit, so the next confirm must be a typed 429 with
+            // Retry-After: 60, not an indefinite wait or a generic failure.
+            val secondSigner = TestSigner()
+            val secondNonce = secondSigner.nonce()
+            val second = client.pairStart(
+                PairStartRequestDto(
+                    deviceName = "R1732 PIN Rate Limit",
+                    deviceType = "mobile",
+                    roles = listOf("remote_controller"),
+                    authStrategy = "ED25519_CHALLENGE",
+                    michiId = secondSigner.michiId,
+                    publicKey = secondSigner.publicKeyBase64Url,
+                    challengeNonce = secondNonce,
+                    challengeSignature = secondSigner.signCanonicalPayload(
+                        Base64.getUrlDecoder().decode(secondNonce),
+                    ),
+                ),
+            ).getOrThrow()
+            val secondPin = readAdminPin(url, token, caPath, second.sessionId)
+            val limited = client.pairConfirm(
+                PairConfirmRequestDto(
+                    sessionId = second.sessionId,
+                    pin = secondPin,
+                    michiId = secondSigner.michiId,
+                    publicKey = secondSigner.publicKeyBase64Url,
+                ),
+            )
+            val limitedError = limited.exceptionOrNull()
+            assertTrue(limitedError.toString(), limitedError is org.michimusic.link.errors.LinkException.RateLimited)
+            assertEquals(
+                60L,
+                (limitedError as org.michimusic.link.errors.LinkException.RateLimited).retryAfterSeconds,
+            )
         } finally {
             client.close()
         }
