@@ -10,6 +10,8 @@ import org.michimusic.link.home.HomeMembershipDto
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -166,6 +168,25 @@ class HomeMembershipStoreStateTest {
         )
         assertEquals(false, store.clearPendingIf(homeId, "p1"))
         assertEquals("p2", store.loadPending(homeId)?.requestId)
+    }
+
+
+    @Test
+    fun `commit failure never reports durable clear`() {
+        val prefs = mockk<SharedPreferences>()
+        val editor = mockk<SharedPreferences.Editor>()
+        every { prefs.getString("membership:$homeId", any()) } returns json.encodeToString(record())
+        every { prefs.getString("pending:$homeId", any()) } returns null
+        every { prefs.getString("outcome:$homeId", any()) } returns null
+        every { prefs.edit() } returns editor
+        every { editor.remove(any<String>()) } returns editor
+        every { editor.commit() } returns false
+        val failing = HomeMembershipStore(context, { prefs }, { error("must not delete") })
+
+        assertEquals(
+            MembershipClearResult.STORAGE_FAILED,
+            failing.clearMembershipIf(homeId, membership()),
+        )
     }
 
 }
