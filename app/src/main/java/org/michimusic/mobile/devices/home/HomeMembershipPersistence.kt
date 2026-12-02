@@ -5,6 +5,15 @@ package org.michimusic.mobile.devices.home
  * machine can be tested without Android Keystore, not as a second authority:
  * the production implementation is [HomeMembershipStore].
  */
+enum class MembershipClearResult {
+    /** The exact observed certificate and its pending/outcome rows were removed durably. */
+    CLEARED,
+    /** A different, newer certificate is present; nothing was removed. */
+    SUPERSEDED,
+    /** The compare matched but the durable write failed; the certificate remains. */
+    STORAGE_FAILED,
+}
+
 interface HomeMembershipPersistence {
     fun savePending(pending: HomeMembershipStore.PendingEnrollment): Boolean
     fun loadPending(homeId: String): HomeMembershipStore.PendingEnrollment?
@@ -14,17 +23,15 @@ interface HomeMembershipPersistence {
     fun clearMembership(homeId: String): Boolean
 
     /**
-     * Compare-and-clear: removes the membership only if it is still the exact
-     * certificate the caller observed. A concurrent newer enrollment must win.
+     * Atomic compare-and-clear. Implementations MUST compare and remove under
+     * one lock/transaction; a load-then-clear default would be racy. Android
+     * production is single-process and [HomeMembershipStore] shares a
+     * process-wide lock across instances. A newer certificate always wins.
      */
     fun clearMembershipIf(
         homeId: String,
         expected: org.michimusic.link.home.HomeMembershipDto,
-    ): Boolean {
-        val current = loadMembership(homeId) ?: return false
-        if (current.membership != expected) return false
-        return clearMembership(homeId)
-    }
+    ): MembershipClearResult
 
     /** Last terminal enrollment result, so a rejection survives a restart. */
     fun saveLastOutcome(outcome: HomeMembershipStore.LastEnrollmentOutcome): Boolean = false

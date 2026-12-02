@@ -1,3 +1,5 @@
+@file:OptIn(org.michimusic.link.MichiTestOnly::class)
+
 package org.michimusic.mobile.devices.home
 
 import io.ktor.client.HttpClient
@@ -475,6 +477,21 @@ class M71HomeLabTest {
         override fun clearMembership(homeId: String): Boolean {
             memberships.remove(homeId)
             return true
+        }
+
+        override fun clearMembershipIf(
+            homeId: String,
+            expected: org.michimusic.link.home.HomeMembershipDto,
+        ): MembershipClearResult = synchronized(this) {
+            val current = memberships[homeId]
+            when {
+                current == null -> MembershipClearResult.CLEARED
+                current.membership != expected -> MembershipClearResult.SUPERSEDED
+                else -> {
+                    memberships.remove(homeId)
+                    MembershipClearResult.CLEARED
+                }
+            }
         }
     }
 }

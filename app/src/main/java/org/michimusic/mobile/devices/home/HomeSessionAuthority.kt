@@ -297,21 +297,27 @@ class HomeSessionAuthority(
                                 // flight. Revoke only the exact certificate the
                                 // server refused; otherwise preserve the newer
                                 // one and retry with it.
-                                val cleared = membership == null ||
-                                    membershipStore.clearMembershipIf(anchor.homeId, membership)
-                                if (!cleared && membershipSuperseded(anchor.homeId, membership)) {
-                                    failGeneration(
+                                when (membership?.let {
+                                    membershipStore.clearMembershipIf(anchor.homeId, it)
+                                } ?: MembershipClearResult.CLEARED) {
+                                    MembershipClearResult.CLEARED -> {
+                                        revokeLocked(
+                                            anchor.homeId,
+                                            "La membresía fue revocada por el Home",
+                                            clearMembership = false,
+                                        )
+                                        failure("MEMBER_REVOKED", "La membresía de este Home fue revocada")
+                                    }
+                                    MembershipClearResult.SUPERSEDED -> failGeneration(
                                         requestGeneration, "MEMBERSHIP_SUPERSEDED",
                                         "Una membresía más reciente reemplazó la revocada; reintentando",
                                         HomeSessionPhase.BACKOFF, permanent = false,
                                     )
-                                } else {
-                                    revokeLocked(
-                                        anchor.homeId,
-                                        "La membresía fue revocada por el Home",
-                                        clearMembership = false,
+                                    MembershipClearResult.STORAGE_FAILED -> failGeneration(
+                                        requestGeneration, "MEMBERSHIP_PERSISTENCE_FAILED",
+                                        "No se pudo borrar de forma durable la membresía revocada; no se autoriza",
+                                        HomeSessionPhase.BACKOFF, permanent = false,
                                     )
-                                    failure("MEMBER_REVOKED", "La membresía de este Home fue revocada")
                                 }
                             }
                             "MEMBERSHIP_STALE" -> {
@@ -321,23 +327,29 @@ class HomeSessionAuthority(
                                 // not label the membership as revoked. Compare
                                 // and clear so a concurrent newer enrollment is
                                 // never deleted by this stale response.
-                                val cleared = membership == null ||
-                                    membershipStore.clearMembershipIf(anchor.homeId, membership)
-                                if (!cleared && membershipSuperseded(anchor.homeId, membership)) {
-                                    failGeneration(
+                                when (membership?.let {
+                                    membershipStore.clearMembershipIf(anchor.homeId, it)
+                                } ?: MembershipClearResult.CLEARED) {
+                                    MembershipClearResult.CLEARED -> {
+                                        _state.value = HomeSessionState(
+                                            phase = HomeSessionPhase.MEMBERSHIP_STALE,
+                                            homeId = anchor.homeId,
+                                            serverMichiId = anchor.sourceMichiId,
+                                            generation = requestGeneration,
+                                            lastError = outcome.message,
+                                        )
+                                        failure(outcome.code, outcome.message)
+                                    }
+                                    MembershipClearResult.SUPERSEDED -> failGeneration(
                                         requestGeneration, "MEMBERSHIP_SUPERSEDED",
                                         "Una membresía más reciente reemplazó la obsoleta; reintentando",
                                         HomeSessionPhase.BACKOFF, permanent = false,
                                     )
-                                } else {
-                                    _state.value = HomeSessionState(
-                                        phase = HomeSessionPhase.MEMBERSHIP_STALE,
-                                        homeId = anchor.homeId,
-                                        serverMichiId = anchor.sourceMichiId,
-                                        generation = requestGeneration,
-                                        lastError = outcome.message,
+                                    MembershipClearResult.STORAGE_FAILED -> failGeneration(
+                                        requestGeneration, "MEMBERSHIP_PERSISTENCE_FAILED",
+                                        "No se pudo borrar de forma durable la membresía obsoleta; no se autoriza",
+                                        HomeSessionPhase.BACKOFF, permanent = false,
                                     )
-                                    failure(outcome.code, outcome.message)
                                 }
                             }
                             "MEMBERSHIP_STORE_CORRUPT" -> {
@@ -543,14 +555,6 @@ class HomeSessionAuthority(
         val base = 500L shl exponent
         val capped = base.coerceAtMost(30_000L)
         return capped + random.nextLong(0L, 250L)
-    }
-
-    private fun membershipSuperseded(
-        homeId: String,
-        expected: org.michimusic.link.home.HomeMembershipDto?,
-    ): Boolean {
-        if (expected == null) return false
-        return membershipStore.loadMembership(homeId)?.membership?.let { it != expected } == true
     }
 
     private fun closeActive() {
