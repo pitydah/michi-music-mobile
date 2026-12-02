@@ -1,5 +1,7 @@
+import java.io.File
 import java.io.FileInputStream
 import java.util.Properties
+import org.michimusic.build.MichiLabCaPolicy
 import org.michimusic.build.resolveMichiVersionCode
 
 plugins {
@@ -132,6 +134,38 @@ tasks.withType<AbstractArchiveTask>().configureEach {
     isReproducibleFileOrder = true
 }
 
+// M71-04: the physical lab CA is opt-in and debug-only. The path and the file
+// content are task inputs, so replacing the CA at the same path invalidates the
+// generated resources, removing the property removes the anchor, and invalid
+// material fails closed. Release resources are never touched.
+val michiLabCaPath = providers.gradleProperty("michiLabCa").orNull
+val michiLabCaFile = michiLabCaPath?.let { rootProject.file(it) }
+val michiLabResRoot = layout.buildDirectory.dir("generated/michiLabCa/res")
+val generateMichiLabTrust = tasks.register("generateMichiLabTrust") {
+    val caFile = michiLabCaFile
+    val output = michiLabResRoot
+    inputs.property("michiLabCaPath", caFile?.absolutePath ?: "")
+    if (caFile != null && caFile.exists()) {
+        inputs.file(caFile)
+    }
+    outputs.dir(output)
+    doLast {
+        val root = output.get().asFile
+        root.deleteRecursively()
+        val file = caFile ?: return@doLast
+        val ca = MichiLabCaPolicy.load(file).getOrElse { failure ->
+            error(failure.message ?: "michiLabCa is invalid")
+        }
+        val raw = File(root, "raw").apply { mkdirs() }
+        File(raw, "michi_lab_ca.pem").writeBytes(ca.bytes)
+        val xml = File(root, "xml").apply { mkdirs() }
+        File(xml, "network_security_config.xml")
+            .writeText(MichiLabCaPolicy.networkSecurityConfig())
+    }
+}
+android.sourceSets.getByName("debug").res.srcDir(michiLabResRoot)
+tasks.named("preBuild").configure { dependsOn(generateMichiLabTrust) }
+
 dependencies {
     implementation(project(":core"))
     implementation(project(":data"))
@@ -198,6 +232,8 @@ dependencies {
     testImplementation(libs.room.testing)
     testImplementation(libs.mockk)
     testImplementation(libs.ktor.client.mock)
+    testImplementation(libs.ktor.client.okhttp)
+    testImplementation(libs.okhttp)
     testImplementation(libs.ktor.client.content.negotiation)
     testImplementation(libs.ktor.serialization.kotlinx.json)
     testImplementation("androidx.test:core:1.6.1")

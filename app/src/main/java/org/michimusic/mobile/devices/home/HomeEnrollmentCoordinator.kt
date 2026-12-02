@@ -190,7 +190,7 @@ class HomeEnrollmentCoordinator(
                 .getOrElse { error ->
                     if (error is LinkException.ServerError &&
                         (error.code == "ENROLLMENT_NOT_FOUND" || error.code == "NOT_FOUND")) {
-                        membershipStore.clearPending(anchor.homeId)
+                        membershipStore.clearPendingIf(anchor.homeId, pending.requestId)
                         return Outcome.Rejected("expired")
                     }
                     return failure(error)
@@ -198,7 +198,7 @@ class HomeEnrollmentCoordinator(
             when (status.status) {
                 "pending" -> Outcome.Pending(status.requestId, pending.expiresAt)
                 "rejected", "expired" -> {
-                    membershipStore.clearPending(anchor.homeId)
+                    membershipStore.clearPendingIf(anchor.homeId, pending.requestId)
                     membershipStore.saveLastOutcome(
                         HomeMembershipStore.LastEnrollmentOutcome(
                             anchor.homeId, status.status, clock(),
@@ -310,13 +310,21 @@ class HomeEnrollmentCoordinator(
             sourceMichiId = anchor.sourceMichiId,
             membership = membership,
             storedAtMillis = clock(),
+            enrollmentRequestId = status.requestId,
         )
-        if (!membershipStore.saveMembership(record)) {
-            return Outcome.Failure("MEMBERSHIP_PERSISTENCE_FAILED", "No se pudo guardar la membresía")
+        return when (
+            membershipStore.saveMembershipIf(anchor.homeId, status.requestId, record)
+        ) {
+            MembershipWriteResult.SAVED -> Outcome.EnrolledOffline(membership)
+            MembershipWriteResult.SUPERSEDED -> Outcome.Failure(
+                "ENROLLMENT_SUPERSEDED",
+                "Una solicitud o membresía más reciente reemplazó esta aprobación",
+            )
+            MembershipWriteResult.STORAGE_FAILED -> Outcome.Failure(
+                "MEMBERSHIP_PERSISTENCE_FAILED",
+                "No se pudo guardar la membresía de forma durable",
+            )
         }
-        membershipStore.clearPending(anchor.homeId)
-        membershipStore.clearLastOutcome(anchor.homeId)
-        return Outcome.EnrolledOffline(membership)
     }
 
     private fun newClient(anchor: AirCatHomeAnchor, identity: MichiSigner): LinkClient =

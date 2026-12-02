@@ -146,6 +146,11 @@ class SyncViewModel(
     @Volatile private var verificationOverride:
         (suspend (DiscoveredPeer) -> MichiIdentityVerification?)? = null
 
+    /** M71-02 test seam: exercise the Home routing without a live authority. */
+    internal var homePairingRouteOverride:
+        (suspend (serverMichiId: String, homeId: String) ->
+            org.michimusic.mobile.devices.home.HomePairingRoute)? = null
+
     /** Test seam: the production verifier remains the default. */
     internal fun setDiscoveryVerifierForTest(
         verifier: (suspend (DiscoveredPeer) -> MichiIdentityVerification?)?,
@@ -203,6 +208,10 @@ class SyncViewModel(
     // A receiver's advertised service/type is not proof of identity, but it can
     // prevent offering an impossible physical-button workflow for Michi Stream.
     private var pairingTargetIsMichiStream = false
+    private val _pairingFlow = MutableStateFlow(PairingFlowState())
+    val pairingFlow: StateFlow<PairingFlowState> = _pairingFlow.asStateFlow()
+    @Volatile private var pairingPreparation: PairingPreparation? = null
+    @Volatile private var pairingRequestJob: kotlinx.coroutines.Job? = null
 
 
     val uiState: StateFlow<SyncUiState> = combine(
@@ -610,82 +619,423 @@ class SyncViewModel(
         "android_000000"
     }
 
-    fun preparePairing(peer: DiscoveredPeer, onStrategyResolved: (PairingStrategy, String) -> Unit) {
+    fun preparePairing(
+        peer: DiscoveredPeer,
+        onStrategyResolved: (PairingStrategy, String) -> Unit,
+    ) = preparePairingDetailed(peer) { preparation ->
+        onStrategyResolved(preparation.strategy, preparation.serverName)
+    }
+
+    /**
+     * MIM07/M1: verify the public identity and classify the only viable flow
+     * before any surface opens a PIN dialog. In R1.7.2 `/pair/start` is
+     * administrator-only; Mobile must never attempt it anonymously.
+     */
+    fun preparePairingDetailed(
+        peer: DiscoveredPeer,
+        onPreparation: (PairingPreparation) -> Unit,
+    ) {
         _error.value = null
         stopDiscovery()
+        val epoch = pairingEpoch.incrementAndGet()
         _connectionState.value = SyncConnectionState.CONNECTING
         pairingTargetIsMichiStream = isProvisionedMichiStream(peer.deviceType) ||
             peer.deviceType.equals("stream", ignoreCase = true)
         _connectedPeer.value = peer
-
-
-        viewModelScope.launch {
-            // Pairing signs every request, so it must wait for the real identity
-            // instead of blocking the main thread on the Keystore read.
+        _pairingFlow.value = PairingFlowState(
+            phase = PairingFlowPhase.VERIFYING_IDENTITY,
+            serverName = peer.alias,
+            message = "Verificando identidad del servidor…",
+        )
+        pairingRequestJob?.cancel()
+        pairingRequestJob = viewModelScope.launch {
             val identity = identityAuthority.await()
             if (identity == null) {
-                _connectionState.value = SyncConnectionState.ERROR
-                _error.value = "La identidad del dispositivo no está disponible. Reintentá en un momento."
+                finishPairingPreparation(epoch,
+                    PairingPreparation(
+                        PairingStrategy.LEGACY, peer.alias.ifBlank { "Michi Node" },
+                        PairingNextAction.BLOCKED_IDENTITY,
+                        message = "La identidad del dispositivo no está disponible. Reintentá en un momento.",
+                    ),
+                    onPreparation,
+                )
                 return@launch
             }
+            val scheme = if (peer.transport.equals("https", true)) "https" else "http"
             val client = LinkClient(
-                baseUrl = "http://${peer.ip}:${peer.port}",
+                baseUrl = "$scheme://${formatPairingHost(peer.ip)}:${peer.port}",
                 clientDeviceId = identity.michiId,
             )
             currentClient = client
-            val serverInfo = client.getServerInfo().getOrNull()
-            val resolvedDeviceId = resolveServerDeviceId(client, peer)
-            pairingTargetIsMichiStream = pairingTargetIsMichiStream ||
-                isProvisionedMichiStream(serverInfo?.service.orEmpty())
-            val authRefusal = org.michimusic.link.LinkAuthStrategyGate.refusal(serverInfo?.auth?.strategy)
-            if (authRefusal != null) {
-                _error.value = authRefusal
-                _connectionState.value = SyncConnectionState.ERROR
+            val infoResult = client.getServerInfo()
+            val serverInfo = infoResult.getOrNull()
+            if (serverInfo == null) {
                 client.close()
                 if (currentClient === client) currentClient = null
+                val cause = infoResult.exceptionOrNull()
+                val tlsProblem = cause is javax.net.ssl.SSLException ||
+                    cause?.cause is javax.net.ssl.SSLException ||
+                    cause?.message.orEmpty().contains("certificate", ignoreCase = true) ||
+                    cause?.message.orEmpty().contains("SSL", ignoreCase = true)
+                finishPairingPreparation(epoch,
+                    PairingPreparation(
+                        PairingStrategy.LEGACY, peer.alias.ifBlank { "Michi Node" },
+                        if (tlsProblem) {
+                            PairingNextAction.BLOCKED_TLS_UNTRUSTED
+                        } else {
+                            PairingNextAction.ERROR
+                        },
+                        message = if (tlsProblem) {
+                            "El certificado HTTPS de este servidor no es confiable para esta instalación. " +
+                                "En debug de laboratorio compilá con -PmichiLabCa; no se desactiva la validación TLS."
+                        } else {
+                            "No se pudo leer la identidad pública del servidor."
+                        },
+                    ),
+                    onPreparation,
+                )
                 return@launch
             }
-            val strategy = when {
-                serverInfo?.auth?.required == false -> PairingStrategy.ED25519_CHALLENGE
-                serverInfo != null && serverInfo.auth?.strategy?.isNotEmpty() == true -> serverInfo.effectiveAuthStrategy
-                peer.deviceType.lowercase() in listOf("receiver", "stream") -> {
-                    // Preprovisioned or trust-network receivers without explicit auth requirements don't demand button press
-                    if (!peer.authRequired && serverInfo?.auth?.required != true) PairingStrategy.ED25519_CHALLENGE
-                    else PairingStrategy.RECEIVER_BUTTON
-                }
-                peer.authRequired -> PairingStrategy.SERVER_CODE
-                else -> PairingStrategy.ED25519_CHALLENGE
+            pairingTargetIsMichiStream = pairingTargetIsMichiStream ||
+                isProvisionedMichiStream(serverInfo.service)
+
+            val remoteMichiId = serverInfo.michiId.orEmpty()
+            val remotePublicKey = serverInfo.publicKey.orEmpty()
+            if (remoteMichiId.isNotEmpty() && remotePublicKey.isNotEmpty() &&
+                !identity.verifyServerIdentity(remoteMichiId, remotePublicKey)
+            ) {
+                client.close()
+                finishPairingPreparation(epoch,
+                    PairingPreparation(
+                        PairingStrategy.LEGACY, serverInfo.effectiveName,
+                        PairingNextAction.BLOCKED_IDENTITY,
+                        serverMichiId = remoteMichiId,
+                        message = "La clave pública del servidor no coincide con su Michi ID.",
+                    ),
+                    onPreparation,
+                )
+                return@launch
             }
-            val existingDevice = registry.getDevice(resolvedDeviceId)
-            if (existingDevice != null && existingDevice.deviceToken.isNotEmpty()) {
-                client.deviceToken = existingDevice.deviceToken
-                if (client.getServerInfo().isSuccess) {
-                    _connectionState.value = SyncConnectionState.CONNECTED
+            val features = serverInfo.verifiedFeatures.orEmpty()
+            if ("endpoint_identity_proof_v1" in features) {
+                val proof = client.requestEndpointIdentityProof(
+                    expectedMichiId = remoteMichiId,
+                    expectedPublicKey = remotePublicKey,
+                    expectedServerBootId = serverInfo.serverBootId,
+                )
+                if (proof.isFailure) {
+                    client.close()
+                    finishPairingPreparation(epoch,
+                        PairingPreparation(
+                            PairingStrategy.LEGACY, serverInfo.effectiveName,
+                            PairingNextAction.BLOCKED_IDENTITY,
+                            serverMichiId = remoteMichiId,
+                            tlsReady = serverInfo.tlsReady,
+                            message = "El servidor no demostró posesión de su clave en este endpoint.",
+                        ),
+                        onPreparation,
+                    )
                     return@launch
                 }
             }
 
+            val homeCapable = serverInfo.michiHomeId.isNotBlank() ||
+                "home_tls_spki_pinned" in features ||
+                serverInfo.effectiveAuthStrategy == PairingStrategy.HOME_MEMBERSHIP
+            if (homeCapable) {
+                val prep = if (serverInfo.tlsReady == false) {
+                    PairingPreparation(
+                        PairingStrategy.HOME_MEMBERSHIP, serverInfo.effectiveName,
+                        PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED,
+                        serverMichiId = remoteMichiId,
+                        homeId = serverInfo.michiHomeId,
+                        tlsReady = false,
+                        message = "Este Home no tiene TLS configurado; Home/AirCat no están disponibles.",
+                    )
+                } else {
+                    val route = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        homePairingRouteOverride?.invoke(remoteMichiId, serverInfo.michiHomeId)
+                            ?: resolveHomePairingRoute(remoteMichiId, serverInfo.michiHomeId)
+                    }
+                    if (epoch != pairingEpoch.get()) {
+                        client.close()
+                        if (currentClient === client) currentClient = null
+                        return@launch
+                    }
+                    val action = when (route) {
+                        org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE ->
+                            PairingNextAction.CONNECTED
+                        org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY ->
+                            PairingNextAction.HOME_SESSION_RETRY
+                        org.michimusic.mobile.devices.home.HomePairingRoute.HOME_MEMBERSHIP_REVOKED ->
+                            PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED
+                        org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR ->
+                            PairingNextAction.HOME_ENROLLMENT_QR
+                    }
+                    if (route == org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE) {
+                        _connectionState.value = SyncConnectionState.CONNECTED
+                    }
+                    PairingPreparation(
+                        PairingStrategy.HOME_MEMBERSHIP, serverInfo.effectiveName,
+                        action,
+                        serverMichiId = remoteMichiId,
+                        homeId = serverInfo.michiHomeId,
+                        tlsReady = serverInfo.tlsReady,
+                        message = when (route) {
+                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE ->
+                                "Membresía y sesión Home verificadas; no hace falta un QR nuevo."
+                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY ->
+                                "Ya existe una membresía Home. No se pide otro QR; reintentá la sesión Home desde el detalle del dispositivo."
+                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_MEMBERSHIP_REVOKED ->
+                                "La membresía Home fue revocada; necesitás un QR administrativo nuevo."
+                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR ->
+                                "Este servidor requiere Home. Escaneá el QR administrativo Home; no se usa PIN legacy."
+                        },
+                    )
+                }
+                client.close()
+                if (currentClient === client) currentClient = null
+                finishPairingPreparation(epoch, prep, onPreparation)
+                return@launch
+            }
 
-            // Firmware-provisioned Michi Stream has no button. Reject an
-            // incompatible server-advertised legacy strategy rather than
-            // substituting auth methods or misleading the user.
-            if (refusesPhysicalButtonForMichiStream(
-                    peer.deviceType, serverInfo?.service.orEmpty(), strategy.name,
-                )) {
-                _error.value = STREAM_PROVISIONING_GUIDANCE
-                _connectionState.value = SyncConnectionState.ERROR
+            val existingDevice = registry.getDevice(
+                serverInfo.effectiveServerId.ifEmpty { peer.deviceId },
+            )
+            if (epoch != pairingEpoch.get()) {
                 client.close()
                 if (currentClient === client) currentClient = null
                 return@launch
             }
-            _pairingStrategy.value = strategy
+            if (existingDevice != null && existingDevice.deviceToken.isNotEmpty()) {
+                client.deviceToken = existingDevice.deviceToken
+                client.sessionToken = existingDevice.deviceToken
+                // MM17: a token plus public /server/info is not a session. Prove
+                // access through a protected operation before CONNECTED.
+                if (client.getPlaybackState().isSuccess) {
+                    _connectionState.value = SyncConnectionState.CONNECTED
+                    finishPairingPreparation(epoch,
+                        PairingPreparation(
+                            PairingStrategy.SERVER_CODE, serverInfo.effectiveName,
+                            PairingNextAction.CONNECTED,
+                            serverMichiId = remoteMichiId,
+                            tlsReady = serverInfo.tlsReady,
+                            message = "Sesión verificada con una operación protegida.",
+                        ),
+                        onPreparation,
+                    )
+                    return@launch
+                }
+            }
 
-            _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
-            val serverName = serverInfo?.effectiveName ?: peer.alias.ifEmpty { "Michi Node" }
-            onStrategyResolved(strategy, serverName)
+            val microServer = serverInfo.service.equals("michi-micro-server", ignoreCase = true)
+            val strategy = when {
+                serverInfo.auth?.required == false -> PairingStrategy.ED25519_CHALLENGE
+                serverInfo.auth?.strategy?.isNotEmpty() == true -> serverInfo.effectiveAuthStrategy
+                peer.deviceType.lowercase() in listOf("receiver", "stream") -> {
+                    if (!peer.authRequired && serverInfo.auth?.required != true) {
+                        PairingStrategy.ED25519_CHALLENGE
+                    } else PairingStrategy.RECEIVER_BUTTON
+                }
+                peer.authRequired -> PairingStrategy.SERVER_CODE
+                else -> PairingStrategy.ED25519_CHALLENGE
+            }
+            if (refusesPhysicalButtonForMichiStream(
+                    peer.deviceType, serverInfo.service, strategy.name,
+                )) {
+                client.close()
+                finishPairingPreparation(epoch,
+                    PairingPreparation(
+                        strategy, serverInfo.effectiveName,
+                        PairingNextAction.BLOCKED_ADMIN_ONLY,
+                        serverMichiId = remoteMichiId,
+                        message = STREAM_PROVISIONING_GUIDANCE,
+                    ),
+                    onPreparation,
+                )
+                return@launch
+            }
+            val prep = when {
+                strategy == PairingStrategy.SERVER_CODE && microServer -> PairingPreparation(
+                    strategy, serverInfo.effectiveName, PairingNextAction.LEGACY_ADMIN_QR,
+                    serverMichiId = remoteMichiId,
+                    tlsReady = serverInfo.tlsReady,
+                    message = "R1.7.2 exige que el administrador genere el QR legacy. Escanealo desde la WebUI; Mobile no llama /pair/start anónimo.",
+                )
+                strategy == PairingStrategy.SERVER_CODE -> PairingPreparation(
+                    strategy, serverInfo.effectiveName, PairingNextAction.LEGACY_ADMIN_QR,
+                    serverMichiId = remoteMichiId,
+                    tlsReady = serverInfo.tlsReady,
+                    message = "Este servidor no ofrece un inicio de pairing anónimo. Escaneá un QR autorizado por su administrador.",
+                )
+                strategy == PairingStrategy.HOME_MEMBERSHIP -> PairingPreparation(
+                    strategy, serverInfo.effectiveName, PairingNextAction.HOME_ENROLLMENT_QR,
+                    serverMichiId = remoteMichiId,
+                    homeId = serverInfo.michiHomeId,
+                    tlsReady = serverInfo.tlsReady,
+                    message = "Este servidor requiere enrollment Home.",
+                )
+                strategy == PairingStrategy.RECEIVER_BUTTON -> PairingPreparation(
+                    strategy, serverInfo.effectiveName, PairingNextAction.RECEIVER_BUTTON,
+                    serverMichiId = remoteMichiId,
+                    tlsReady = serverInfo.tlsReady,
+                    message = "Confirmá el botón físico del receptor.",
+                )
+                strategy == PairingStrategy.ED25519_CHALLENGE -> PairingPreparation(
+                    strategy, serverInfo.effectiveName, PairingNextAction.ED25519_CHALLENGE,
+                    serverMichiId = remoteMichiId,
+                    tlsReady = serverInfo.tlsReady,
+                    message = "Verificación criptográfica sin PIN.",
+                )
+                strategy == PairingStrategy.PLAYER_PASSWORD || strategy == PairingStrategy.LEGACY ->
+                    PairingPreparation(
+                        strategy, serverInfo.effectiveName, PairingNextAction.PLAYER_PASSWORD,
+                        serverMichiId = remoteMichiId,
+                        tlsReady = serverInfo.tlsReady,
+                        message = "Este reproductor solicita credenciales propias.",
+                    )
+                else -> PairingPreparation(
+                    strategy, serverInfo.effectiveName, PairingNextAction.BLOCKED_ADMIN_ONLY,
+                    serverMichiId = remoteMichiId,
+                    message = "No hay un flujo de pairing canónico disponible.",
+                )
+            }
+            _pairingStrategy.value = strategy
+            if (prep.action != PairingNextAction.CONNECTED) {
+                _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
+            }
+            finishPairingPreparation(epoch, prep, onPreparation)
         }
     }
 
+
+    /**
+     * M71-02: prefer a durable Home membership over a new QR. The protected
+     * read is the only thing that can turn a lease into CONNECTED.
+     */
+    private suspend fun resolveHomePairingRoute(
+        serverMichiId: String,
+        homeId: String,
+    ): org.michimusic.mobile.devices.home.HomePairingRoute {
+        val anchor = airCatHomeTrust?.anchorForSource(serverMichiId)
+            ?: return org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR
+        if (homeId.isNotBlank() && anchor.homeId != homeId) {
+            return org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR
+        }
+        val authority = homeSessionAuthority
+            ?: return org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY
+        val state = authority.state.value
+        val revokedNow = state.phase ==
+            org.michimusic.mobile.devices.home.HomeSessionPhase.REVOKED &&
+            (state.homeId.orEmpty().isBlank() || state.homeId == anchor.homeId)
+        val membership = runCatching {
+            homeMembershipStore.loadMembership(anchor.homeId)
+        }.getOrNull() != null
+        if (!membership) {
+            return org.michimusic.mobile.devices.home.decideHomePairingRoute(
+                hasAnchor = true,
+                hasMembership = false,
+                revoked = revokedNow,
+                protectedOperationVerified = false,
+            )
+        }
+        if (revokedNow) {
+            return org.michimusic.mobile.devices.home.HomePairingRoute.HOME_MEMBERSHIP_REVOKED
+        }
+        val lease = authority.ensureAuthenticated(anchor)
+        val leaseVerified = lease.getOrNull()?.let { current ->
+            current.client.getPlaybackState().isSuccess
+        } == true
+        val revokedAfter = authority.state.value.phase ==
+            org.michimusic.mobile.devices.home.HomeSessionPhase.REVOKED &&
+            (authority.state.value.homeId.orEmpty().isBlank() ||
+                authority.state.value.homeId == anchor.homeId)
+        return org.michimusic.mobile.devices.home.decideHomePairingRoute(
+            hasAnchor = true,
+            hasMembership = true,
+            revoked = revokedAfter,
+            protectedOperationVerified = leaseVerified,
+        )
+    }
+
+    private fun finishPairingPreparation(
+        expectedEpoch: Long,
+        prep: PairingPreparation,
+        onPreparation: (PairingPreparation) -> Unit,
+    ) {
+        if (expectedEpoch != pairingEpoch.get()) return
+        pairingPreparation = prep
+        _pairingFlow.value = PairingFlowState(
+            phase = when (prep.action) {
+                PairingNextAction.HOME_ENROLLMENT_QR -> PairingFlowPhase.WAITING_FOR_HOME_QR
+                PairingNextAction.LEGACY_ADMIN_QR -> PairingFlowPhase.WAITING_FOR_LEGACY_QR
+                PairingNextAction.CONNECTED -> PairingFlowPhase.AUTHENTICATED
+                PairingNextAction.HOME_SESSION_RETRY -> PairingFlowPhase.ERROR
+                PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED,
+                PairingNextAction.BLOCKED_TLS_UNTRUSTED,
+                PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED,
+                PairingNextAction.BLOCKED_IDENTITY,
+                PairingNextAction.BLOCKED_ADMIN_ONLY,
+                PairingNextAction.ERROR -> PairingFlowPhase.REJECTED
+                else -> PairingFlowPhase.WAITING_FOR_PIN
+            },
+            strategy = prep.strategy,
+            serverName = prep.serverName,
+            serverMichiId = prep.serverMichiId,
+            homeId = prep.homeId,
+            tlsReady = prep.tlsReady,
+            action = prep.action,
+            message = prep.message,
+        )
+        if (prep.action == PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED ||
+            prep.action == PairingNextAction.BLOCKED_TLS_UNTRUSTED ||
+            prep.action == PairingNextAction.BLOCKED_MEMBERSHIP_REVOKED ||
+            prep.action == PairingNextAction.BLOCKED_IDENTITY ||
+            prep.action == PairingNextAction.BLOCKED_ADMIN_ONLY ||
+            prep.action == PairingNextAction.ERROR
+        ) {
+            _error.value = prep.message
+        }
+        onPreparation(prep)
+    }
+
+
+    /**
+     * M71-01: syntactic + local binding check for the URL declared by the real
+     * R1.7.3 legacy QR. The URL is only compared with the discovered peer; it is
+     * never used to create a client or to send the one-time code.
+     */
+    private fun legacyQrMatchesPeer(declaredUrl: String, peer: DiscoveredPeer): Boolean {
+        if (!org.michimusic.link.identity.PairingQrClassifier.isSafeDeclaredUrl(declaredUrl)) {
+            return false
+        }
+        val uri = runCatching { java.net.URI(declaredUrl) }.getOrNull() ?: return false
+        val expectedScheme = if (peer.serverTlsReady == true ||
+            peer.transport.equals("https", ignoreCase = true)
+        ) {
+            "https"
+        } else {
+            "http"
+        }
+        val expectedPort = if (peer.serverTlsReady == true) {
+            peer.serverTlsPort ?: peer.port
+        } else {
+            peer.port
+        }
+        val declaredHost = uri.host.orEmpty().trim('[', ']').lowercase()
+        val peerHost = peer.ip.trim('[', ']').lowercase()
+        val declaredPort = if (uri.port == -1) {
+            if (uri.scheme.equals("https", ignoreCase = true)) 443 else 80
+        } else {
+            uri.port
+        }
+        return uri.scheme.equals(expectedScheme, ignoreCase = true) &&
+            declaredHost == peerHost &&
+            declaredPort == expectedPort
+    }
+
+    private fun formatPairingHost(host: String): String =
+        if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
 
     fun startPairing(peer: DiscoveredPeer? = _connectedPeer.value, username: String = "", password: String = "", pin: String = "") {
         confirmPairing(pin = pin, username = username, password = password, peer = peer)
@@ -705,29 +1055,46 @@ class SyncViewModel(
 
         when (strategy) {
             PairingStrategy.HOME_MEMBERSHIP -> {
-                _error.value = org.michimusic.link.LinkAuthStrategyGate.refusal("HOME_MEMBERSHIP")
+                // MIM07/M2: Home is not a PIN fallback. The surface must open the
+                // administrative Home QR scanner and reuse the enrollment flow.
+                _error.value = "Este servidor requiere enrollment Home. Escaneá el QR administrativo Home en Michi Devices."
+                _pairingFlow.value = _pairingFlow.value.copy(
+                    phase = PairingFlowPhase.WAITING_FOR_HOME_QR,
+                    action = PairingNextAction.HOME_ENROLLMENT_QR,
+                    message = _error.value.orEmpty(),
+                )
                 _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
                 return
             }
             PairingStrategy.SERVER_CODE -> {
-                if (pin.isBlank()) {
-                    _error.value = "Se requiere el código PIN para este servidor"
-                    _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
-                    return
-                }
-                startCodePairing(client, pin)
+                // R1.7.2 `/pair/start` is admin-only. Mobile has no admin session,
+                // so the only legitimate path is a QR generated by the admin and
+                // claimed through the public endpoint. Never call pairStart here.
+                _error.value = "Este servidor requiere un QR legacy generado por su administrador. No se envía un PIN ni se llama /pair/start sin sesión admin."
+                _pairingFlow.value = _pairingFlow.value.copy(
+                    phase = PairingFlowPhase.WAITING_FOR_LEGACY_QR,
+                    action = PairingNextAction.LEGACY_ADMIN_QR,
+                    message = _error.value.orEmpty(),
+                )
+                _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
+                return
             }
             PairingStrategy.RECEIVER_BUTTON -> {
                 if (pin.isBlank()) {
-                    _error.value = "Este receptor requiere un PIN de confirmación"
+                    _error.value = "Este receptor requiere el código que muestra su pantalla"
                     _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
                     return
                 }
-                startCanonicalChallengePairing(client, strategy, pin, peer)
+                confirmReceiverPairing(pin) { success, message ->
+                    if (!success) _error.value = message
+                }
             }
             PairingStrategy.ED25519_CHALLENGE -> {
-                // Cryptographic challenge pairing (no PIN required)
-                startCanonicalChallengePairing(client, strategy, pin = "", peer = peer)
+                // R1.7.3 still requires the server-displayed PIN after the
+                // Ed25519 challenge. The UI starts the session and asks for it.
+                confirmReceiverPairing(pin) { success, message ->
+                    if (!success) _error.value = message
+                }
             }
             PairingStrategy.PLAYER_PASSWORD, PairingStrategy.LEGACY -> {
                 startLegacyPairing(client, username, password, peer)
@@ -796,6 +1163,13 @@ class SyncViewModel(
                     _pairConfirmResponse.value = confirmResp
                     _connectedPeer.value = peer
                     _connectionState.value = SyncConnectionState.PAIRED
+                    _pairingFlow.value = _pairingFlow.value.copy(
+                        phase = PairingFlowPhase.PAIRED,
+                        strategy = _pairingStrategy.value,
+                        serverName = device.deviceName,
+                        serverMichiId = remoteSrvId,
+                        message = "Vinculado; falta una operación protegida",
+                    )
                 }.onFailure { e ->
                     handlePairingFailure(Result.failure<Any>(e))
                 }
@@ -807,185 +1181,339 @@ class SyncViewModel(
     }
 
 
-    private fun startCanonicalChallengePairing(
+    private data class CanonicalPairSession(
+        val sessionId: String,
+        val strategy: PairingStrategy,
+        val peer: DiscoveredPeer?,
+        val client: LinkClient,
+        val serverMichiId: String,
+        val serverPublicKey: String,
+    )
+
+    // MIM07/M1/MM04: exactly one start and one confirm in flight. A duplicate
+    // tap or a recomposition must never open a second pairing session.
+    private val canonicalStartInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+    // M71-07: a late response from a previous preparation must never overwrite a
+    // newer pairing attempt for another server.
+    private val pairingEpoch = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile private var canonicalConfirmInFlight = false
+    @Volatile private var canonicalPairSession: CanonicalPairSession? = null
+
+    /**
+     * MIM07/M1: for a physical receiver the admin code is shown *after* the
+     * receiver enters pairing mode. Open the session first, then ask the human
+     * for the code, so `/pair/confirm` always reuses that exact session.
+     */
+    fun beginReceiverPairing(
+        peer: DiscoveredPeer,
+        onSessionReady: (Boolean, String) -> Unit,
+    ) = beginCanonicalPairing(peer, PairingStrategy.RECEIVER_BUTTON, onSessionReady)
+
+    /**
+     * M71-03/D: R1.7.3 pair/start always opens a PIN session, including the
+     * Ed25519 challenge strategy. Open it first, then let the authorized UI ask
+     * for the server-displayed code; never send a synthetic PIN.
+     */
+    fun beginChallengePairing(
+        peer: DiscoveredPeer,
+        onSessionReady: (Boolean, String) -> Unit,
+    ) = beginCanonicalPairing(peer, PairingStrategy.ED25519_CHALLENGE, onSessionReady)
+
+    private fun beginCanonicalPairing(
+        peer: DiscoveredPeer,
+        strategy: PairingStrategy,
+        onSessionReady: (Boolean, String) -> Unit,
+    ) {
+        val phase = _pairingFlow.value.phase
+        if (phase == PairingFlowPhase.STARTING_PAIRING ||
+            phase == PairingFlowPhase.CONFIRMING_PAIRING ||
+            (phase == PairingFlowPhase.WAITING_FOR_PIN && canonicalPairSession != null)
+        ) {
+            onSessionReady(false, "Ya hay una vinculación en curso para este dispositivo.")
+            return
+        }
+        val client = currentClient ?: LinkClient(
+            baseUrl = "${if (peer.transport.equals("https", true)) "https" else "http"}://" +
+                "${formatPairingHost(peer.ip)}:${peer.port}",
+            clientDeviceId = clientId,
+        )
+        if (currentClient == null) currentClient = client
+        requestCanonicalPairStart(client, strategy, peer) {
+            onSessionReady(true, "")
+        }
+    }
+
+    fun confirmReceiverPairing(
+        pin: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        val session = canonicalPairSession
+        if (session == null) {
+            onResult(
+                false,
+                "No hay una sesión de vinculación iniciada. Volvé a tocar Vincular para iniciarla.",
+            )
+            return
+        }
+        if (pin.isBlank()) {
+            onResult(false, "Ingresá el código que muestra el receptor.")
+            return
+        }
+        confirmCanonicalSession(session, pin, onResult)
+    }
+
+    private fun requestCanonicalPairStart(
         client: LinkClient,
         strategy: PairingStrategy,
-        pin: String,
-        peer: DiscoveredPeer?
+        peer: DiscoveredPeer?,
+        onStarted: (CanonicalPairSession) -> Unit,
     ) {
-        viewModelScope.launch {
-            val identity = identityAuthority.await()
-            if (identity == null) {
-                _connectionState.value = SyncConnectionState.ERROR
-                _error.value = "La identidad del dispositivo no está disponible. Reintentá en un momento."
-                return@launch
-            }
-            val nonce = identity.generateNonce()
-            val sig = identity.signChallenge(nonce)
-            val request = org.michimusic.link.dto.PairStartRequestDto(
-                deviceName = android.os.Build.MODEL,
-                deviceType = "mobile",
-                roles = listOf("remote_controller"),
-                authStrategy = if (strategy == PairingStrategy.RECEIVER_BUTTON) "RECEIVER_BUTTON" else "ED25519_CHALLENGE",
-                michiId = identity.michiId,
-                publicKey = identity.publicKeyBase64Url,
-                challengeNonce = nonce,
-                challengeSignature = sig,
-            )
-            client.pairStart(request).onSuccess { startResp ->
-                if (!identity.verifyServerIdentity(startResp.serverMichiId, startResp.serverPublicKey)) {
-                    _error.value = "Identity mismatch: La clave pública del servidor no coincide con su Michi ID."
+        if (!canonicalStartInFlight.compareAndSet(false, true)) return
+        _pairingFlow.value = _pairingFlow.value.copy(
+            phase = PairingFlowPhase.STARTING_PAIRING,
+            strategy = strategy,
+            serverName = peer?.alias ?: _pairingFlow.value.serverName,
+            action = if (strategy == PairingStrategy.RECEIVER_BUTTON) {
+                PairingNextAction.RECEIVER_BUTTON
+            } else {
+                PairingNextAction.ED25519_CHALLENGE
+            },
+            message = "Iniciando sesión de vinculación…",
+        )
+        // The preparation job has already finished; cancelling it here also
+        // guarantees that only one transport is used for this attempt.
+        pairingRequestJob?.cancel()
+        pairingRequestJob = viewModelScope.launch {
+            try {
+                val identity = identityAuthority.await()
+                if (identity == null) {
                     _connectionState.value = SyncConnectionState.ERROR
-                    return@onSuccess
+                    _error.value = "La identidad del dispositivo no está disponible. Reintentá en un momento."
+                    _pairingFlow.value = _pairingFlow.value.copy(
+                        phase = PairingFlowPhase.REJECTED,
+                        message = _error.value.orEmpty(),
+                    )
+                    return@launch
                 }
-                _connectionState.value = SyncConnectionState.PAIRING
-                
-                val confirmReq = org.michimusic.link.dto.PairConfirmRequestDto(
-                    sessionId = startResp.sessionId,
-                    pin = if (strategy == PairingStrategy.ED25519_CHALLENGE) null else pin,
+                val nonce = identity.generateNonce()
+                val signature = identity.signChallenge(nonce)
+                val request = org.michimusic.link.dto.PairStartRequestDto(
+                    deviceName = android.os.Build.MODEL,
+                    deviceType = "mobile",
+                    roles = listOf("remote_controller"),
+                    authStrategy = strategy.name,
                     michiId = identity.michiId,
                     publicKey = identity.publicKeyBase64Url,
+                    challengeNonce = nonce,
+                    challengeSignature = signature,
                 )
-                client.pairConfirm(confirmReq).onSuccess { confirmResp ->
-                    val effectiveToken = confirmResp.token
-                    val serverInfo = client.getServerInfo().getOrNull()
-                    val remoteSrvId = serverInfo?.effectiveServerId ?: confirmResp.serverId.ifEmpty { startResp.serverMichiId }
-                    val assignedClientId = confirmResp.deviceId.ifEmpty { clientId }
-
-
-                    val device = org.michimusic.link.PairedDevice(
-                        deviceId = remoteSrvId,
-                        deviceName = serverInfo?.effectiveName ?: peer?.alias.orEmpty().ifEmpty { "Michi Node" },
-                        serviceType = serverInfo?.service ?: "",
-                        deviceToken = effectiveToken,
-                        refreshToken = confirmResp.refreshToken ?: "",
-                        permissions = emptyList(),
-                        roles = serverInfo?.roles ?: emptyList(),
-                        features = serverInfo?.effectiveFeatures ?: emptyList(),
-                        featuresMap = serverInfo?.features ?: emptyMap(),
-                        authStrategy = serverInfo?.effectiveAuthStrategy ?: (if (strategy == PairingStrategy.RECEIVER_BUTTON) PairingStrategy.RECEIVER_BUTTON else PairingStrategy.ED25519_CHALLENGE),
-                        tokenRefreshSupported = client.tokenRefreshSupported ?: false,
-                        pairedAt = System.currentTimeMillis(),
-                        lastUrl = client.baseUrl,
-                        serverId = remoteSrvId,
-                        michiId = startResp.serverMichiId,
-                        publicKey = startResp.serverPublicKey,
-                        identityScheme = serverInfo?.identityScheme ?: "ed25519-blake3-v1",
-                        remoteServerId = remoteSrvId,
-                        remoteMichiId = startResp.serverMichiId,
-                        remotePublicKey = startResp.serverPublicKey,
-                        pairedClientDeviceId = assignedClientId,
+                client.pairStart(request).onSuccess { startResp ->
+                    if (!identity.verifyServerIdentity(
+                            startResp.serverMichiId,
+                            startResp.serverPublicKey,
+                        )
+                    ) {
+                        _error.value =
+                            "Identity mismatch: La clave pública del servidor no coincide con su Michi ID."
+                        _pairingFlow.value = _pairingFlow.value.copy(
+                            phase = PairingFlowPhase.REJECTED,
+                            message = _error.value.orEmpty(),
+                        )
+                        _connectionState.value = SyncConnectionState.ERROR
+                        return@onSuccess
+                    }
+                    val session = CanonicalPairSession(
+                        sessionId = startResp.sessionId,
+                        strategy = strategy,
+                        peer = peer,
+                        client = client,
+                        serverMichiId = startResp.serverMichiId,
+                        serverPublicKey = startResp.serverPublicKey,
                     )
-                    registry.saveDevice(device)
-                    schedulePeriodicSyncIfEnabled()
-                    
-                    client.deviceToken = effectiveToken
-                    client.clientDeviceId = assignedClientId
-                    client.pairedClientDeviceId = assignedClientId
-                    _connectedPeer.value = peer
-                    _connectionState.value = SyncConnectionState.PAIRED
+                    canonicalPairSession = session
+                    _connectionState.value = SyncConnectionState.PAIRING
+                    _pairingFlow.value = _pairingFlow.value.copy(
+                        phase = PairingFlowPhase.WAITING_FOR_PIN,
+                        strategy = strategy,
+                        serverMichiId = startResp.serverMichiId,
+                        message = "Sesión iniciada. Ingresá el código que muestra el servidor.",
+                    )
+                    onStarted(session)
                 }.onFailure { e ->
                     handlePairingFailure(Result.failure<Any>(e))
                 }
-            }.onFailure { e ->
-                _error.value = "Error al iniciar emparejamiento canónico: ${e.message}"
-                _connectionState.value = SyncConnectionState.ERROR
+            } finally {
+                canonicalStartInFlight.set(false)
             }
         }
     }
 
-
-    private fun startCodePairing(client: LinkClient, pin: String) {
+    private fun confirmCanonicalSession(
+        session: CanonicalPairSession,
+        pin: String,
+        onResult: (Boolean, String) -> Unit = { _, _ -> },
+    ) {
+        if (canonicalConfirmInFlight) {
+            onResult(false, "La confirmación ya está en curso.")
+            return
+        }
+        canonicalConfirmInFlight = true
+        _pairingFlow.value = _pairingFlow.value.copy(
+            phase = PairingFlowPhase.CONFIRMING_PAIRING,
+            message = "Confirmando vinculación…",
+        )
         viewModelScope.launch {
-            val identity = identityAuthority.await()
-            if (identity == null) {
-                _connectionState.value = SyncConnectionState.ERROR
-                _error.value = "La identidad del dispositivo no está disponible. Reintentá en un momento."
-                return@launch
-            }
-            val nonce = identity.generateNonce()
-            val sig = identity.signChallenge(nonce)
-            val request = org.michimusic.link.dto.PairStartRequestDto(
-                deviceName = android.os.Build.MODEL,
-                deviceType = "mobile",
-                roles = listOf("remote_controller"),
-                authStrategy = "SERVER_CODE",
-                michiId = identity.michiId,
-                publicKey = identity.publicKeyBase64Url,
-                challengeNonce = nonce,
-                challengeSignature = sig,
-            )
-            client.pairStart(request).onSuccess { startResp ->
-                if (!identity.verifyServerIdentity(startResp.serverMichiId, startResp.serverPublicKey)) {
-                    _error.value = "Identity mismatch: La clave pública del servidor no coincide con su Michi ID."
-                    _connectionState.value = SyncConnectionState.ERROR
-                    return@onSuccess
+            try {
+                val identity = identityAuthority.await()
+                if (identity == null) {
+                    _error.value = "La identidad del dispositivo no está disponible."
+                    _pairingFlow.value = _pairingFlow.value.copy(
+                        phase = PairingFlowPhase.ERROR,
+                        message = _error.value.orEmpty(),
+                    )
+                    onResult(false, _error.value.orEmpty())
+                    return@launch
                 }
-                _pairStartResponse.value = org.michimusic.link.dto.LegacyPairStartResponseDto(
-                    pairingId = startResp.sessionId,
-                    serverDeviceId = startResp.serverMichiId
-                )
-                _connectionState.value = SyncConnectionState.PAIRING
-                
-                val confirmReq = org.michimusic.link.dto.PairConfirmRequestDto(
-                    sessionId = startResp.sessionId,
+                val request = org.michimusic.link.dto.PairConfirmRequestDto(
+                    sessionId = session.sessionId,
                     pin = pin,
                     michiId = identity.michiId,
                     publicKey = identity.publicKeyBase64Url,
                 )
-                client.pairConfirm(confirmReq).onSuccess { confirmResp ->
-                    val effectiveToken = confirmResp.token
-                    if (effectiveToken.isBlank()) {
-                        _error.value = "El código no otorgó un token válido"
-                        _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
-                        return@launch
+                session.client.pairConfirm(request).onSuccess { confirmResp ->
+                    if (canonicalPairSession?.sessionId == session.sessionId) {
+                        canonicalPairSession = null
                     }
-                    val serverInfo = client.getServerInfo().getOrNull()
-                    val remoteSrvId = serverInfo?.effectiveServerId ?: confirmResp.serverId.ifEmpty { startResp.serverMichiId }
-                    val assignedClientId = confirmResp.deviceId.ifEmpty { clientId }
-                    
-                    val device = PairedDevice(
-                        deviceId = remoteSrvId,
-                        deviceName = serverInfo?.effectiveName ?: "Michi Server",
-                        serviceType = serverInfo?.service ?: "",
-                        deviceToken = effectiveToken,
-                        refreshToken = confirmResp.refreshToken ?: "",
-                        permissions = emptyList(),
-                        roles = serverInfo?.roles ?: emptyList(),
-                        features = serverInfo?.effectiveFeatures ?: emptyList(),
-                        featuresMap = serverInfo?.features ?: emptyMap(),
-                        authStrategy = serverInfo?.effectiveAuthStrategy ?: PairingStrategy.SERVER_CODE,
-                        tokenRefreshSupported = client.tokenRefreshSupported ?: false,
-                        pairedAt = System.currentTimeMillis(),
-                        lastUrl = client.baseUrl,
-                        serverId = remoteSrvId,
-                        michiId = startResp.serverMichiId,
-                        publicKey = startResp.serverPublicKey,
-                        identityScheme = serverInfo?.identityScheme ?: "ed25519-blake3-v1",
-                        remoteServerId = remoteSrvId,
-                        remoteMichiId = startResp.serverMichiId,
-                        remotePublicKey = startResp.serverPublicKey,
-                        pairedClientDeviceId = assignedClientId,
+                    val device = persistCanonicalPairing(
+                        client = session.client,
+                        peer = session.peer,
+                        strategy = session.strategy,
+                        serverMichiId = session.serverMichiId,
+                        serverPublicKey = session.serverPublicKey,
+                        confirmResp = confirmResp,
                     )
-                    registry.saveDevice(device)
-                    schedulePeriodicSyncIfEnabled()
-                    
-                    client.deviceToken = effectiveToken
-                    client.clientDeviceId = assignedClientId
-                    client.pairedClientDeviceId = assignedClientId
-                    _connectionState.value = SyncConnectionState.PAIRED
-                }.onFailure { handlePairingFailure(Result.failure<Any>(it)) }
-            }.onFailure { e ->
-                _error.value = "Error al iniciar emparejamiento por código: ${e.message}"
-                _connectionState.value = SyncConnectionState.ERROR
+                    _pairingFlow.value = _pairingFlow.value.copy(
+                        phase = PairingFlowPhase.PAIRED,
+                        strategy = session.strategy,
+                        serverName = device.deviceName,
+                        serverMichiId = session.serverMichiId,
+                        message = "Vinculado; falta una operación protegida",
+                    )
+                    onResult(true, "Dispositivo vinculado")
+                }.onFailure { e ->
+                    val (phase, message) = canonicalPairingFailure(e)
+                    // A rejected/expired session cannot be retried; a wrong code
+                    // keeps it so the human can use the remaining attempts.
+                    if (phase == PairingFlowPhase.EXPIRED &&
+                        canonicalPairSession?.sessionId == session.sessionId
+                    ) {
+                        canonicalPairSession = null
+                    }
+                    _pairingFlow.value = _pairingFlow.value.copy(phase = phase, message = message)
+                    _error.value = message
+                    _connectionState.value = when (phase) {
+                        PairingFlowPhase.EXPIRED -> SyncConnectionState.PAIRING_REQUIRED
+                        else -> SyncConnectionState.ERROR
+                    }
+                    onResult(false, message)
+                }
+            } finally {
+                canonicalConfirmInFlight = false
             }
         }
     }
 
+    private fun canonicalPairingFailure(error: Throwable): Pair<PairingFlowPhase, String> {
+        val raw = error.message.orEmpty()
+        val code = (error as? LinkException.ServerError)?.code.orEmpty()
+        return when {
+            error is LinkException.RateLimited -> {
+                val retry = error.retryAfterSeconds
+                val whenText = if (retry != null) " Reintentá en $retry s." else ""
+                PairingFlowPhase.REJECTED to
+                    "Demasiados intentos.$whenText"
+            }
+            error is LinkException.Unauthorized ||
+                error is LinkException.Forbidden ||
+                error is LinkException.InvalidCredentials ||
+                code in setOf("INVALID_PIN", "BAD_PIN", "UNAUTHORIZED", "PAIRING_REJECTED") ->
+                PairingFlowPhase.REJECTED to "El código fue rechazado por el servidor."
+            code == "RATE_LIMITED" || raw.contains("429") ->
+                PairingFlowPhase.REJECTED to
+                    "Demasiados intentos. Esperá unos minutos y volvé a iniciar la vinculación."
+            error is LinkException.PairingRequired ||
+                code in setOf("PAIRING_EXPIRED", "QR_EXPIRED", "SESSION_EXPIRED") ||
+                raw.contains("410") || raw.contains("404") ->
+                PairingFlowPhase.EXPIRED to
+                    "La sesión de vinculación expiró o ya fue usada. Iniciá el pairing de nuevo."
+            raw.contains("Connect") || raw.contains("timeout", ignoreCase = true) ->
+                PairingFlowPhase.ERROR to "No se pudo conectar con el dispositivo."
+            else -> PairingFlowPhase.ERROR to
+                "No se pudo completar la vinculación: ${raw.ifBlank { "error desconocido" }}"
+        }
+    }
+
+    private suspend fun persistCanonicalPairing(
+        client: LinkClient,
+        peer: DiscoveredPeer?,
+        strategy: PairingStrategy,
+        serverMichiId: String,
+        serverPublicKey: String,
+        confirmResp: org.michimusic.link.dto.PairConfirmResponseDto,
+    ): org.michimusic.link.PairedDevice {
+        val effectiveToken = confirmResp.token
+        val serverInfo = client.getServerInfo().getOrNull()
+        val remoteSrvId = serverInfo?.effectiveServerId
+            ?: confirmResp.serverId.ifEmpty { serverMichiId }
+        val assignedClientId = confirmResp.deviceId.ifEmpty { clientId }
+        val device = org.michimusic.link.PairedDevice(
+            deviceId = remoteSrvId,
+            deviceName = serverInfo?.effectiveName ?: peer?.alias.orEmpty().ifEmpty { "Michi Node" },
+            serviceType = serverInfo?.service ?: "",
+            deviceToken = effectiveToken,
+            refreshToken = confirmResp.refreshToken ?: "",
+            permissions = emptyList(),
+            roles = serverInfo?.roles ?: emptyList(),
+            features = serverInfo?.effectiveFeatures ?: emptyList(),
+            featuresMap = serverInfo?.features ?: emptyMap(),
+            authStrategy = serverInfo?.effectiveAuthStrategy ?: strategy,
+            tokenRefreshSupported = client.tokenRefreshSupported ?: false,
+            pairedAt = System.currentTimeMillis(),
+            lastUrl = client.baseUrl,
+            serverId = remoteSrvId,
+            michiId = serverMichiId,
+            publicKey = serverPublicKey,
+            identityScheme = serverInfo?.identityScheme ?: "ed25519-blake3-v1",
+            remoteServerId = remoteSrvId,
+            remoteMichiId = serverMichiId,
+            remotePublicKey = serverPublicKey,
+            pairedClientDeviceId = assignedClientId,
+        )
+        registry.saveDevice(device)
+        schedulePeriodicSyncIfEnabled()
+        client.deviceToken = effectiveToken
+        client.clientDeviceId = assignedClientId
+        client.pairedClientDeviceId = assignedClientId
+        _connectedPeer.value = peer
+        _connectionState.value = SyncConnectionState.PAIRED
+        return device
+    }
 
     private fun handlePairingFailure(result: Result<*>) {
         val e = result.exceptionOrNull()
-        if (e is LinkException.InvalidCredentials) {
+        _pairingFlow.value = _pairingFlow.value.copy(
+            phase = PairingFlowPhase.REJECTED,
+            message = e?.message ?: "Emparejamiento rechazado",
+        )
+        if (e is LinkException.RateLimited) {
+            val retry = e.retryAfterSeconds
+            _error.value = if (retry != null) {
+                "Demasiados intentos; reintentá en $retry s."
+            } else {
+                "Demasiados intentos; esperá antes de reintentar."
+            }
+            _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
+        } else if (e is LinkException.InvalidCredentials) {
             _error.value = "Credenciales inválidas"
             _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
         } else {
@@ -994,6 +1522,31 @@ class SyncViewModel(
         }
     }
 
+
+    /** MIM07/M5: dismiss a terminal pairing message without touching the session. */
+    fun dismissPairingFlow() {
+        pairingPreparation = null
+        _pairingFlow.value = PairingFlowState()
+        _error.value = null
+    }
+
+    /** MIM07/M1: explicit cancellation closes the unverified transport. */
+    fun cancelPairing() {
+        pairingEpoch.incrementAndGet()
+        pairingRequestJob?.cancel()
+        pairingRequestJob = null
+        canonicalPairSession = null
+        canonicalConfirmInFlight = false
+        currentClient?.close()
+        currentClient = null
+        pairingPreparation = null
+        _pairingFlow.value = _pairingFlow.value.copy(
+            phase = PairingFlowPhase.CANCELLED,
+            message = "Vinculación cancelada",
+        )
+        _error.value = null
+        _connectionState.value = SyncConnectionState.DISCONNECTED
+    }
 
     fun connectToDevice(deviceId: String) {
         connectionManager.connect(deviceId)
@@ -1504,6 +2057,21 @@ class SyncViewModel(
 
 
     fun pairWithQr(qrData: String, pin: String, onResult: (Boolean, String) -> Unit = { _, _ -> }) {
+        when (val classified = org.michimusic.link.identity.PairingQrClassifier.classify(qrData)) {
+            is org.michimusic.link.identity.PairingQrPayload.HomeEnrollment -> {
+                onResult(false, "Este es un QR Home. Abrí Michi Devices, tocá Vincular y escanealo en el flujo Home; no se usa PIN legacy.")
+                return
+            }
+            is org.michimusic.link.identity.PairingQrPayload.LegacyServerCode -> {
+                claimLegacyServerQr(classified, onResult)
+                return
+            }
+            is org.michimusic.link.identity.PairingQrPayload.Invalid -> {
+                onResult(false, classified.message)
+                return
+            }
+            is org.michimusic.link.identity.PairingQrPayload.CanonicalLink -> Unit
+        }
         // Validating a pairing link verifies the server signature, so a missing
         // identity must fail honestly instead of signing with a placeholder.
         val identity = identityAuthority.peek()
@@ -1572,6 +2140,13 @@ class SyncViewModel(
                     client.clientDeviceId = assignedClientId
                     client.pairedClientDeviceId = assignedClientId
                     _connectionState.value = SyncConnectionState.PAIRED
+                    _pairingFlow.value = _pairingFlow.value.copy(
+                        phase = PairingFlowPhase.PAIRED,
+                        strategy = org.michimusic.link.dto.PairingStrategy.ED25519_CHALLENGE,
+                        serverName = device.deviceName,
+                        serverMichiId = canonicalQr.serverMichiId,
+                        message = "Vinculado; falta una operación protegida",
+                    )
                     onResult(true, "Dispositivo vinculado correctamente")
                 }.onFailure { err ->
                     val msg = when {
@@ -1588,6 +2163,198 @@ class SyncViewModel(
         }
     }
 
+
+    /**
+     * MIM07/M3: public legacy QR claim. The raw UUID is a one-time admin-issued
+     * secret; it is never sent to /pair/start and never combined with a PIN.
+     */
+    private fun claimLegacyServerQr(
+        payload: org.michimusic.link.identity.PairingQrPayload.LegacyServerCode,
+        onResult: (Boolean, String) -> Unit,
+    ) {
+        // Every failure of the claim must be visible in the pairing surface,
+        // not only in a transient snackbar.
+        val report: (Boolean, String) -> Unit = { ok, message ->
+            if (!ok) {
+                _pairingFlow.value = _pairingFlow.value.copy(
+                    phase = PairingFlowPhase.REJECTED,
+                    action = PairingNextAction.LEGACY_ADMIN_QR,
+                    message = message,
+                )
+            }
+            onResult(ok, message)
+        }
+        _pairingFlow.value = _pairingFlow.value.copy(
+            phase = PairingFlowPhase.STARTING_PAIRING,
+            action = PairingNextAction.LEGACY_ADMIN_QR,
+            message = "Reclamando QR legacy…",
+        )
+        val claimEpoch = pairingEpoch.incrementAndGet()
+        pairingRequestJob?.cancel()
+        pairingRequestJob = viewModelScope.launch {
+            val identity = identityAuthority.await()
+            if (identity == null) {
+                report(false, "La identidad del dispositivo no está disponible.")
+                return@launch
+            }
+            val declaredUrl = payload.declaredUrl
+            val connected = _connectedPeer.value
+            val peer = when {
+                connected != null -> connected
+                declaredUrl != null -> uiState.value.peers.firstOrNull {
+                    legacyQrMatchesPeer(declaredUrl, it)
+                }
+                else -> uiState.value.peers.singleOrNull()
+                    ?: uiState.value.peers.firstOrNull {
+                        it.service.equals("michi-micro-server", true)
+                    }
+            }
+            if (peer == null) {
+                report(
+                    false,
+                    "No hay un servidor descubierto que coincida con este QR. " +
+                        "Abrí Michi Devices, esperá el descubrimiento y reintentá.",
+                )
+                return@launch
+            }
+            // M71-01: the URL declared inside the QR is never dialled. It must
+            // describe the already discovered peer exactly; otherwise a QR could
+            // redirect a one-time secret to a different host or port.
+            if (declaredUrl != null && !legacyQrMatchesPeer(declaredUrl, peer)) {
+                report(
+                    false,
+                    "El QR declara un servidor distinto del descubierto " +
+                        "(${peer.ip}:${peer.port}). No se envía el código a otro endpoint.",
+                )
+                return@launch
+            }
+            val base = if (peer.serverTlsReady == true && peer.serverTlsPort != null) {
+                "https://${formatPairingHost(peer.ip)}:${peer.serverTlsPort}"
+            } else {
+                "${peer.transport.ifBlank { "http" }}://${formatPairingHost(peer.ip)}:${peer.port}"
+            }
+            val client = LinkClient(baseUrl = base, clientDeviceId = identity.michiId)
+            try {
+                val info = client.getServerInfo().getOrNull()
+                if (info == null) {
+                    report(false, "No se pudo verificar el servidor antes del claim.")
+                    return@launch
+                }
+                val infoId = info.michiId.orEmpty()
+                val infoKey = info.publicKey.orEmpty()
+                if (infoId.isNotEmpty() && infoKey.isNotEmpty() &&
+                    !identity.verifyServerIdentity(infoId, infoKey)
+                ) {
+                    report(false, "La identidad pública del servidor no coincide con su Michi ID.")
+                    return@launch
+                }
+                val infoFeatures = info.verifiedFeatures.orEmpty()
+                if ("endpoint_identity_proof_v1" in infoFeatures) {
+                    val proof = client.requestEndpointIdentityProof(
+                        expectedMichiId = infoId,
+                        expectedPublicKey = infoKey,
+                        expectedServerBootId = info.serverBootId,
+                    )
+                    if (proof.isFailure) {
+                        report(
+                            false,
+                            "El servidor no demostró posesión de su clave en este endpoint.",
+                        )
+                        return@launch
+                    }
+                }
+                if (info.michiHomeId.isNotBlank() ||
+                    "home_tls_spki_pinned" in info.verifiedFeatures.orEmpty() ||
+                    info.effectiveAuthStrategy == PairingStrategy.HOME_MEMBERSHIP
+                ) {
+                    report(false, "Este servidor ahora requiere Home. Escaneá el QR administrativo Home; no se reclama un token legacy.")
+                    return@launch
+                }
+                val claim = client.claimQr(
+                    payload.code,
+                    org.michimusic.link.dto.QrClaimRequest(clientDeviceId = identity.michiId),
+                ).getOrElse { error ->
+                    val message = when {
+                        error is LinkException.RateLimited -> {
+                            val retry = error.retryAfterSeconds
+                            if (retry != null) {
+                                "Demasiados intentos; esperá $retry s y generá un QR nuevo."
+                            } else {
+                                "Demasiados intentos; esperá y generá un QR nuevo."
+                            }
+                        }
+                        error.message?.contains("404") == true -> "QR legacy expirado o no encontrado."
+                        error.message?.contains("410") == true -> "QR legacy ya fue reclamado."
+                        else -> "No se pudo reclamar el QR legacy: ${error.message.orEmpty()}"
+                    }
+                    report(false, message)
+                    return@launch
+                }
+                val token = claim.deviceToken
+                if (token.isBlank()) {
+                    report(false, "El claim no devolvió un token de dispositivo.")
+                    return@launch
+                }
+                if (claimEpoch != pairingEpoch.get()) {
+                    report(false, "La vinculación quedó obsoleta porque cambió el servidor objetivo.")
+                    return@launch
+                }
+                val remoteSrvId = info.effectiveServerId.ifEmpty { peer.deviceId }
+                val assignedClientId = claim.deviceId.ifEmpty { identity.michiId }
+                val device = PairedDevice(
+                    deviceId = remoteSrvId,
+                    deviceName = info.effectiveName.ifEmpty { peer.alias.ifBlank { "Michi Server" } },
+                    serviceType = info.service,
+                    deviceToken = token,
+                    refreshToken = claim.refreshToken,
+                    permissions = emptyList(),
+                    roles = info.roles,
+                    features = info.effectiveFeatures,
+                    featuresMap = info.features.orEmpty(),
+                    authStrategy = PairingStrategy.SERVER_CODE,
+                    tokenRefreshSupported = claim.refreshToken.isNotBlank() &&
+                        (client.tokenRefreshSupported ?: false),
+                    pairedAt = System.currentTimeMillis(),
+                    lastUrl = base,
+                    serverId = remoteSrvId,
+                    michiId = infoId,
+                    publicKey = infoKey,
+                    identityScheme = info.identityScheme ?: "ed25519-blake3-v1",
+                    remoteServerId = remoteSrvId,
+                    remoteMichiId = infoId,
+                    remotePublicKey = infoKey,
+                    pairedClientDeviceId = assignedClientId,
+                )
+                registry.saveDevice(device)
+                schedulePeriodicSyncIfEnabled()
+                client.deviceToken = token
+                client.sessionToken = token
+                client.clientDeviceId = assignedClientId
+                client.pairedClientDeviceId = assignedClientId
+                _connectedPeer.value = peer
+                // A QR claim is a pairing receipt, not a session. Only a protected
+                // operation may promote it to CONNECTED.
+                val protected = client.getPlaybackState().isSuccess
+                _connectionState.value = if (protected) {
+                    SyncConnectionState.CONNECTED
+                } else {
+                    SyncConnectionState.PAIRED
+                }
+                _pairingFlow.value = _pairingFlow.value.copy(
+                    phase = if (protected) PairingFlowPhase.AUTHENTICATED else PairingFlowPhase.PAIRED,
+                    strategy = PairingStrategy.SERVER_CODE,
+                    serverName = device.deviceName,
+                    serverMichiId = infoId,
+                    tlsReady = info.tlsReady,
+                    message = if (protected) "Vinculado y verificado" else "Vinculado; falta una lectura protegida",
+                )
+                report(true, if (protected) "Dispositivo vinculado y verificado" else "Dispositivo vinculado; el servidor aún no confirmó una operación protegida")
+            } finally {
+                client.close()
+                if (currentClient === client) currentClient = null
+            }
+        }
+    }
 
     fun clearError() { _error.value = null }
 

@@ -244,6 +244,13 @@ class UI8PlaylistCatalogAppearanceTest {
         compose.waitUntil(5_000) {
             prefs.getFloat(playlistVisualKey("p-save", "banner_scale"), 1f) >= 1.5f
         }
+        // The durable write can land before the dialog leaves composition on a
+        // slow CI worker; assert the user-visible postcondition, not a race.
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("playlist_visual_editor")
+                .fetchSemanticsNodes()
+                .isEmpty()
+        }
         compose.onAllNodesWithTag("playlist_visual_editor").assertCountEquals(0)
 
         assertEquals(2f, prefs.getFloat(playlistVisualKey("p-save", "cover_scale"), 1f), 0.001f)

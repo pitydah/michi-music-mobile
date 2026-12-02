@@ -192,8 +192,12 @@ internal class MichiLinkTrustController(
                         sourceMichiId = sourceId,
                         phase = when ((error as? HomeSessionException)?.code) {
                             "MEMBER_REVOKED" -> HomeEnrollmentPhase.REVOKED
-                            "TLS_REQUIRED", "TLS_PIN_INVALID", "TLS_TRUST_FAILED" -> HomeEnrollmentPhase.ERROR
-                            "IDENTITY_CHANGED", "IDENTITY_MISMATCH" -> HomeEnrollmentPhase.ERROR
+                            "MEMBERSHIP_STALE" -> HomeEnrollmentPhase.STALE
+                            "MEMBERSHIP_STORE_CORRUPT" -> HomeEnrollmentPhase.STORE_CORRUPT
+                            "TLS_REQUIRED", "TLS_PIN_INVALID", "TLS_TRUST_FAILED",
+                            "IDENTITY_CHANGED", "IDENTITY_MISMATCH",
+                            "SESSION_STORE_UNAVAILABLE", "MEMBERSHIP_STORE_UNAVAILABLE",
+                            "MEMBERSHIP_SUPERSEDED" -> HomeEnrollmentPhase.ERROR
                             else -> HomeEnrollmentPhase.ENROLLED_OFFLINE
                         },
                         message = error?.message ?: "No se pudo autenticar la sesión Home",

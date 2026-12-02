@@ -83,11 +83,13 @@ data class DeviceUiItem(
             HomeEnrollmentSurfacePhase.PENDING_APPROVAL -> MichiDevicePhase.PENDING
             HomeEnrollmentSurfacePhase.AUTHENTICATING -> MichiDevicePhase.AUTHENTICATING
             HomeEnrollmentSurfacePhase.RECONNECTING -> MichiDevicePhase.RECONNECTING
-            HomeEnrollmentSurfacePhase.ERROR -> MichiDevicePhase.PROTOCOL_ERROR
+            HomeEnrollmentSurfacePhase.ERROR,
+            HomeEnrollmentSurfacePhase.STORE_CORRUPT -> MichiDevicePhase.PROTOCOL_ERROR
             HomeEnrollmentSurfacePhase.TLS_NOT_CONFIGURED -> MichiDevicePhase.TLS_NOT_CONFIGURED
             HomeEnrollmentSurfacePhase.NOT_LINKED,
             HomeEnrollmentSurfacePhase.IDENTITY_UNKNOWN,
             HomeEnrollmentSurfacePhase.ANCHORED,
+            HomeEnrollmentSurfacePhase.STALE,
             HomeEnrollmentSurfacePhase.REJECTED -> MichiDevicePhase.NOT_LINKED
             HomeEnrollmentSurfacePhase.ENROLLED -> MichiDevicePhase.MEMBER
             HomeEnrollmentSurfacePhase.AUTHENTICATED, null -> phase
@@ -190,7 +192,8 @@ data class DeviceUiItem(
                     MichiDevicePhase.AUTHENTICATING
                 homeEnrollment == HomeEnrollmentSurfacePhase.RECONNECTING ->
                     MichiDevicePhase.RECONNECTING
-                homeEnrollment == HomeEnrollmentSurfacePhase.ERROR ->
+                homeEnrollment == HomeEnrollmentSurfacePhase.ERROR ||
+                    homeEnrollment == HomeEnrollmentSurfacePhase.STORE_CORRUPT ->
                     MichiDevicePhase.PROTOCOL_ERROR
                 homeEnrollment == HomeEnrollmentSurfacePhase.TLS_NOT_CONFIGURED ->
                     MichiDevicePhase.TLS_NOT_CONFIGURED

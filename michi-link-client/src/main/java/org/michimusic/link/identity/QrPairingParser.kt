@@ -15,6 +15,31 @@ class QrPairingParser(private val identity: MichiIdentity) {
     companion object {
         const val MAX_QR_URI_LENGTH = 1024
         private val UUID_REGEX = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+        private val ID_REGEX = Regex("^[A-Za-z0-9_-]{43}$")
+
+        /**
+         * M71-01: strict entry point for the R1.7.3 legacy QR. It shares the
+         * classifier so the accepted grammar has exactly one owner.
+         */
+        fun parseLegacyServerCodeV1(raw: String): Result<PairingQrPayload.LegacyServerCode> {
+            val classified = PairingQrClassifier.classify(raw)
+            return when (classified) {
+                is PairingQrPayload.LegacyServerCode -> {
+                    if (classified.declaredUrl == null) {
+                        Result.failure(
+                            IllegalArgumentException("El QR no es un payload legacy michi/v1."),
+                        )
+                    } else {
+                        Result.success(classified)
+                    }
+                }
+                is PairingQrPayload.Invalid ->
+                    Result.failure(IllegalArgumentException(classified.message))
+                else -> Result.failure(
+                    IllegalArgumentException("El QR no es un payload legacy michi/v1."),
+                )
+            }
+        }
     }
 
     fun parseAndValidate(qrContent: String): Result<CanonicalQrPairing> {
@@ -43,6 +68,12 @@ class QrPairingParser(private val identity: MichiIdentity) {
             val expiresAtStr = uri.getQueryParameter("expires_at") ?: return Result.failure(IllegalArgumentException("Falta expires_at"))
             val endpoint = uri.getQueryParameter("endpoint") ?: return Result.failure(IllegalArgumentException("Falta endpoint"))
 
+            if (!ID_REGEX.matches(serverMichiId)) {
+                return Result.failure(IllegalArgumentException("server_michi_id inválido"))
+            }
+            if (!ID_REGEX.matches(serverPublicKey)) {
+                return Result.failure(IllegalArgumentException("server_public_key inválida"))
+            }
             if (!UUID_REGEX.matches(sessionId)) {
                 return Result.failure(IllegalArgumentException("session_id inválido en QR: debe ser un UUID estándar."))
             }
@@ -52,8 +83,9 @@ class QrPairingParser(private val identity: MichiIdentity) {
             }
 
             val endpointUri = Uri.parse(endpoint)
-            if (endpointUri.host.isNullOrBlank()) {
-                return Result.failure(IllegalArgumentException("endpoint inválido en QR: host ausente."))
+            if (endpointUri.host.isNullOrBlank() || endpointUri.userInfo != null ||
+                endpointUri.fragment != null) {
+                return Result.failure(IllegalArgumentException("endpoint inválido en QR: host/credenciales/fragmento inválidos."))
             }
 
             val expiresAt = try {

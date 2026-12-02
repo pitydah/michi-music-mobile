@@ -1,6 +1,8 @@
 package org.michimusic.link.home
 
 import kotlinx.serialization.SerialName
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 /**
@@ -8,21 +10,26 @@ import kotlinx.serialization.Serializable
  * Michi Link JSON Schemas at `8dad0fb5`; no legacy aliases are accepted here.
  */
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class HomeMembershipDto(
+    @EncodeDefault
     val version: Int = 1,
     @SerialName("home_id") val homeId: String,
     @SerialName("device_michi_id") val deviceMichiId: String,
     @SerialName("device_public_key") val devicePublicKey: String,
     @SerialName("device_type") val deviceType: String,
+    @EncodeDefault
     val roles: List<String> = emptyList(),
     @SerialName("issued_at") val issuedAt: String,
     val serial: Long,
     val signature: String,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class HomeEnrollmentChallengeRequestDto(
+    @EncodeDefault
     val purpose: String = "home_enrollment",
     @SerialName("home_id") val homeId: String,
     @SerialName("client_michi_id") val clientMichiId: String,
@@ -112,6 +119,8 @@ enum class HomeEnrollmentPhase {
     AUTHENTICATED_ONLINE,
     REJECTED,
     REVOKED,
+    STALE,
+    STORE_CORRUPT,
     ERROR,
 }
 

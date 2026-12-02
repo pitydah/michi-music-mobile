@@ -1,3 +1,5 @@
+@file:OptIn(org.michimusic.link.MichiTestOnly::class)
+
 package org.michimusic.mobile.devices.home
 
 import io.ktor.client.HttpClient
@@ -399,6 +401,55 @@ class HomeEnrollmentCoordinatorTest {
         assertTrue(store.pending.containsKey(homeId))
     }
 
+    @Test
+    fun `late approval cannot overwrite a newer membership or outcome`() = runTest {
+        val store = fake()
+        store.savePending(
+            HomeMembershipStore.PendingEnrollment(
+                challengeId, "claim-token-0123456789abcdef", homeId, serverMichiId,
+                "Pixel", listOf("mobile_player"), "", 1L,
+            ),
+        )
+        val newerMembership = Json.decodeFromString<org.michimusic.link.home.HomeMembershipDto>(membership)
+            .copy(serial = 3, roles = listOf("mobile_player"))
+        val newerRecord = HomeMembershipStore.MembershipRecord(
+            homeId = homeId,
+            sourceMichiId = serverMichiId,
+            membership = newerMembership,
+            storedAtMillis = 2L,
+            enrollmentRequestId = "newer-request",
+            sequence = 20L,
+        )
+        val engine = MockEngine {
+            // A concurrent newer enrollment completes while the old status
+            // response is still in flight. Its pending row is cleared and its
+            // membership/outcome are durable before the late N response arrives.
+            store.memberships[homeId] = newerRecord
+            store.outcomes[homeId] = HomeMembershipStore.LastEnrollmentOutcome(
+                homeId = homeId,
+                status = "approved",
+                storedAtMillis = 3L,
+                sequence = 21L,
+            )
+            store.pending.remove(homeId)
+            respond(
+                """{"request_id":"$challengeId","status":"approved","home_id":"$homeId",
+                    "home_root_public_key":"$rootKey","membership":$membership}""",
+                HttpStatusCode.OK, headers(),
+            )
+        }
+        val coordinator = HomeEnrollmentCoordinator({ signer }, store) { _, _, _ -> client(engine) }
+        val outcome = coordinator.refreshEnrollment(anchor)
+
+        assertEquals(
+            "ENROLLMENT_SUPERSEDED",
+            (outcome as HomeEnrollmentCoordinator.Outcome.Failure).code,
+        )
+        assertEquals("newer-request", store.memberships[homeId]?.enrollmentRequestId)
+        assertEquals(20L, store.memberships[homeId]?.sequence)
+        assertEquals("approved", store.outcomes[homeId]?.status)
+    }
+
     private class FakePersistence : HomeMembershipPersistence {
         val pending = mutableMapOf<String, HomeMembershipStore.PendingEnrollment>()
         val memberships = mutableMapOf<String, HomeMembershipStore.MembershipRecord>()
@@ -411,11 +462,18 @@ class HomeEnrollmentCoordinatorTest {
         }
         override fun loadPending(homeId: String) = pending[homeId]
         override fun clearPending(homeId: String): Boolean { pending.remove(homeId); return true }
+        override fun clearPendingIf(homeId: String, expectedRequestId: String): Boolean {
+            val current = pending[homeId] ?: return false
+            if (current.requestId != expectedRequestId) return false
+            pending.remove(homeId); return true
+        }
         override fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean {
             if (failMembershipWrites) return false
             memberships[record.homeId] = record; return true
         }
         override fun loadMembership(homeId: String) = memberships[homeId]
+        override fun readMembershipState(homeId: String): MembershipRead =
+            memberships[homeId]?.let { MembershipRead.Found(it) } ?: MembershipRead.Absent
         override fun saveLastOutcome(outcome: HomeMembershipStore.LastEnrollmentOutcome): Boolean {
             outcomes[outcome.homeId] = outcome; return true
         }
@@ -423,6 +481,23 @@ class HomeEnrollmentCoordinatorTest {
         override fun clearLastOutcome(homeId: String): Boolean { outcomes.remove(homeId); return true }
         override fun clearMembership(homeId: String): Boolean {
             memberships.remove(homeId); pending.remove(homeId); outcomes.remove(homeId); return true
+        }
+
+        override fun clearMembershipIf(
+            homeId: String,
+            expected: org.michimusic.link.home.HomeMembershipDto,
+        ): MembershipClearResult = synchronized(this) {
+            val current = memberships[homeId]
+            when {
+                current == null -> MembershipClearResult.CLEARED
+                current.membership != expected -> MembershipClearResult.SUPERSEDED
+                else -> {
+                    memberships.remove(homeId)
+                    pending.remove(homeId)
+                    outcomes.remove(homeId)
+                    MembershipClearResult.CLEARED
+                }
+            }
         }
     }
 }

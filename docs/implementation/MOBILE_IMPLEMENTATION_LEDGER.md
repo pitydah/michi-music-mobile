@@ -1965,3 +1965,116 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 7. Documentación, informes 12–15, gates JVM/lint/instrumentado y APK debug/release unsigned generados.
 
 **Límites:** Home/AirCat/Control/biblioteca E2E, Android físico y ZimaOS NOT_RUN; release sin firma. No commit/push.
+
+
+---
+
+### MIM LOTE 07 — Pairing Recovery
+
+**Fecha:** 29 de noviembre de 2026
+**Base:** `55ab42bc628d6edd5c71d92caec9fdc6281b0f7e` + commits `02c60262`, `fac276a9`, `904c08ec`.
+**Estado:** PUSHED_CI_GREEN (run `46328202852`, 9/9 PASS sobre `a5e340234a18539383e0809ccdeded7ff94a0e3e`); `ZIMAOS_PHYSICAL` **NOT_RUN**; instalación física **BLOCKED_HARDWARE**. PR draft #33 sin merge.
+**Avance:** implementación 85%; pruebas 85% (14/18 MM PASS, 4 PARTIAL); build 100%; física 0%; global MIM 95.0/100 conservado.
+
+**Implementado:**
+1. Clasificación estricta de QR Home, canónico y legacy UUID.
+2. `SERVER_CODE` sin `pair/start` anónimo; claim público y persistencia sólo tras token válido.
+3. Home prioritario con diagnóstico TLS específico y sin degradación a PIN.
+4. Sesión de receptor abierta antes del código, reutilizada al confirmar y con deduplicación.
+5. `CONNECTED` sólo tras operación protegida.
+6. CA de laboratorio debug-only opt-in; release sin ancla.
+7. Documentación, matriz MM01–MM18 y tres APK debug con SHA-256.
+
+**Límites:** sin PASS físico/ZimaOS; Home/claim/TLS reales NOT_RUN; R1.7.3 pendiente; sin push/merge.
+
+
+---
+
+### MIM LOTE 07.1 KILLCRITIC — Pairing Recovery Corrective Closure
+
+**Fecha:** 30 de noviembre de 2026
+**Base:** `b49b2b48e5fb40a025e93561e71e753d66cb6ec1` + commits `b4697305`, `bd580881`, `a22b2b53`, `b783161c`, `69ed438b`.
+**Estado:** IMPLEMENTED/TESTED con Micro R1.7.3 real en laboratorio; `ZIMAOS_PHYSICAL` **NOT_RUN**; teléfono **BLOCKED_HARDWARE**.
+**Avance:** implementación 90%; tests 92%; seguridad/fencing 90%; empaquetado 100%; física 0%; global MIM 95.0/100.
+
+**Implementado:**
+1. QR legacy R1.7.3 `michi/v1` estricto; URL no confiable y claim atado al peer verificado/PoP; Home rechaza legacy.
+2. Home membership/sesión reutilizada antes de QR; `CONNECTED` sólo con operación protegida; revocación explícita.
+3. Serialización Home compatible (`purpose`, `version`, `roles`); rate limit 429 con Retry-After.
+4. CA debug incremental con validación PEM/X.509 y fallo explícito; release sin ancla.
+5. Epoch de pairing/claim; cancelación y respuestas tardías no pisan el estado nuevo.
+6. Laboratorio real R1.7.3: QR claim, enrollment, aprobación, auth, protected read y revocación.
+7. TLS real JVM + Android/emulador con CA explícita; matriz de hostname/SPKI/certificado expirado.
+8. APK versionCode 835 y documentación/test evidence.
+
+**Límites:** sin PASS físico/ZimaOS; release unsigned; CI del HEAD documental se registra al publicar; no se modificó Micro/Link/Player/Stream.
+
+
+---
+
+### MIM LOTE 07.3.1 — R1.7.3.1 Final Closure (commits `2a4d31a9`, `26e46e2f39f3fa235b9bd766b8382361ba5ab140`)
+
+**Fecha:** 30 de noviembre de 2026
+**Base:** `a427f22f3c1f17db7a69ec4a9ff1a2945091a727`; **Micro:** `a1d04ec7a696521452f5c5069e4bc82fd43dc5bb`; **Link:** `c21692c8…`.
+**Estado:** IMPLEMENTED_TESTED_REAL_LAB; físico **NOT_RUN**; CI código run `46522797740` 9/9 PASS (26e46e2f39f3fa235b9bd766b8382361ba5ab140); docs al publicar.
+
+**Implementado:**
+1. P0: Ed25519 challenge abre sesión y pide el PIN mostrado por el servidor; `pin` no nullable; confirmación sobre la misma sesión.
+2. Fixtures canónicos R1.7.3.1 de server-info, QR legacy y Home QR; tests de serialización y defaults Home.
+3. Matriz de contrato Mobile↔Micro↔Link y divergencias silenciosas documentadas.
+4. Verificación JVM/instrumentada/lint/Room/F-Droid, TLS Android y lab R1.7.3.1 real.
+5. APK versionCode 838 y evidencia de CA/firma.
+
+**Límites:** CI del código PASS 9/9 (run 46544195795, intento 2); WSS, AirCat físico y ZimaOS físico NOT_RUN; release unsigned. No se modificó Micro/Link/Player/Stream.
+
+---
+
+### MIM LOTE 07.3.2 — R1.7.3.2 Final Convergence (histórico 2026-11-30; commits `62a4e6d0`, `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`)
+
+**Fecha:** 30 de noviembre de 2026
+**Base:** `97a327d6`; **Micro final:** `6b2dc75e02dc1889c8b9a7e24f9557ddef7f4920` (imagen `r1.7.3.1-6b2dc75e02`); **Link:** `c21692c8…`.
+**Estado:** IMPLEMENTED_TESTED_REAL_LAB; físico **NOT_RUN**; CI de código: run [46544195795](https://github.com/pitydah/michi-music-mobile/actions/runs/46544195795) (intento 2), 9/9 jobs PASS.
+
+**Implementado:**
+1. `MEMBERSHIP_STALE` explícito: limpia certificado/pending local, fase y proyección propias, re-enrollment QR; no se confunde con revocación.
+2. `MEMBERSHIP_STORE_UNAVAILABLE` como BACKOFF no revocatorio; revocación sólo con `MEMBER_REVOKED`.
+3. Prueba real de PIN Ed25519 contra Micro final (PIN leído del admin HTTPS, misma sesión, replay FAIL).
+4. Verificación real del Micro final para QR legacy, Home auth/revocación y TLS Android; commit anunciado en `/server/info`.
+5. Documentación R1732, estado, matriz de contrato y APK versionCode 841.
+
+**Límites:** WSS Mobile, AirCat/Control/destino real, discovery multicast físico y ZimaOS/teléfono NOT_RUN; release unsigned. CI código **9/9** (run `46544195795`, intento 2) y CI documental **9/9** (run `46548541776`, intento 2, commit `26355cfb1f0fcf21b0e802233bed1a56b086f968`). El intento 1 documental falló sólo por timeout flaky de `GenreDetailHeaderComposeTest`; local 5/5 PASS y rerun verde.
+
+---
+
+### MIM LOTE 07.3.2 FINAL CLOSURE — R1.7.3.2 KILLCRITIC (2026-12-01, código publicado `a3bced8a`)
+
+**Base:** `c01631d9` (funcional `b5c9af5f`); **Micro:** doc `6c65f7ca`, funcional `64d831a1`, imagen `r1.7.3.2-64d831a142` (`sha256:56134e4f…`), tarball `318df524…`; **Link:** `c21692c8…`.
+**Estado:** LAB PASS parcial; código `a3bced8a`; CI código run `46746783142` (intento 3) **9/9 PASS**; docs `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`; físico NOT_RUN.
+
+**Implementado:**
+1. `MEMBERSHIP_STORE_CORRUPT` propio: fail-closed, sin lease, membresía/pending conservados, backoff 60 s, proyección `STORE_CORRUPT` y superficie AirCat.
+2. `SESSION_STORE_UNAVAILABLE` → BACKOFF acotado; `MEMBERSHIP_STORE_UNAVAILABLE`/`REVOCATION_STORE_UNAVAILABLE` preservados.
+3. Compare-and-clear en persistencia: stale y revocación tardía no borran una membresía más nueva; `MEMBERSHIP_SUPERSEDED`.
+4. Lab real contra `64d831a1`: QR legacy, Home enrollment/auth/revoke, PIN wrong/replay/429, TLS Android, AirCat manifest/authorize/download/SHA-256, SSE event/revocation.
+5. APK versionCode 843, hashes nuevos, CA lab sólo debug; documentación/state/ledger/Desktop.
+
+**Tests:** app 3051 + Link 296 (1 skip) + AirCat 416 = **3763 JVM/0 fallos**; F-Droid 3051/0/0; instrumentado 208/0/26; lint/Room/arquitectura PASS.
+**APK:** lab `5ff682d3…`, Normal `a9002d21…`, F-Droid `3cd6dcd3…`; release unsigned `79d70a36…`/`37c5f4d2…`.
+
+**Límites:** Control play/seek/queue/handoff real NOT_RUN por `NO_OUTPUT_SELECTED`; AirCat cancel/resume/mid-stream y SSE reconnect/reauth/IP/restart NOT_RUN; `ZIMAOS_PHYSICAL` NOT_RUN; `26dfb91d` BLOCKED_HARDWARE; CI docs pendiente.
+
+
+---
+
+### MIM R1.7.3.2 FINAL CERTIFICATION — 2026-12-02
+
+**Build/APK:** `7d818a1b` (clean checkout); **HEAD final:** `3ae175ee`; **CI final:** `46927259186`; **docs:** `69a6f3ad`/CI `46930857776`; **APK:** versionCode 859.
+**Server freeze:** **FROZEN_CANDIDATE `d8b9aaaf`** validado (handoff `ab747a1d…`, CI 23/23, imagen `r1.7.3.2-d8b9aaafa6`, tarball `0e2cdc67…`); `64d831a1`/`6b2dc75` históricos.
+**CAS:** `MembershipClearResult` atómico y durable; `SUPERSEDED` no borra membresía nueva; `STORAGE_FAILED` no autoriza.
+**Seam AirCat:** `@MichiTestOnly` + `@JvmSynthetic`; negativos cleartext/SPKI y CA/hostname/expiración PASS.
+**Tests:** 3063 app + 297 Link + 416 AirCat = **3776/0/4**; F-Droid 3063/0/2; instrumentado 236/210/26; lint/Room/arquitectura PASS.
+**APK 859:** frozen-lab `f1f4c38e…` (CA `95a4c8fd…`), ZimaOS `87e50131…` (CA `43f51795…`), Normal `357bf1e8…`, F-Droid `7a39eae4…`; release unsigned `78be9929…`/`e82461fa…`; TLS/identidad PASS en emulador.
+**Harness v2.1:** AirCat adversarial, Control handoff/8 casos y SSE restart **PASS 100%**; log `eff4f634…`. **Bloqueos:** cliente Mobile adversarial en UI, ZimaOS/teléfono físico, release unsigned.
+
+
+**Freeze final:** `d8b9aaaf` / handoff `ab747a1d…` / CI `46766172279` 23/23 / imagen `r1.7.3.2-d8b9aaafa6` / tarball `0e2cdc67…`. Lab real PASS: PIN/QR/Home/TLS/AirCat original/SSE/Control commands. NOT_RUN: cliente Mobile adversarial en UI y físico; harness v2.1 cubrió los bordes contractuales. APK 859 frozen-lab `f1f4c38e…` CA `95a4c8fd…`; ZimaOS `87e50131…` CA `43f51795…`.

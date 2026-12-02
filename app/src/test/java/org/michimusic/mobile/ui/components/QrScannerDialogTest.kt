@@ -50,8 +50,22 @@ class QrScannerDialogTest {
         compose.onNodeWithTag("pairing_link_field").performTextInput("MLINK-9281")
 
         compose.onNodeWithTag("pairing_link_confirm").assertIsNotEnabled()
-        compose.onNodeWithText("El enlace de Michi Link empieza con michi://pair")
+        compose.onNodeWithText("El QR no es Home, ni michi://pair, ni un código legacy autorizado.")
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun aRawLegacyUuidIsForwardedToTheClaimFlow() {
+        var forwarded: String? = null
+        val uuid = "550e8400-e29b-41d4-a716-446655440099"
+        compose.setContent {
+            MichiTheme {
+                QrScannerDialog(onScanSuccess = { forwarded = it }, onDismiss = {})
+            }
+        }
+        compose.onNodeWithTag("pairing_link_field").performTextInput(uuid)
+        compose.onNodeWithTag("pairing_link_confirm").performClick()
+        assertEquals(uuid, forwarded)
     }
 
     @Test

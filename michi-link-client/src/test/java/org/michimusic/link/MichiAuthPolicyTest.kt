@@ -1,3 +1,5 @@
+@file:OptIn(org.michimusic.link.MichiTestOnly::class)
+
 package org.michimusic.link
 
 import io.ktor.client.HttpClient
@@ -123,6 +125,23 @@ class MichiAuthPolicyTest {
         val result = client.getPlaybackState()
         assertTrue(result.exceptionOrNull() is LinkException.HomeSessionRequired)
         assertEquals(0, calls)
+    }
+
+    @Test
+    fun `pinned original source refuses cleartext and malformed SPKI before any request`() {
+        val engine = MockEngine { respond("{}", HttpStatusCode.OK) }
+        val secure = client("https://music.local:8443", engine, pinned = true)
+        assertTrue(
+            runCatching {
+                secure.pinnedOriginalFileSource("sha256/short", "AAAA")
+            }.isFailure,
+        )
+        val cleartext = client("http://music.local:8443", engine, pinned = true)
+        assertTrue(
+            runCatching {
+                cleartext.pinnedOriginalFileSource(pin, "AAAA")
+            }.isFailure,
+        )
     }
 
     @Test

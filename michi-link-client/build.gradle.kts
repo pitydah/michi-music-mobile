@@ -22,6 +22,14 @@ android {
             jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
         }
     }
+
+    testOptions {
+        unitTests.all {
+            // M71-05: the real TLS fixture must not share a JVM with Robolectric's
+            // instrumentation agent, which restricts java.net reflection.
+            it.forkEvery = 1
+        }
+    }
 }
 
 dependencies {
@@ -49,6 +57,7 @@ dependencies {
     testImplementation(libs.coroutines.core)
     testImplementation(libs.mockk)
     testImplementation(libs.coroutines.test)
+    testImplementation("org.bouncycastle:bcpkix-jdk18on:1.77")
     testImplementation("org.robolectric:robolectric:4.12.2")
     testImplementation("androidx.test:core:1.6.1")
 }

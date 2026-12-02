@@ -867,16 +867,15 @@ fun QrScannerDialog(
 ) {
     var manualCode by remember { mutableStateOf("") }
     val trimmedCode = manualCode.trim()
-    // QrPairingParser only accepts the michi://pair URI emitted by the node that
-    // wants to be paired (Michi Music Player or a server). A short "MLINK-1234"
-    // token is not a pairing payload, so the dialog must not suggest one.
-    val looksLikePairingLink = trimmedCode.startsWith("michi://pair")
-    val looksLikeHomeQr = runCatching {
-        val obj = kotlinx.serialization.json.Json.parseToJsonElement(trimmedCode)
-            as? kotlinx.serialization.json.JsonObject
-        (obj?.get("type") as? kotlinx.serialization.json.JsonPrimitive)?.content ==
-            "michi.aircat.home.enrollment.v1"
-    }.getOrDefault(false)
+    // MIM07/M3: classify Home, canonical michi://pair and legacy UUID payloads.
+    // A short "MLINK-1234" token is not a pairing payload, so the dialog must not
+    // suggest one.
+    val classified = org.michimusic.link.identity.PairingQrClassifier.classify(trimmedCode)
+    val looksLikePairingLink =
+        classified is org.michimusic.link.identity.PairingQrPayload.CanonicalLink ||
+            classified is org.michimusic.link.identity.PairingQrPayload.LegacyServerCode
+    val looksLikeHomeQr =
+        classified is org.michimusic.link.identity.PairingQrPayload.HomeEnrollment
     val validForMode = if (purpose == QrScannerPurpose.HOME_ADMIN)
         looksLikeHomeQr else looksLikePairingLink
     // Camera capture is optional: a tablet without a sensor, a denied permission or
@@ -995,7 +994,7 @@ fun QrScannerDialog(
                         "Código administrativo Home" else "Enlace de emparejamiento") },
                     placeholder = { Text(if (purpose == QrScannerPurpose.HOME_ADMIN)
                         "{\"type\":\"michi.aircat.home.enrollment.v1\",…}"
-                    else "michi://pair?format=michi-link-pairing&…", color = OnSurfaceVariant) },
+                    else "michi://pair… o UUID legacy", color = OnSurfaceVariant) },
                     singleLine = purpose != QrScannerPurpose.HOME_ADMIN,
                     isError = trimmedCode.isNotEmpty() && !validForMode,
                     shape = AeroDialogFieldShape,
@@ -1008,7 +1007,8 @@ fun QrScannerDialog(
                     Text(
                         text = if (purpose == QrScannerPurpose.HOME_ADMIN)
                             "El código debe ser un QR de administración Home válido."
-                        else "El enlace de Michi Link empieza con michi://pair",
+                        else (classified as? org.michimusic.link.identity.PairingQrPayload.Invalid)
+                            ?.message ?: "El QR debe ser michi://pair o un UUID legacy autorizado.",
                         color = ErrorColor,
                         fontSize = 12.sp,
                     )

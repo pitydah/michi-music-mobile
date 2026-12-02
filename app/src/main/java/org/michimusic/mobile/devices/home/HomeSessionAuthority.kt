@@ -25,6 +25,8 @@ enum class HomeSessionPhase {
     AUTHENTICATED,
     BACKOFF,
     REVOKED,
+    MEMBERSHIP_STALE,
+    MEMBERSHIP_STORE_CORRUPT,
     TLS_ERROR,
     IDENTITY_MISMATCH,
     ERROR,
@@ -55,6 +57,8 @@ data class HomeSessionLease(
     val tlsSpkiSha256: String,
     val generation: Long,
     val expiresAtMonotonicMs: Long,
+    /** Membership certificate serial bound to this token; never reuse across serials. */
+    val membershipSerial: Long = 0L,
     val roles: Set<String>,
     /** Trust-anchor epoch; changes on invalidate/revoke even if session generation is reused. */
     val trustGeneration: Long = 0L,
@@ -145,9 +149,53 @@ class HomeSessionAuthority(
                     ?: return@withLock failure(
                         "IDENTITY_UNAVAILABLE", "La identidad local no está disponible",
                     )
-                val membership = runCatching {
-                    membershipStore.loadMembership(anchor.homeId)
-                }.getOrNull()?.membership
+                if (now < retryAtMonotonicMs) {
+                    return@withLock failure(
+                        "BACKOFF",
+                        "Reintento Home en ${retryAtMonotonicMs - now} ms",
+                    )
+                }
+                val membershipRead = membershipStore.readMembershipState(anchor.homeId)
+                if (membershipRead is MembershipRead.Corrupt) {
+                    invalidateLocked(
+                        anchor.homeId,
+                        "Almacenamiento local de membresía corrupto",
+                        clearMembership = false,
+                    )
+                    _state.value = HomeSessionState(
+                        phase = HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT,
+                        homeId = anchor.homeId,
+                        serverMichiId = anchor.sourceMichiId,
+                        generation = generation.get(),
+                        lastError = "El almacenamiento local de membresía está corrupto",
+                    )
+                    return@withLock failure(
+                        "MEMBERSHIP_STORE_CORRUPT",
+                        "El almacenamiento local de membresía está corrupto; no se autoriza",
+                    )
+                }
+                if (membershipRead is MembershipRead.StorageUnavailable) {
+                    invalidateLocked(
+                        anchor.homeId,
+                        "Almacenamiento local de membresía no disponible",
+                        clearMembership = false,
+                    )
+                    failedAttempts = (failedAttempts + 1).coerceAtMost(8)
+                    retryAtMonotonicMs = monotonicClock() + backoffMs(failedAttempts)
+                    _state.value = HomeSessionState(
+                        phase = HomeSessionPhase.BACKOFF,
+                        homeId = anchor.homeId,
+                        serverMichiId = anchor.sourceMichiId,
+                        generation = generation.get(),
+                        lastError = "El almacenamiento local de membresía no está disponible",
+                        retryAtMonotonicMs = retryAtMonotonicMs,
+                    )
+                    return@withLock failure(
+                        "MEMBERSHIP_STORE_UNAVAILABLE",
+                        "El almacenamiento local de membresía no está disponible; no se autoriza",
+                    )
+                }
+                val membership = (membershipRead as? MembershipRead.Found)?.record?.membership
                 val currentMembership = membership != null &&
                     membership.homeId == anchor.homeId &&
                     membership.deviceMichiId == identity.michiId &&
@@ -158,7 +206,9 @@ class HomeSessionAuthority(
                         lease.trustGeneration == trustEpoch.get() &&
                         activeAnchor == anchor && activeClient != null &&
                         activeClient?.isHomeSessionValid(wallClock()) == true &&
-                        currentMembership
+                        currentMembership &&
+                        lease.membershipSerial == membership.serial &&
+                        lease.roles == membership.roles.toSet()
                 }?.let { return@withLock Result.success(it) }
 
                 // A regenerated local identity or replaced membership can never
@@ -240,6 +290,32 @@ class HomeSessionAuthority(
                                 HomeSessionPhase.ERROR, permanent = false,
                             )
                         }
+                        val authenticatedMembership = membership
+                        if (authenticatedMembership == null) {
+                            client.close()
+                            return@withLock failGeneration(
+                                requestGeneration, "NOT_ENROLLED",
+                                "La autenticación no tiene una membresía local verificable",
+                                HomeSessionPhase.ENROLLED_OFFLINE, permanent = false,
+                            )
+                        }
+                        // A newer enrollment may have replaced the certificate
+                        // while /auth/session was in flight. The token was
+                        // issued for the old generation, so it must not be
+                        // published with the new serial or the new role set.
+                        val refreshedMembership =
+                            membershipStore.loadMembership(anchor.homeId)?.membership
+                        if (refreshedMembership == null ||
+                            refreshedMembership.serial != authenticatedMembership.serial ||
+                            refreshedMembership.roles.toSet() != authenticatedMembership.roles.toSet()
+                        ) {
+                            client.close()
+                            return@withLock failGeneration(
+                                requestGeneration, "MEMBERSHIP_SUPERSEDED",
+                                "La membresía cambió durante la autenticación; se requiere una sesión nueva",
+                                HomeSessionPhase.BACKOFF, permanent = false,
+                            )
+                        }
                         val expiresAt = now + outcome.expiresInSeconds * 1_000L
                         val lease = HomeSessionLease(
                             client = client,
@@ -250,8 +326,8 @@ class HomeSessionAuthority(
                             tlsSpkiSha256 = anchor.tlsSpkiSha256,
                             generation = requestGeneration,
                             expiresAtMonotonicMs = expiresAt,
-                            roles = membershipStore.loadMembership(anchor.homeId)
-                                ?.membership?.roles?.toSet().orEmpty(),
+                            membershipSerial = authenticatedMembership.serial,
+                            roles = authenticatedMembership.roles.toSet(),
                             trustGeneration = trustEpoch.get(),
                         )
                         val published = synchronized(stateLock) {
@@ -290,8 +366,83 @@ class HomeSessionAuthority(
                         client.close()
                         when (outcome.code) {
                             "MEMBER_REVOKED" -> {
-                                revokeLocked(anchor.homeId, "La membresía fue revocada por el Home", clearMembership = true)
-                                failure("MEMBER_REVOKED", "La membresía de este Home fue revocada")
+                                // A concurrent re-enrollment may have replaced
+                                // the certificate while this old request was in
+                                // flight. Revoke only the exact certificate the
+                                // server refused; otherwise preserve the newer
+                                // one and retry with it.
+                                when (membership?.let {
+                                    membershipStore.clearMembershipIf(anchor.homeId, it)
+                                } ?: MembershipClearResult.CLEARED) {
+                                    MembershipClearResult.CLEARED -> {
+                                        revokeLocked(
+                                            anchor.homeId,
+                                            "La membresía fue revocada por el Home",
+                                            clearMembership = false,
+                                        )
+                                        failure("MEMBER_REVOKED", "La membresía de este Home fue revocada")
+                                    }
+                                    MembershipClearResult.SUPERSEDED -> failGeneration(
+                                        requestGeneration, "MEMBERSHIP_SUPERSEDED",
+                                        "Una membresía más reciente reemplazó la revocada; reintentando",
+                                        HomeSessionPhase.BACKOFF, permanent = false,
+                                    )
+                                    MembershipClearResult.STORAGE_FAILED -> failGeneration(
+                                        requestGeneration, "MEMBERSHIP_PERSISTENCE_FAILED",
+                                        "No se pudo borrar de forma durable la membresía revocada; no se autoriza",
+                                        HomeSessionPhase.BACKOFF, permanent = false,
+                                    )
+                                }
+                            }
+                            "MEMBERSHIP_STALE" -> {
+                                // The server has a newer membership serial. The
+                                // local certificate can never be reused; clear it
+                                // and require a fresh administrative QR, but do
+                                // not label the membership as revoked. Compare
+                                // and clear so a concurrent newer enrollment is
+                                // never deleted by this stale response.
+                                when (membership?.let {
+                                    membershipStore.clearMembershipIf(anchor.homeId, it)
+                                } ?: MembershipClearResult.CLEARED) {
+                                    MembershipClearResult.CLEARED -> {
+                                        _state.value = HomeSessionState(
+                                            phase = HomeSessionPhase.MEMBERSHIP_STALE,
+                                            homeId = anchor.homeId,
+                                            serverMichiId = anchor.sourceMichiId,
+                                            generation = requestGeneration,
+                                            lastError = outcome.message,
+                                        )
+                                        failure(outcome.code, outcome.message)
+                                    }
+                                    MembershipClearResult.SUPERSEDED -> failGeneration(
+                                        requestGeneration, "MEMBERSHIP_SUPERSEDED",
+                                        "Una membresía más reciente reemplazó la obsoleta; reintentando",
+                                        HomeSessionPhase.BACKOFF, permanent = false,
+                                    )
+                                    MembershipClearResult.STORAGE_FAILED -> failGeneration(
+                                        requestGeneration, "MEMBERSHIP_PERSISTENCE_FAILED",
+                                        "No se pudo borrar de forma durable la membresía obsoleta; no se autoriza",
+                                        HomeSessionPhase.BACKOFF, permanent = false,
+                                    )
+                                }
+                            }
+                            "MEMBERSHIP_STORE_CORRUPT" -> {
+                                // The server's durable membership store is
+                                // corrupt and refused the session. Keep the
+                                // local certificate for diagnosis/recovery, do
+                                // not publish a lease, and do not hammer the
+                                // server: a long bounded backoff applies.
+                                failedAttempts = 0
+                                retryAtMonotonicMs = monotonicClock() + 60_000L
+                                _state.value = HomeSessionState(
+                                    phase = HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT,
+                                    homeId = anchor.homeId,
+                                    serverMichiId = anchor.sourceMichiId,
+                                    generation = requestGeneration,
+                                    lastError = outcome.message,
+                                    retryAtMonotonicMs = retryAtMonotonicMs,
+                                )
+                                failure(outcome.code, outcome.message)
                             }
                             "NOT_ENROLLED", "NO_PENDING_ENROLLMENT" -> {
                                 _state.value = HomeSessionState(
@@ -323,7 +474,11 @@ class HomeSessionAuthority(
                                 )
                                 failure(outcome.code, outcome.message)
                             }
-                            "REVOCATION_STORE_UNAVAILABLE", "NETWORK_ERROR", "BACKOFF" -> {
+                            "REVOCATION_STORE_UNAVAILABLE", "MEMBERSHIP_STORE_UNAVAILABLE",
+                            "SESSION_STORE_UNAVAILABLE", "NETWORK_ERROR", "BACKOFF" -> {
+                                // Temporary server persistence/session-store
+                                // failures are retryable and must never erase
+                                // the local membership or look like revocation.
                                 failGeneration(
                                     requestGeneration, outcome.code, outcome.message,
                                     HomeSessionPhase.BACKOFF, permanent = false,

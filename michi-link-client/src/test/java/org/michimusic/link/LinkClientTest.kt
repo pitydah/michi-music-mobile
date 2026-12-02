@@ -1,3 +1,5 @@
+@file:OptIn(org.michimusic.link.MichiTestOnly::class)
+
 package org.michimusic.link
 
 import io.ktor.client.HttpClient
@@ -67,7 +69,7 @@ class LinkClientTest {
 
         val confirmReq = PairConfirmRequestDto(
             sessionId = "sess-1",
-            pin = null, // PIN-less challenge authorization
+            pin = "123456", // R1.7.3.1 requires the server-displayed PIN
             michiId = "michi-id-123",
             publicKey = "pk-abc"
         )
@@ -75,6 +77,7 @@ class LinkClientTest {
         assertEquals("ed25519-token", resp.token)
         assertTrue(requestBody.contains("sess-1"))
         assertTrue(requestBody.contains("michi-id-123"))
+        assertTrue(requestBody.contains("123456"))
     }
 
     @Test

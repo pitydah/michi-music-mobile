@@ -1057,6 +1057,10 @@ private fun TrustSourceCard(
                             "Membresía: rechazada o expirada"
                         org.michimusic.link.home.HomeEnrollmentPhase.REVOKED ->
                             "Membresía: revocada por el Home"
+                        org.michimusic.link.home.HomeEnrollmentPhase.STALE ->
+                            "Membresía: desactualizada; reenrolá desde un QR nuevo"
+                        org.michimusic.link.home.HomeEnrollmentPhase.STORE_CORRUPT ->
+                            "Membresía: almacén del Home corrupto; diagnóstico del servidor"
                         org.michimusic.link.home.HomeEnrollmentPhase.ERROR ->
                             "Membresía: no se pudo completar"
                     },
@@ -1073,6 +1077,7 @@ private fun TrustSourceCard(
                 if (enrollment == null ||
                     enrollment.phase == org.michimusic.link.home.HomeEnrollmentPhase.NOT_ENROLLED ||
                     enrollment.phase == org.michimusic.link.home.HomeEnrollmentPhase.REJECTED ||
+                    enrollment.phase == org.michimusic.link.home.HomeEnrollmentPhase.STALE ||
                     enrollment.phase == org.michimusic.link.home.HomeEnrollmentPhase.ERROR) {
                     TextButton(
                         onClick = { onIntent(MichiLinkTrustIntent.RequestEnrollment(source)) },

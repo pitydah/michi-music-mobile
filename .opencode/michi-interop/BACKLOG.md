@@ -179,3 +179,150 @@ Pesos del mandato (suma 100; se miden aparte del global histórico):
 - **Laboratorio:** TLS real + SPKI + PoP con LinkClient de producción PASS contra Micro `f7d0923`; Home/AirCat/Android E2E **NOT_RUN**.
 - **Física/ZimaOS:** NOT_RUN.
 - **Pendiente:** MIM06-07 E2E completo en Android/ZimaOS; APK y cierre documental generados. ML-006 ya no es gap contractual.
+
+
+## Lote 07 — Pairing Recovery (2026-11-29, publicada — PR #33)
+
+El mandato no define pesos; se reportan dimensiones separadas.
+
+| Área | Estado | Avance |
+|---|---|---:|
+| M1 PIN/sesión explícita | IMPLEMENTED_TESTED_JVM | 90% |
+| M2 Prioridad Home | IMPLEMENTED_TESTED_JVM (físico NOT_RUN) | 80% |
+| M3 QR Home/canónico/legacy | IMPLEMENTED_TESTED_JVM | 90% |
+| M4 TLS laboratorio debug-only | IMPLEMENTED (build verificado; TLS físico NOT_RUN) | 75% |
+| M5 UX de pairing | IMPLEMENTED_TESTED_JVM | 80% |
+| M6 MM01–MM18 | 14 PASS, 4 PARTIAL; JVM + instrumentado API 36 verde | 85% |
+| M7 Interoperabilidad real | NOT_RUN | 0% |
+| **Implementación correctiva** | | **85%** |
+| **Pruebas automatizadas** | | **85%** |
+| **Build/empaquetado** | | **100%** |
+| **Validación física** | BLOCKED_HARDWARE | **0%** |
+
+- **CI:** run `46328202852` sobre `a5e340234a18539383e0809ccdeded7ff94a0e3e` — **9/9 PASS** (https://github.com/pitydah/michi-music-mobile/actions/runs/46328202852); PR draft #33 sin merge.
+- **Global MIM:** 95.0/100 conservado; Lote 07 no se suma al denominador histórico.
+- **Pendiente:** ejecutar `LOTE07_ZIMAOS_VALIDATION.md` en `26dfb91d`; coordinación Micro R1.7.3; test dedicado de 429; TLS/Home/claim reales.
+
+
+## Lote 07.1 — Pairing Recovery Corrective Closure (2026-11-30)
+
+| Área | Estado | Avance |
+|---|---|---:|
+| M71-01 QR legacy R1.7.3 | IMPLEMENTED_TESTED_REAL_LAB | 95% |
+| M71-02 Home primero/reuse | IMPLEMENTED_TESTED (lab) | 90% |
+| M71-03 Matriz SERVER_CODE R1.7.3 | IMPLEMENTED_DOCUMENTED | 90% |
+| M71-04 CA incremental/validación | IMPLEMENTED_TESTED | 100% |
+| M71-05 MM06/11/13/14 | 4 PASS (2 con lab real) | 90% |
+| M71-06 Micro R1.7.3 real | QR + Home + revocación PASS | 85% |
+| M71-07 concurrencia/fencing | IMPLEMENTED_TESTED | 90% |
+| M71-08 gates | JVM/lint/Room/instrumentado/APK PASS | 95% |
+| M71-09 APK | 3 debug + release unsigned | 100% |
+| M71-10 docs/CI | run `46339744461` 9/9 PASS; docs finales | 95% |
+| **Implementación correctiva** | | **90%** |
+| **Tests automatizados** | | **92%** |
+| **Seguridad/fencing** | | **90%** |
+| **Empaquetado** | | **100%** |
+| **CI** | run `46339744461` 9/9 PASS | **100%** (código) |
+| **Validación física** | BLOCKED_HARDWARE | **0%** |
+
+- **Global MIM:** 95.0/100 conservado; Lote 07.1 no se suma al denominador histórico.
+- **Pendiente:** CI del HEAD final, física ZimaOS, coordinación Antigravity R1.7.3, release firmada.
+
+
+## Lote 07.3.1 — R1.7.3.1 Final Closure (commits publicados)
+
+| Fase | Estado | Avance |
+|---|---|---:|
+| A Contrato/fixtures | IMPLEMENTED_TESTED | 90% |
+| B Discovery/identidad | AUDITED_TESTED | 85% |
+| C TLS/HTTPS/SSE | AUDITED_TESTED (WSS NOT_RUN) | 80% |
+| D Pairing/PIN | P0 corregido y testeado | 95% |
+| E Home/epochs/revocación | TESTED lab 3.1 | 90% |
+| F AirCat | AUDITED_TESTED (físico NOT_RUN) | 65% |
+| G UI/UX | ED25519 PIN real; sin refactor visual | 85% |
+| H Verificación | JVM/instrumentado/lint/APK PASS | 95% |
+| **Implementación correctiva** | | **90%** |
+| **Tests automatizados** | | **93%** |
+| **Empaquetado** | | **100%** |
+| **CI código** | run `46522797740` 9/9 PASS; docs al publicar | **100%** |
+| **Validación física** | BLOCKED_HARDWARE | **0%** |
+
+- **Global MIM:** 95.0/100 conservado.
+- **Pendiente:** commit/push autorizado + CI, upgrade ZimaOS 3.1, física, WSS/AirCat real.
+
+
+## Lote 07.3.2 — R1.7.3.2 Final Convergence (commits publicados)
+
+| Fase | Estado | Avance |
+|---|---|---:|
+| A Preservación | PASS | 100% |
+| B Convergencia Micro final | LAB PASS (6b2) | 95% |
+| C PIN Ed25519 | REAL LAB PASS | 95% |
+| D Home stale/revocación | IMPLEMENTED_TESTED | 90% |
+| E Divergencia claim | DOCUMENTED | 85% |
+| F TLS/SSE | JVM+Android PASS; WSS NOT_RUN | 85% |
+| G Discovery | JVM; físico NOT_RUN | 70% |
+| H AirCat/Control | contrato/JVM; real NOT_RUN | 65% |
+| I Verificación | JVM/instrumentado/lint/APK PASS | 95% |
+| J Artifacts | 3 debug + release unsigned | 100% |
+| K Docs/state | docs + state + ledger + Desktop publicados; CI docs 9/9 | 100% |
+| L Físico | BLOCKED_HARDWARE | 0% |
+| **Desarrollo realizable** | | **93%** |
+| **Tests automatizados** | | **95%** |
+| **Certificación cruzada lab** | | **90%** |
+| **Física** | | **0%** |
+| **Artefactos** | | **100%** |
+
+- **Global MIM:** 95.0/100 conservado; no se altera el denominador histórico.
+- **Pendiente:** WSS/AirCat/Control reales, discovery físico y ZimaOS.
+
+
+## Lote 07.3.2 FINAL CLOSURE — 2026-12-01 (working tree)
+
+| Fase | Estado | Avance |
+|---|---|---:|
+| A Preservación | PASS | 100% |
+| B Convergencia Micro 64d | LAB PASS exacto | 100% |
+| C Nuevos errores Home | IMPLEMENTED_TESTED | 100% |
+| D Persistencia/revocación CAS | IMPLEMENTED_TESTED | 95% |
+| E PIN/QR | REAL LAB PASS; cancel/expiry JVM | 95% |
+| F AirCat real | manifest/grant/download/SHA PASS; bordes JVM | 85% |
+| G Control real | BLOCKED por falta de output | 40% |
+| H SSE/discovery | SSE connect/revoke PASS; resto JVM/NOT_RUN | 75% |
+| I Regresión | JVM/instrumentado/lint/Room/build PASS | 100% |
+| J APK | versionCode 843, 5 artefactos | 100% |
+| K Docs/state | docs en commit posterior; CI docs pendiente | 95% |
+| L Físico | BLOCKED_HARDWARE / NOT_RUN | 0% |
+| **Desarrollo realizable** | | **95%** |
+| **Tests automatizados realizables** | | **98%** |
+| **Certificación cruzada lab** | | **92%** |
+| **Física** | | **0%** |
+| **Artefactos** | | **100%** |
+
+- **Global MIM:** 95.0/100 conservado; no se altera el denominador histórico.
+- **Pendiente real:** CI docs; output real para Control; AirCat cancel/resume/mid-stream; SSE reconnect/IP/restart; ZimaOS/teléfono.
+
+
+## R1.7.3.2 FINAL CERTIFICATION — 2026-12-02
+
+| Área | Estado |
+|---|---|
+| CAS atómico/resultado explícito | PASS |
+| Concurrencia local | PASS (tests deterministas) |
+| Errores Home | PASS |
+| Seam AirCat test-only | PASS (opt-in + negativos) |
+| Regresión JVM/F-Droid/instrumentado/lint/Room | PASS |
+| APK 856 desde checkout limpio (frozen-lab + ZimaOS) | PASS |
+| CI 9/9 | PASS run `46776539577` |
+| Server freeze | **FROZEN_CANDIDATE d8b9aaaf** validado; CI 23/23 |
+| PIN/QR/Home/AirCat/SSE final | BLOCKED |
+| Control/AirCat edges/SSE reconnect | NOT_RUN |
+| Físico | NOT_RUN / BLOCKED_HARDWARE |
+
+- **Desarrollo local realizable:** 98%
+- **Regresión automatizada:** 98%
+- **CI:** 100% (9/9)
+- **Certificación cruzada final:** 0% (freeze ausente; histórica 64d no cuenta)
+- **Artefactos:** 100% (5 APK + manifiesto)
+- **Físico:** 0%
+- **Global MIM:** 95.0/100 conservado

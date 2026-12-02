@@ -240,7 +240,18 @@ class UI8PlaylistGeometryParityTest {
                 playlist("p-2", "Segunda", 12),
             ),
         )
-        compose.waitForIdle()
+        // The visual store reads pinned state on Dispatchers.IO. Compose idling
+        // does not track that dispatcher, so wait for the reorder instead of
+        // racing a single waitForIdle() on a slow CI worker.
+        compose.waitUntil(timeoutMillis = 10_000) {
+            val pinned = compose.onAllNodesWithTag("playlist_item_p-2")
+                .fetchSemanticsNodes()
+                .firstOrNull()
+            val other = compose.onAllNodesWithTag("playlist_item_p-1")
+                .fetchSemanticsNodes()
+                .firstOrNull()
+            pinned != null && other != null && pinned.boundsInRoot.top < other.boundsInRoot.top
+        }
 
         // Pinned first is the order contract; the geometry must not be what changes.
         val pinnedTop = compose.onNodeWithTag("playlist_item_p-2").fetchSemanticsNode()

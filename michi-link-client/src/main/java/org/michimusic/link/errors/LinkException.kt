@@ -23,6 +23,12 @@ sealed class LinkException(message: String) : Exception(message) {
     data class QueueDegraded(val reason: String) : LinkException("Cola degradada: $reason")
     data class MembershipRejected(val code: String, override val message: String) : LinkException(message)
 
+    /** M71-05: a retryable 429 with the server's Retry-After when present. */
+    data class RateLimited(
+        val retryAfterSeconds: Long?,
+        override val message: String,
+    ) : LinkException(message)
+
     // R1.5 atomic queue preconditions. A 409 is never blindly retried: the
     // caller refreshes info+queue and re-evaluates the user intent.
     data class ServerBootMismatch(val expected: String, val actual: String) :

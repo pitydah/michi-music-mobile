@@ -119,6 +119,24 @@ import org.michimusic.link.home.HomeEnrollmentRequestDto
 import org.michimusic.link.home.HomeEnrollmentRequestResponseDto
 import org.michimusic.link.home.HomeEnrollmentStatusResponseDto
 
+/**
+ * Test-only API marker. Production code must never opt in; accidental use is a
+ * compile error. The pinned AirCat transport remains private and production
+ * builds still create the real OkHttp pinner below.
+ */
+@RequiresOptIn(
+    level = RequiresOptIn.Level.ERROR,
+    message = "Test-only LinkClient factory; production must use the pinned production path",
+)
+@Retention(AnnotationRetention.BINARY)
+@Target(
+    AnnotationTarget.CLASS,
+    AnnotationTarget.FUNCTION,
+    AnnotationTarget.CONSTRUCTOR,
+    AnnotationTarget.PROPERTY,
+)
+annotation class MichiTestOnly
+
 class LinkClient(
     baseUrl: String,
     @Volatile var sessionToken: String = "",
@@ -164,6 +182,12 @@ class LinkClient(
     private val json = Json { ignoreUnknownKeys = true }
     private var ownsClient = true
     private var pinnedAirCatMetadata = false
+    /**
+     * Test-only transport for the pinned raw-file phase. Production always
+     * creates a fresh OkHttp engine below; lab JVM tests need the same private
+     * CA trust they configured for the metadata client.
+     */
+    private var testPinnedHttpClient: HttpClient? = null
 
     // A25: a dedicated HTTP client derived from the same engine/configuration but
     // WITHOUT redirects. No redirect may forward a bearer before validation.
@@ -185,6 +209,8 @@ class LinkClient(
     }
 
     companion object {
+        @MichiTestOnly
+        @JvmSynthetic
         fun createForTest(
             baseUrl: String,
             sessionToken: String = "",
@@ -193,9 +219,14 @@ class LinkClient(
             httpClient: HttpClient,
             assumePinnedAirCatForTest: Boolean = false,
         ): LinkClient = LinkClient(baseUrl, sessionToken, deviceToken, clientDeviceId, httpClient).also {
-            // Only tests with MockEngine use this seam; production obtains the
-            // attestation from pinnedAirCatSession and an actual OkHttp pinner.
+            // Only tests use this seam; production obtains the attestation from
+            // pinnedAirCatSession and an actual OkHttp pinner.
             it.pinnedAirCatMetadata = assumePinnedAirCatForTest
+            it.testPinnedHttpClient = if (assumePinnedAirCatForTest) {
+                httpClient.config { followRedirects = false }
+            } else {
+                null
+            }
         }
     }
 
@@ -534,6 +565,15 @@ class LinkClient(
     internal suspend fun HttpResponse.errorOrNull(): LinkException? {
         if (status.value < 400) return null
         val body = runCatching { bodyAsText() }.getOrNull()
+        if (status.value == 429) {
+            val retryAfter = headers["Retry-After"]?.trim()?.toLongOrNull()
+            val detail = parseErrorOrNull(body)
+            return LinkException.RateLimited(
+                retryAfterSeconds = retryAfter,
+                message = detail?.message?.takeIf { it.isNotBlank() }
+                    ?: "Demasiados intentos; esperá antes de reintentar.",
+            )
+        }
         return parseErrorOrNull(body) ?: status.checkError(body)
     }
 
@@ -1178,6 +1218,7 @@ class LinkClient(
     }
 
     private fun createPinnedHttpsEngine(pinnedSpkiSha256: String): HttpClient {
+        testPinnedHttpClient?.let { return it }
         val hostname = URI(baseUrl).host
         val pinner = CertificatePinner.Builder().add(hostname, pinnedSpkiSha256).build()
         return HttpClient(OkHttp) {
