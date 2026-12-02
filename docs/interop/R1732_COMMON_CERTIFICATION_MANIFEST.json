@@ -37,7 +37,7 @@
     "previous_head": "688e25d2d94f5e221140f55f5a9d3daf6a00c218",
     "build_sha": "749a6b70c6d852b87c06e5af44734f8f94a02455",
     "functional_sha": "749a6b70c6d852b87c06e5af44734f8f94a02455",
-    "docs_sha": "CURRENT_DOCS_COMMIT_PENDING",
+    "docs_sha": "c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06",
     "source_clean_checkout": true,
     "ci": {
       "run_id": "46798891625",
@@ -46,6 +46,14 @@
       "jobs_passed": 9,
       "jobs_total": 9,
       "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46798891625"
+    },
+    "docs_ci": {
+      "run_id": "46801215905",
+      "attempt": 2,
+      "result": "PASS",
+      "jobs_passed": 9,
+      "jobs_total": 9,
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46801215905"
     }
   },
   "apk": {
@@ -172,5 +180,6 @@
     "jobs_total": 9,
     "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46776539577",
     "attempt_1": "FAIL: UI8PlaylistCatalogAppearanceTest in Normal and F-Droid; local full suites passed; rerun green"
-  }
+  },
+  "mobile_docs_sha": "c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06"
 }

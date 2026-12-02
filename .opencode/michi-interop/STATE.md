@@ -2,7 +2,7 @@
 
 ## Checkpoint actual — R1.7.3.2 TERMINAL CERTIFICATION (2026-12-02)
 
-- Mobile build/funcional `749a6b70` (CAS pending/read-state); CI `46798891625` intento 1 **9/9**; docs commit posterior; freeze `FROZEN_CANDIDATE d8b9aaaf` (handoff `9fa6653e…`, CI 23/23).
+- Mobile build/funcional `749a6b70` (CAS pending/read-state); CI `46798891625` intento 1 **9/9**; docs `c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06`; CI docs `46801215905` intento 2 **9/9**; freeze `FROZEN_CANDIDATE d8b9aaaf` (handoff `9fa6653e…`, CI 23/23).
 - APK versionCode **856** desde checkout limpio: frozen-lab `627feea6…` (CA `dd69b57f…`), ZimaOS `ccc54794…` (CA `43f51795…`), standard `34f8ca82…`, F-Droid `aa6caf8a…`; releases unsigned.
 - Lab real: PIN/QR/Home/TLS/AirCat original/SSE event+revoke/Control commands PASS; ZimaOS TLS APK PASS contra `192.168.31.69`.
 - Local: 3056 app + 297 Link + 416 AirCat = **3769/0/4**; F-Droid 3056/0/2; instrumentado **236/210/26**; lint/Room/arquitectura PASS.

@@ -14,7 +14,7 @@
 **Fecha:** 2 de diciembre de 2026
 **Build SHA:** `749a6b70c6d852b87c06e5af44734f8f94a02455`
 **Checkout:** limpio y detached en `/tmp/opencode/michi-mobile-frozen-b5e23e28` (sin working tree sucio).
-**Funcional:** `749a6b70`; docs commit posterior; CI final se registra al publicar.
+**Funcional:** `749a6b70`; docs `c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06`; docs CI `46801215905` intento 2 **9/9**; CI código `46798891625` 9/9; docs CI `46801215905` 9/9 (intento 2).
 **Server freeze:** **FROZEN_CANDIDATE `d8b9aaafa6`** validado (`R1732_SERVER_FREEZE_HANDOFF.json` SHA-256 `9fa6653e…`, CI `46766172279` 23/23, imagen `r1.7.3.2-d8b9aaafa6`, tarball `0e2cdc67…`). `64d831a1` queda histórico.
 **Directorio:** `build/verification/lote0732-apk/` (no versionado).
 

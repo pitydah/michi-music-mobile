@@ -5,7 +5,7 @@
 | Campo | Valor |
 |---|---|
 | Mobile build/functional | `749a6b70c6d852b87c06e5af44734f8f94a02455` |
-| Mobile docs | commit posterior |
+| Mobile docs | `c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06` (CI `46801215905`, intento 2 9/9) |
 | CI código | run `46798891625` (pending final result) |
 | APK | versionCode **856**; frozen-lab `627feea6…`, ZimaOS `ccc54794…` |
 | Server freeze | **FROZEN_CANDIDATE `d8b9aaaf`**; handoff `9fa6653e…`; CI 23/23 |
