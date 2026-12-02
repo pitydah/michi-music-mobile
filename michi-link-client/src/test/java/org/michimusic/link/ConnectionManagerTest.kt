@@ -1,3 +1,5 @@
+@file:OptIn(org.michimusic.link.MichiTestOnly::class)
+
 package org.michimusic.link
 
 import io.ktor.client.engine.mock.respond

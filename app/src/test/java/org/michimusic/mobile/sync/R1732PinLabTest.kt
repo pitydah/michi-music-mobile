@@ -1,3 +1,5 @@
+@file:OptIn(org.michimusic.link.MichiTestOnly::class)
+
 package org.michimusic.mobile.sync
 
 import io.ktor.client.HttpClient

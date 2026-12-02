@@ -119,6 +119,24 @@ import org.michimusic.link.home.HomeEnrollmentRequestDto
 import org.michimusic.link.home.HomeEnrollmentRequestResponseDto
 import org.michimusic.link.home.HomeEnrollmentStatusResponseDto
 
+/**
+ * Test-only API marker. Production code must never opt in; accidental use is a
+ * compile error. The pinned AirCat transport remains private and production
+ * builds still create the real OkHttp pinner below.
+ */
+@RequiresOptIn(
+    level = RequiresOptIn.Level.ERROR,
+    message = "Test-only LinkClient factory; production must use the pinned production path",
+)
+@Retention(AnnotationRetention.BINARY)
+@Target(
+    AnnotationTarget.CLASS,
+    AnnotationTarget.FUNCTION,
+    AnnotationTarget.CONSTRUCTOR,
+    AnnotationTarget.PROPERTY,
+)
+annotation class MichiTestOnly
+
 class LinkClient(
     baseUrl: String,
     @Volatile var sessionToken: String = "",
@@ -191,6 +209,8 @@ class LinkClient(
     }
 
     companion object {
+        @MichiTestOnly
+        @JvmSynthetic
         fun createForTest(
             baseUrl: String,
             sessionToken: String = "",
