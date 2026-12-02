@@ -386,12 +386,18 @@ class HomeSessionAuthorityTest {
         var failClearIf = false
         var readOverride: MembershipRead? = null
         override fun readMembershipState(homeId: String): MembershipRead =
-            readOverride ?: super.readMembershipState(homeId)
+            readOverride ?: memberships[homeId]?.let { MembershipRead.Found(it) }
+                ?: MembershipRead.Absent
         override fun savePending(pending: HomeMembershipStore.PendingEnrollment): Boolean {
             pendings[pending.homeId] = pending; return true
         }
         override fun loadPending(homeId: String): HomeMembershipStore.PendingEnrollment? = pendings[homeId]
         override fun clearPending(homeId: String): Boolean { pendings.remove(homeId); return true }
+        override fun clearPendingIf(homeId: String, expectedRequestId: String): Boolean {
+            val current = pendings[homeId] ?: return false
+            if (current.requestId != expectedRequestId) return false
+            pendings.remove(homeId); return true
+        }
         override fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean {
             memberships[record.homeId] = record; return true
         }
@@ -416,8 +422,17 @@ class HomeSessionAuthorityTest {
                 failClearIf -> MembershipClearResult.STORAGE_FAILED
                 else -> {
                     memberships.remove(homeId)
-                    pendings[homeId]?.let { if (it.createdAtMillis <= current.storedAtMillis) pendings.remove(homeId) }
-                    outcomes[homeId]?.let { if (it.storedAtMillis <= current.storedAtMillis) outcomes.remove(homeId) }
+                    pendings[homeId]?.let {
+                        val older = current.sequence > 0L && it.sequence > 0L && it.sequence <= current.sequence
+                        val sameRequest = current.enrollmentRequestId.isNotBlank() &&
+                            it.requestId == current.enrollmentRequestId
+                        if (older || sameRequest) pendings.remove(homeId)
+                    }
+                    outcomes[homeId]?.let {
+                        if (current.sequence > 0L && it.sequence > 0L && it.sequence <= current.sequence) {
+                            outcomes.remove(homeId)
+                        }
+                    }
                     MembershipClearResult.CLEARED
                 }
             }
@@ -656,14 +671,16 @@ class HomeSessionAuthorityTest {
             deviceName = "N+1",
             requestedRoles = listOf("mobile_player"),
             createdAtMillis = 100L,
+            sequence = 3L,
         )
         val newerOutcome = HomeMembershipStore.LastEnrollmentOutcome(
             homeId = homeId,
             status = "rejected",
             storedAtMillis = 100L,
+            sequence = 4L,
         )
         val store = FakePersistence().apply {
-            saveMembership(record())
+            saveMembership(record().copy(sequence = 2L))
             savePending(newerPending)
             saveLastOutcome(newerOutcome)
         }
@@ -702,14 +719,16 @@ class HomeSessionAuthorityTest {
             deviceName = "N",
             requestedRoles = listOf("mobile_player"),
             createdAtMillis = 1L,
+            sequence = 1L,
         )
         val oldOutcome = HomeMembershipStore.LastEnrollmentOutcome(
             homeId = homeId,
             status = "rejected",
             storedAtMillis = 1L,
+            sequence = 1L,
         )
         val store = FakePersistence().apply {
-            saveMembership(record())
+            saveMembership(record().copy(sequence = 2L))
             savePending(oldPending)
             saveLastOutcome(oldOutcome)
         }
@@ -749,6 +768,31 @@ class HomeSessionAuthorityTest {
         assertEquals(2L, store.loadMembership(homeId)?.membership?.serial)
         val second = authority.ensureAuthenticated(anchor)
         assertEquals("BACKOFF", (second.exceptionOrNull() as HomeSessionException).code)
+    }
+
+
+    @Test
+    fun `local storage failure after a valid lease closes and disables the lease`() = runTest {
+        val store = FakePersistence().apply { saveMembership(record()) }
+        val authority = authority(successEngine(), store, dispatcher = StandardTestDispatcher(testScheduler))
+        val lease = authority.ensureAuthenticated(anchor).getOrThrow()
+        assertTrue(authority.currentLease() === lease)
+
+        store.readOverride = MembershipRead.Corrupt
+        val result = authority.ensureAuthenticated(anchor)
+        assertEquals("MEMBERSHIP_STORE_CORRUPT", (result.exceptionOrNull() as HomeSessionException).code)
+        assertNull(authority.currentLease())
+        assertEquals(HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT, authority.state.value.phase)
+
+        store.readOverride = MembershipRead.StorageUnavailable
+        val unavailable = authority.ensureAuthenticated(anchor)
+        assertEquals(
+            "MEMBERSHIP_STORE_UNAVAILABLE",
+            (unavailable.exceptionOrNull() as HomeSessionException).code,
+        )
+        assertNull(authority.currentLease())
+        val backedOff = authority.ensureAuthenticated(anchor)
+        assertEquals("BACKOFF", (backedOff.exceptionOrNull() as HomeSessionException).code)
     }
 
 }

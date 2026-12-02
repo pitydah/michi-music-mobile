@@ -65,7 +65,6 @@ class HomeMembershipStoreClearInstrumentedTest {
 
     @Test
     fun olderPendingIsClearedWithStaleCertificate() {
-        store.saveMembership(record(storedAt = 100L))
         store.savePending(
             HomeMembershipStore.PendingEnrollment(
                 requestId = "old-pending",
@@ -74,9 +73,10 @@ class HomeMembershipStoreClearInstrumentedTest {
                 sourceMichiId = "s".repeat(43),
                 deviceName = "P1",
                 requestedRoles = listOf("mobile_player"),
-                createdAtMillis = 1L,
+                createdAtMillis = 100L,
             ),
         )
+        store.saveMembership(record(storedAt = 1L))
         assertEquals(MembershipClearResult.CLEARED, store.clearMembershipIf(homeId, membership()))
         assertNull(store.loadPending(homeId))
     }

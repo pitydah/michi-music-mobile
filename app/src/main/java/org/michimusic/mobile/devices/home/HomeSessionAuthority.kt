@@ -155,6 +155,11 @@ class HomeSessionAuthority(
                 }
                 val membershipRead = membershipStore.readMembershipState(anchor.homeId)
                 if (membershipRead is MembershipRead.Corrupt) {
+                    invalidateLocked(
+                        anchor.homeId,
+                        "Almacenamiento local de membresía corrupto",
+                        clearMembership = false,
+                    )
                     _state.value = HomeSessionState(
                         phase = HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT,
                         homeId = anchor.homeId,
@@ -168,6 +173,11 @@ class HomeSessionAuthority(
                     )
                 }
                 if (membershipRead is MembershipRead.StorageUnavailable) {
+                    invalidateLocked(
+                        anchor.homeId,
+                        "Almacenamiento local de membresía no disponible",
+                        clearMembership = false,
+                    )
                     failedAttempts = (failedAttempts + 1).coerceAtMost(8)
                     retryAtMonotonicMs = monotonicClock() + backoffMs(failedAttempts)
                     _state.value = HomeSessionState(

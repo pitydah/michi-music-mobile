@@ -25,12 +25,12 @@ interface HomeMembershipPersistence {
     fun savePending(pending: HomeMembershipStore.PendingEnrollment): Boolean
     fun loadPending(homeId: String): HomeMembershipStore.PendingEnrollment?
     fun clearPending(homeId: String): Boolean
+    fun clearPendingIf(homeId: String, expectedRequestId: String): Boolean
     fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean
     fun loadMembership(homeId: String): HomeMembershipStore.MembershipRecord?
 
-    /** Distinguishes absent from corrupt/unavailable; default is for test fakes. */
-    fun readMembershipState(homeId: String): MembershipRead =
-        loadMembership(homeId)?.let { MembershipRead.Found(it) } ?: MembershipRead.Absent
+    /** Implementations MUST distinguish absent from corrupt/unavailable. */
+    fun readMembershipState(homeId: String): MembershipRead
 
     fun clearMembership(homeId: String): Boolean
 

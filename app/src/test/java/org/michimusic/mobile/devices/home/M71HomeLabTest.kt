@@ -477,11 +477,19 @@ class M71HomeLabTest {
             pending.remove(homeId)
             return true
         }
+        override fun clearPendingIf(homeId: String, expectedRequestId: String): Boolean {
+            val current = pending[homeId] ?: return false
+            if (current.requestId != expectedRequestId) return false
+            pending.remove(homeId)
+            return true
+        }
         override fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean {
             memberships[record.homeId] = record
             return true
         }
         override fun loadMembership(homeId: String) = memberships[homeId]
+        override fun readMembershipState(homeId: String): MembershipRead =
+            memberships[homeId]?.let { MembershipRead.Found(it) } ?: MembershipRead.Absent
         override fun clearMembership(homeId: String): Boolean {
             memberships.remove(homeId)
             return true

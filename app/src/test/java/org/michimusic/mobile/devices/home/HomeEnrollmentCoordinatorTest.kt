@@ -413,11 +413,18 @@ class HomeEnrollmentCoordinatorTest {
         }
         override fun loadPending(homeId: String) = pending[homeId]
         override fun clearPending(homeId: String): Boolean { pending.remove(homeId); return true }
+        override fun clearPendingIf(homeId: String, expectedRequestId: String): Boolean {
+            val current = pending[homeId] ?: return false
+            if (current.requestId != expectedRequestId) return false
+            pending.remove(homeId); return true
+        }
         override fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean {
             if (failMembershipWrites) return false
             memberships[record.homeId] = record; return true
         }
         override fun loadMembership(homeId: String) = memberships[homeId]
+        override fun readMembershipState(homeId: String): MembershipRead =
+            memberships[homeId]?.let { MembershipRead.Found(it) } ?: MembershipRead.Absent
         override fun saveLastOutcome(outcome: HomeMembershipStore.LastEnrollmentOutcome): Boolean {
             outcomes[outcome.homeId] = outcome; return true
         }
