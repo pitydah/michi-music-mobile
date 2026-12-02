@@ -3,6 +3,7 @@ package org.michimusic.mobile.devices.home
 import android.content.SharedPreferences
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -170,6 +171,110 @@ class HomeMembershipStoreStateTest {
         assertEquals("p2", store.loadPending(homeId)?.requestId)
     }
 
+
+    @Test
+    fun `approved membership write is request fenced and uses one sequence`() {
+        assertTrue(store.saveMembership(record(serial = 1L)))
+        assertTrue(
+            store.savePending(
+                HomeMembershipStore.PendingEnrollment(
+                    requestId = "n-request",
+                    claimToken = "claim-token-0123456789abcdef",
+                    homeId = homeId,
+                    sourceMichiId = "s".repeat(43),
+                    deviceName = "N",
+                    requestedRoles = listOf("mobile_player"),
+                    createdAtMillis = 1L,
+                ),
+            ),
+        )
+        assertTrue(store.saveLastOutcome(HomeMembershipStore.LastEnrollmentOutcome(homeId, "rejected", 1L)))
+        val approved = record(serial = 2L).copy(enrollmentRequestId = "n-request")
+
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveMembershipIf(homeId, "n-request", approved),
+        )
+        assertEquals(2L, store.loadMembership(homeId)?.membership?.serial)
+        assertNull(store.loadPending(homeId))
+        assertNull(store.loadLastOutcome(homeId))
+        // Starting at sequence 3, the approval advances it exactly once and
+        // commits the certificate/pending/outcome in the same durable write.
+        assertEquals(4L, plain.getLong("store_sequence", 0L))
+    }
+
+    @Test
+    fun `late approval cannot replace a newer request or its outcome`() {
+        assertTrue(
+            store.savePending(
+                HomeMembershipStore.PendingEnrollment(
+                    requestId = "n-request",
+                    claimToken = "claim-token-0123456789abcdef",
+                    homeId = homeId,
+                    sourceMichiId = "s".repeat(43),
+                    deviceName = "N",
+                    requestedRoles = listOf("mobile_player"),
+                    createdAtMillis = 1L,
+                ),
+            ),
+        )
+        assertTrue(
+            store.saveMembership(
+                record(serial = 3L).copy(enrollmentRequestId = "newer-request"),
+            ),
+        )
+        assertTrue(
+            store.saveLastOutcome(
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "approved", 2L),
+            ),
+        )
+
+        assertEquals(
+            MembershipWriteResult.SUPERSEDED,
+            store.saveMembershipIf(
+                homeId,
+                "n-request",
+                record(serial = 2L).copy(enrollmentRequestId = "n-request"),
+            ),
+        )
+        assertEquals(3L, store.loadMembership(homeId)?.membership?.serial)
+        assertEquals("newer-request", store.loadMembership(homeId)?.enrollmentRequestId)
+        assertEquals("approved", store.loadLastOutcome(homeId)?.status)
+    }
+
+    @Test
+    fun `failed approved commit never reports saved`() {
+        val prefs = mockk<SharedPreferences>()
+        val editor = mockk<SharedPreferences.Editor>()
+        val pending = HomeMembershipStore.PendingEnrollment(
+            requestId = "n-request",
+            claimToken = "claim-token-0123456789abcdef",
+            homeId = homeId,
+            sourceMichiId = "s".repeat(43),
+            deviceName = "N",
+            requestedRoles = listOf("mobile_player"),
+            createdAtMillis = 1L,
+        )
+        every { prefs.getString("membership:$homeId", any()) } returns null
+        every { prefs.getString("pending:$homeId", any()) } returns json.encodeToString(pending)
+        every { prefs.getString("outcome:$homeId", any()) } returns null
+        every { prefs.getLong("store_sequence", 0L) } returns 7L
+        every { prefs.edit() } returns editor
+        every { editor.putLong(any(), any()) } returns editor
+        every { editor.putString(any(), any()) } returns editor
+        every { editor.remove(any<String>()) } returns editor
+        every { editor.commit() } returns false
+        val failing = HomeMembershipStore(context, { prefs }, { error("must not delete") })
+
+        assertEquals(
+            MembershipWriteResult.STORAGE_FAILED,
+            failing.saveMembershipIf(
+                homeId,
+                "n-request",
+                record(serial = 2L).copy(enrollmentRequestId = "n-request"),
+            ),
+        )
+    }
 
     @Test
     fun `commit failure never reports durable clear`() {

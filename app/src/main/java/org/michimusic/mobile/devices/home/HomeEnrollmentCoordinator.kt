@@ -312,12 +312,19 @@ class HomeEnrollmentCoordinator(
             storedAtMillis = clock(),
             enrollmentRequestId = status.requestId,
         )
-        if (!membershipStore.saveMembership(record)) {
-            return Outcome.Failure("MEMBERSHIP_PERSISTENCE_FAILED", "No se pudo guardar la membresía")
+        return when (
+            membershipStore.saveMembershipIf(anchor.homeId, status.requestId, record)
+        ) {
+            MembershipWriteResult.SAVED -> Outcome.EnrolledOffline(membership)
+            MembershipWriteResult.SUPERSEDED -> Outcome.Failure(
+                "ENROLLMENT_SUPERSEDED",
+                "Una solicitud o membresía más reciente reemplazó esta aprobación",
+            )
+            MembershipWriteResult.STORAGE_FAILED -> Outcome.Failure(
+                "MEMBERSHIP_PERSISTENCE_FAILED",
+                "No se pudo guardar la membresía de forma durable",
+            )
         }
-        membershipStore.clearPendingIf(anchor.homeId, status.requestId)
-        membershipStore.clearLastOutcome(anchor.homeId)
-        return Outcome.EnrolledOffline(membership)
     }
 
     private fun newClient(anchor: AirCatHomeAnchor, identity: MichiSigner): LinkClient =

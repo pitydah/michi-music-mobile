@@ -57,6 +57,8 @@ data class HomeSessionLease(
     val tlsSpkiSha256: String,
     val generation: Long,
     val expiresAtMonotonicMs: Long,
+    /** Membership certificate serial bound to this token; never reuse across serials. */
+    val membershipSerial: Long = 0L,
     val roles: Set<String>,
     /** Trust-anchor epoch; changes on invalidate/revoke even if session generation is reused. */
     val trustGeneration: Long = 0L,
@@ -204,7 +206,9 @@ class HomeSessionAuthority(
                         lease.trustGeneration == trustEpoch.get() &&
                         activeAnchor == anchor && activeClient != null &&
                         activeClient?.isHomeSessionValid(wallClock()) == true &&
-                        currentMembership
+                        currentMembership &&
+                        lease.membershipSerial == membership.serial &&
+                        lease.roles == membership.roles.toSet()
                 }?.let { return@withLock Result.success(it) }
 
                 // A regenerated local identity or replaced membership can never
@@ -286,6 +290,32 @@ class HomeSessionAuthority(
                                 HomeSessionPhase.ERROR, permanent = false,
                             )
                         }
+                        val authenticatedMembership = membership
+                        if (authenticatedMembership == null) {
+                            client.close()
+                            return@withLock failGeneration(
+                                requestGeneration, "NOT_ENROLLED",
+                                "La autenticación no tiene una membresía local verificable",
+                                HomeSessionPhase.ENROLLED_OFFLINE, permanent = false,
+                            )
+                        }
+                        // A newer enrollment may have replaced the certificate
+                        // while /auth/session was in flight. The token was
+                        // issued for the old generation, so it must not be
+                        // published with the new serial or the new role set.
+                        val refreshedMembership =
+                            membershipStore.loadMembership(anchor.homeId)?.membership
+                        if (refreshedMembership == null ||
+                            refreshedMembership.serial != authenticatedMembership.serial ||
+                            refreshedMembership.roles.toSet() != authenticatedMembership.roles.toSet()
+                        ) {
+                            client.close()
+                            return@withLock failGeneration(
+                                requestGeneration, "MEMBERSHIP_SUPERSEDED",
+                                "La membresía cambió durante la autenticación; se requiere una sesión nueva",
+                                HomeSessionPhase.BACKOFF, permanent = false,
+                            )
+                        }
                         val expiresAt = now + outcome.expiresInSeconds * 1_000L
                         val lease = HomeSessionLease(
                             client = client,
@@ -296,8 +326,8 @@ class HomeSessionAuthority(
                             tlsSpkiSha256 = anchor.tlsSpkiSha256,
                             generation = requestGeneration,
                             expiresAtMonotonicMs = expiresAt,
-                            roles = membershipStore.loadMembership(anchor.homeId)
-                                ?.membership?.roles?.toSet().orEmpty(),
+                            membershipSerial = authenticatedMembership.serial,
+                            roles = authenticatedMembership.roles.toSet(),
                             trustGeneration = trustEpoch.get(),
                         )
                         val published = synchronized(stateLock) {

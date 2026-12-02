@@ -12,6 +12,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -370,6 +371,42 @@ class HomeSessionAuthorityTest {
         assertEquals("STALE_SESSION", (result.exceptionOrNull() as HomeSessionException).code)
         assertNull(authority.currentLease())
         verify(exactly = 1) { fakeClient.close() }
+    }
+
+    @Test
+    fun `a newer membership serial or role set never reuses the old lease`() = runTest {
+        val fakeClient = mockk<LinkClient>(relaxed = true)
+        every { fakeClient.isHomeSessionValid(any()) } returns true
+        val coordinator = mockk<HomeEnrollmentCoordinator>()
+        coEvery { coordinator.authenticate(anchor, any()) } returns
+            HomeEnrollmentCoordinator.AuthOutcome.Authenticated(3600)
+        val store = FakePersistence().apply { saveMembership(record()) }
+        val authority = HomeSessionAuthority(
+            coordinator = coordinator,
+            membershipStore = store,
+            identityProvider = { signer },
+            clientFactory = { _, _ -> fakeClient },
+            monotonicClock = { 0L },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        val first = authority.ensureAuthenticated(anchor).getOrThrow()
+        assertEquals(3, first.roles.size)
+        assertEquals(2L, first.membershipSerial)
+        coVerify(exactly = 1) { coordinator.authenticate(anchor, any()) }
+
+        store.saveMembership(
+            record().copy(
+                membership = membership.copy(serial = 3, roles = listOf("mobile_player")),
+                storedAtMillis = 2L,
+                sequence = 2L,
+            ),
+        )
+
+        val second = authority.ensureAuthenticated(anchor).getOrThrow()
+        assertEquals(setOf("mobile_player"), second.roles)
+        assertEquals(3L, second.membershipSerial)
+        coVerify(exactly = 2) { coordinator.authenticate(anchor, any()) }
     }
 
     private fun record() = HomeMembershipStore.MembershipRecord(

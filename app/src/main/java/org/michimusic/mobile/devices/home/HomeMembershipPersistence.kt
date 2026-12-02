@@ -21,12 +21,60 @@ enum class MembershipClearResult {
     STORAGE_FAILED,
 }
 
+enum class MembershipWriteResult {
+    /** The certificate and its sequence/pending/outcome rows were committed durably. */
+    SAVED,
+    /** A newer request or certificate won; nothing was written or deleted. */
+    SUPERSEDED,
+    /** The durable write failed; the previous certificate and sequence remain. */
+    STORAGE_FAILED,
+}
+
 interface HomeMembershipPersistence {
     fun savePending(pending: HomeMembershipStore.PendingEnrollment): Boolean
     fun loadPending(homeId: String): HomeMembershipStore.PendingEnrollment?
     fun clearPending(homeId: String): Boolean
     fun clearPendingIf(homeId: String, expectedRequestId: String): Boolean
     fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean
+
+    /**
+     * Request-fenced membership commit used by enrollment approval.
+     *
+     * Production overrides this with one durable transaction that writes the
+     * membership and its sequence while clearing only the matching pending row
+     * and an outcome older than the replaced certificate. The default keeps
+     * test seams honest without pretending to be atomic.
+     */
+    fun saveMembershipIf(
+        homeId: String,
+        expectedRequestId: String,
+        record: HomeMembershipStore.MembershipRecord,
+    ): MembershipWriteResult {
+        if (homeId.isBlank() || expectedRequestId.isBlank() ||
+            record.homeId != homeId || record.membership.homeId != homeId ||
+            (record.enrollmentRequestId.isNotBlank() &&
+                record.enrollmentRequestId != expectedRequestId)
+        ) {
+            return MembershipWriteResult.STORAGE_FAILED
+        }
+        val pending = loadPending(homeId)
+        if (pending != null && pending.requestId != expectedRequestId) {
+            return MembershipWriteResult.SUPERSEDED
+        }
+        val current = loadMembership(homeId)
+        if (current?.enrollmentRequestId?.isNotBlank() == true &&
+            current.enrollmentRequestId != expectedRequestId
+        ) {
+            return MembershipWriteResult.SUPERSEDED
+        }
+        if (!saveMembership(record)) return MembershipWriteResult.STORAGE_FAILED
+        clearPendingIf(homeId, expectedRequestId)
+        // The request fence above already rejected a newer membership/pending;
+        // any outcome still present belongs to this approval or an older one.
+        clearLastOutcome(homeId)
+        return MembershipWriteResult.SAVED
+    }
+
     fun loadMembership(homeId: String): HomeMembershipStore.MembershipRecord?
 
     /** Implementations MUST distinguish absent from corrupt/unavailable. */
