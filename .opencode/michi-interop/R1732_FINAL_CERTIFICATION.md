@@ -3,10 +3,10 @@
 **Fecha:** 1 de diciembre de 2026
 **Rama:** `fix/lote07-pairing-recovery`; PR #33 draft.
 **HEAD inicial:** `688e25d2d94f5e221140f55f5a9d3daf6a00c218`.
-**Build candidato:** `b5e23e28c84699b83e9aebc6c6f422bfae709021`.
+**Build candidato:** `749a6b70c6d852b87c06e5af44734f8f94a02455`.
 **Docs de cierre:** `00203c8291a2d1131da5e5c0698d95ac5dedff16`.
 **CI:** run `46776539577` intento 2 **9/9 PASS**.
-**APK:** versionCode **851**; hashes en `R1732_MOBILE_APK_DELIVERY.md`.
+**APK:** versionCode **856**; hashes en `R1732_MOBILE_APK_DELIVERY.md`.
 **Link:** `c21692c8a47e6d141df8d3a26fed619a1cc531ff`, `v1+r1.7.2+ml006-locked`.
 
 ## Estado del servidor: FROZEN_CANDIDATE `d8b9aaaf`
@@ -64,5 +64,5 @@ original/SSE event+revoke/Control commands PASS.
 - Seam AirCat: `createForTest` con `@MichiTestOnly`/`@JvmSynthetic`; negativos de cleartext/SPKI y CA/hostname/expiración.
 - Regresión: 3052 app + 297 Link + 416 AirCat = **3765/0/4**; F-Droid 3052/0/2; instrumentado 208/0/26; lint/Room/arquitectura PASS.
 - CI `46776539577` intento 2 9/9; intento 1 falló en `UI8PlaylistCatalogAppearanceTest` (normal y F-Droid), local PASS, rerun verde.
-- APK 851 desde checkout detached limpio; instalado/lanzado en emulador API36; TLS/identidad contra servidor final **BLOCKED**.
+- APK 856 desde checkout detached limpio: frozen-lab `627feea6…` (CA `dd69b57f…`) y ZimaOS `ccc54794…` (CA `43f51795…`); ambos TLS PASS en emulador. ZimaOS físico sigue NOT_RUN.
 - PIN/QR/Home/AirCat/SSE/Control/físico: **BLOCKED/NOT_RUN**; no se certifica `64d831a1`.

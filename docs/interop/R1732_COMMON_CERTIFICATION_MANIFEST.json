@@ -35,59 +35,92 @@
   "mobile": {
     "branch": "fix/lote07-pairing-recovery",
     "previous_head": "688e25d2d94f5e221140f55f5a9d3daf6a00c218",
-    "build_sha": "b5e23e28c84699b83e9aebc6c6f422bfae709021",
-    "functional_sha": "b5e23e28c84699b83e9aebc6c6f422bfae709021",
-    "docs_sha": "00203c8291a2d1131da5e5c0698d95ac5dedff16",
+    "build_sha": "749a6b70c6d852b87c06e5af44734f8f94a02455",
+    "functional_sha": "749a6b70c6d852b87c06e5af44734f8f94a02455",
+    "docs_sha": "CURRENT_DOCS_COMMIT_PENDING",
     "source_clean_checkout": true,
     "ci": {
-      "run_id": "46776539577",
-      "attempt": 2,
+      "run_id": "46798891625",
+      "attempt": 1,
       "result": "PASS",
       "jobs_passed": 9,
       "jobs_total": 9,
-      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46776539577",
-      "attempt_1": "FAIL: UI8PlaylistCatalogAppearanceTest in Normal and F-Droid; local full suites passed; rerun green"
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46798891625"
     }
   },
   "apk": {
-    "version_code": 851,
+    "version_code": 856,
     "version_name": "0.1.0-alpha",
     "package_debug": "org.michimusic.mobile.debug",
     "package_release": "org.michimusic.mobile",
     "debug_signing_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
-    "lab_ca_sha256": "3d2d904bb3cbd4a770273703e5af1531e344540c9eadcc411bcad6c6139c3694",
+    "lab_ca_sha256": "dd69b57ff520003e1c4fbf885029ba5385de1b8e49da9d7ec4692649ccce1257",
     "artifacts": [
       {
-        "name": "app-normal-debug-labca.apk",
-        "sha256": "7562e3bb4d484124cd2e2e6a711824b039864140dfa3ef114d67f3d0888d9c53",
+        "name": "app-normal-debug-frozen-labca.apk",
+        "sha256": "627feea688d4779fc0db413c2a38e5a28a45e258db1919fc5d4dcc0196a2b27c",
+        "size_bytes": 259158090,
         "ca_lab": true,
-        "signed": true
+        "signed_debug": false
+      },
+      {
+        "name": "app-normal-debug-zimaos-ca.apk",
+        "sha256": "ccc54794ff1e7c27a95ff77b17deed21b4b02e8aa287d985a33fdf09cb3952de",
+        "size_bytes": 259158138,
+        "ca_lab": true,
+        "signed_debug": false
       },
       {
         "name": "app-normal-debug.apk",
-        "sha256": "c55cf498c1ca7d40bf8346c4061380646867e50156493e30b2062f8eaa15015f",
+        "sha256": "34f8ca8265cc83b4e798484cff19e2b03e3d5ace77680ffda440dbd938d0b11c",
+        "size_bytes": 263996674,
         "ca_lab": false,
-        "signed": true
+        "signed_debug": true
       },
       {
         "name": "app-fdroid-debug.apk",
-        "sha256": "1881364f78b6a55719687040f1c3546461c7ee3cf7061b16e58c2ea7f496745c",
+        "sha256": "aa6caf8af7046388d37693c7daece3c72dc36c2a20989af2fa224b9a2de78538",
+        "size_bytes": 259157280,
         "ca_lab": false,
-        "signed": true
+        "signed_debug": true
       },
       {
         "name": "app-normal-release-unsigned.apk",
-        "sha256": "47af6d3b1d6a000767bf83fc785cb728df98c36ec6ba0bd5431da1601ea5a739",
+        "sha256": "d800243face2a1f286940ed0f06935195aa7dc1186fd6768a2a48a0c2ccf4172",
+        "size_bytes": 162681355,
         "ca_lab": false,
-        "signed": false
+        "signed_debug": false
       },
       {
         "name": "app-fdroid-release-unsigned.apk",
-        "sha256": "8b7007b40d72b5aec9db10336b0c0f580111383e88069ffc9bbd2c1308e2e4a9",
+        "sha256": "beaed9e9eb107c0fdcdd8b203f886ffc8daa6d8fca51b5f94615020b46632be0",
+        "size_bytes": 162681371,
         "ca_lab": false,
-        "signed": false
+        "signed_debug": false
       }
-    ]
+    ],
+    "ca_trust": {
+      "zimaos": {
+        "pem_sha256": "43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438",
+        "der_sha256": "3d595303a8183e11d4f6e17f7c7086075bd99b2c226bce8ee0477cc16310d8a4",
+        "subject": "CN=Michi Lab Root CA",
+        "serial": "187965910C7D940A2969F986F39DC07E69CB74A1"
+      },
+      "frozen_lab": {
+        "pem_sha256": "dd69b57ff520003e1c4fbf885029ba5385de1b8e49da9d7ec4692649ccce1257",
+        "der_sha256": "a6ce9a2efb5321989b4894d7799542797b5f286882d1ee8964774d7a064a4ca2",
+        "subject": "CN=MichiR1732LabCA",
+        "serial": "NOT_RECORDED"
+      },
+      "zimaos_leaf_der_sha256": "a3da9ec717af967516ef6c2a56b4ca44f11d0c7d2798b82a5e7e6aa564b8be76",
+      "decision": "Separate debug APKs; no shared anchor; no CA in standard/release"
+    },
+    "tls_trust": {
+      "zimaos_apk": "app-normal-debug-zimaos-ca.apk",
+      "frozen_lab_apk": "app-normal-debug-frozen-labca.apk",
+      "zimaos_emulator_tls": "PASS",
+      "frozen_lab_emulator_tls": "PASS"
+    }
   },
   "certification": {
     "cas_atomic_clear": "PASS",
@@ -111,7 +144,10 @@
     "server_restart": "NOT_RUN",
     "emulator_apk_install_launch": "PASS",
     "emulator_server_identity": "PASS",
-    "physical": "NOT_RUN"
+    "physical": "NOT_RUN",
+    "zimaos_ca_tls": "PASS",
+    "zimaos_physical": "NOT_RUN",
+    "zimaos_server_version": "be9785cac5d1a464a9405d18d8516dc5f264e94a"
   },
   "historical_evidence": {
     "micro_64d831a1_lab": "HISTORICAL_ONLY_NOT_FINAL_FREEZE",
@@ -123,5 +159,18 @@
     "SSE reconnect/reauth/IP/restart not run",
     "Physical ZimaOS/phone absent",
     "Release unsigned"
-  ]
+  ],
+  "version_code": 856,
+  "mobile_build_sha": "749a6b70c6d852b87c06e5af44734f8f94a02455",
+  "mobile_functional_sha": "749a6b70c6d852b87c06e5af44734f8f94a02455",
+  "mobile_source_clean_checkout": true,
+  "mobile_ci": {
+    "run_id": "46776539577",
+    "attempt": 2,
+    "result": "PASS",
+    "jobs_passed": 9,
+    "jobs_total": 9,
+    "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46776539577",
+    "attempt_1": "FAIL: UI8PlaylistCatalogAppearanceTest in Normal and F-Droid; local full suites passed; rerun green"
+  }
 }

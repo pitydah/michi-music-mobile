@@ -4,10 +4,10 @@
 
 | Campo | Valor |
 |---|---|
-| Mobile build/functional | `b5e23e28c84699b83e9aebc6c6f422bfae709021` |
-| Mobile docs | `00203c8291a2d1131da5e5c0698d95ac5dedff16` |
-| CI | run `46776539577` intento 2, **9/9 PASS** |
-| APK | versionCode **851**; hashes en `R1732_MOBILE_APK_DELIVERY.md` |
+| Mobile build/functional | `749a6b70c6d852b87c06e5af44734f8f94a02455` |
+| Mobile docs | commit posterior |
+| CI código | run `46798891625` (pending final result) |
+| APK | versionCode **856**; frozen-lab `627feea6…`, ZimaOS `ccc54794…` |
 | Server freeze | **FROZEN_CANDIDATE `d8b9aaaf`**; handoff `9fa6653e…`; CI 23/23 |
 | Link | `c21692c8a47e6d141df8d3a26fed619a1cc531ff` / `v1+r1.7.2+ml006-locked` |
 | Estado | Lab real PASS parcial; bordes/Control handoff/SSE reconnect/físico NOT_RUN |

@@ -338,12 +338,12 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 
 ## R1.7.3.2 FINAL CERTIFICATION — 2026-12-02
 
-- **Build:** `b5e23e28`; docs `00203c82`; CI `46776539577` intento 2 **9/9**; APK 851 desde worktree detached limpio.
+- **Build:** `749a6b70`; docs commit posterior; CI `46798891625`; APK 856 desde worktree detached limpio.
 - **CAS:** `clearMembershipIf` abstracto con `MembershipClearResult` (`CLEARED`/`SUPERSEDED`/`STORAGE_FAILED`); `HomeMembershipStore` bajo lock estático, sólo `CLEARED` con commit durable; `STORAGE_FAILED` no autoriza.
 - **Tests:** app 3052/0/2, Link 297/0/2, AirCat 416/0/0 = **3765/0/4**; F-Droid 3052/0/2; instrumentado 208/0/26; lint/Room/arquitectura PASS.
 - **AirCat seam:** `createForTest` con `@MichiTestOnly` (`RequiresOptIn ERROR`) + `@JvmSynthetic`; negativos cleartext/SPKI y matriz CA/hostname/expiración PASS.
 - **Freeze:** inicialmente ausente; luego apareció `FROZEN_CANDIDATE d8b9aaaf` y se validó (ver sección FREEZE ARRIVED). `64d831a1` no se certifica.
-- **APK:** 851 lab `7562e3bb…` (CA freeze `3d2d904b…`), Normal `c55cf498…`, F-Droid `1881364f…`; release unsigned `47af6d3b…`/`8b7007b4…`; instalado/lanzado y TLS/identidad PASS en emulador API36.
+- **APK:** 856 frozen-lab `627feea6…` (CA `dd69b57f…`), ZimaOS `ccc54794…` (CA `43f51795…`), Normal `34f8ca82…`, F-Droid `aa6caf8a…`; release unsigned `d800243f…`/`beaed9e9…`; TLS PASS en emulador.
 - **NO-RUN:** PIN/QR/Home/AirCat/SSE finales, Control, AirCat edges, SSE reconnect, físico.
 
 
@@ -352,4 +352,4 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - Handoff validado `docs/interop/R1732_SERVER_FREEZE_HANDOFF.json` SHA-256 `9fa6653e…`, status `FROZEN_CANDIDATE`, funcional `d8b9aaafa64b78b347ea49a86d1515c9db75d760`, doc `9c6281c`, CI `46766172279` 23/23, imagen `r1.7.3.2-d8b9aaafa6` (`sha256:48568dbe…`), tarball `0e2cdc67…`, SQLite 517 resuelto.
 - Lab real Mobile contra freeze: QR legacy, PIN wrong/replay/429, Home enrollment/auth/revoke, TLS Android, AirCat original/SHA/nonce replay/post-revoke, SSE event/revoke, Control play/pause/resume/seek/volume/queue/stop **PASS**.
 - Pendiente/ NOT_RUN: AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect/reauth/IP/restart, físico.
-- APK 851 lab CA `3d2d904b…`, lab hash `7562e3bb…`; instalado/lanzado y TLS/identidad PASS.
+- APK 856 frozen-lab `627feea6…` (CA `dd69b57f…`) y ZimaOS `ccc54794…` (CA `43f51795…`); TLS PASS en emulador.

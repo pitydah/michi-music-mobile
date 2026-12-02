@@ -312,7 +312,7 @@ El mandato no define pesos; se reportan dimensiones separadas.
 | Errores Home | PASS |
 | Seam AirCat test-only | PASS (opt-in + negativos) |
 | Regresión JVM/F-Droid/instrumentado/lint/Room | PASS |
-| APK 851 desde checkout limpio | PASS |
+| APK 856 desde checkout limpio (frozen-lab + ZimaOS) | PASS |
 | CI 9/9 | PASS run `46776539577` |
 | Server freeze | **FROZEN_CANDIDATE d8b9aaaf** validado; CI 23/23 |
 | PIN/QR/Home/AirCat/SSE final | BLOCKED |

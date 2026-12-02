@@ -1,11 +1,12 @@
 # Estado MIM
 
-## Checkpoint actual — R1.7.3.2 FINAL CLOSURE (2026-12-01)
+## Checkpoint actual — R1.7.3.2 TERMINAL CERTIFICATION (2026-12-02)
 
-- Mobile `a3bced8a` (commits `03df176f`, `cfd1d8fa`, `a3bced8a`); docs `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`; Micro `64d831a1` (doc `6c65f7ca`); Link `c21692c8…`.
-- Lab real parcial PASS (QR/Home/PIN/TLS/AirCat/SSE); Control play NOT_RUN por `NO_OUTPUT_SELECTED`.
-- JVM 3763/0/1; instrumentado 208/0/26; APK versionCode 843; CI código 9/9 (run `46746783142`, intento 3); CI docs pendiente.
-- Físico `ZIMAOS_PHYSICAL` NOT_RUN; `26dfb91d` BLOCKED_HARDWARE. Ver sección FINAL CLOSURE al final.
+- Mobile build/funcional `749a6b70` (CAS pending/read-state); CI `46798891625` intento 1 **9/9**; docs commit posterior; freeze `FROZEN_CANDIDATE d8b9aaaf` (handoff `9fa6653e…`, CI 23/23).
+- APK versionCode **856** desde checkout limpio: frozen-lab `627feea6…` (CA `dd69b57f…`), ZimaOS `ccc54794…` (CA `43f51795…`), standard `34f8ca82…`, F-Droid `aa6caf8a…`; releases unsigned.
+- Lab real: PIN/QR/Home/TLS/AirCat original/SSE event+revoke/Control commands PASS; ZimaOS TLS APK PASS contra `192.168.31.69`.
+- Local: 3056 app + 297 Link + 416 AirCat = **3769/0/4**; F-Droid 3056/0/2; instrumentado **236/210/26**; lint/Room/arquitectura PASS.
+- Pendiente/ NOT_RUN: AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect/restart, ZimaOS físico (`be9785c`, no freeze), teléfono `26dfb91d` BLOCKED_HARDWARE. PR #33 draft.
 
 ## Checkpoint actual — LOTE 06 en working tree (2026-11-29)
 

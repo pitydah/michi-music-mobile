@@ -1,27 +1,40 @@
 # R1.7.3.2 — Mobile APK Delivery (FINAL CERTIFICATION)
 
+## Terminal certification — 2026-12-02
+
+- **Build/funcional:** `749a6b70c6d852b87c06e5af44734f8f94a02455`.
+- **CI código:** run `46798891625`, intento 1, **9/9 PASS**.
+- **Local:** 3056 app + 297 Link + 416 AirCat = **3769/0/4**; F-Droid 3056/0/2; instrumentado **236/210/26**; lint/Room/arquitectura PASS.
+- **APK 856:** frozen-lab `627feea6…` (CA `dd69b57f…`), ZimaOS `ccc54794…` (CA `43f51795…`), Normal `34f8ca82…`, F-Droid `aa6caf8a…`; releases unsigned `d800243f…`/`beaed9e9…`.
+- **Freeze:** `d8b9aaaf` validado (handoff `9fa6653e…`, CI 23/23); ZimaOS endpoint `be9785c`, TLS APK PASS pero versión no frozen.
+- **PASS:** CAS, pending preservation, read FOUND/ABSENT/CORRUPT/UNAVAILABLE, PIN/QR/Home/TLS/AirCat original/SSE event+revoke/Control commands.
+- **NOT_RUN:** AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect/restart, ZimaOS físico, teléfono `26dfb91d` (BLOCKED_HARDWARE).
+
+
 **Fecha:** 2 de diciembre de 2026
-**Build SHA:** `b5e23e28c84699b83e9aebc6c6f422bfae709021`
+**Build SHA:** `749a6b70c6d852b87c06e5af44734f8f94a02455`
 **Checkout:** limpio y detached en `/tmp/opencode/michi-mobile-frozen-b5e23e28` (sin working tree sucio).
-**Funcional:** `b5e23e28`; docs `00203c82`; CI `46776539577` (intento 2) **9/9**.
+**Funcional:** `749a6b70`; docs commit posterior; CI final se registra al publicar.
 **Server freeze:** **FROZEN_CANDIDATE `d8b9aaafa6`** validado (`R1732_SERVER_FREEZE_HANDOFF.json` SHA-256 `9fa6653e…`, CI `46766172279` 23/23, imagen `r1.7.3.2-d8b9aaafa6`, tarball `0e2cdc67…`). `64d831a1` queda histórico.
 **Directorio:** `build/verification/lote0732-apk/` (no versionado).
 
 | Artefacto | SHA-256 | CA lab | Firma |
 |---|---|---:|---|
-| `app-normal-debug-labca.apk` | `7562e3bb4d484124cd2e2e6a711824b039864140dfa3ef114d67f3d0888d9c53` | Sí | Android Debug |
-| `app-normal-debug.apk` | `c55cf498c1ca7d40bf8346c4061380646867e50156493e30b2062f8eaa15015f` | No | Android Debug |
-| `app-fdroid-debug.apk` | `1881364f78b6a55719687040f1c3546461c7ee3cf7061b16e58c2ea7f496745c` | No | Android Debug |
-| `app-normal-release-unsigned.apk` | `47af6d3b1d6a000767bf83fc785cb728df98c36ec6ba0bd5431da1601ea5a739` | No | Sin firmar |
-| `app-fdroid-release-unsigned.apk` | `8b7007b40d72b5aec9db10336b0c0f580111383e88069ffc9bbd2c1308e2e4a9` | No | Sin firmar |
+| `app-normal-debug-frozen-labca.apk` | `627feea688d4779fc0db413c2a38e5a28a45e258db1919fc5d4dcc0196a2b27c` | Sí (freeze) | Android Debug |
+| `app-normal-debug-zimaos-ca.apk` | `ccc54794ff1e7c27a95ff77b17deed21b4b02e8aa287d985a33fdf09cb3952de` | Sí (ZimaOS) | Android Debug |
+| `app-normal-debug.apk` | `34f8ca8265cc83b4e798484cff19e2b03e3d5ace77680ffda440dbd938d0b11c` | No | Android Debug |
+| `app-fdroid-debug.apk` | `aa6caf8af7046388d37693c7daece3c72dc36c2a20989af2fa224b9a2de78538` | No | Android Debug |
+| `app-normal-release-unsigned.apk` | `d800243face2a1f286940ed0f06935195aa7dc1186fd6768a2a48a0c2ccf4172` | No | Sin firmar |
+| `app-fdroid-release-unsigned.apk` | `beaed9e9eb107c0fdcdd8b203f886ffc8daa6d8fca51b5f94615020b46632be0` | No | Sin firmar |
 
-- `versionCode`: **851** (natural de `git rev-list --count b5e23e28`).
+- `versionCode`: **856** (natural de `git rev-list --count 749a6b70`).
 - `applicationId` debug: `org.michimusic.mobile.debug`; release `org.michimusic.mobile`.
 - Firma debug: `C=US, O=Android, CN=Android Debug`,
   SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
-- CA lab del freeze: `3d2d904bb3cbd4a770273703e5af1531e344540c9eadcc411bcad6c6139c3694`,
-  sólo en `app-normal-debug-labca.apk`.
-- Standard/F-Droid/release sin `res/raw/michi_lab_ca.pem`.
+- CA del freeze: `dd69b57ff520003e1c4fbf885029ba5385de1b8e49da9d7ec4692649ccce1257` (DER `a6ce9a2e…`), sólo en `app-normal-debug-frozen-labca.apk`.
+- CA ZimaOS: `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438` (DER `3d595303…`), sólo en `app-normal-debug-zimaos-ca.apk`. Las CAs son distintas y no se combinan.
+- Standard/F-Droid/release sin `res/raw/michi_lab_ca.pem`; nunca se añade una segunda CA.
+- `app-normal-debug-zimaos-ca.apk` valida el endpoint ZimaOS `192.168.31.69:19443`; `app-normal-debug-frozen-labca.apk` valida el harness `d8b9aaaf`.
 - Release unsigned: **no publicable**.
 
 ## Emulador API 36
