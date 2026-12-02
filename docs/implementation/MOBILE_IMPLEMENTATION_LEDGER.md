@@ -2069,9 +2069,12 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 ### MIM R1.7.3.2 FINAL CERTIFICATION — 2026-12-02
 
 **Build:** `b5e23e28` (clean checkout); **docs:** `00203c82`; **CI:** `46776539577` intento 2 **9/9**; **APK:** versionCode 851.
-**Server freeze:** **BLOCKED_WAITING_SERVER_FREEZE**; `R1732_SERVER_FREEZE_HANDOFF.json` ausente. `64d831a1`/`6b2dc75` históricos, no certificados.
+**Server freeze:** **FROZEN_CANDIDATE `d8b9aaaf`** validado (handoff `9fa6653e…`, CI 23/23, imagen `r1.7.3.2-d8b9aaafa6`, tarball `0e2cdc67…`); `64d831a1`/`6b2dc75` históricos.
 **CAS:** `MembershipClearResult` atómico y durable; `SUPERSEDED` no borra membresía nueva; `STORAGE_FAILED` no autoriza.
 **Seam AirCat:** `@MichiTestOnly` + `@JvmSynthetic`; negativos cleartext/SPKI y CA/hostname/expiración PASS.
 **Tests:** 3052 app + 297 Link + 416 AirCat = **3765/0/4**; F-Droid 3052/0/2; instrumentado 208/0/26; lint/Room/arquitectura PASS.
-**APK 851:** lab `df288133…`, Normal `c55cf498…`, F-Droid `1881364f…`; release unsigned `47af6d3b…`/`8b7007b4…`; instalado/lanzado en emulador.
+**APK 851:** lab `7562e3bb…` (CA `3d2d904b…`), Normal `c55cf498…`, F-Droid `1881364f…`; release unsigned `47af6d3b…`/`8b7007b4…`; instalado/lanzado y TLS/identidad PASS en emulador.
 **Bloqueos:** PIN/QR/Home/AirCat/SSE final, Control, AirCat edges, SSE reconnect, físico.
+
+
+**Freeze final:** `d8b9aaaf` / handoff `9fa6653e…` / CI `46766172279` 23/23 / imagen `r1.7.3.2-d8b9aaafa6` / tarball `0e2cdc67…`. Lab real PASS: PIN/QR/Home/TLS/AirCat original/SSE/Control commands. NOT_RUN: AirCat edges, Control handoff, SSE reconnect/restart, físico. APK 851 lab `7562e3bb…`, CA `3d2d904b…`.

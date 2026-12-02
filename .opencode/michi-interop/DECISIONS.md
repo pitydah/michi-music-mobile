@@ -267,3 +267,7 @@ El commit documental `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb` pasó CI run `46
 
 ## D079 — Certificación bloqueada por freeze ausente (2026-12-02)
 No existe `R1732_SERVER_FREEZE_HANDOFF.json` aprobado. No se certifican `64d831a1`, `6b2dc75` ni `a1d04ec7` como definitivos. PIN/QR/Home/AirCat/SSE final quedan `BLOCKED_WAITING_SERVER_FREEZE`; el cierre local se publica igualmente.
+
+
+## D080 — Freeze d8b9aaaf válido y certificado parcialmente (2026-12-02)
+El handoff `FROZEN_CANDIDATE` validó `d8b9aaafa64b78b347ea49a86d1515c9db75d760`, CI 23/23, imagen `r1.7.3.2-d8b9aaafa6` y tarball `0e2cdc67…`. Se ejecutó el lab real contra ese freeze: PIN/QR/Home/TLS/AirCat original/SSE/Control commands PASS; AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect/restart y físico NOT_RUN. `64d831a1` queda histórico.

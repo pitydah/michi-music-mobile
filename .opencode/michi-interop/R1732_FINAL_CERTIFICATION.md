@@ -9,23 +9,20 @@
 **APK:** versionCode **851**; hashes en `R1732_MOBILE_APK_DELIVERY.md`.
 **Link:** `c21692c8a47e6d141df8d3a26fed619a1cc531ff`, `v1+r1.7.2+ml006-locked`.
 
-## Estado del servidor: BLOCKED_WAITING_SERVER_FREEZE
+## Estado del servidor: FROZEN_CANDIDATE `d8b9aaaf`
 
-No existe `docs/interop/R1732_SERVER_FREEZE_HANDOFF.json` en el repo Micro
-(read-only, HEAD `d8b9aaaf`) ni en la entrega local. Se auditó el 2026-12-02 y
+El `docs/interop/R1732_SERVER_FREEZE_HANDOFF.json` apareció y fue validado
+(SHA-256 `9fa6653e…`, status `FROZEN_CANDIDATE`). Se auditó el 2026-12-02 y
 sigue ausente. El manifiesto Micro existente
 (`R1732_COMMON_CERTIFICATION_MANIFEST.md`) cita `cb10dc36c6`, no un freeze
 `FROZEN_CANDIDATE` con `server_functional_sha`/imagen/tarball/CI 23/23 aprobado.
-Por tanto:
-
-- **No se certifica** `64d831a1`, `6b2dc75` ni `a1d04ec7` como definitivos.
-- Los resultados de laboratorio anteriores contra `64d831a1` son **históricos**,
-  no certificación final de este cierre.
-- No se inventan hashes, estado SQLite 517, revocation/control/aircat/sse ni un
-  `server_functional_sha` no publicado.
-- Se ejecuta todo lo local independiente: CAS, errores Home, seam AirCat,
-  concurrencia, regresión, APK y documentación; la certificación real queda
-  bloqueada hasta que Antigravity/operador entregue el freeze aprobado.
+El freeze valida funcional `d8b9aaafa64b78b347ea49a86d1515c9db75d760`, doc
+`9c6281c`, CI `46766172279` **23/23**, imagen
+`michi-micro-server:r1.7.3.2-d8b9aaafa6` (`sha256:48568dbe…`), tarball
+`0e2cdc67…`, SQLite 517 resuelto y control/aircat/sse lab ready. `64d831a1` y
+`6b2dc75` quedan históricos y no se usan como definitivos.
+Se ejecutó el lab real Mobile contra `d8b9aaaf`: PIN/QR/Home/TLS Android/AirCat
+original/SSE event+revoke/Control commands PASS.
 
 ## Alcance de este cierre
 
@@ -58,8 +55,7 @@ Por tanto:
 
 ## Veredicto previsto
 
-**CONDITIONAL GO** para el cierre local/publicación y **NO-GO de certificación
-cruzada/física** mientras falte el freeze aprobado. No se declara 100% por CI.
+**CONDITIONAL GO** tras certificar el freeze `d8b9aaaf`: PASS local/lab en los flujos ejecutados; quedan NOT_RUN AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect/reauth/restart y físico. No se declara 100% por CI.
 
 
 ## Resultado 2026-12-02

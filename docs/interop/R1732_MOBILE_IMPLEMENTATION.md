@@ -1,6 +1,6 @@
 # R1.7.3.2 — Mobile Implementation (FINAL CLOSURE)
 
-> **ESTADO ACTUAL — 2026-12-02 (FINAL CERTIFICATION):** código/build `b5e23e28` (clean checkout), docs `00203c82`, CI `46776539577` intento 2 **9/9 PASS**. APK versionCode **851** (hashes en `R1732_MOBILE_APK_DELIVERY.md`). **Servidor: `BLOCKED_WAITING_SERVER_FREEZE`** — no existe `R1732_SERVER_FREEZE_HANDOFF.json` aprobado; toda la evidencia de `64d831a1`/`6b2dc75` es **histórica** y no certifica el servidor final. Local: 3052 app + 297 Link + 416 AirCat = **3765 JVM/0 fallas/4 skips opt-in**; F-Droid 3052/0/2; instrumentado 208/0/26; CAS atómico y seam AirCat opt-in verificados. Control real/AirCat edges/SSE reconnect/físico = **NOT_RUN**.
+> **ESTADO ACTUAL — 2026-12-02 (FROZEN CANDIDATE `d8b9aaaf`):** build `b5e23e28` (clean checkout), docs `00203c82`, CI `46776539577` intento 2 **9/9 PASS**. APK versionCode **851** (lab CA `3d2d904b…`). Freeze `FROZEN_CANDIDATE` validado: funcional `d8b9aaafa6`, doc `9c6281c`, CI `46766172279` 23/23, imagen `r1.7.3.2-d8b9aaafa6` (`sha256:48568dbe…`), tarball `0e2cdc67…`. Lab real contra ese freeze: PIN/QR/Home/TLS Android/AirCat original/SSE event+revoke/Control commands **PASS**. Local: 3052 app + 297 Link + 416 AirCat = **3765 JVM/0 fallas/4 skips opt-in**; F-Droid 3052/0/2; instrumentado 208/0/26. AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect y físico = **NOT_RUN**.
 
 
 **Fecha:** 1 de diciembre de 2026
@@ -118,6 +118,7 @@
 
 ## Límite de certificación
 
-El servidor congelado no está disponible. No se reejecutó PIN/QR/Home/AirCat/SSE
-contra un freeze aprobado; esos resultados quedan **BLOCKED_WAITING_SERVER_FREEZE**
-para este cierre. No se declara que `64d831a1` sea definitivo.
+El freeze `d8b9aaaf` fue validado y se reejecutaron PIN/QR/Home/TLS/AirCat
+original/SSE/Control commands. `64d831a1` sigue siendo histórico. Los bordes
+AirCat cancel/resume/mid-stream, Control handoff y SSE reconnect/restart quedan
+NOT_RUN.

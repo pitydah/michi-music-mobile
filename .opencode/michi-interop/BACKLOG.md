@@ -314,7 +314,7 @@ El mandato no define pesos; se reportan dimensiones separadas.
 | Regresión JVM/F-Droid/instrumentado/lint/Room | PASS |
 | APK 851 desde checkout limpio | PASS |
 | CI 9/9 | PASS run `46776539577` |
-| Server freeze | **BLOCKED_WAITING_SERVER_FREEZE** |
+| Server freeze | **FROZEN_CANDIDATE d8b9aaaf** validado; CI 23/23 |
 | PIN/QR/Home/AirCat/SSE final | BLOCKED |
 | Control/AirCat edges/SSE reconnect | NOT_RUN |
 | Físico | NOT_RUN / BLOCKED_HARDWARE |

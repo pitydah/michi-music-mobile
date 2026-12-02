@@ -342,6 +342,14 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **CAS:** `clearMembershipIf` abstracto con `MembershipClearResult` (`CLEARED`/`SUPERSEDED`/`STORAGE_FAILED`); `HomeMembershipStore` bajo lock estático, sólo `CLEARED` con commit durable; `STORAGE_FAILED` no autoriza.
 - **Tests:** app 3052/0/2, Link 297/0/2, AirCat 416/0/0 = **3765/0/4**; F-Droid 3052/0/2; instrumentado 208/0/26; lint/Room/arquitectura PASS.
 - **AirCat seam:** `createForTest` con `@MichiTestOnly` (`RequiresOptIn ERROR`) + `@JvmSynthetic`; negativos cleartext/SPKI y matriz CA/hostname/expiración PASS.
-- **Freeze:** `R1732_SERVER_FREEZE_HANDOFF.json` ausente; Micro HEAD `d8b9aaaf`; **BLOCKED_WAITING_SERVER_FREEZE**. No se certifica `64d831a1`.
-- **APK:** 851 lab `df288133…`, Normal `c55cf498…`, F-Droid `1881364f…`; release unsigned `47af6d3b…`/`8b7007b4…`; instalado/lanzado en emulador API36.
+- **Freeze:** inicialmente ausente; luego apareció `FROZEN_CANDIDATE d8b9aaaf` y se validó (ver sección FREEZE ARRIVED). `64d831a1` no se certifica.
+- **APK:** 851 lab `7562e3bb…` (CA freeze `3d2d904b…`), Normal `c55cf498…`, F-Droid `1881364f…`; release unsigned `47af6d3b…`/`8b7007b4…`; instalado/lanzado y TLS/identidad PASS en emulador API36.
 - **NO-RUN:** PIN/QR/Home/AirCat/SSE finales, Control, AirCat edges, SSE reconnect, físico.
+
+
+## R1.7.3.2 FREEZE ARRIVED — 2026-12-02
+
+- Handoff validado `docs/interop/R1732_SERVER_FREEZE_HANDOFF.json` SHA-256 `9fa6653e…`, status `FROZEN_CANDIDATE`, funcional `d8b9aaafa64b78b347ea49a86d1515c9db75d760`, doc `9c6281c`, CI `46766172279` 23/23, imagen `r1.7.3.2-d8b9aaafa6` (`sha256:48568dbe…`), tarball `0e2cdc67…`, SQLite 517 resuelto.
+- Lab real Mobile contra freeze: QR legacy, PIN wrong/replay/429, Home enrollment/auth/revoke, TLS Android, AirCat original/SHA/nonce replay/post-revoke, SSE event/revoke, Control play/pause/resume/seek/volume/queue/stop **PASS**.
+- Pendiente/ NOT_RUN: AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect/reauth/IP/restart, físico.
+- APK 851 lab CA `3d2d904b…`, lab hash `7562e3bb…`; instalado/lanzado y TLS/identidad PASS.
