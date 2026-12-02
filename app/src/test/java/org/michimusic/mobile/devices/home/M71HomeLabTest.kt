@@ -37,6 +37,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.CertificatePinner
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -127,11 +128,17 @@ class M71HomeLabTest {
             authClient, anchor, identity, pin,
         )
         val controlGap = exerciseControl(authClient, airCatItem.remoteTrackId)
-        assertEquals(
-            "The lab must either converge playback or report the exact missing output",
-            "NO_OUTPUT_SELECTED",
-            controlGap,
-        )
+        if (lab.getProperty("michi071.control.output.required") == "true") {
+            assertNull(
+                "frozen lab requires a selected output; control returned $controlGap",
+                controlGap,
+            )
+        } else {
+            assertTrue(
+                "the lab must converge playback or report the exact missing output",
+                controlGap == null || controlGap == "NO_OUTPUT_SELECTED",
+            )
+        }
         exerciseSse(authClient, url, token, caPath, identity.michiId)
 
         // MM14: exerciseSse revoked the member and observed the SSE stream
@@ -209,6 +216,7 @@ class M71HomeLabTest {
         val before = client.getPlaybackState().getOrThrow()
         assertTrue(before.effectiveState.isNotBlank())
 
+        client.addQueueItems(listOf(trackId)).getOrThrow()
         val play = client.sendPlayTrack(trackId, 0)
         val playError = play.exceptionOrNull()
         if (playError is org.michimusic.link.errors.LinkException.ServerError &&
