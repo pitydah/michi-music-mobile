@@ -2,7 +2,7 @@
 
 ## R1.7.3.2 MASTER INTEGRATED — 2026-12-02
 
-- **Merge:** PR #33 MERGED `2026-12-02T21:30:06Z`; merge SHA `16f2d63b7a48b1b1d8d5d92e51560c3160439f8a`; parents `55ab42bc` + `18da49e3`; master CI `46975008809` intento 2 **9/9**.
+- **Merge:** PR #33 MERGED `2026-12-02T21:30:06Z`; merge SHA `16f2d63b7a48b1b1d8d5d92e51560c3160439f8a`; parents `55ab42bc` + `18da49e3`; master CI `46984230388` intento 2 **9/9**.
 - **Pre-merge audit:** 94-file PR diff classified; no protected production file modified; `d223eb74` cherry-picked as `e20de417` already in master; UI8 appearance/geometry changes test-only.
 - **Residual risks:** late approval overwrite, stale lease generation and split sequence writes reproduced, then fixed with `saveMembershipIf`, serial/role-bound leases and one-commit sequence write; regression tests pass.
 - **APK 868:** built from clean master checkout; exact APK verified on API 36: launch PASS, frozen-lab TLS PASS, ZimaOS TLS PASS, CA separation and v2 signature `ffc9339e…1fcf`; integrated-Micro E2E `BLOCKED_WAITING_SERVER_FREEZE`.

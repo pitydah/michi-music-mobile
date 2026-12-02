@@ -4,9 +4,10 @@
 
 | Campo | Valor |
 |---|---|
-| Mobile master / merge SHA | `16f2d63b7a48b1b1d8d5d92e51560c3160439f8a` |
+| Mobile master HEAD | `254721fca2b12d30c7fba95f2328ec20b51049e9` |
+| Mobile merge SHA | `16f2d63b7a48b1b1d8d5d92e51560c3160439f8a` |
 | PR #33 | MERGED; head `18da49e3`; padres `55ab42bc` + `18da49e3` |
-| CI master | run `46975008809` intento 2 **9/9 PASS** |
+| CI master | run `46984230388` intento 2 **9/9 PASS** |
 | APK | versionCode **868**; frozen-lab `7bc0afd9…`, ZimaOS `2901d717…` |
 | Micro | `BLOCKED_WAITING_SERVER_FREEZE`; main `9f198504`; PR #27 `a9df2bf6` open/draft |
 | Link | `c21692c8a47e6d141df8d3a26fed619a1cc531ff` |

@@ -60,25 +60,29 @@
     "previous_head": "1d22f8f1e9fce6b483f3dfe4793b8309d17dfa90",
     "build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
     "functional_sha": "18da49e30099e4ebabdf96d9091c63d0fea4f5bf",
-    "docs_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+    "docs_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
     "source_clean_checkout": true,
     "ci": {
-      "run_id": "46975008809",
+      "run_id": "46984230388",
       "attempt": 2,
+      "event": "push",
       "result": "PASS",
       "jobs_passed": 9,
       "jobs_total": 9,
-      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46975008809"
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46984230388",
+      "note": "master HEAD 254721fc after docs addendum; merge commit 16f2d63b CI 46975008809 also 9/9"
     },
     "docs_ci": {
-      "run_id": "46975008809",
+      "run_id": "46984230388",
       "attempt": 2,
+      "event": "push",
       "result": "PASS",
       "jobs_passed": 9,
       "jobs_total": 9,
-      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46975008809"
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46984230388",
+      "note": "master HEAD 254721fc after docs addendum; merge commit 16f2d63b CI 46975008809 also 9/9"
     },
-    "head_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+    "head_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
     "head_ci": {
       "run_id": "46927259186",
       "attempt": 1,
@@ -252,16 +256,16 @@
   "mobile_functional_sha": "18da49e30099e4ebabdf96d9091c63d0fea4f5bf",
   "mobile_source_clean_checkout": true,
   "mobile_ci": {
-    "run_id": "46975008809",
+    "run_id": "46984230388",
     "attempt": 2,
     "event": "push",
     "result": "PASS",
     "jobs_passed": 9,
     "jobs_total": 9,
-    "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46975008809",
-    "note": "master CI after PR #33 merge; attempt 1 failed only on Maven Central 429 / Room artifact download, attempt 2 green"
+    "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46984230388",
+    "note": "master HEAD 254721fc after docs addendum; merge commit 16f2d63b CI 46975008809 also 9/9"
   },
-  "mobile_docs_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+  "mobile_docs_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
   "harness_verify": {
     "fixture": "r1.7.3.2-freeze-guard-v2.1",
     "image": "michi-micro-server:r1.7.3.2-d8b9aaafa6",
@@ -274,7 +278,7 @@
       "SSE TCP drop/reconnect + R15-09 rotation + docker restart"
     ]
   },
-  "mobile_head_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+  "mobile_head_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
   "mobile_master_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
   "mobile_merge_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
   "mobile_pr_head_sha": "18da49e30099e4ebabdf96d9091c63d0fea4f5bf",
@@ -300,5 +304,6 @@
     "percentage": 93.75,
     "historical_20_20": "16/20 (80%) unchanged",
     "physical_certification": "SEPARATE_NOT_RUN"
-  }
+  },
+  "mobile_master_head_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9"
 }
