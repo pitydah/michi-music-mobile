@@ -1,5 +1,15 @@
 # Estado MIM
 
+## Checkpoint actual — R1.7.3.2 MASTER INTEGRATED (2026-12-02)
+
+- **master:** `16f2d63b7a48b1b1d8d5d92e51560c3160439f8a`; merge commit de PR #33 (padres `55ab42bc` + `18da49e3`); PR MERGED `2026-12-02T21:30:06Z`.
+- **CI master:** run `46975008809`, intento 2, **9/9 PASS**; el intento 1 falló sólo por HTTP 429 de Maven Central/Room, no por código.
+- **APK 868:** desde checkout limpio de `16f2d63b`: frozen-lab `7bc0afd9…` (CA `2b3fb172…`), ZimaOS `2901d717…` (CA `43f51795…`), Normal `474e376a…`, F-Droid `236d35e2…`; releases unsigned `e536fac4…`/`d09884d4…`; firma `ffc9339e…1fcf`.
+- **Regresión:** app 3068 / F-Droid 3068 / core 1095 / data 1073 / player 234 / Link 297 / AirCat 416 = **6183 JVM, 0 fallos, 4 skips opt-in**; instrumentado **236/210/26/0**; lint/arquitectura/Room/builds PASS.
+- **Micro:** `BLOCKED_WAITING_SERVER_FREEZE`; `origin/main` `9f198504`, PR #27 `a9df2bf6` open/draft, PR #26 `be9785c` open; handoff `d8b9aaaf` histórico.
+- **Preservado:** Metadata, Artist, Intelligence, Atlas, Kitty, UI7/8/9, Signal Truth, Media3, library/playlists; `d223eb74` ya integrado como `e20de417`.
+- **Estado:** `MASTER_INTEGRATED_CI_PASS — BLOCKED_WAITING_SERVER_FREEZE`; físico separado `NOT_RUN` (`26dfb91d` BLOCKED_HARDWARE).
+
 ## Checkpoint actual — R1.7.3.2 TERMINAL CERTIFICATION (2026-12-02)
 
 - Mobile APK build `7d818a1b` (CAS pending/read-state); HEAD final `3ae175ee`; CI final `46927259186` **9/9**; docs `69a6f3ad`; CI docs `46930857776` **9/9**; freeze `FROZEN_CANDIDATE d8b9aaaf` (handoff `ab747a1d…`, CI 23/23).

@@ -2078,3 +2078,16 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 
 
 **Freeze final:** `d8b9aaaf` / handoff `ab747a1d…` / CI `46766172279` 23/23 / imagen `r1.7.3.2-d8b9aaafa6` / tarball `0e2cdc67…`. Lab real PASS: PIN/QR/Home/TLS/AirCat original/SSE/Control commands. NOT_RUN: cliente Mobile adversarial en UI y físico; harness v2.1 cubrió los bordes contractuales. APK 859 frozen-lab `f1f4c38e…` CA `95a4c8fd…`; ZimaOS `87e50131…` CA `43f51795…`.
+
+---
+
+### MIM R1.7.3.2 MASTER INTEGRATED — 2026-12-02
+
+**master / merge SHAs:** `16f2d63b7a48b1b1d8d5d92e51560c3160439f8a` (PR #33 MERGED `2026-12-02T21:30:06Z`; padres `55ab42bc` + `18da49e3`).
+**CI master:** run `46975008809`, intento 2, **9/9 PASS**.
+**Pre-merge audit:** 94 files clasificados; sin WebUI/Quiet Hi-Fi ni proyecto ajeno; Metadata/Artist/Intelligence/Atlas/Kitty/UI7/8/9/Signal/Media3/library/playlists preservados; `d223eb74` ya integrado como `e20de417`.
+**Riesgos cerrados:** aprobación tardía (`ENROLLMENT_SUPERSEDED`), lease cross-generation (`membershipSerial` + roles) y escritura de secuencia en un solo commit (`saveMembershipIf`).
+**Tests:** app Normal/F-Droid 3068 + core 1095 + data 1073 + player 234 + Link 297 + AirCat 416 = **6183 JVM/0/4**; instrumentado 236/210/26/0; lint/arquitectura/Room/builds PASS.
+**APK 868:** frozen-lab `7bc0afd9…` (CA `2b3fb172…`), ZimaOS `2901d717…` (CA `43f51795…`), Normal `474e376a…`, F-Droid `236d35e2…`; releases unsigned `e536fac4…`/`d09884d4…`; firma `ffc9339e…1fcf`; exact-APK launch/TLS PASS.
+**Micro:** `BLOCKED_WAITING_SERVER_FREEZE`; main `9f198504`, PR #27 `a9df2bf6` open/draft, PR #26 `be9785c` open; `d8b9aaaf` histórico.
+**Estado:** `MASTER_INTEGRATED_CI_PASS — BLOCKED_WAITING_SERVER_FREEZE`; físico separado `NOT_RUN`; release unsigned.

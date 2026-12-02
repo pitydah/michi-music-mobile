@@ -43,15 +43,17 @@ No reset, clean, force, rewrite, branch deletion, or unrelated-project merge was
 | 6 | Merge simulated in isolated worktree | **PASS** — `/tmp/opencode/michi-mobile-merge-sim` on `master`; merge was conflict-free, no file deletions, migrations/dependencies/versionCode/manifest/resources inspected. Normal merge commit required (no squash/rebase/force). |
 | 7 | Full regression before merge | **PASS** — buildSrc, core 1095, data 1073, player 234, Link 297, AirCat 416, app Normal 3068, app F-Droid 3068, lint, architecture, debug builds, androidTest compile; API 36 instrumented 236 total / 210 executed / 26 skipped / 0 failed. |
 | 8 | Publication workflows audited | **PASS** — merge to `master` triggers CI only; no release, APK publication, GitHub release or F-Droid publication workflow is triggered by the merge. |
-| 9 | PR ready and merged with normal merge commit | PENDING |
-| 10 | Remote `master` integrated and CI 9/9 | PENDING |
-| 11 | APKs rebuilt from integrated `master` and verified | PENDING |
-| 12 | Manifests, docs, state, ledger, Desktop updated | PENDING |
-| 13 | 16 integration gates scored separately | PENDING |
+| 9 | PR ready and merged with normal merge commit | **PASS** — PR #33 MERGED `2026-12-02T21:30:06Z` as `16f2d63b`; 45 commits preserved. |
+| 10 | Remote `master` integrated and CI 9/9 | **PASS** — `origin/master` = `16f2d63b`; merge parents verified; tree equals PR head; CI `46975008809` intento 2 **9/9**. |
+| 11 | APKs rebuilt from integrated `master` and verified | **PASS** — versionCode 868, CA separation, v2 signature, exact APK launch + TLS frozen-lab/ZimaOS. |
+| 12 | Manifests, docs, state, ledger, Desktop updated | **PASS** — this docs commit; Desktop refresh. |
+| 13 | 16 integration gates scored separately | **PASS** — 15/16 (93.75%); Micro freeze gate BLOCKED; historical 20/20 remains 16/20 (80%). |
 
-## Residual-risk fixes (new commit)
+## Residual-risk fixes (new commits)
 
 `322cdced fix(home): fence late approvals and bind leases to membership generation`
+
+`18da49e3 fix(test): wait for appearance dialog dismissal before asserting`
 
 - `HomeMembershipPersistence.saveMembershipIf` is request-fenced; the production store writes membership + sequence and clears the matching pending/outcome in one `SharedPreferences.Editor.commit()`.
 - Late approval returns `ENROLLMENT_SUPERSEDED`; a newer membership, outcome, serial or request is preserved.
@@ -66,6 +68,14 @@ No reset, clean, force, rewrite, branch deletion, or unrelated-project merge was
 - No WebUI, Quiet Hi-Fi, or unrelated incomplete project integration.
 - No weakening/deletion of tests; skipped tests are not passes.
 
-## Status
+## Final status
 
-`IN_PROGRESS — pre-merge gates PASS; awaiting pushed-head CI and authorized merge`
+`MASTER_INTEGRATED_CI_PASS — BLOCKED_WAITING_SERVER_FREEZE`
+
+- master/merge `16f2d63b7a48b1b1d8d5d92e51560c3160439f8a`
+- PR #33 MERGED; head `18da49e30099e4ebabdf96d9091c63d0fea4f5bf`
+- master CI `46975008809` intento 2 **9/9 PASS**
+- APK versionCode **868**; exact-APK launch/TLS PASS
+- Integration score **15/16 (93.75%)**; historical 20/20 **16/20 (80%) unchanged**
+- Physical certification separate: ZimaOS/teléfono `NOT_RUN`; `26dfb91d` `BLOCKED_HARDWARE`
+- No release, APK publication, F-Droid/GitHub publication or physical claim.

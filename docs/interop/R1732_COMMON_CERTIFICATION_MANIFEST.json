@@ -2,7 +2,7 @@
   "schema": 1,
   "series": "r1.7.3.2",
   "generated_at_utc": "2026-12-02",
-  "verdict": "LOCAL_GO_WITH_GAPS",
+  "verdict": "MASTER_INTEGRATED_CI_PASS_BLOCKED_WAITING_SERVER_FREEZE",
   "server_freeze": {
     "status": "FROZEN_CANDIDATE",
     "manifest_found": true,
@@ -26,7 +26,29 @@
     "aircat": "PASS (harness fixtures)",
     "sse": "PASS (harness ready)",
     "physical": "NOT_RUN",
-    "lab_fixture_version": "r1.7.3.2-freeze-guard-v2.1"
+    "lab_fixture_version": "r1.7.3.2-freeze-guard-v2.1",
+    "historical_candidate": "d8b9aaafa64b78b347ea49a86d1515c9db75d760",
+    "integrated_main": {
+      "main_sha": "9f198504303df27aef8024c6bf2c494168db3694",
+      "main_branch": "main",
+      "pr_27": {
+        "number": 27,
+        "state": "OPEN",
+        "isDraft": true,
+        "head": "a9df2bf6b5e8119feb89dd38dd24e89d155cf4e6",
+        "base": "refactor/killcritic-interop-r1"
+      },
+      "pr_26": {
+        "number": 26,
+        "state": "OPEN",
+        "isDraft": false,
+        "head": "be9785cac5d1a464a9405d18d8516dc5f264e94a",
+        "base": "main"
+      },
+      "handoff_sha256": "ab747a1dc2ecae09e80b4df3f6ace209fdeb6df62e59cbc36d22bd17e6c6a1dc",
+      "status": "BLOCKED_WAITING_SERVER_FREEZE",
+      "note": "No merged integrated main/freeze handoff published; d8b9aaaf is historical evidence only."
+    }
   },
   "link": {
     "sha": "c21692c8a47e6d141df8d3a26fed619a1cc531ff",
@@ -34,30 +56,29 @@
     "writable": false
   },
   "mobile": {
-    "branch": "fix/lote07-pairing-recovery",
+    "branch": "master",
     "previous_head": "1d22f8f1e9fce6b483f3dfe4793b8309d17dfa90",
-    "build_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
-    "functional_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
-    "docs_sha": "69a6f3ad12277cc0c37a96463b50ad973728f88c",
+    "build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+    "functional_sha": "18da49e30099e4ebabdf96d9091c63d0fea4f5bf",
+    "docs_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
     "source_clean_checkout": true,
     "ci": {
-      "run_id": "46927259186",
-      "attempt": 1,
+      "run_id": "46975008809",
+      "attempt": 2,
       "result": "PASS",
       "jobs_passed": 9,
       "jobs_total": 9,
-      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46927259186",
-      "note": "workflow_dispatch on final test head; APK built at 7d818a1b"
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46975008809"
     },
     "docs_ci": {
-      "run_id": "46930857776",
-      "attempt": 1,
+      "run_id": "46975008809",
+      "attempt": 2,
       "result": "PASS",
       "jobs_passed": 9,
       "jobs_total": 9,
-      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46930857776"
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46975008809"
     },
-    "head_sha": "3ae175ee8223730f9c6c6d00513c5d4e6422c586",
+    "head_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
     "head_ci": {
       "run_id": "46927259186",
       "attempt": 1,
@@ -68,64 +89,85 @@
       "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46927259186"
     },
     "unit_counts": {
-      "app_normal": 3063,
+      "app_normal": 3068,
+      "app_fdroid": 3068,
+      "core": 1095,
+      "data": 1073,
+      "player": 234,
       "link": 297,
       "aircat": 416,
-      "total_jvm": 3776,
+      "total_jvm": 6183,
       "skips_opt_in": 4,
-      "app_fdroid": 3063,
       "instrumented_total": 236,
       "instrumented_executed": 210,
       "instrumented_skipped": 26,
       "instrumented_failed": 0
+    },
+    "pr_branch": "fix/lote07-pairing-recovery",
+    "pr_number": 33,
+    "pr_state": "MERGED",
+    "merged_at": "2026-12-02T21:30:06Z",
+    "merge_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+    "merge_parents": [
+      "55ab42bc628d6edd5c71d92caec9fdc6281b0f7e",
+      "18da49e30099e4ebabdf96d9091c63d0fea4f5bf"
+    ],
+    "prev_ci": {
+      "run_id": "46971304907",
+      "attempt": 1,
+      "result": "PASS",
+      "jobs_passed": 9,
+      "jobs_total": 9,
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46971304907",
+      "note": "PR head 18da49e3 before merge"
     }
   },
   "apk": {
-    "version_code": 859,
+    "version_code": 868,
     "version_name": "0.1.0-alpha",
     "package_debug": "org.michimusic.mobile.debug",
     "package_release": "org.michimusic.mobile",
     "debug_signing_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
-    "lab_ca_sha256": "95a4c8fda8253afb75d0d4d0e0245ca171a33856b390f4e25bda902bba605172",
+    "lab_ca_sha256": "2b3fb1720f20840a2dda2809f7f4d9d09f6eb27bfb15a43084cd9639609cc335",
     "artifacts": [
       {
         "name": "app-normal-debug-frozen-labca.apk",
-        "sha256": "f1f4c38ed6eb196fa5bd027cd881ff83e2dde1ef3d3bc3069a0ce7f3c63d2435",
-        "size_bytes": 259158082,
+        "sha256": "7bc0afd9591b1c7e4f4446804e6f00cb4be6d4b44a5433fd2d6bcd6ac20ec992",
+        "size_bytes": 259174470,
         "ca_lab": true,
         "signed_debug": true
       },
       {
         "name": "app-normal-debug-zimaos-ca.apk",
-        "sha256": "87e50131c86218b2f9d743c19d8d4330091cf03793a98345809192aa1ed608fd",
-        "size_bytes": 259158138,
+        "sha256": "2901d717304ead6d189c8b2ca38ec68a973ffde6f89d543b8b26cbe5accf1e78",
+        "size_bytes": 259174522,
         "ca_lab": true,
         "signed_debug": true
       },
       {
         "name": "app-normal-debug.apk",
-        "sha256": "357bf1e8d688c0316c64ffb255ed8c61852c2a3979b19a23ca67e834040073e4",
-        "size_bytes": 259157268,
+        "sha256": "474e376ae7cad349d34f6a168ce193058484069f83d0745969fe96e618510a72",
+        "size_bytes": 259173652,
         "ca_lab": false,
         "signed_debug": true
       },
       {
         "name": "app-fdroid-debug.apk",
-        "sha256": "7a39eae4c69a254b8f034b00519429872ea50ece5126ebf9cd83f3b62427db21",
-        "size_bytes": 259157280,
+        "sha256": "236d35e2dcea3f4d514530512f17458368495cc26c4ce264d56e71bc6ca632c3",
+        "size_bytes": 259173664,
         "ca_lab": false,
         "signed_debug": true
       },
       {
         "name": "app-normal-release-unsigned.apk",
-        "sha256": "78be99294a8e3d16f7a336e443b52943c28518e5792398eaa91fc722d39da90b",
+        "sha256": "e536fac4979948d7ba5b90c46e64848da64d7f743b9cb55b5187f1721eee4b55",
         "size_bytes": 162697739,
         "ca_lab": false,
         "signed_debug": false
       },
       {
         "name": "app-fdroid-release-unsigned.apk",
-        "sha256": "e82461fab9b0af49555736ffbeb2f32f3ab2b3ca9686c17dda38118960a33d99",
+        "sha256": "d09884d469f588d026883c67c874a84a0f55a8a7773a7b89f7e3d5f9dc54876d",
         "size_bytes": 162697755,
         "ca_lab": false,
         "signed_debug": false
@@ -139,10 +181,11 @@
         "serial": "187965910C7D940A2969F986F39DC07E69CB74A1"
       },
       "frozen_lab": {
-        "pem_sha256": "95a4c8fda8253afb75d0d4d0e0245ca171a33856b390f4e25bda902bba605172",
-        "der_sha256": "c3e06bac808a441eaed1d8ad32295eb2db16e5d47afe6b9060b5f79a3d10153a",
+        "pem_sha256": "2b3fb1720f20840a2dda2809f7f4d9d09f6eb27bfb15a43084cd9639609cc335",
+        "der_sha256": "dd84d7ca68fa032e8ab6ce6504e2cc9dd39f4cdbdbf3b18a216f0cadee210d54",
         "subject": "CN=MichiR1732LabCA",
-        "serial": "5F2B1C8EB0BFDF68D9E6A74550B8171F50953777"
+        "serial": "2D58F154A30C8D0CFD670B0346210975970B718C",
+        "scope": "EPHEMERAL_LAB_ONLY_NOT_FOR_ZIMAOS"
       },
       "zimaos_leaf_der_sha256": "a3da9ec717af967516ef6c2a56b4ca44f11d0c7d2798b82a5e7e6aa564b8be76",
       "decision": "Separate debug APKs; no shared anchor; no CA in standard/release"
@@ -151,7 +194,9 @@
       "zimaos_apk": "app-normal-debug-zimaos-ca.apk",
       "frozen_lab_apk": "app-normal-debug-frozen-labca.apk",
       "zimaos_emulator_tls": "PASS",
-      "frozen_lab_emulator_tls": "PASS"
+      "frozen_lab_emulator_tls": "PASS",
+      "integrated_micro_e2e": "BLOCKED_WAITING_SERVER_FREEZE",
+      "exact_apk_launch": "PASS versionCode 868"
     }
   },
   "certification": {
@@ -182,32 +227,41 @@
     "zimaos_server_version": "be9785cac5d1a464a9405d18d8516dc5f264e94a",
     "aircat_cancel_resume_mobile_ui": "NOT_RUN",
     "control_handoff_mobile_ui": "NOT_RUN",
-    "sse_reconnect_mobile_ui": "NOT_RUN"
+    "sse_reconnect_mobile_ui": "NOT_RUN",
+    "late_approval_fenced": "PASS",
+    "lease_generation_binding": "PASS",
+    "atomic_sequence_commit": "PASS",
+    "master_integrated": "PASS",
+    "master_ci": "PASS",
+    "publication_audit": "PASS",
+    "micro_integrated_freeze": "BLOCKED_WAITING_SERVER_FREEZE",
+    "integration_score": "15/16 (93.75%)"
   },
   "historical_evidence": {
     "micro_64d831a1_lab": "HISTORICAL_ONLY_NOT_FINAL_FREEZE",
     "note": "The frozen candidate d8b9aaaf supersedes 64d831a1; previous evidence is retained as history but not counted as final."
   },
   "blockers": [
-    "Mobile UI adversarial (AirCat cancel/resume/live network) not run",
+    "Micro integrated main/freeze handoff not published (BLOCKED_WAITING_SERVER_FREEZE)",
+    "Mobile UI adversarial live flows not run",
     "Physical ZimaOS/phone absent",
     "Release unsigned"
   ],
-  "version_code": 859,
-  "mobile_build_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
-  "mobile_functional_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
+  "version_code": 868,
+  "mobile_build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+  "mobile_functional_sha": "18da49e30099e4ebabdf96d9091c63d0fea4f5bf",
   "mobile_source_clean_checkout": true,
   "mobile_ci": {
-    "run_id": "46927259186",
-    "attempt": 1,
-    "event": "workflow_dispatch",
+    "run_id": "46975008809",
+    "attempt": 2,
+    "event": "push",
     "result": "PASS",
     "jobs_passed": 9,
     "jobs_total": 9,
-    "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46927259186",
-    "history": "7d818a1b run 46915016713 9/9; 02ff75f1 failed UI8 geometry flake, fixed in 3ae175ee"
+    "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46975008809",
+    "note": "master CI after PR #33 merge; attempt 1 failed only on Maven Central 429 / Room artifact download, attempt 2 green"
   },
-  "mobile_docs_sha": "69a6f3ad12277cc0c37a96463b50ad973728f88c",
+  "mobile_docs_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
   "harness_verify": {
     "fixture": "r1.7.3.2-freeze-guard-v2.1",
     "image": "michi-micro-server:r1.7.3.2-d8b9aaafa6",
@@ -220,5 +274,31 @@
       "SSE TCP drop/reconnect + R15-09 rotation + docker restart"
     ]
   },
-  "mobile_head_sha": "3ae175ee8223730f9c6c6d00513c5d4e6422c586"
+  "mobile_head_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+  "mobile_master_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+  "mobile_merge_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+  "mobile_pr_head_sha": "18da49e30099e4ebabdf96d9091c63d0fea4f5bf",
+  "mobile_old_master_sha": "55ab42bc628d6edd5c71d92caec9fdc6281b0f7e",
+  "integration_gates": {
+    "history_protected": "PASS",
+    "full_diff_audit": "PASS",
+    "protected_features": "PASS",
+    "late_approval_fenced": "PASS",
+    "lease_generation_binding": "PASS",
+    "atomic_sequence_commit": "PASS",
+    "micro_integrated_freeze": "BLOCKED",
+    "merge_simulation": "PASS",
+    "jvm_regression": "PASS",
+    "instrumented_lint_arch_build": "PASS",
+    "publication_audit": "PASS",
+    "pr_ready_and_merged": "PASS",
+    "master_remote_ancestry_tree": "PASS",
+    "master_ci_9_9": "PASS",
+    "apk_868_provenance": "PASS",
+    "docs_state_ledger_desktop": "PASS",
+    "score": "15/16",
+    "percentage": 93.75,
+    "historical_20_20": "16/20 (80%) unchanged",
+    "physical_certification": "SEPARATE_NOT_RUN"
+  }
 }

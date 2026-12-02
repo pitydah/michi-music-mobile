@@ -1,5 +1,15 @@
 # Backlog MIM
 
+## R1.7.3.2 integrated master — 2026-12-02
+
+| Gate | Estado |
+|---|---|
+| Merge PR #33 / master integrado | **PASS** (`16f2d63b`) |
+| Master CI 9/9 | **PASS** (`46975008809` intento 2) |
+| APK 868 / CA separation | **PASS** |
+| Micro integrated freeze | **BLOCKED_WAITING_SERVER_FREEZE** |
+| Physical certification | **NOT_RUN** (separate) |
+
 Pesos definidos antes de ejecutar el lote. Avance = suma de subtareas implementadas con diff + wiring. La verificación se mide aparte (JVM / Android / red / físico).
 
 | Hito | Peso | Estado | Avance | Evidencia |

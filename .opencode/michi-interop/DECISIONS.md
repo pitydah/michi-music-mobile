@@ -271,3 +271,17 @@ No existe `R1732_SERVER_FREEZE_HANDOFF.json` aprobado. No se certifican `64d831a
 
 ## D080 — Freeze d8b9aaaf válido y certificado parcialmente (2026-12-02)
 El handoff `FROZEN_CANDIDATE` validó `d8b9aaafa64b78b347ea49a86d1515c9db75d760`, CI 23/23, imagen `r1.7.3.2-d8b9aaafa6` y tarball `0e2cdc67…`. Se ejecutó el lab real contra ese freeze: PIN/QR/Home/TLS/AirCat original/SSE/Control commands PASS; AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect/restart y físico NOT_RUN. `64d831a1` queda histórico.
+## D-R1732-01 — Merge autorizado y sin force
+El operador autorizó el merge de PR #33. Se usó merge commit normal, preservando los 44 commits; no squash, rebase, force, admin ni borrado de rama. `master` no está protegido, pero se mantuvo el flujo PR + CI.
+
+## D-R1732-02 — Micro no se asume congelado
+`d8b9aaaf` queda `HISTORICAL_ONLY` hasta que Antigravity publique un `main` integrado y un handoff de freeze verificable. El estado es `BLOCKED_WAITING_SERVER_FREEZE`; no se inventan SHAs, imágenes ni runs.
+
+## D-R1732-03 — Aprobación tardía con fence durable
+`HomeMembershipPersistence.saveMembershipIf` compara request/pending/certificado y escribe secuencia, membresía, pending y outcome en un solo commit. Una aprobación vieja devuelve `ENROLLMENT_SUPERSEDED` y no borra estado nuevo.
+
+## D-R1732-04 — Lease ligada a generación de membresía
+`HomeSessionLease.membershipSerial` y el set de roles se comparan en la reutilización; un cambio de serial/roles o un reemplazo durante `/auth/session` obliga a autenticar de nuevo y nunca publica el token viejo.
+
+## D-R1732-05 — APK 868 desde master integrado
+Los APK se construyen desde `16f2d63b`, no desde la rama ni desde el APK de instrumentación. ZimaOS y harness efímero tienen CAs y artefactos separados; estándar/F-Droid/release no llevan CA.
