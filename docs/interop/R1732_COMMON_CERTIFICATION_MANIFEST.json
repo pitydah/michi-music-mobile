@@ -2,7 +2,7 @@
   "schema": 1,
   "series": "r1.7.3.2",
   "generated_at_utc": "2026-12-02",
-  "verdict": "CONDITIONAL GO",
+  "verdict": "LOCAL_GO_WITH_GAPS",
   "server_freeze": {
     "status": "FROZEN_CANDIDATE",
     "manifest_found": true,
@@ -35,30 +35,53 @@
   },
   "mobile": {
     "branch": "fix/lote07-pairing-recovery",
-    "previous_head": "688e25d2d94f5e221140f55f5a9d3daf6a00c218",
+    "previous_head": "1d22f8f1e9fce6b483f3dfe4793b8309d17dfa90",
     "build_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
     "functional_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
-    "docs_sha": "c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06",
+    "docs_sha": "4e7d51b036a630047840ba270231809fabf968cf",
     "source_clean_checkout": true,
     "ci": {
-      "run_id": "46798891625",
+      "run_id": "46927259186",
       "attempt": 1,
       "result": "PASS",
       "jobs_passed": 9,
       "jobs_total": 9,
-      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46798891625"
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46927259186",
+      "note": "workflow_dispatch on final test head; APK built at 7d818a1b"
     },
     "docs_ci": {
-      "run_id": "46801215905",
-      "attempt": 2,
+      "run_id": "46920679811",
+      "attempt": 1,
       "result": "PASS",
       "jobs_passed": 9,
       "jobs_total": 9,
-      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46801215905"
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46920679811"
+    },
+    "head_sha": "3ae175ee8223730f9c6c6d00513c5d4e6422c586",
+    "head_ci": {
+      "run_id": "46927259186",
+      "attempt": 1,
+      "event": "workflow_dispatch",
+      "result": "PASS",
+      "jobs_passed": 9,
+      "jobs_total": 9,
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46927259186"
+    },
+    "unit_counts": {
+      "app_normal": 3063,
+      "link": 297,
+      "aircat": 416,
+      "total_jvm": 3776,
+      "skips_opt_in": 4,
+      "app_fdroid": 3063,
+      "instrumented_total": 236,
+      "instrumented_executed": 210,
+      "instrumented_skipped": 26,
+      "instrumented_failed": 0
     }
   },
   "apk": {
-    "version_code": 856,
+    "version_code": 859,
     "version_name": "0.1.0-alpha",
     "package_debug": "org.michimusic.mobile.debug",
     "package_release": "org.michimusic.mobile",
@@ -145,27 +168,28 @@
     "home_enrollment_auth_revoke": "PASS",
     "tls_android_final_server": "PASS",
     "aircat_original": "PASS",
-    "aircat_cancel_resume_midstream": "NOT_RUN",
+    "aircat_cancel_resume_midstream": "PASS_HARNESS_V2_1",
     "control_commands": "PASS",
-    "control_handoff": "NOT_RUN",
+    "control_handoff": "PASS_HARNESS_V2_1",
     "sse_event_revoke": "PASS",
-    "sse_reconnect": "NOT_RUN",
-    "server_restart": "NOT_RUN",
+    "sse_reconnect": "PASS_HARNESS_V2_1",
+    "server_restart": "PASS_HARNESS_V2_1",
     "emulator_apk_install_launch": "PASS",
     "emulator_server_identity": "PASS",
     "physical": "NOT_RUN",
     "zimaos_ca_tls": "PASS",
     "zimaos_physical": "NOT_RUN",
-    "zimaos_server_version": "be9785cac5d1a464a9405d18d8516dc5f264e94a"
+    "zimaos_server_version": "be9785cac5d1a464a9405d18d8516dc5f264e94a",
+    "aircat_cancel_resume_mobile_ui": "NOT_RUN",
+    "control_handoff_mobile_ui": "NOT_RUN",
+    "sse_reconnect_mobile_ui": "NOT_RUN"
   },
   "historical_evidence": {
     "micro_64d831a1_lab": "HISTORICAL_ONLY_NOT_FINAL_FREEZE",
     "note": "The frozen candidate d8b9aaaf supersedes 64d831a1; previous evidence is retained as history but not counted as final."
   },
   "blockers": [
-    "AirCat cancel/resume/mid-stream not run",
-    "Control handoff not run",
-    "SSE reconnect/reauth/IP/restart not run",
+    "Mobile UI adversarial (AirCat cancel/resume/live network) not run",
     "Physical ZimaOS/phone absent",
     "Release unsigned"
   ],
@@ -174,13 +198,27 @@
   "mobile_functional_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
   "mobile_source_clean_checkout": true,
   "mobile_ci": {
-    "run_id": "46776539577",
-    "attempt": 2,
+    "run_id": "46927259186",
+    "attempt": 1,
+    "event": "workflow_dispatch",
     "result": "PASS",
     "jobs_passed": 9,
     "jobs_total": 9,
-    "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46776539577",
-    "attempt_1": "FAIL: UI8PlaylistCatalogAppearanceTest in Normal and F-Droid; local full suites passed; rerun green"
+    "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46927259186",
+    "history": "7d818a1b run 46915016713 9/9; 02ff75f1 failed UI8 geometry flake, fixed in 3ae175ee"
   },
-  "mobile_docs_sha": "c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06"
+  "mobile_docs_sha": "4e7d51b036a630047840ba270231809fabf968cf",
+  "harness_verify": {
+    "fixture": "r1.7.3.2-freeze-guard-v2.1",
+    "image": "michi-micro-server:r1.7.3.2-d8b9aaafa6",
+    "result": "PASS 100%",
+    "log_sha256": "eff4f6342f62deeaa1123b992e9935b8175c9d249c5c08871eb6385ba4f1773a",
+    "log_path": "build/verification/lote0732-apk/r1732-harness-verify-02ff75f1.log",
+    "scenarios": [
+      "Control 8-case handoff matrix",
+      "AirCat TCP drop + Range 206 + mid-stream revoke + TOCTOU 409",
+      "SSE TCP drop/reconnect + R15-09 rotation + docker restart"
+    ]
+  },
+  "mobile_head_sha": "3ae175ee8223730f9c6c6d00513c5d4e6422c586"
 }

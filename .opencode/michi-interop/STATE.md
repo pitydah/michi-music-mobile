@@ -2,11 +2,11 @@
 
 ## Checkpoint actual — R1.7.3.2 TERMINAL CERTIFICATION (2026-12-02)
 
-- Mobile build/funcional `7d818a1b` (CAS pending/read-state); CI `46915016713` intento 1 **9/9**; docs commit posterior; CI docs pendiente; freeze `FROZEN_CANDIDATE d8b9aaaf` (handoff `ab747a1d…`, CI 23/23).
+- Mobile APK build `7d818a1b` (CAS pending/read-state); HEAD final `3ae175ee`; CI final `46927259186` **9/9**; docs `4e7d51b0`; CI docs `46920679811` **9/9**; freeze `FROZEN_CANDIDATE d8b9aaaf` (handoff `ab747a1d…`, CI 23/23).
 - APK versionCode **859** desde checkout limpio: frozen-lab `f1f4c38e…` (CA `95a4c8fd…`), ZimaOS `87e50131…` (CA `43f51795…`), standard `357bf1e8…`, F-Droid `7a39eae4…`; releases unsigned.
-- Lab real: PIN/QR/Home/TLS/AirCat original/SSE event+revoke/Control commands PASS; ZimaOS TLS APK PASS contra `192.168.31.69`.
-- Local: 3062 app + 297 Link + 416 AirCat = **3775/0/4**; F-Droid 3062/0/2; instrumentado **236/210/26**; lint/Room/arquitectura PASS.
-- Pendiente/ NOT_RUN: AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect/restart, ZimaOS físico (`be9785c`, no freeze), teléfono `26dfb91d` BLOCKED_HARDWARE. PR #33 draft.
+- Lab real: PIN/QR/Home/TLS/AirCat original/SSE event+revoke/Control commands PASS; harness v2.1 PASS AirCat adversarial/Control handoff/SSE restart; ZimaOS TLS APK PASS contra `192.168.31.69`.
+- Local: 3063 app + 297 Link + 416 AirCat = **3776/0/4**; F-Droid 3063/0/2; instrumentado **236/210/26**; lint/Room/arquitectura PASS.
+- Pendiente/ NOT_RUN: cliente Mobile adversarial en UI (cancel/resume/red), ZimaOS físico (`be9785c`, no freeze), teléfono `26dfb91d` BLOCKED_HARDWARE. PR #33 draft. Estado `LOCAL_GO_WITH_GAPS`.
 
 ## Checkpoint actual — LOTE 06 en working tree (2026-11-29)
 

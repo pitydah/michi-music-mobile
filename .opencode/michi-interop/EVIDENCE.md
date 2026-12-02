@@ -1,5 +1,14 @@
 # Evidencia
 
+## R1.7.3.2 PRODUCTION FIX — 2026-12-02 (supersede el cierre nominal)
+
+- **APK build:** `7d818a1b0aae09e1fd6b7d3b5a19666df626dded`; **HEAD final:** `3ae175ee8223730f9c6c6d00513c5d4e6422c586`; CI final `46927259186` **9/9**.
+- **P0 corregidos:** reads tipados FOUND/ABSENT/CORRUPT/STORAGE_UNAVAILABLE; secuencia causal persistente en vez de timestamps; `clearPendingIf` por request id; Keystore transitorio ya no borra prefs; recuperación explícita; lease cerrada ante fallo local.
+- **Tests:** 3063 app + 297 Link + 416 AirCat = **3776/0/4**; F-Droid 3063/0/2; instrumentado **236/210/26**; lint/Room/arquitectura PASS.
+- **Harness v2.1** (`r1.7.3.2-freeze-guard-v2.1`, imagen `r1.7.3.2-d8b9aaafa6`): FASE D AirCat adversarial, FASE E Control + matriz 8 casos, FASE F SSE drop/reconnect/rotación/restart **PASS 100%**; log SHA-256 `eff4f6342f62deeaa1123b992e9935b8175c9d249c5c08871eb6385ba4f1773a`.
+- **NOT_RUN:** cliente Mobile adversarial en UI (cancel/resume/red), ZimaOS físico, teléfono `26dfb91d` (BLOCKED_HARDWARE).
+- **APK 859:** frozen-lab `f1f4c38e…` (CA `95a4c8fd…`), ZimaOS `87e50131…` (CA `43f51795…`), Normal `357bf1e8…`, F-Droid `7a39eae4…`; releases unsigned `78be9929…`/`e82461fa…`.
+
 ## Lote 2026-11-27 — MIM-01..08 (parcial 09..11)
 
 - **Commits publicados:** `d4082d6f` (implementación MIM), `c8036bc4` (evidencia), `af03ca41` (fix checker D57), `972795f4` (fix probes D57).
@@ -338,13 +347,13 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 
 ## R1.7.3.2 FINAL CERTIFICATION — 2026-12-02
 
-- **Build:** `7d818a1b`; docs commit posterior; CI `46915016713` 9/9; APK 859 desde worktree detached limpio.
+- **Build:** APK `7d818a1b`; HEAD final `3ae175ee`; CI final `46927259186` 9/9; docs `4e7d51b0`/CI `46920679811`; APK 859 desde worktree detached limpio.
 - **CAS:** `clearMembershipIf` abstracto con `MembershipClearResult` (`CLEARED`/`SUPERSEDED`/`STORAGE_FAILED`); `HomeMembershipStore` bajo lock estático, sólo `CLEARED` con commit durable; `STORAGE_FAILED` no autoriza.
-- **Tests:** app 3052/0/2, Link 297/0/2, AirCat 416/0/0 = **3765/0/4**; F-Droid 3052/0/2; instrumentado 208/0/26; lint/Room/arquitectura PASS.
+- **Tests:** app 3063/0/2, Link 297/0/2, AirCat 416/0/0 = **3776/0/4**; F-Droid 3063/0/2; instrumentado 236/210/26; lint/Room/arquitectura PASS.
 - **AirCat seam:** `createForTest` con `@MichiTestOnly` (`RequiresOptIn ERROR`) + `@JvmSynthetic`; negativos cleartext/SPKI y matriz CA/hostname/expiración PASS.
 - **Freeze:** inicialmente ausente; luego apareció `FROZEN_CANDIDATE d8b9aaaf` y se validó (ver sección FREEZE ARRIVED). `64d831a1` no se certifica.
 - **APK:** 859 frozen-lab `f1f4c38e…` (CA `95a4c8fd…`), ZimaOS `87e50131…` (CA `43f51795…`), Normal `357bf1e8…`, F-Droid `7a39eae4…`; release unsigned `78be9929…`/`e82461fa…`; TLS PASS en emulador.
-- **NO-RUN:** PIN/QR/Home/AirCat/SSE finales, Control, AirCat edges, SSE reconnect, físico.
+- **NO-RUN:** cliente Mobile adversarial en UI, ZimaOS físico, teléfono. Harness v2.1 cubrió AirCat edges/Control/SSE restart a nivel contrato.
 
 
 ## R1.7.3.2 FREEZE ARRIVED — 2026-12-02

@@ -4,13 +4,14 @@
 
 | Campo | Valor |
 |---|---|
-| Mobile build/functional | `7d818a1b0aae09e1fd6b7d3b5a19666df626dded` |
-| Mobile docs | commit posterior; CI docs pendiente |
-| CI código | run `46915016713`, intento 2 **9/9 PASS** |
+| Mobile build/functional (APK) | `7d818a1b0aae09e1fd6b7d3b5a19666df626dded` |
+| Mobile HEAD final (código+tests) | `3ae175ee8223730f9c6c6d00513c5d4e6422c586` |
+| Mobile docs | `4e7d51b036a630047840ba270231809fabf968cf`; CI `46920679811` **9/9** |
+| CI código | run `46927259186` **9/9 PASS** |
 | APK | versionCode **859**; frozen-lab `f1f4c38e…`, ZimaOS `87e50131…` |
 | Server freeze | **FROZEN_CANDIDATE `d8b9aaaf`**; handoff `ab747a1d…`; CI 23/23 |
 | Link | `c21692c8a47e6d141df8d3a26fed619a1cc531ff` / `v1+r1.7.2+ml006-locked` |
-| Estado | Lab real PASS parcial; bordes/Control handoff/SSE reconnect/físico NOT_RUN |
+| Estado | `LOCAL_GO_WITH_GAPS`; harness v2.1 PASS adversarial/Control/SSE; Mobile UI adversarial y físico NOT_RUN |
 
 ## LOTE 07.3.2 FINAL CLOSURE — Publicado (2026-12-01, docs pendientes)
 

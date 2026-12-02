@@ -2,16 +2,16 @@
 
 ## Terminal certification — 2026-12-02
 
-- **Build/funcional:** `7d818a1bc6d852b87c06e5af44734f8f94a02455`.
-- **CI código:** run `46915016713`, intento 1, **9/9 PASS**.
-- **Local:** 3062 app + 297 Link + 416 AirCat = **3775/0/4**; F-Droid 3062/0/2; instrumentado **236/210/26**; lint/Room/arquitectura PASS.
-- **APK 859:** frozen-lab `627feea6…` (CA `95a4c8fd…`), ZimaOS `ccc54794…` (CA `43f51795…`), Normal `34f8ca82…`, F-Droid `aa6caf8a…`; releases unsigned `d800243f…`/`beaed9e9…`.
+- **Build/APK:** `7d818a1b0aae09e1fd6b7d3b5a19666df626dded`; **HEAD final (código+tests):** `3ae175ee8223730f9c6c6d00513c5d4e6422c586`.
+- **CI código:** run `46927259186` (workflow_dispatch), **9/9 PASS**.
+- **Local:** 3063 app + 297 Link + 416 AirCat = **3776/0/4**; F-Droid 3063/0/2; instrumentado **236/210/26**; lint/Room/arquitectura PASS.
+- **APK 859:** frozen-lab `f1f4c38e…` (CA `95a4c8fd…`), ZimaOS `87e50131…` (CA `43f51795…`), Normal `357bf1e8…`, F-Droid `7a39eae4…`; releases unsigned `78be9929…`/`e82461fa…`.
 - **Freeze:** `d8b9aaaf` validado (handoff `ab747a1d…`, CI 23/23); ZimaOS endpoint `be9785c`, TLS APK PASS pero versión no frozen.
-- **PASS:** CAS, pending preservation, read FOUND/ABSENT/CORRUPT/UNAVAILABLE, PIN/QR/Home/TLS/AirCat original/SSE event+revoke/Control commands.
-- **NOT_RUN:** AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect/restart, ZimaOS físico, teléfono `26dfb91d` (BLOCKED_HARDWARE).
+- **PASS:** CAS, pending preservation, read FOUND/ABSENT/CORRUPT/UNAVAILABLE, PIN/QR/Home/TLS/AirCat original/SSE event+revoke/Control commands; harness v2.1 AirCat adversarial/Control handoff/SSE restart PASS.
+- **NOT_RUN:** cliente Mobile adversarial en UI (cancel/resume/red), ZimaOS físico, teléfono `26dfb91d` (BLOCKED_HARDWARE).
 
 
-> **ESTADO ACTUAL — 2026-12-02 (FROZEN CANDIDATE `d8b9aaaf`):** build `7d818a1b` (clean checkout), docs `c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06`; docs CI `46801215905` intento 2 **9/9**, APK versionCode **859** (freeze CA `95a4c8fd…`, ZimaOS CA `43f51795…`). Freeze `FROZEN_CANDIDATE` validado: funcional `d8b9aaafa6`, doc `dccb9f2`, CI `46766172279` 23/23, imagen `r1.7.3.2-d8b9aaafa6` (`sha256:48598dbe…`), tarball `0e2cdc67…`. Lab real contra ese freeze: PIN/QR/Home/TLS Android/AirCat original/SSE event+revoke/Control commands **PASS**. Local: 3062 app + 297 Link + 416 AirCat = **3775 JVM/0 fallas/4 skips opt-in**; F-Droid 3062/0/2; instrumentado **236/210/26**. AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect y físico = **NOT_RUN**.
+> **ESTADO ACTUAL — 2026-12-02 (FROZEN CANDIDATE `d8b9aaaf`):** build/APK `7d818a1b` (clean checkout), HEAD `3ae175ee`, docs `4e7d51b036a630047840ba270231809fabf968cf`; docs CI `46920679811` **9/9**, CI final `46927259186` **9/9**, APK versionCode **859** (freeze CA `95a4c8fd…`, ZimaOS CA `43f51795…`). Freeze `FROZEN_CANDIDATE` validado: funcional `d8b9aaafa6`, doc `dccb9f2`, CI `46766172279` 23/23, imagen `r1.7.3.2-d8b9aaafa6` (`sha256:48598dbe…`), tarball `0e2cdc67…`. Lab real contra ese freeze: PIN/QR/Home/TLS Android/AirCat original/SSE event+revoke/Control commands **PASS**. Local: 3063 app + 297 Link + 416 AirCat = **3776 JVM/0 fallas/4 skips opt-in**; F-Droid 3063/0/2; instrumentado **236/210/26**. Contrato AirCat adversarial/Control handoff/SSE restart = **PASS** en harness v2.1; cliente Mobile adversarial en UI y físico = **NOT_RUN**.
 
 
 **Fecha:** 1 de diciembre de 2026
@@ -95,11 +95,13 @@ JVM con lab activo ejecutó `M71HomeLabTest` y `R1732PinLabTest` (0 skips en app
 
 ## 6. No ejecutado y causa
 
-- Control play/pause/resume/seek/queue/handoff real: el servidor no tiene output
-  pareado y devuelve `409 NO_OUTPUT_SELECTED`.
-- AirCat cancelación/resume/archivo modificado/mid-stream real: el lab sólo
-  ejecutó descargas completas de 2 archivos pequeños; los bordes quedan en JVM.
-- SSE reconnect/reauth/cambio IP/restart real: sólo connect/event/revoke real.
+- Control: el harness v2.1 ejecutó la matriz de 8 casos con output simulado. La
+  UI Mobile remota sigue **NOT_RUN**.
+- AirCat: el harness v2.1 ejecutó TCP drop, Range 206, revocación en vuelo y
+  TOCTOU 409 contra el servidor congelado. La UI Mobile de cancelación/resume en
+  vivo sigue **NOT_RUN**.
+- SSE: el harness v2.1 ejecutó TCP drop+reconnect, rotación R15-09 y restart.
+  La reconexión de la UI Mobile en red real sigue **NOT_RUN**.
 - `MEMBERSHIP_STORE_CORRUPT`/`SESSION_STORE_UNAVAILABLE` reales: no se corrompió
   SQLite ni se envenenó el lock del servidor; tests deterministas por código.
 - Físico: teléfono ausente y ZimaOS no desplegado.
@@ -110,19 +112,21 @@ JVM con lab activo ejecutó `M71HomeLabTest` y `R1732PinLabTest` (0 skips en app
 
 | Suite | Resultado |
 |---|---:|
-| `:app:testNormalDebugUnitTest` | 3062 / 0 fallos / 2 skip (lab ausente) |
+| `:app:testNormalDebugUnitTest` | 3063 / 0 fallos / 2 skip (lab ausente) |
 | `:michi-link-client:testDebugUnitTest` | 297 / 0 fallos / 2 skip (lab ausente) |
 | `:aircat-transfer:testDebugUnitTest` | 416 / 0 fallos / 0 |
-| **Total JVM** | **3775 / 0 / 4 skip** |
-| `:app:testFdroidDebugUnitTest` | 3062 / 0 / 2 |
-| Instrumentado API 36 | 234 / 208 ejecutados / 26 skip / 0 fallos |
+| **Total JVM** | **3776 / 0 / 4 skip** |
+| `:app:testFdroidDebugUnitTest` | 3063 / 0 / 2 |
+| Instrumentado API 36 | 236 / 210 ejecutados / 26 skip / 0 fallos |
 | Lint / Room / Arquitectura | PASS |
 
-- CI código `46776539577` intento 2 **9/9** en `00203c82`; intento 1 falló en
-  `UI8PlaylistCatalogAppearanceTest` tanto en Normal como F-Droid, no relacionado
-  con interop. La suite completa local pasó y el rerun quedó verde.
+- CI final del código/tests `3ae175ee`: run `46927259186` **9/9**. CI del APK
+  `7d818a1b`: run `46915016713` **9/9**. El run de `02ff75f1` falló en
+  `UI8PlaylistGeometryParityTest` por una carrera de orden con `Dispatchers.IO`;
+  el test se corrigió en `3ae175ee` y la suite completa pasó.
 - El fallo previo de `TrackAvailabilityCheckerTest`/`MavenArtifactFetcher` fue
   infraestructura Robolectric (`IOException` de artefacto), rerun verde.
 - Freeze `d8b9aaaf` validado: PIN/QR/Home/TLS/AirCat original/SSE event+revoke/
-  Control commands **PASS**. `64d831a1` queda histórico. Bordes AirCat/Control handoff/
-  SSE reconnect/restart permanecen NOT_RUN.
+  Control commands **PASS**. `64d831a1` queda histórico. El harness v2.1
+  certificó AirCat adversarial, Control handoff/8 casos y SSE restart; la UI
+  Mobile adversarial/reconnect sigue **NOT_RUN**.

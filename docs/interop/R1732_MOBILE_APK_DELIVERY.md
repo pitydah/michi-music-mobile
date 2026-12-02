@@ -2,19 +2,19 @@
 
 ## Terminal certification — 2026-12-02
 
-- **Build/funcional:** `7d818a1b0aae09e1fd6b7d3b5a19666df626dded`.
-- **CI código:** run `46915016713`, intento 1, **9/9 PASS**.
-- **Local:** 3062 app + 297 Link + 416 AirCat = **3775/0/4**; F-Droid 3062/0/2; instrumentado **236/210/26**; lint/Room/arquitectura PASS.
+- **Build/APK:** `7d818a1b0aae09e1fd6b7d3b5a19666df626dded`; **HEAD final (código+tests):** `3ae175ee8223730f9c6c6d00513c5d4e6422c586`.
+- **CI código:** run `46927259186` (workflow_dispatch), **9/9 PASS**.
+- **Local:** 3063 app + 297 Link + 416 AirCat = **3776/0/4**; F-Droid 3063/0/2; instrumentado **236/210/26**; lint/Room/arquitectura PASS.
 - **APK 859:** frozen-lab `f1f4c38e…` (CA `95a4c8fd…`), ZimaOS `87e50131…` (CA `43f51795…`), Normal `357bf1e8…`, F-Droid `7a39eae4…`; releases unsigned `78be9929…`/`e82461fa…`.
 - **Freeze:** `d8b9aaaf` validado (handoff `ab747a1d…`, CI 23/23); ZimaOS endpoint `be9785c`, TLS APK PASS pero versión no frozen.
-- **PASS:** CAS, pending preservation, read FOUND/ABSENT/CORRUPT/UNAVAILABLE, PIN/QR/Home/TLS/AirCat original/SSE event+revoke/Control commands.
-- **NOT_RUN:** AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect/restart, ZimaOS físico, teléfono `26dfb91d` (BLOCKED_HARDWARE).
+- **PASS:** CAS, pending preservation, read FOUND/ABSENT/CORRUPT/UNAVAILABLE, PIN/QR/Home/TLS/AirCat original/SSE event+revoke/Control commands; harness v2.1 AirCat adversarial/Control handoff/SSE restart PASS.
+- **NOT_RUN:** cliente Mobile adversarial en UI (cancel/resume/red), ZimaOS físico, teléfono `26dfb91d` (BLOCKED_HARDWARE).
 
 
 **Fecha:** 2 de diciembre de 2026
 **Build SHA:** `7d818a1b0aae09e1fd6b7d3b5a19666df626dded`
 **Checkout:** limpio y detached en `/tmp/opencode/michi-mobile-frozen-7d818a1b` (sin working tree sucio).
-**Funcional:** `7d818a1b`; docs `c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06`; docs CI `46801215905` intento 2 **9/9**; CI código `46915016713` 9/9; docs CI `46801215905` 9/9 (intento 2).
+**Funcional:** `7d818a1b`; docs `4e7d51b036a630047840ba270231809fabf968cf`; docs CI `46920679811` **9/9**; CI código `46927259186` 9/9; docs CI `46920679811` 9/9.
 **Server freeze:** **FROZEN_CANDIDATE `d8b9aaafa6`** validado (`R1732_SERVER_FREEZE_HANDOFF.json` SHA-256 `ab747a1d…`, CI `46766172279` 23/23, imagen `r1.7.3.2-d8b9aaafa6`, tarball `0e2cdc67…`). `64d831a1` queda histórico.
 **Directorio:** `build/verification/lote0732-apk/` (no versionado).
 
@@ -41,7 +41,7 @@
 
 - APK lab `851` instalado con `adb install -r` sobre la versión previa, sin desinstalar ni borrar datos.
 - `versionCode=851`, paquete `org.michimusic.mobile.debug`, `MainActivity` lanzada en frío (`Status: ok`).
-- TLS/identidad contra el freeze `d8b9aaaf` (`https://192.168.31.224:19743`): **PASS**. AirCat original, SSE, PIN/QR/Home y Control commands se certificaron en JVM contra el mismo freeze; bordes no ejecutados quedan NOT_RUN.
+- TLS/identidad contra el freeze `d8b9aaaf` (`https://192.168.31.224:19743`): **PASS**. AirCat original, SSE, PIN/QR/Home y Control commands se certificaron en JVM contra el mismo freeze; el harness v2.1 cubrió los bordes adversariales/Control/SSE. La UI Mobile de esos bordes queda **NOT_RUN**.
 - El APK de test Android (`androidTest`) corresponde al build de instrumentación local; el APK definitivo se verificó por separado.
 
 ## Reproducción desde checkout limpio
