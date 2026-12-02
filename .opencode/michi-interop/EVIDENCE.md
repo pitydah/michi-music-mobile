@@ -347,7 +347,7 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 
 ## R1.7.3.2 FINAL CERTIFICATION — 2026-12-02
 
-- **Build:** APK `7d818a1b`; HEAD final `3ae175ee`; CI final `46927259186` 9/9; docs `4e7d51b0`/CI `46920679811`; APK 859 desde worktree detached limpio.
+- **Build:** APK `7d818a1b`; HEAD final `3ae175ee`; CI final `46927259186` 9/9; docs `69a6f3ad`/CI `46930857776`; APK 859 desde worktree detached limpio.
 - **CAS:** `clearMembershipIf` abstracto con `MembershipClearResult` (`CLEARED`/`SUPERSEDED`/`STORAGE_FAILED`); `HomeMembershipStore` bajo lock estático, sólo `CLEARED` con commit durable; `STORAGE_FAILED` no autoriza.
 - **Tests:** app 3063/0/2, Link 297/0/2, AirCat 416/0/0 = **3776/0/4**; F-Droid 3063/0/2; instrumentado 236/210/26; lint/Room/arquitectura PASS.
 - **AirCat seam:** `createForTest` con `@MichiTestOnly` (`RequiresOptIn ERROR`) + `@JvmSynthetic`; negativos cleartext/SPKI y matriz CA/hostname/expiración PASS.

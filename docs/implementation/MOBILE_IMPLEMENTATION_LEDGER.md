@@ -2068,7 +2068,7 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 
 ### MIM R1.7.3.2 FINAL CERTIFICATION — 2026-12-02
 
-**Build/APK:** `7d818a1b` (clean checkout); **HEAD final:** `3ae175ee`; **CI final:** `46927259186`; **docs:** `4e7d51b0`/CI `46920679811`; **APK:** versionCode 859.
+**Build/APK:** `7d818a1b` (clean checkout); **HEAD final:** `3ae175ee`; **CI final:** `46927259186`; **docs:** `69a6f3ad`/CI `46930857776`; **APK:** versionCode 859.
 **Server freeze:** **FROZEN_CANDIDATE `d8b9aaaf`** validado (handoff `ab747a1d…`, CI 23/23, imagen `r1.7.3.2-d8b9aaafa6`, tarball `0e2cdc67…`); `64d831a1`/`6b2dc75` históricos.
 **CAS:** `MembershipClearResult` atómico y durable; `SUPERSEDED` no borra membresía nueva; `STORAGE_FAILED` no autoriza.
 **Seam AirCat:** `@MichiTestOnly` + `@JvmSynthetic`; negativos cleartext/SPKI y CA/hostname/expiración PASS.

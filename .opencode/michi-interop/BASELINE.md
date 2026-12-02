@@ -6,7 +6,7 @@
 |---|---|
 | Mobile build/functional (APK) | `7d818a1b0aae09e1fd6b7d3b5a19666df626dded` |
 | Mobile HEAD final (código+tests) | `3ae175ee8223730f9c6c6d00513c5d4e6422c586` |
-| Mobile docs | `4e7d51b036a630047840ba270231809fabf968cf`; CI `46920679811` **9/9** |
+| Mobile docs | `69a6f3ad12277cc0c37a96463b50ad973728f88c`; CI `46930857776` **9/9** |
 | CI código | run `46927259186` **9/9 PASS** |
 | APK | versionCode **859**; frozen-lab `f1f4c38e…`, ZimaOS `87e50131…` |
 | Server freeze | **FROZEN_CANDIDATE `d8b9aaaf`**; handoff `ab747a1d…`; CI 23/23 |

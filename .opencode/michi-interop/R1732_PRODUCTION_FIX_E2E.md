@@ -115,7 +115,8 @@ dispositivo y recuperación visual siguen sin certificarse en hardware.
 | Run | Commit | Resultado |
 |---|---|---|
 | `46915016713` | `7d818a1b` | **9/9 PASS** (intento 2; intento 1 falló por resolución de dependencia) |
-| `46920679811` | `4e7d51b0` (docs) | **9/9 PASS** |
+| `46930857776` | `69a6f3ad` (docs final) | **9/9 PASS** |
+| `46920679811` | `4e7d51b0` (docs previos) | **9/9 PASS** |
 | `46927259186` | `3ae175ee` (HEAD final) | **9/9 PASS** (workflow_dispatch) |
 
 El run de `02ff75f1` falló por el flake de orden de `UI8PlaylistGeometryParityTest`;

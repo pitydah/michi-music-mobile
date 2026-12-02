@@ -38,7 +38,7 @@
     "previous_head": "1d22f8f1e9fce6b483f3dfe4793b8309d17dfa90",
     "build_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
     "functional_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
-    "docs_sha": "4e7d51b036a630047840ba270231809fabf968cf",
+    "docs_sha": "69a6f3ad12277cc0c37a96463b50ad973728f88c",
     "source_clean_checkout": true,
     "ci": {
       "run_id": "46927259186",
@@ -50,12 +50,12 @@
       "note": "workflow_dispatch on final test head; APK built at 7d818a1b"
     },
     "docs_ci": {
-      "run_id": "46920679811",
+      "run_id": "46930857776",
       "attempt": 1,
       "result": "PASS",
       "jobs_passed": 9,
       "jobs_total": 9,
-      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46920679811"
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46930857776"
     },
     "head_sha": "3ae175ee8223730f9c6c6d00513c5d4e6422c586",
     "head_ci": {
@@ -207,7 +207,7 @@
     "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46927259186",
     "history": "7d818a1b run 46915016713 9/9; 02ff75f1 failed UI8 geometry flake, fixed in 3ae175ee"
   },
-  "mobile_docs_sha": "4e7d51b036a630047840ba270231809fabf968cf",
+  "mobile_docs_sha": "69a6f3ad12277cc0c37a96463b50ad973728f88c",
   "harness_verify": {
     "fixture": "r1.7.3.2-freeze-guard-v2.1",
     "image": "michi-micro-server:r1.7.3.2-d8b9aaafa6",
