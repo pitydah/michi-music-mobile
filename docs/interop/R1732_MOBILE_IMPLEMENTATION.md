@@ -1,5 +1,8 @@
 # R1.7.3.2 — Mobile Implementation (FINAL CLOSURE)
 
+> **ESTADO ACTUAL — 2026-12-02 (FINAL CERTIFICATION):** código/build `b5e23e28` (clean checkout), docs `00203c82`, CI `46776539577` intento 2 **9/9 PASS**. APK versionCode **851** (hashes en `R1732_MOBILE_APK_DELIVERY.md`). **Servidor: `BLOCKED_WAITING_SERVER_FREEZE`** — no existe `R1732_SERVER_FREEZE_HANDOFF.json` aprobado; toda la evidencia de `64d831a1`/`6b2dc75` es **histórica** y no certifica el servidor final. Local: 3052 app + 297 Link + 416 AirCat = **3765 JVM/0 fallas/4 skips opt-in**; F-Droid 3052/0/2; instrumentado 208/0/26; CAS atómico y seam AirCat opt-in verificados. Control real/AirCat edges/SSE reconnect/físico = **NOT_RUN**.
+
+
 **Fecha:** 1 de diciembre de 2026
 **Base:** `c01631d9ec088e4a21534214fa0a93b4b3255d40`; **código de cierre:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (`03df176f`, `cfd1d8fa`, `a3bced8a`).
 **Código funcional base:** `b5c9af5f2dd4f2914c15d400b38df9e1322f0c9b`
@@ -91,3 +94,30 @@
 - SSE reconnect/reauth/cambio IP/restart real **NOT_RUN**; tests JVM cubren.
 - `ZIMAOS_PHYSICAL` **NOT_RUN**; `26dfb91d` **BLOCKED_HARDWARE**.
 - Release unsigned; no publicable.
+
+---
+
+## Cierre 2026-12-02 — CAS atómico y seam de test
+
+- `HomeMembershipPersistence.clearMembershipIf` es abstracto; ya no existe el
+  default `load+compare+clear` no atómico.
+- Resultado explícito `MembershipClearResult`: `CLEARED`, `SUPERSEDED`,
+  `STORAGE_FAILED`.
+- `HomeMembershipStore` compara y elimina bajo el `mutationLock` estático
+  (compartido por instancias del proceso), y sólo reporta `CLEARED` si el
+  `commit()` durable tuvo éxito. Una membresía más nueva produce `SUPERSEDED`;
+  un fallo de escritura produce `STORAGE_FAILED` sin declarar borrado.
+- `HomeSessionAuthority` no autoriza ante `STORAGE_FAILED`; conserva el
+  certificado y devuelve `MEMBERSHIP_PERSISTENCE_FAILED`/BACKOFF.
+- `LinkClient.createForTest` y el transporte pinned de laboratorio están marcados
+  `@MichiTestOnly` (`@RequiresOptIn` ERROR) y `@JvmSynthetic`; producción debe
+  optar explícitamente para usarlos. Los tests negativos de cleartext/SPKI y la
+  matriz CA/hostname/SPKI/expirado siguen vigentes.
+- Tests añadidos: fallo durable de limpieza stale y rechazo de SPKI/cleartext en
+  `pinnedOriginalFileSource`.
+
+## Límite de certificación
+
+El servidor congelado no está disponible. No se reejecutó PIN/QR/Home/AirCat/SSE
+contra un freeze aprobado; esos resultados quedan **BLOCKED_WAITING_SERVER_FREEZE**
+para este cierre. No se declara que `64d831a1` sea definitivo.

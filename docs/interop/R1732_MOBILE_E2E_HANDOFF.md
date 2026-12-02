@@ -1,5 +1,8 @@
 # R1.7.3.2 — Mobile E2E Handoff (FINAL CLOSURE)
 
+> **ESTADO ACTUAL — 2026-12-02 (FINAL CERTIFICATION):** código/build `b5e23e28` (clean checkout), docs `00203c82`, CI `46776539577` intento 2 **9/9 PASS**. APK versionCode **851** (hashes en `R1732_MOBILE_APK_DELIVERY.md`). **Servidor: `BLOCKED_WAITING_SERVER_FREEZE`** — no existe `R1732_SERVER_FREEZE_HANDOFF.json` aprobado; toda la evidencia de `64d831a1`/`6b2dc75` es **histórica** y no certifica el servidor final. Local: 3052 app + 297 Link + 416 AirCat = **3765 JVM/0 fallas/4 skips opt-in**; F-Droid 3052/0/2; instrumentado 208/0/26; CAS atómico y seam AirCat opt-in verificados. Control real/AirCat edges/SSE reconnect/físico = **NOT_RUN**.
+
+
 **Estado:** `ZIMAOS_PHYSICAL` **NOT_RUN**; teléfono `26dfb91d`
 **BLOCKED_HARDWARE**.
 **Docs:** `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`; **Docs CI:** run `46757233378` (intento 2) 9/9 PASS.
@@ -64,3 +67,17 @@ firma/applicationId y versionCode monotónico.
 El lab es un contenedor aislado de host, no ZimaOS físico. Control real sin
 output, AirCat cancel/resume/mid-stream y SSE reconnect/reauth/IP/restart no se
 ejecutaron. CI código `a3bced8a` run `46746783142` (intento 3) 9/9; CI documental: run `46757233378` (intento 2) **9/9 PASS** en `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`. Los APK son artefactos del código `a3bced8a` con versionCode 843.
+
+---
+
+## Cierre 2026-12-02 — entrega bloqueada por freeze
+
+- APK definitivo de este cierre: versionCode **851**, build limpio `b5e23e28`,
+  hashes en `R1732_MOBILE_APK_DELIVERY.md`; lab-CA instalado y lanzado en
+  emulador API 36.
+- `R1732_SERVER_FREEZE_HANDOFF.json` ausente/no aprobado: no se ejecutaron
+  PIN/QR/Home/AirCat/SSE/TLS contra un servidor final; estado
+  **BLOCKED_WAITING_SERVER_FREEZE**.
+- Control real sigue **NOT_RUN** por falta de output/receptor.
+- Físico `ZIMAOS_PHYSICAL` **NOT_RUN**; `26dfb91d` **BLOCKED_HARDWARE**.
+- No desinstalar, no `pm clear`, no borrar datos; release unsigned.

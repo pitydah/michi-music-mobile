@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "series": "r1.7.3.2",
+  "generated_at_utc": "2026-12-02",
+  "verdict": "CONDITIONAL GO",
+  "server_freeze": {
+    "status": "BLOCKED_WAITING_SERVER_FREEZE",
+    "manifest_found": false,
+    "expected_path": "docs/interop/R1732_SERVER_FREEZE_HANDOFF.json",
+    "server_functional_sha": "NOT_PROVIDED_BY_FREEZE",
+    "server_info_commit": "NOT_RUN",
+    "sqlite_517": "NOT_RUN",
+    "revocation": "NOT_RUN",
+    "control": "NOT_RUN",
+    "aircat": "NOT_RUN",
+    "sse": "NOT_RUN"
+  },
+  "link": {
+    "sha": "c21692c8a47e6d141df8d3a26fed619a1cc531ff",
+    "contract": "v1+r1.7.2+ml006-locked",
+    "writable": false
+  },
+  "mobile": {
+    "branch": "fix/lote07-pairing-recovery",
+    "previous_head": "688e25d2d94f5e221140f55f5a9d3daf6a00c218",
+    "build_sha": "b5e23e28c84699b83e9aebc6c6f422bfae709021",
+    "functional_sha": "b5e23e28c84699b83e9aebc6c6f422bfae709021",
+    "docs_sha": "00203c8291a2d1131da5e5c0698d95ac5dedff16",
+    "source_clean_checkout": true,
+    "ci": {
+      "run_id": "46776539577",
+      "attempt": 2,
+      "result": "PASS",
+      "jobs_passed": 9,
+      "jobs_total": 9,
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46776539577",
+      "attempt_1": "FAIL: UI8PlaylistCatalogAppearanceTest in Normal and F-Droid; local full suites passed; rerun green"
+    }
+  },
+  "apk": {
+    "version_code": 851,
+    "version_name": "0.1.0-alpha",
+    "package_debug": "org.michimusic.mobile.debug",
+    "package_release": "org.michimusic.mobile",
+    "debug_signing_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
+    "lab_ca_sha256": "43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438",
+    "artifacts": [
+      {
+        "name": "app-normal-debug-labca.apk",
+        "sha256": "df288133b1a905ffd0c150c6b4f70c8861225de4976dfc1d86be098b3dc8e54a",
+        "ca_lab": true,
+        "signed": true
+      },
+      {
+        "name": "app-normal-debug.apk",
+        "sha256": "c55cf498c1ca7d40bf8346c4061380646867e50156493e30b2062f8eaa15015f",
+        "ca_lab": false,
+        "signed": true
+      },
+      {
+        "name": "app-fdroid-debug.apk",
+        "sha256": "1881364f78b6a55719687040f1c3546461c7ee3cf7061b16e58c2ea7f496745c",
+        "ca_lab": false,
+        "signed": true
+      },
+      {
+        "name": "app-normal-release-unsigned.apk",
+        "sha256": "47af6d3b1d6a000767bf83fc785cb728df98c36ec6ba0bd5431da1601ea5a739",
+        "ca_lab": false,
+        "signed": false
+      },
+      {
+        "name": "app-fdroid-release-unsigned.apk",
+        "sha256": "8b7007b40d72b5aec9db10336b0c0f580111383e88069ffc9bbd2c1308e2e4a9",
+        "ca_lab": false,
+        "signed": false
+      }
+    ]
+  },
+  "certification": {
+    "cas_atomic_clear": "PASS",
+    "concurrency_deterministic": "PASS",
+    "home_corrupt_store": "PASS",
+    "home_session_store_unavailable": "PASS",
+    "home_stale_cas": "PASS",
+    "home_revoked_no_resurrection": "PASS",
+    "aircat_test_seam_isolated": "PASS",
+    "aircat_tls_negative": "PASS",
+    "pin": "BLOCKED",
+    "legacy_qr": "BLOCKED",
+    "home_enrollment_auth_revoke": "BLOCKED",
+    "tls_android_final_server": "BLOCKED",
+    "aircat_e2e": "BLOCKED",
+    "control_real": "BLOCKED",
+    "sse_reconnect": "BLOCKED",
+    "server_restart": "BLOCKED",
+    "emulator_apk_install_launch": "PASS",
+    "emulator_server_identity": "BLOCKED",
+    "physical": "NOT_RUN"
+  },
+  "historical_evidence": {
+    "micro_64d831a1_lab": "HISTORICAL_ONLY_NOT_FINAL_FREEZE",
+    "note": "Previous QR/Home/PIN/TLS/AirCat/SSE results against 64d831a1 are preserved as history but do not certify the missing frozen server."
+  },
+  "blockers": [
+    "R1732_SERVER_FREEZE_HANDOFF.json absent/unapproved",
+    "Control real output not available",
+    "AirCat cancel/resume/mid-stream not run",
+    "SSE reconnect/reauth/IP/restart not run",
+    "Physical ZimaOS/phone absent",
+    "Release unsigned"
+  ]
+}

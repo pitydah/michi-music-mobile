@@ -1,5 +1,8 @@
 # R1.7.3.2 — Mobile Interoperability Audit (FINAL CLOSURE)
 
+> **ESTADO ACTUAL — 2026-12-02 (FINAL CERTIFICATION):** código/build `b5e23e28` (clean checkout), docs `00203c82`, CI `46776539577` intento 2 **9/9 PASS**. APK versionCode **851** (hashes en `R1732_MOBILE_APK_DELIVERY.md`). **Servidor: `BLOCKED_WAITING_SERVER_FREEZE`** — no existe `R1732_SERVER_FREEZE_HANDOFF.json` aprobado; toda la evidencia de `64d831a1`/`6b2dc75` es **histórica** y no certifica el servidor final. Local: 3052 app + 297 Link + 416 AirCat = **3765 JVM/0 fallas/4 skips opt-in**; F-Droid 3052/0/2; instrumentado 208/0/26; CAS atómico y seam AirCat opt-in verificados. Control real/AirCat edges/SSE reconnect/físico = **NOT_RUN**.
+
+
 **Fecha:** 1 de diciembre de 2026
 **Mobile:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (commits `03df176f`, `cfd1d8fa`, `a3bced8a`); docs `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`.
 **Docs:** `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`; **Docs CI:** run `46757233378` (intento 2) 9/9 PASS.

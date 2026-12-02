@@ -1,5 +1,8 @@
 # R1.7.3.2 — Mobile Cross-Repo Certification (FINAL CLOSURE)
 
+> **ESTADO ACTUAL — 2026-12-02 (FINAL CERTIFICATION):** código/build `b5e23e28` (clean checkout), docs `00203c82`, CI `46776539577` intento 2 **9/9 PASS**. APK versionCode **851** (hashes en `R1732_MOBILE_APK_DELIVERY.md`). **Servidor: `BLOCKED_WAITING_SERVER_FREEZE`** — no existe `R1732_SERVER_FREEZE_HANDOFF.json` aprobado; toda la evidencia de `64d831a1`/`6b2dc75` es **histórica** y no certifica el servidor final. Local: 3052 app + 297 Link + 416 AirCat = **3765 JVM/0 fallas/4 skips opt-in**; F-Droid 3052/0/2; instrumentado 208/0/26; CAS atómico y seam AirCat opt-in verificados. Control real/AirCat edges/SSE reconnect/físico = **NOT_RUN**.
+
+
 **Fecha:** 1 de diciembre de 2026
 **Mobile:** `a3bced8a02d5fbf587665e6b89e10339e776ca69` (commits `03df176f`, `cfd1d8fa`, `a3bced8a`); CI `46746783142` 9/9 (intento 3).
 **Micro funcional:** `64d831a1425ae7dfeb70c2094a0172502c9984f9`.
@@ -102,3 +105,17 @@ adb shell am instrument -w \
 ```
 
 El lab se detuvo al terminar. No se modificó Micro/Link/Player/Stream.
+
+---
+
+## Cierre 2026-12-02 — freeze ausente
+
+No se encontró `docs/interop/R1732_SERVER_FREEZE_HANDOFF.json` en el repo Micro
+(read-only, HEAD `d8b9aaaf`) ni en la entrega local. El manifiesto Micro existente
+cita `cb10dc36c6`, no un `FROZEN_CANDIDATE` aprobado con CI 23/23 e imagen/tarball
+verificados. Por ello:
+
+- `64d831a1`, `6b2dc75` y `a1d04ec7` **no** se certifican como definitivos.
+- PIN/QR/Home/AirCat/SSE contra servidor final: **BLOCKED_WAITING_SERVER_FREEZE**.
+- Se certifica localmente CAS atómico, errores Home, seam AirCat, regresión y APK.
+- Físico/Control/AirCat edges/SSE reconnect: **NOT_RUN**.

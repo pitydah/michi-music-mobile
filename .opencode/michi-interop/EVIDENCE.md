@@ -334,3 +334,14 @@ Firmas comparadas byte a byte con `michi-link/tests/vectors/interop/micro-mobile
 - **APK:** versionCode 843; lab `5ff682d3…`, Normal `a9002d21…`, F-Droid `3cd6dcd3…`; release unsigned `79d70a36…`/`37c5f4d2…`; firma debug `ffc9339e…`; CA `43f51795…` sólo lab.
 - **CI:** código `a3bced8a` run `46746783142` (intento 3) 9/9; intentos 1/2 fallaron en tests instrumentados no relacionados (`GenreLibraryPanelComposeTest`, `MetadataEditorLibraryReopenInstrumentedTest`), local PASS, sin cambio de código. CI documental: run `46757233378` (intento 2) **9/9 PASS** en `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb`.
 - **NO-RUN/BLOCKED:** Control play real, AirCat cancel/resume/mid-stream, SSE reconnect/reauth/IP/restart, `ZIMAOS_PHYSICAL`, `26dfb91d`.
+
+
+## R1.7.3.2 FINAL CERTIFICATION — 2026-12-02
+
+- **Build:** `b5e23e28`; docs `00203c82`; CI `46776539577` intento 2 **9/9**; APK 851 desde worktree detached limpio.
+- **CAS:** `clearMembershipIf` abstracto con `MembershipClearResult` (`CLEARED`/`SUPERSEDED`/`STORAGE_FAILED`); `HomeMembershipStore` bajo lock estático, sólo `CLEARED` con commit durable; `STORAGE_FAILED` no autoriza.
+- **Tests:** app 3052/0/2, Link 297/0/2, AirCat 416/0/0 = **3765/0/4**; F-Droid 3052/0/2; instrumentado 208/0/26; lint/Room/arquitectura PASS.
+- **AirCat seam:** `createForTest` con `@MichiTestOnly` (`RequiresOptIn ERROR`) + `@JvmSynthetic`; negativos cleartext/SPKI y matriz CA/hostname/expiración PASS.
+- **Freeze:** `R1732_SERVER_FREEZE_HANDOFF.json` ausente; Micro HEAD `d8b9aaaf`; **BLOCKED_WAITING_SERVER_FREEZE**. No se certifica `64d831a1`.
+- **APK:** 851 lab `df288133…`, Normal `c55cf498…`, F-Droid `1881364f…`; release unsigned `47af6d3b…`/`8b7007b4…`; instalado/lanzado en emulador API36.
+- **NO-RUN:** PIN/QR/Home/AirCat/SSE finales, Control, AirCat edges, SSE reconnect, físico.

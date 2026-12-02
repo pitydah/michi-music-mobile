@@ -301,3 +301,28 @@ El mandato no define pesos; se reportan dimensiones separadas.
 
 - **Global MIM:** 95.0/100 conservado; no se altera el denominador histórico.
 - **Pendiente real:** CI docs; output real para Control; AirCat cancel/resume/mid-stream; SSE reconnect/IP/restart; ZimaOS/teléfono.
+
+
+## R1.7.3.2 FINAL CERTIFICATION — 2026-12-02
+
+| Área | Estado |
+|---|---|
+| CAS atómico/resultado explícito | PASS |
+| Concurrencia local | PASS (tests deterministas) |
+| Errores Home | PASS |
+| Seam AirCat test-only | PASS (opt-in + negativos) |
+| Regresión JVM/F-Droid/instrumentado/lint/Room | PASS |
+| APK 851 desde checkout limpio | PASS |
+| CI 9/9 | PASS run `46776539577` |
+| Server freeze | **BLOCKED_WAITING_SERVER_FREEZE** |
+| PIN/QR/Home/AirCat/SSE final | BLOCKED |
+| Control/AirCat edges/SSE reconnect | NOT_RUN |
+| Físico | NOT_RUN / BLOCKED_HARDWARE |
+
+- **Desarrollo local realizable:** 98%
+- **Regresión automatizada:** 98%
+- **CI:** 100% (9/9)
+- **Certificación cruzada final:** 0% (freeze ausente; histórica 64d no cuenta)
+- **Artefactos:** 100% (5 APK + manifiesto)
+- **Físico:** 0%
+- **Global MIM:** 95.0/100 conservado

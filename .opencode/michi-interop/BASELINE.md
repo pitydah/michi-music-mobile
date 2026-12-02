@@ -1,5 +1,17 @@
 # Baseline
 
+## LOTE 07.3.2 FINAL CERTIFICATION — 2026-12-02
+
+| Campo | Valor |
+|---|---|
+| Mobile build/functional | `b5e23e28c84699b83e9aebc6c6f422bfae709021` |
+| Mobile docs | `00203c8291a2d1131da5e5c0698d95ac5dedff16` |
+| CI | run `46776539577` intento 2, **9/9 PASS** |
+| APK | versionCode **851**; hashes en `R1732_MOBILE_APK_DELIVERY.md` |
+| Server freeze | **BLOCKED_WAITING_SERVER_FREEZE**; handoff ausente |
+| Link | `c21692c8a47e6d141df8d3a26fed619a1cc531ff` / `v1+r1.7.2+ml006-locked` |
+| Estado | Local verificado; certificación de servidor/física bloqueada/NOT_RUN |
+
 ## LOTE 07.3.2 FINAL CLOSURE — Publicado (2026-12-01, docs pendientes)
 
 | Campo | Valor |

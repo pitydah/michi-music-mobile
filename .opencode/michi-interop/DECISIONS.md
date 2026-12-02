@@ -257,3 +257,13 @@ posterior y su CI se valida por separado.
 
 ## D076 — CI documental de R1.7.3.2 (2026-12-01)
 El commit documental `9aefe0371ff5b23ad5d0f82ee0b869879f0321cb` pasó CI run `46757233378` en intento 2, **9/9**. El intento 1 falló en `TrackAvailabilityCheckerTest` por un `IOException` de descarga de artefacto Robolectric (infraestructura), no por código; el rerun quedó verde. HEAD final de publicación 9aefe0371ff5b23ad5d0f82ee0b869879f0321cb; PR #33 sigue draft.
+
+
+## D077 — CAS con resultado explícito y borrado durable (2026-12-02)
+`clearMembershipIf` compara y elimina bajo un lock estático compartido por instancias del proceso. Devuelve `CLEARED` sólo con `commit()` exitoso, `SUPERSEDED` si existe otra membresía y `STORAGE_FAILED` si la escritura falla. El default no atómico se elimina; las implementaciones deben ser explícitas.
+
+## D078 — Seam AirCat test-only aislado (2026-12-02)
+`LinkClient.createForTest` y el transporte pinned de laboratorio se marcan `@MichiTestOnly` con `RequiresOptIn(ERROR)` y `@JvmSynthetic`. Producción no puede usarlos accidentalmente; la ruta productiva conserva pinner, CA, hostname y redirects cerrados. `assumePinnedAirCatForTest` sigue siendo sólo una bandera de test.
+
+## D079 — Certificación bloqueada por freeze ausente (2026-12-02)
+No existe `R1732_SERVER_FREEZE_HANDOFF.json` aprobado. No se certifican `64d831a1`, `6b2dc75` ni `a1d04ec7` como definitivos. PIN/QR/Home/AirCat/SSE final quedan `BLOCKED_WAITING_SERVER_FREEZE`; el cierre local se publica igualmente.
