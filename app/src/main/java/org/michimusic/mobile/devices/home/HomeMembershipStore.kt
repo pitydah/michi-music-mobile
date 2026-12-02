@@ -135,16 +135,36 @@ class HomeMembershipStore(context: Context) : HomeMembershipPersistence {
         homeId: String,
         expected: HomeMembershipDto,
     ): MembershipClearResult = synchronized(mutationLock) {
-        val current = read<MembershipRecord>(membershipKey(homeId))
-        when {
-            current == null -> MembershipClearResult.CLEARED
-            current.membership != expected -> MembershipClearResult.SUPERSEDED
-            prefs.edit()
-                .remove(membershipKey(homeId))
-                .remove(pendingKey(homeId))
-                .remove(outcomeKey(homeId))
-                .commit() -> MembershipClearResult.CLEARED
-            else -> MembershipClearResult.STORAGE_FAILED
+        when (val currentResult = readResult<MembershipRecord>(membershipKey(homeId))) {
+            ReadResult.Absent -> return@synchronized MembershipClearResult.CLEARED
+            ReadResult.Corrupt, ReadResult.Unavailable ->
+                return@synchronized MembershipClearResult.STORAGE_FAILED
+            is ReadResult.Found -> {
+                val current = currentResult.value
+                if (current.membership != expected) {
+                    return@synchronized MembershipClearResult.SUPERSEDED
+                }
+                // Never delete a pending request or terminal outcome created
+                // after the certificate being invalidated. A late STALE/REVOKED
+                // response for N must not erase re-enrollment P2.
+                val pendingResult = readResult<PendingEnrollment>(pendingKey(homeId))
+                val outcomeResult = readResult<LastEnrollmentOutcome>(outcomeKey(homeId))
+                val removePending = when (pendingResult) {
+                    is ReadResult.Found -> pendingResult.value.createdAtMillis <= current.storedAtMillis
+                    ReadResult.Absent -> true
+                    ReadResult.Corrupt, ReadResult.Unavailable -> false
+                }
+                val removeOutcome = when (outcomeResult) {
+                    is ReadResult.Found -> outcomeResult.value.storedAtMillis <= current.storedAtMillis
+                    ReadResult.Absent -> true
+                    ReadResult.Corrupt, ReadResult.Unavailable -> false
+                }
+                val editor = prefs.edit().remove(membershipKey(homeId))
+                if (removePending) editor.remove(pendingKey(homeId))
+                if (removeOutcome) editor.remove(outcomeKey(homeId))
+                if (editor.commit()) MembershipClearResult.CLEARED
+                else MembershipClearResult.STORAGE_FAILED
+            }
         }
     }
 
@@ -152,9 +172,26 @@ class HomeMembershipStore(context: Context) : HomeMembershipPersistence {
         prefs.edit().clear().commit()
     }
 
-    private inline fun <reified T> read(key: String): T? = runCatching {
-        prefs.getString(key, null)?.let { json.decodeFromString<T>(it) }
-    }.getOrNull()
+    private sealed interface ReadResult<out T> {
+        data class Found<T>(val value: T) : ReadResult<T>
+        data object Absent : ReadResult<Nothing>
+        data object Corrupt : ReadResult<Nothing>
+        data object Unavailable : ReadResult<Nothing>
+    }
+
+    private inline fun <reified T> readResult(key: String): ReadResult<T> = try {
+        val raw = prefs.getString(key, null) ?: return ReadResult.Absent
+        try {
+            ReadResult.Found(json.decodeFromString<T>(raw))
+        } catch (_: Exception) {
+            ReadResult.Corrupt
+        }
+    } catch (_: Exception) {
+        ReadResult.Unavailable
+    }
+
+    private inline fun <reified T> read(key: String): T? =
+        (readResult<T>(key) as? ReadResult.Found)?.value
 
     private fun membershipKey(homeId: String) = "membership:$homeId"
     private fun pendingKey(homeId: String) = "pending:$homeId"

@@ -147,9 +147,43 @@ class HomeSessionAuthority(
                     ?: return@withLock failure(
                         "IDENTITY_UNAVAILABLE", "La identidad local no está disponible",
                     )
-                val membership = runCatching {
-                    membershipStore.loadMembership(anchor.homeId)
-                }.getOrNull()?.membership
+                if (now < retryAtMonotonicMs) {
+                    return@withLock failure(
+                        "BACKOFF",
+                        "Reintento Home en ${retryAtMonotonicMs - now} ms",
+                    )
+                }
+                val membershipRead = membershipStore.readMembershipState(anchor.homeId)
+                if (membershipRead is MembershipRead.Corrupt) {
+                    _state.value = HomeSessionState(
+                        phase = HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT,
+                        homeId = anchor.homeId,
+                        serverMichiId = anchor.sourceMichiId,
+                        generation = generation.get(),
+                        lastError = "El almacenamiento local de membresía está corrupto",
+                    )
+                    return@withLock failure(
+                        "MEMBERSHIP_STORE_CORRUPT",
+                        "El almacenamiento local de membresía está corrupto; no se autoriza",
+                    )
+                }
+                if (membershipRead is MembershipRead.StorageUnavailable) {
+                    failedAttempts = (failedAttempts + 1).coerceAtMost(8)
+                    retryAtMonotonicMs = monotonicClock() + backoffMs(failedAttempts)
+                    _state.value = HomeSessionState(
+                        phase = HomeSessionPhase.BACKOFF,
+                        homeId = anchor.homeId,
+                        serverMichiId = anchor.sourceMichiId,
+                        generation = generation.get(),
+                        lastError = "El almacenamiento local de membresía no está disponible",
+                        retryAtMonotonicMs = retryAtMonotonicMs,
+                    )
+                    return@withLock failure(
+                        "MEMBERSHIP_STORE_UNAVAILABLE",
+                        "El almacenamiento local de membresía no está disponible; no se autoriza",
+                    )
+                }
+                val membership = (membershipRead as? MembershipRead.Found)?.record?.membership
                 val currentMembership = membership != null &&
                     membership.homeId == anchor.homeId &&
                     membership.deviceMichiId == identity.michiId &&

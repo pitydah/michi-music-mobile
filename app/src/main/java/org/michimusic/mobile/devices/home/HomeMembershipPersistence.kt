@@ -5,6 +5,13 @@ package org.michimusic.mobile.devices.home
  * machine can be tested without Android Keystore, not as a second authority:
  * the production implementation is [HomeMembershipStore].
  */
+sealed interface MembershipRead {
+    data class Found(val record: HomeMembershipStore.MembershipRecord) : MembershipRead
+    data object Absent : MembershipRead
+    data object Corrupt : MembershipRead
+    data object StorageUnavailable : MembershipRead
+}
+
 enum class MembershipClearResult {
     /** The exact observed certificate and its pending/outcome rows were removed durably. */
     CLEARED,
@@ -20,6 +27,11 @@ interface HomeMembershipPersistence {
     fun clearPending(homeId: String): Boolean
     fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean
     fun loadMembership(homeId: String): HomeMembershipStore.MembershipRecord?
+
+    /** Distinguishes absent from corrupt/unavailable; default is for test fakes. */
+    fun readMembershipState(homeId: String): MembershipRead =
+        loadMembership(homeId)?.let { MembershipRead.Found(it) } ?: MembershipRead.Absent
+
     fun clearMembership(homeId: String): Boolean
 
     /**

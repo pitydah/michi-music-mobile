@@ -381,17 +381,29 @@ class HomeSessionAuthorityTest {
 
     private class FakePersistence : HomeMembershipPersistence {
         private val memberships = mutableMapOf<String, HomeMembershipStore.MembershipRecord>()
+        private val pendings = mutableMapOf<String, HomeMembershipStore.PendingEnrollment>()
+        private val outcomes = mutableMapOf<String, HomeMembershipStore.LastEnrollmentOutcome>()
         var failClearIf = false
-        override fun savePending(pending: HomeMembershipStore.PendingEnrollment): Boolean = true
-        override fun loadPending(homeId: String): HomeMembershipStore.PendingEnrollment? = null
-        override fun clearPending(homeId: String): Boolean = true
+        var readOverride: MembershipRead? = null
+        override fun readMembershipState(homeId: String): MembershipRead =
+            readOverride ?: super.readMembershipState(homeId)
+        override fun savePending(pending: HomeMembershipStore.PendingEnrollment): Boolean {
+            pendings[pending.homeId] = pending; return true
+        }
+        override fun loadPending(homeId: String): HomeMembershipStore.PendingEnrollment? = pendings[homeId]
+        override fun clearPending(homeId: String): Boolean { pendings.remove(homeId); return true }
         override fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean {
             memberships[record.homeId] = record; return true
         }
         override fun loadMembership(homeId: String): HomeMembershipStore.MembershipRecord? = memberships[homeId]
         override fun clearMembership(homeId: String): Boolean {
-            memberships.remove(homeId); return true
+            memberships.remove(homeId); pendings.remove(homeId); outcomes.remove(homeId); return true
         }
+        override fun saveLastOutcome(outcome: HomeMembershipStore.LastEnrollmentOutcome): Boolean {
+            outcomes[outcome.homeId] = outcome; return true
+        }
+        override fun loadLastOutcome(homeId: String): HomeMembershipStore.LastEnrollmentOutcome? = outcomes[homeId]
+        override fun clearLastOutcome(homeId: String): Boolean { outcomes.remove(homeId); return true }
 
         override fun clearMembershipIf(
             homeId: String,
@@ -404,6 +416,8 @@ class HomeSessionAuthorityTest {
                 failClearIf -> MembershipClearResult.STORAGE_FAILED
                 else -> {
                     memberships.remove(homeId)
+                    pendings[homeId]?.let { if (it.createdAtMillis <= current.storedAtMillis) pendings.remove(homeId) }
+                    outcomes[homeId]?.let { if (it.storedAtMillis <= current.storedAtMillis) outcomes.remove(homeId) }
                     MembershipClearResult.CLEARED
                 }
             }
@@ -614,6 +628,127 @@ class HomeSessionAuthorityTest {
         assertEquals(HomeSessionPhase.BACKOFF, authority.state.value.phase)
         assertNull(authority.currentLease())
         assertEquals(2L, store.loadMembership(homeId)?.membership?.serial)
+    }
+
+
+    @Test
+    fun `late stale preserves a newer pending enrollment and outcome`() = runTest {
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/auth/challenge" -> respond(
+                    """{"challenge_id":"$authChallengeId","challenge_nonce":"$authNonce",
+                       "server_michi_id":"$serverMichiId","server_public_key":"$serverPublicKey",
+                       "expires_in":60}""",
+                    HttpStatusCode.OK, headers(),
+                )
+                "/api/v1/auth/session" -> respond(
+                    """{"error":{"code":"MEMBERSHIP_STALE","message":"old N","details":{}}}""",
+                    HttpStatusCode.Forbidden, headers(),
+                )
+                else -> respond("{}", HttpStatusCode.NotFound, headers())
+            }
+        }
+        val newerPending = HomeMembershipStore.PendingEnrollment(
+            requestId = "new-request-p2",
+            claimToken = "claim-token-0123456789abcdef",
+            homeId = homeId,
+            sourceMichiId = serverMichiId,
+            deviceName = "N+1",
+            requestedRoles = listOf("mobile_player"),
+            createdAtMillis = 100L,
+        )
+        val newerOutcome = HomeMembershipStore.LastEnrollmentOutcome(
+            homeId = homeId,
+            status = "rejected",
+            storedAtMillis = 100L,
+        )
+        val store = FakePersistence().apply {
+            saveMembership(record())
+            savePending(newerPending)
+            saveLastOutcome(newerOutcome)
+        }
+        val authority = authority(engine, store, dispatcher = StandardTestDispatcher(testScheduler))
+
+        val result = authority.ensureAuthenticated(anchor)
+        assertEquals("MEMBERSHIP_STALE", (result.exceptionOrNull() as HomeSessionException).code)
+        assertNull(authority.currentLease())
+        assertNull(store.loadMembership(homeId))
+        assertEquals("new-request-p2", store.loadPending(homeId)?.requestId)
+        assertEquals("rejected", store.loadLastOutcome(homeId)?.status)
+    }
+
+    @Test
+    fun `late stale clears only pending and outcome older than the stale certificate`() = runTest {
+        val engine = MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/auth/challenge" -> respond(
+                    """{"challenge_id":"$authChallengeId","challenge_nonce":"$authNonce",
+                       "server_michi_id":"$serverMichiId","server_public_key":"$serverPublicKey",
+                       "expires_in":60}""",
+                    HttpStatusCode.OK, headers(),
+                )
+                "/api/v1/auth/session" -> respond(
+                    """{"error":{"code":"MEMBERSHIP_STALE","message":"old N","details":{}}}""",
+                    HttpStatusCode.Forbidden, headers(),
+                )
+                else -> respond("{}", HttpStatusCode.NotFound, headers())
+            }
+        }
+        val oldPending = HomeMembershipStore.PendingEnrollment(
+            requestId = "old-pending",
+            claimToken = "claim-token-0123456789abcdef",
+            homeId = homeId,
+            sourceMichiId = serverMichiId,
+            deviceName = "N",
+            requestedRoles = listOf("mobile_player"),
+            createdAtMillis = 1L,
+        )
+        val oldOutcome = HomeMembershipStore.LastEnrollmentOutcome(
+            homeId = homeId,
+            status = "rejected",
+            storedAtMillis = 1L,
+        )
+        val store = FakePersistence().apply {
+            saveMembership(record())
+            savePending(oldPending)
+            saveLastOutcome(oldOutcome)
+        }
+        val authority = authority(engine, store, dispatcher = StandardTestDispatcher(testScheduler))
+
+        authority.ensureAuthenticated(anchor)
+        assertNull(store.loadPending(homeId))
+        assertNull(store.loadLastOutcome(homeId))
+    }
+
+
+    @Test
+    fun `local corrupt membership store fails closed without deleting the callback certificate`() = runTest {
+        val store = FakePersistence().apply {
+            saveMembership(record())
+            readOverride = MembershipRead.Corrupt
+        }
+        val authority = authority(successEngine(), store, dispatcher = StandardTestDispatcher(testScheduler))
+        val result = authority.ensureAuthenticated(anchor)
+        assertEquals("MEMBERSHIP_STORE_CORRUPT", (result.exceptionOrNull() as HomeSessionException).code)
+        assertEquals(HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT, authority.state.value.phase)
+        assertNull(authority.currentLease())
+        assertEquals(2L, store.loadMembership(homeId)?.membership?.serial)
+    }
+
+    @Test
+    fun `local storage unavailable backs off without deleting membership`() = runTest {
+        val store = FakePersistence().apply {
+            saveMembership(record())
+            readOverride = MembershipRead.StorageUnavailable
+        }
+        val authority = authority(successEngine(), store, dispatcher = StandardTestDispatcher(testScheduler))
+        val result = authority.ensureAuthenticated(anchor)
+        assertEquals("MEMBERSHIP_STORE_UNAVAILABLE", (result.exceptionOrNull() as HomeSessionException).code)
+        assertEquals(HomeSessionPhase.BACKOFF, authority.state.value.phase)
+        assertNull(authority.currentLease())
+        assertEquals(2L, store.loadMembership(homeId)?.membership?.serial)
+        val second = authority.ensureAuthenticated(anchor)
+        assertEquals("BACKOFF", (second.exceptionOrNull() as HomeSessionException).code)
     }
 
 }
