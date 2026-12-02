@@ -6,10 +6,10 @@
   "server_freeze": {
     "status": "FROZEN_CANDIDATE",
     "manifest_found": true,
-    "manifest_sha256": "9fa6653ec7cc071085843c1d110fcbcfcc44f47332d6aeedf5972221e0dd05ff",
+    "manifest_sha256": "ab747a1dc2ecae09e80b4df3f6ace209fdeb6df62e59cbc36d22bd17e6c6a1dc",
     "manifest_path": "docs/interop/R1732_SERVER_FREEZE_HANDOFF.json",
     "server_functional_sha": "d8b9aaafa64b78b347ea49a86d1515c9db75d760",
-    "server_documentation_sha": "9c6281ccc4ec38a69f6142605e9daa1684287427",
+    "server_documentation_sha": "dccb9f2e58d0e580c4d9d91dc1378d99a50da4c9",
     "server_info_commit": "d8b9aaafa64b78b347ea49a86d1515c9db75d760",
     "ci_run_id": "46766172279",
     "ci_result": "23/23 PASS (3 publish skipped)",
@@ -25,7 +25,8 @@
     "control": "PASS (harness output available)",
     "aircat": "PASS (harness fixtures)",
     "sse": "PASS (harness ready)",
-    "physical": "NOT_RUN"
+    "physical": "NOT_RUN",
+    "lab_fixture_version": "r1.7.3.2-freeze-guard-v2.1"
   },
   "link": {
     "sha": "c21692c8a47e6d141df8d3a26fed619a1cc531ff",
@@ -35,8 +36,8 @@
   "mobile": {
     "branch": "fix/lote07-pairing-recovery",
     "previous_head": "688e25d2d94f5e221140f55f5a9d3daf6a00c218",
-    "build_sha": "749a6b70c6d852b87c06e5af44734f8f94a02455",
-    "functional_sha": "749a6b70c6d852b87c06e5af44734f8f94a02455",
+    "build_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
+    "functional_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
     "docs_sha": "c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06",
     "source_clean_checkout": true,
     "ci": {
@@ -62,47 +63,47 @@
     "package_debug": "org.michimusic.mobile.debug",
     "package_release": "org.michimusic.mobile",
     "debug_signing_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
-    "lab_ca_sha256": "dd69b57ff520003e1c4fbf885029ba5385de1b8e49da9d7ec4692649ccce1257",
+    "lab_ca_sha256": "95a4c8fda8253afb75d0d4d0e0245ca171a33856b390f4e25bda902bba605172",
     "artifacts": [
       {
         "name": "app-normal-debug-frozen-labca.apk",
-        "sha256": "627feea688d4779fc0db413c2a38e5a28a45e258db1919fc5d4dcc0196a2b27c",
-        "size_bytes": 259158090,
+        "sha256": "f1f4c38ed6eb196fa5bd027cd881ff83e2dde1ef3d3bc3069a0ce7f3c63d2435",
+        "size_bytes": 259158082,
         "ca_lab": true,
-        "signed_debug": false
+        "signed_debug": true
       },
       {
         "name": "app-normal-debug-zimaos-ca.apk",
-        "sha256": "ccc54794ff1e7c27a95ff77b17deed21b4b02e8aa287d985a33fdf09cb3952de",
+        "sha256": "87e50131c86218b2f9d743c19d8d4330091cf03793a98345809192aa1ed608fd",
         "size_bytes": 259158138,
         "ca_lab": true,
-        "signed_debug": false
+        "signed_debug": true
       },
       {
         "name": "app-normal-debug.apk",
-        "sha256": "34f8ca8265cc83b4e798484cff19e2b03e3d5ace77680ffda440dbd938d0b11c",
-        "size_bytes": 263996674,
+        "sha256": "357bf1e8d688c0316c64ffb255ed8c61852c2a3979b19a23ca67e834040073e4",
+        "size_bytes": 259157268,
         "ca_lab": false,
         "signed_debug": true
       },
       {
         "name": "app-fdroid-debug.apk",
-        "sha256": "aa6caf8af7046388d37693c7daece3c72dc36c2a20989af2fa224b9a2de78538",
+        "sha256": "7a39eae4c69a254b8f034b00519429872ea50ece5126ebf9cd83f3b62427db21",
         "size_bytes": 259157280,
         "ca_lab": false,
         "signed_debug": true
       },
       {
         "name": "app-normal-release-unsigned.apk",
-        "sha256": "d800243face2a1f286940ed0f06935195aa7dc1186fd6768a2a48a0c2ccf4172",
-        "size_bytes": 162681355,
+        "sha256": "78be99294a8e3d16f7a336e443b52943c28518e5792398eaa91fc722d39da90b",
+        "size_bytes": 162697739,
         "ca_lab": false,
         "signed_debug": false
       },
       {
         "name": "app-fdroid-release-unsigned.apk",
-        "sha256": "beaed9e9eb107c0fdcdd8b203f886ffc8daa6d8fca51b5f94615020b46632be0",
-        "size_bytes": 162681371,
+        "sha256": "e82461fab9b0af49555736ffbeb2f32f3ab2b3ca9686c17dda38118960a33d99",
+        "size_bytes": 162697755,
         "ca_lab": false,
         "signed_debug": false
       }
@@ -115,10 +116,10 @@
         "serial": "187965910C7D940A2969F986F39DC07E69CB74A1"
       },
       "frozen_lab": {
-        "pem_sha256": "dd69b57ff520003e1c4fbf885029ba5385de1b8e49da9d7ec4692649ccce1257",
-        "der_sha256": "a6ce9a2efb5321989b4894d7799542797b5f286882d1ee8964774d7a064a4ca2",
+        "pem_sha256": "95a4c8fda8253afb75d0d4d0e0245ca171a33856b390f4e25bda902bba605172",
+        "der_sha256": "c3e06bac808a441eaed1d8ad32295eb2db16e5d47afe6b9060b5f79a3d10153a",
         "subject": "CN=MichiR1732LabCA",
-        "serial": "NOT_RECORDED"
+        "serial": "5F2B1C8EB0BFDF68D9E6A74550B8171F50953777"
       },
       "zimaos_leaf_der_sha256": "a3da9ec717af967516ef6c2a56b4ca44f11d0c7d2798b82a5e7e6aa564b8be76",
       "decision": "Separate debug APKs; no shared anchor; no CA in standard/release"
@@ -168,9 +169,9 @@
     "Physical ZimaOS/phone absent",
     "Release unsigned"
   ],
-  "version_code": 856,
-  "mobile_build_sha": "749a6b70c6d852b87c06e5af44734f8f94a02455",
-  "mobile_functional_sha": "749a6b70c6d852b87c06e5af44734f8f94a02455",
+  "version_code": 859,
+  "mobile_build_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
+  "mobile_functional_sha": "7d818a1b0aae09e1fd6b7d3b5a19666df626dded",
   "mobile_source_clean_checkout": true,
   "mobile_ci": {
     "run_id": "46776539577",

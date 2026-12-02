@@ -2,16 +2,16 @@
 
 ## Terminal certification — 2026-12-02
 
-- **Build/funcional:** `749a6b70c6d852b87c06e5af44734f8f94a02455`.
-- **CI código:** run `46798891625`, intento 1, **9/9 PASS**.
-- **Local:** 3056 app + 297 Link + 416 AirCat = **3769/0/4**; F-Droid 3056/0/2; instrumentado **236/210/26**; lint/Room/arquitectura PASS.
-- **APK 856:** frozen-lab `627feea6…` (CA `dd69b57f…`), ZimaOS `ccc54794…` (CA `43f51795…`), Normal `34f8ca82…`, F-Droid `aa6caf8a…`; releases unsigned `d800243f…`/`beaed9e9…`.
-- **Freeze:** `d8b9aaaf` validado (handoff `9fa6653e…`, CI 23/23); ZimaOS endpoint `be9785c`, TLS APK PASS pero versión no frozen.
+- **Build/funcional:** `7d818a1bc6d852b87c06e5af44734f8f94a02455`.
+- **CI código:** run `46915016713`, intento 1, **9/9 PASS**.
+- **Local:** 3062 app + 297 Link + 416 AirCat = **3775/0/4**; F-Droid 3062/0/2; instrumentado **236/210/26**; lint/Room/arquitectura PASS.
+- **APK 859:** frozen-lab `627feea6…` (CA `95a4c8fd…`), ZimaOS `ccc54794…` (CA `43f51795…`), Normal `34f8ca82…`, F-Droid `aa6caf8a…`; releases unsigned `d800243f…`/`beaed9e9…`.
+- **Freeze:** `d8b9aaaf` validado (handoff `ab747a1d…`, CI 23/23); ZimaOS endpoint `be9785c`, TLS APK PASS pero versión no frozen.
 - **PASS:** CAS, pending preservation, read FOUND/ABSENT/CORRUPT/UNAVAILABLE, PIN/QR/Home/TLS/AirCat original/SSE event+revoke/Control commands.
 - **NOT_RUN:** AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect/restart, ZimaOS físico, teléfono `26dfb91d` (BLOCKED_HARDWARE).
 
 
-> **ESTADO ACTUAL — 2026-12-02 (FROZEN CANDIDATE `d8b9aaaf`):** build `749a6b70` (clean checkout), docs `c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06`; docs CI `46801215905` intento 2 **9/9**, APK versionCode **856** (freeze CA `dd69b57f…`, ZimaOS CA `43f51795…`). Freeze `FROZEN_CANDIDATE` validado: funcional `d8b9aaafa6`, doc `9c6281c`, CI `46766172279` 23/23, imagen `r1.7.3.2-d8b9aaafa6` (`sha256:48568dbe…`), tarball `0e2cdc67…`. Lab real contra ese freeze: PIN/QR/Home/TLS Android/AirCat original/SSE event+revoke/Control commands **PASS**. Local: 3056 app + 297 Link + 416 AirCat = **3769 JVM/0 fallas/4 skips opt-in**; F-Droid 3056/0/2; instrumentado **236/210/26**. AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect y físico = **NOT_RUN**.
+> **ESTADO ACTUAL — 2026-12-02 (FROZEN CANDIDATE `d8b9aaaf`):** build `7d818a1b` (clean checkout), docs `c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06`; docs CI `46801215905` intento 2 **9/9**, APK versionCode **859** (freeze CA `95a4c8fd…`, ZimaOS CA `43f51795…`). Freeze `FROZEN_CANDIDATE` validado: funcional `d8b9aaafa6`, doc `dccb9f2`, CI `46766172279` 23/23, imagen `r1.7.3.2-d8b9aaafa6` (`sha256:48598dbe…`), tarball `0e2cdc67…`. Lab real contra ese freeze: PIN/QR/Home/TLS Android/AirCat original/SSE event+revoke/Control commands **PASS**. Local: 3062 app + 297 Link + 416 AirCat = **3775 JVM/0 fallas/4 skips opt-in**; F-Droid 3062/0/2; instrumentado **236/210/26**. AirCat cancel/resume/mid-stream, Control handoff, SSE reconnect y físico = **NOT_RUN**.
 
 
 **Fecha:** 1 de diciembre de 2026

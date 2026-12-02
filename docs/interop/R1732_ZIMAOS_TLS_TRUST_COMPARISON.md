@@ -11,11 +11,11 @@
 | Subject/Issuer | `CN=Michi Lab Root CA` / igual | `CN=MichiR1732LabCA` / igual |
 | Serial | `187965910C7D940A2969F986F39DC07E69CB74A1` | `NOT_RECORDED` (CA efímera del harness) |
 | Validez | 2026-11-29 → 2027-11-29 | CA efímera de la invocación de laboratorio |
-| PEM SHA-256 | `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438` | `dd69b57ff520003e1c4fbf885029ba5385de1b8e49da9d7ec4692649ccce1257` |
-| DER/X.509 SHA-256 | `3d595303a8183e11d4f6e17f7c7086075bd99b2c226bce8ee0477cc16310d8a4` | `a6ce9a2efb5321989b4894d7799542797b5f286882d1ee8964774d7a064a4ca2` |
+| PEM SHA-256 | `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438` | `95a4c8fda8253afb75d0d4d0e0245ca171a33856b390f4e25bda902bba605172` |
+| DER/X.509 SHA-256 | `3d595303a8183e11d4f6e17f7c7086075bd99b2c226bce8ee0477cc16310d8a4` | `c3e06bac808a441eaed1d8ad32295eb2db16e5d47afe6b9060b5f79a3d10153a` |
 
 Son CAs **genuinamente distintas**. La CA histórica `43f51795…` es la de ZimaOS;
-la CA `dd69b57f…` es la efímera del harness congelado actual. No se debe confundir el
+la CA `95a4c8fd…` es la efímera del harness congelado actual. No se debe confundir el
 SHA-256 del PEM con el fingerprint DER/X.509.
 
 ## 2. Endpoint ZimaOS
@@ -33,10 +33,10 @@ SHA-256 del PEM con el fingerprint DER/X.509.
 
 | APK | CA embebida | Hash | Uso |
 |---|---|---|---|
-| `app-normal-debug-zimaos-ca.apk` | ZimaOS `43f51795…` | `ccc54794…` | TLS contra ZimaOS; instalación física cuando se autorice |
-| `app-normal-debug-frozen-labca.apk` | Frozen lab `dd69b57f…` | `627feea6…` | harness `d8b9aaaf` |
+| `app-normal-debug-zimaos-ca.apk` | ZimaOS `43f51795…` | `87e50131…` | TLS contra ZimaOS; instalación física cuando se autorice |
+| `app-normal-debug-frozen-labca.apk` | Frozen lab `95a4c8fd…` | `f1f4c38e…` | harness `d8b9aaaf` |
 
-Misma firma/applicationId/versionCode 856; distinto contenido de CA y distinto
+Misma firma/applicationId/versionCode 859; distinto contenido de CA y distinto
 SHA-256. Standard/F-Droid/release no contienen ninguna CA de laboratorio.
 No se añadió una segunda CA ni se usó trust-all.
 

@@ -2068,13 +2068,13 @@ BLOCKERS: Ninguno. Sprint M21-G completado y certificado.
 
 ### MIM R1.7.3.2 FINAL CERTIFICATION — 2026-12-02
 
-**Build:** `749a6b70` (clean checkout); **docs:** commit posterior; **CI:** `46798891625`; **APK:** versionCode 856.
-**Server freeze:** **FROZEN_CANDIDATE `d8b9aaaf`** validado (handoff `9fa6653e…`, CI 23/23, imagen `r1.7.3.2-d8b9aaafa6`, tarball `0e2cdc67…`); `64d831a1`/`6b2dc75` históricos.
+**Build:** `7d818a1b` (clean checkout); **docs:** commit posterior; **CI:** `46915016713`; **APK:** versionCode 859.
+**Server freeze:** **FROZEN_CANDIDATE `d8b9aaaf`** validado (handoff `ab747a1d…`, CI 23/23, imagen `r1.7.3.2-d8b9aaafa6`, tarball `0e2cdc67…`); `64d831a1`/`6b2dc75` históricos.
 **CAS:** `MembershipClearResult` atómico y durable; `SUPERSEDED` no borra membresía nueva; `STORAGE_FAILED` no autoriza.
 **Seam AirCat:** `@MichiTestOnly` + `@JvmSynthetic`; negativos cleartext/SPKI y CA/hostname/expiración PASS.
 **Tests:** 3052 app + 297 Link + 416 AirCat = **3765/0/4**; F-Droid 3052/0/2; instrumentado 208/0/26; lint/Room/arquitectura PASS.
-**APK 856:** frozen-lab `627feea6…` (CA `dd69b57f…`), ZimaOS `ccc54794…` (CA `43f51795…`), Normal `34f8ca82…`, F-Droid `aa6caf8a…`; release unsigned `d800243f…`/`beaed9e9…`; TLS/identidad PASS en emulador.
+**APK 859:** frozen-lab `f1f4c38e…` (CA `95a4c8fd…`), ZimaOS `87e50131…` (CA `43f51795…`), Normal `357bf1e8…`, F-Droid `7a39eae4…`; release unsigned `78be9929…`/`e82461fa…`; TLS/identidad PASS en emulador.
 **Bloqueos:** PIN/QR/Home/AirCat/SSE final, Control, AirCat edges, SSE reconnect, físico.
 
 
-**Freeze final:** `d8b9aaaf` / handoff `9fa6653e…` / CI `46766172279` 23/23 / imagen `r1.7.3.2-d8b9aaafa6` / tarball `0e2cdc67…`. Lab real PASS: PIN/QR/Home/TLS/AirCat original/SSE/Control commands. NOT_RUN: AirCat edges, Control handoff, SSE reconnect/restart, físico. APK 856 frozen-lab `627feea6…` CA `dd69b57f…`; ZimaOS `ccc54794…` CA `43f51795…`.
+**Freeze final:** `d8b9aaaf` / handoff `ab747a1d…` / CI `46766172279` 23/23 / imagen `r1.7.3.2-d8b9aaafa6` / tarball `0e2cdc67…`. Lab real PASS: PIN/QR/Home/TLS/AirCat original/SSE/Control commands. NOT_RUN: AirCat edges, Control handoff, SSE reconnect/restart, físico. APK 859 frozen-lab `f1f4c38e…` CA `95a4c8fd…`; ZimaOS `87e50131…` CA `43f51795…`.

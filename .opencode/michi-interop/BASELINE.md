@@ -4,11 +4,11 @@
 
 | Campo | Valor |
 |---|---|
-| Mobile build/functional | `749a6b70c6d852b87c06e5af44734f8f94a02455` |
-| Mobile docs | `c3d9cc24be27f1dc06768a12c7a9b69d8ca12d06` (CI `46801215905`, intento 2 9/9) |
-| CI código | run `46798891625` (pending final result) |
-| APK | versionCode **856**; frozen-lab `627feea6…`, ZimaOS `ccc54794…` |
-| Server freeze | **FROZEN_CANDIDATE `d8b9aaaf`**; handoff `9fa6653e…`; CI 23/23 |
+| Mobile build/functional | `7d818a1b0aae09e1fd6b7d3b5a19666df626dded` |
+| Mobile docs | commit posterior; CI docs pendiente |
+| CI código | run `46915016713`, intento 2 **9/9 PASS** |
+| APK | versionCode **859**; frozen-lab `f1f4c38e…`, ZimaOS `87e50131…` |
+| Server freeze | **FROZEN_CANDIDATE `d8b9aaaf`**; handoff `ab747a1d…`; CI 23/23 |
 | Link | `c21692c8a47e6d141df8d3a26fed619a1cc531ff` / `v1+r1.7.2+ml006-locked` |
 | Estado | Lab real PASS parcial; bordes/Control handoff/SSE reconnect/físico NOT_RUN |
 
