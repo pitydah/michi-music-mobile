@@ -105,6 +105,7 @@ internal class AirCatTestAuthority {
     fun pin(client: LinkClient, token: String = "aircat-test-token"): LinkClient {
         every { client.baseUrl } returns PINNED
         every { client.deviceToken } returns token
+        every { client.isHomeSessionValid(any()) } returns false
         every { client.pinnedOriginalFileSource(any(), any()) } returns sourceOf(client)
         return client
     }
