@@ -152,6 +152,141 @@ class HomeMembershipStoreStateTest {
     }
 
     @Test
+    fun `late terminal response never overwrites a newer pending or outcome`() {
+        assertTrue(store.savePending(pending("p2")))
+        assertTrue(
+            store.saveLastOutcome(
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "rejected", 2L, requestId = "p2"),
+            ),
+        )
+        assertEquals(
+            MembershipWriteResult.SUPERSEDED,
+            store.saveTerminalEnrollmentIf(
+                homeId,
+                "p1",
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "rejected", 3L, requestId = "p1"),
+            ),
+        )
+        assertEquals("p2", store.loadPending(homeId)?.requestId)
+        assertEquals("p2", store.loadLastOutcome(homeId)?.requestId)
+    }
+
+    @Test
+    fun `terminal response clears only its own pending and records one outcome`() {
+        assertTrue(store.savePending(pending("p1")))
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveTerminalEnrollmentIf(
+                homeId,
+                "p1",
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "expired", 3L, requestId = "p1"),
+            ),
+        )
+        assertEquals(null, store.loadPending(homeId))
+        val outcome = store.loadLastOutcome(homeId)!!
+        assertEquals("p1", outcome.requestId)
+        assertEquals("expired", outcome.status)
+        assertTrue(outcome.sequence > 0L)
+    }
+
+    @Test
+    fun `late terminal response cannot replace a newer certificate`() {
+        assertTrue(
+            store.saveMembership(record(serial = 2L).copy(enrollmentRequestId = "p2")),
+        )
+        assertTrue(store.savePending(pending("p1")))
+        assertEquals(
+            MembershipWriteResult.SUPERSEDED,
+            store.saveTerminalEnrollmentIf(
+                homeId,
+                "p1",
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "rejected", 3L, requestId = "p1"),
+            ),
+        )
+        assertEquals("p2", store.loadMembership(homeId)?.enrollmentRequestId)
+        assertEquals("p1", store.loadPending(homeId)?.requestId)
+    }
+
+    @Test
+    fun `repeated terminal for the same request is idempotent`() {
+        assertTrue(store.savePending(pending("p1")))
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveTerminalEnrollmentIf(
+                homeId,
+                "p1",
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "rejected", 3L, requestId = "p1"),
+            ),
+        )
+        val first = store.loadLastOutcome(homeId)!!
+        val committedSequence = plain.getLong("store_sequence", 0L)
+
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveTerminalEnrollmentIf(
+                homeId,
+                "p1",
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "expired", 99L, requestId = "p1"),
+            ),
+        )
+        assertEquals(first, store.loadLastOutcome(homeId))
+        assertEquals(committedSequence, plain.getLong("store_sequence", 0L))
+    }
+
+    @Test
+    fun `duplicate terminal replay cannot publish over a newer pending request`() {
+        assertTrue(store.savePending(pending("p1")))
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveTerminalEnrollmentIf(
+                homeId,
+                "p1",
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "rejected", 3L, requestId = "p1"),
+            ),
+        )
+        val first = store.loadLastOutcome(homeId)!!
+        assertTrue(store.savePending(pending("p2")))
+
+        assertEquals(
+            MembershipWriteResult.SUPERSEDED,
+            store.saveTerminalEnrollmentIf(
+                homeId,
+                "p1",
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "rejected", 4L, requestId = "p1"),
+            ),
+        )
+        assertEquals("p2", store.loadPending(homeId)?.requestId)
+        assertEquals(first, store.loadLastOutcome(homeId))
+    }
+
+    @Test
+    fun `failed terminal commit never reports durable state`() {
+        val prefs = mockk<SharedPreferences>()
+        val editor = mockk<SharedPreferences.Editor>()
+        every { prefs.getString("pending:$homeId", any()) } returns json.encodeToString(pending("p1"))
+        every { prefs.getString("membership:$homeId", any()) } returns null
+        every { prefs.getString("outcome:$homeId", any()) } returns null
+        every { prefs.getLong("store_sequence", 0L) } returns 4L
+        every { prefs.edit() } returns editor
+        every { editor.putLong(any(), any()) } returns editor
+        every { editor.putString(any(), any()) } returns editor
+        every { editor.remove(any<String>()) } returns editor
+        every { editor.commit() } returns false
+        val failing = HomeMembershipStore(context, { prefs }, { error("must not delete") })
+
+        assertEquals(
+            MembershipWriteResult.STORAGE_FAILED,
+            failing.saveTerminalEnrollmentIf(
+                homeId,
+                "p1",
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "rejected", 3L, requestId = "p1"),
+            ),
+        )
+        assertNull(failing.loadLastOutcome(homeId))
+        assertEquals("p1", failing.loadPending(homeId)?.requestId)
+    }
+
+    @Test
     fun `newer membership wins over stale N and pending clear is request scoped`() {
         assertTrue(store.saveMembership(record(serial = 1L)))
         assertTrue(store.saveMembership(record(serial = 2L)))

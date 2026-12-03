@@ -209,6 +209,49 @@ class HomeMembershipStore internal constructor(
         if (editor.commit()) MembershipWriteResult.SAVED else MembershipWriteResult.STORAGE_FAILED
     }
 
+    override fun saveTerminalEnrollmentIf(
+        homeId: String,
+        expectedRequestId: String,
+        outcome: LastEnrollmentOutcome,
+    ): MembershipWriteResult = synchronized(mutationLock) {
+        val prefs = currentPrefs() ?: return@synchronized MembershipWriteResult.STORAGE_FAILED
+        val pending = when (val result = readResult<PendingEnrollment>(pendingKey(homeId))) {
+            is ReadResult.Found -> result.value
+            ReadResult.Absent -> null
+            ReadResult.Corrupt, ReadResult.Unavailable ->
+                return@synchronized MembershipWriteResult.STORAGE_FAILED
+        }
+        val current = when (val result = readResult<MembershipRecord>(membershipKey(homeId))) {
+            is ReadResult.Found -> result.value
+            ReadResult.Absent -> null
+            ReadResult.Corrupt, ReadResult.Unavailable ->
+                return@synchronized MembershipWriteResult.STORAGE_FAILED
+        }
+        val existing = when (val result = readResult<LastEnrollmentOutcome>(outcomeKey(homeId))) {
+            is ReadResult.Found -> result.value
+            ReadResult.Absent -> null
+            // A corrupt or indeterminate outcome is never overwritten.
+            ReadResult.Corrupt, ReadResult.Unavailable ->
+                return@synchronized MembershipWriteResult.STORAGE_FAILED
+        }
+        val plan = planTerminalEnrollment(
+            homeId = homeId,
+            expectedRequestId = expectedRequestId,
+            outcome = outcome,
+            pending = pending,
+            current = current,
+            existing = existing,
+        )
+        if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
+        if (!plan.clearPending) return@synchronized MembershipWriteResult.SAVED
+        val next = prefs.getLong(SEQUENCE_KEY, 0L) + 1L
+        val editor = prefs.edit()
+            .putLong(SEQUENCE_KEY, next)
+            .putString(outcomeKey(homeId), json.encodeToString(outcome.copy(sequence = next)))
+            .remove(pendingKey(homeId))
+        if (editor.commit()) MembershipWriteResult.SAVED else MembershipWriteResult.STORAGE_FAILED
+    }
+
     override fun loadMembership(homeId: String): MembershipRecord? = synchronized(mutationLock) {
         (readResult<MembershipRecord>(membershipKey(homeId)) as? ReadResult.Found)?.value
             ?.takeIf { it.homeId == homeId && it.membership.homeId == homeId }

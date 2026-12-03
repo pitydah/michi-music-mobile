@@ -69,6 +69,21 @@ interface HomeMembershipPersistence {
         expected: org.michimusic.link.home.HomeMembershipDto,
     ): MembershipClearResult
 
+    /**
+     * Atomic terminal enrollment write (rejected/expired).
+     *
+     * Implementations MUST verify under one lock/transaction that
+     * [expectedRequestId] is still the live pending request and that no newer
+     * membership or outcome exists, then clear that pending row and persist the
+     * outcome with a fresh sequence. A late terminal response for a superseded
+     * request is [MembershipWriteResult.SUPERSEDED] and must change nothing.
+     */
+    fun saveTerminalEnrollmentIf(
+        homeId: String,
+        expectedRequestId: String,
+        outcome: HomeMembershipStore.LastEnrollmentOutcome,
+    ): MembershipWriteResult
+
     /** Last terminal enrollment result, so a rejection survives a restart. */
     fun saveLastOutcome(outcome: HomeMembershipStore.LastEnrollmentOutcome): Boolean = false
     fun loadLastOutcome(homeId: String): HomeMembershipStore.LastEnrollmentOutcome? = null
@@ -148,5 +163,70 @@ internal fun planMembershipApproval(
         result = MembershipWriteResult.SAVED,
         clearPending = pending != null,
         clearOutcome = clearOutcome,
+    )
+}
+
+internal data class TerminalEnrollmentPlan(
+    val result: MembershipWriteResult,
+    val clearPending: Boolean = false,
+)
+
+/**
+ * Pure KC04 fence shared by the production store and every test seam.
+ *
+ * A terminal response is authoritative only while its own request is still the
+ * live pending row and no newer membership/outcome exists. A duplicate terminal
+ * response is idempotent. Legacy outcomes without request provenance are
+ * replaced only when their sequence proves they predate the pending request;
+ * wall clocks never decide causality.
+ */
+internal fun planTerminalEnrollment(
+    homeId: String,
+    expectedRequestId: String,
+    outcome: HomeMembershipStore.LastEnrollmentOutcome,
+    pending: HomeMembershipStore.PendingEnrollment?,
+    current: HomeMembershipStore.MembershipRecord?,
+    existing: HomeMembershipStore.LastEnrollmentOutcome?,
+): TerminalEnrollmentPlan {
+    if (homeId.isBlank() || expectedRequestId.isBlank() ||
+        outcome.homeId != homeId || outcome.requestId != expectedRequestId
+    ) {
+        return TerminalEnrollmentPlan(MembershipWriteResult.STORAGE_FAILED)
+    }
+    // A different live pending row always wins, even over an idempotent replay:
+    // a duplicate P1 terminal must not resurrect a rejection while P2 is live.
+    if (pending != null && pending.requestId != expectedRequestId) {
+        return TerminalEnrollmentPlan(MembershipWriteResult.SUPERSEDED)
+    }
+    if (current != null && current.homeId != homeId) {
+        return TerminalEnrollmentPlan(MembershipWriteResult.STORAGE_FAILED)
+    }
+    // A certificate issued for another request is newer terminal state.
+    if (current != null && current.enrollmentRequestId.isNotBlank() &&
+        current.enrollmentRequestId != expectedRequestId
+    ) {
+        return TerminalEnrollmentPlan(MembershipWriteResult.SUPERSEDED)
+    }
+    if (existing != null && existing.requestId.isNotBlank() &&
+        existing.requestId != expectedRequestId
+    ) {
+        return TerminalEnrollmentPlan(MembershipWriteResult.SUPERSEDED)
+    }
+    // Duplicate terminal response for the exact row: idempotent, and it must not
+    // touch a pending or membership that arrived later.
+    if (existing != null && existing.requestId == expectedRequestId) {
+        return TerminalEnrollmentPlan(MembershipWriteResult.SAVED)
+    }
+    if (pending == null) {
+        return TerminalEnrollmentPlan(MembershipWriteResult.SUPERSEDED)
+    }
+    if (existing != null && existing.sequence > 0L &&
+        (pending.sequence <= 0L || existing.sequence > pending.sequence)
+    ) {
+        return TerminalEnrollmentPlan(MembershipWriteResult.SUPERSEDED)
+    }
+    return TerminalEnrollmentPlan(
+        result = MembershipWriteResult.SAVED,
+        clearPending = true,
     )
 }

@@ -501,6 +501,19 @@ class M71HomeLabTest {
             if (plan.clearPending) pending.remove(homeId)
             MembershipWriteResult.SAVED
         }
+        override fun saveTerminalEnrollmentIf(
+            homeId: String,
+            expectedRequestId: String,
+            outcome: HomeMembershipStore.LastEnrollmentOutcome,
+        ): MembershipWriteResult = synchronized(this) {
+            val plan = planTerminalEnrollment(
+                homeId, expectedRequestId, outcome,
+                pending[homeId], memberships[homeId], null,
+            )
+            if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
+            if (plan.clearPending) pending.remove(homeId)
+            MembershipWriteResult.SAVED
+        }
         override fun loadMembership(homeId: String) = memberships[homeId]
         override fun readMembershipState(homeId: String): MembershipRead =
             memberships[homeId]?.let { MembershipRead.Found(it) } ?: MembershipRead.Absent
