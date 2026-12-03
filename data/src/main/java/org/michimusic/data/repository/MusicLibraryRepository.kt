@@ -158,8 +158,16 @@ class DefaultMusicLibraryRepository(
     ): Result<Unit> {
         val committed = runCatching {
             membershipDao.registerTrackWithLocationAtomic(
+                libraryDao = libraryDao,
                 identityDao = identityDao,
                 locationDao = locationDao,
+                library = LibraryEntity(
+                    libraryId = libraryId,
+                    name = libraryId,
+                    type = if (libraryId.startsWith("lib_synced_")) "SYNCED" else "USER_CUSTOM",
+                    ownerId = null,
+                    isWritable = false,
+                ),
                 identity = identity.toEntity(),
                 location = location.toEntity(),
                 crossRef = LibraryTrackCrossRef(

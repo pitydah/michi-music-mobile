@@ -152,12 +152,19 @@ interface LibraryMembershipDao {
 
     @Transaction
     suspend fun registerTrackWithLocationAtomic(
+        libraryDao: LibraryDao,
         identityDao: TrackIdentityDao,
         locationDao: TrackLocationDao,
+        library: LibraryEntity,
         identity: TrackIdentityEntity,
         location: TrackLocationEntity,
         crossRef: LibraryTrackCrossRef,
     ) {
+        // A managed import can target a library this device has not materialized
+        // yet (a fresh AirCat receiver). Create the destination inside the same
+        // transaction so the membership FK cannot fail after bytes were written.
+        // IGNORE keeps any friendlier row a sync worker already created.
+        libraryDao.insertLibraryIfAbsent(library)
         identityDao.insertIdentity(identity)
         locationDao.insertLocation(location)
         addMembership(crossRef)
