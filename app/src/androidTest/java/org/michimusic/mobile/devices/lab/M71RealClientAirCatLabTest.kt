@@ -384,7 +384,18 @@ class M71RealClientAirCatLabTest {
                 }
                 if (partialBytes > 0L) transfer.cancelTransfer(intent.transferId)
             }
-            watcher.join()
+            val partialObserved = withTimeoutOrNull(60_000L) {
+                watcher.join()
+                true
+            } ?: false
+            if (!partialObserved) {
+                job.cancel()
+                val failed = runCatching { job.await() }
+                throw AssertionError(
+                    "No partial bytes observed before cancellation; attempt=$failed; " +
+                        "files=" + musicRoot.listFiles()?.joinToString { "${it.name}:${it.length()}" },
+                )
+            }
             val outcome = runCatching { job.await() }
             assertTrue("Real bytes must be observed before cancelling", partialBytes > 0L)
             assertTrue(
@@ -405,6 +416,13 @@ class M71RealClientAirCatLabTest {
                 .filter { it.isFile && (it.name.endsWith(".part") || it.name.endsWith(".tmp")) }
                 .toList()
             assertTrue("Cancelled bytes must not survive as partial files: $partials", partials.isEmpty())
+            val remainingCheckpoints = RoomTransferCheckpointRepository(
+                database!!.transferCheckpointDao(),
+            ).getCheckpointsForDevice(proxyAnchor.sourceMichiId)
+            assertTrue(
+                "A cancelled transfer must not leave a recoverable checkpoint: $remainingCheckpoints",
+                remainingCheckpoints.isEmpty(),
+            )
         } finally {
             labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":0}""")
         }

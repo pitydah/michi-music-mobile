@@ -1,6 +1,7 @@
 package org.michimusic.mobile.devices.aircat
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -217,7 +218,11 @@ class DefaultAirCatTransferClient(
      */
     private suspend fun discardCancelledPartial(temp: File, checkpointKey: String) {
         runCatching { if (temp.exists()) temp.delete() }
-        runCatching { checkpointRepository?.deleteCheckpoint(checkpointKey) }
+        // The caller is usually already cancelled. A plain suspend delete would
+        // throw at its first suspension and leave a falsely recoverable row.
+        withContext(NonCancellable) {
+            runCatching { checkpointRepository?.deleteCheckpoint(checkpointKey) }
+        }
     }
 
     override fun adoptOwnedClient(transferId: String, client: LinkClient) {
@@ -675,10 +680,10 @@ class DefaultAirCatTransferClient(
                     }
                 } catch (cancelled: CancellationException) {
                     // A cancelled job unwinds at its next suspension and never
-                    // reaches the failure branches below. Discard the partial
-                    // here so a user cancel cannot leave a phantom resume.
+                    // reaches the failure branches below. Discard the partial and
+                    // its checkpoint here so a user cancel cannot leave a phantom resume.
                     if (cancelledTransferIds.contains(intent.transferId)) {
-                        runCatching { tempCandidate.delete() }
+                        discardCancelledPartial(tempCandidate, effectiveKey)
                     }
                     throw cancelled
                 }
