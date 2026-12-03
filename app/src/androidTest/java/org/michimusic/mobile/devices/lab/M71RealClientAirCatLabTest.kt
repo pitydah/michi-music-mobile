@@ -3,6 +3,13 @@ package org.michimusic.mobile.devices.lab
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
@@ -66,6 +73,8 @@ class M71RealClientAirCatLabTest {
     private lateinit var coordinator: HomeEnrollmentCoordinator
     private lateinit var lease: org.michimusic.mobile.devices.home.HomeSessionLease
     private var database: MichiDatabase? = null
+    private lateinit var repository: DefaultMusicLibraryRepository
+    private lateinit var musicRoot: File
 
     private fun descriptor(): JSONObject? {
         val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -96,6 +105,93 @@ class M71RealClientAirCatLabTest {
             check(response.isSuccessful) { "POST $url -> ${response.code}: $text" }
             return text
         }
+    }
+
+    /** Loopback lab control, reached from the emulator through the host alias. */
+    private fun labControl(path: String, body: String): String {
+        val control = lab.getString("lab_control_url").replace("://127.0.0.1", "://10.0.2.2")
+        return httpPost("$control$path", body, adminToken)
+    }
+
+    /**
+     * Real transfer client over the app's own storage, with the production
+     * Room publish path. The music root is the app-private synced_music dir.
+     */
+    private fun transferClient(deviceUrl: String = anchor.pinnedBaseUrl): DefaultAirCatTransferClient {
+        val db = Room.inMemoryDatabaseBuilder(context, MichiDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        database = db
+        repository = DefaultMusicLibraryRepository(
+            libraryDao = db.libraryDao(),
+            identityDao = db.trackIdentityDao(),
+            locationDao = db.trackLocationDao(),
+            membershipDao = db.libraryMembershipDao(),
+        )
+        val registry = PairedDeviceRegistry(context, TokenStore(context))
+        registry.saveDevice(
+            PairedDevice(
+                deviceId = anchor.sourceMichiId,
+                deviceName = "Michi Lab Source",
+                serviceType = "micro_server",
+                deviceToken = "lab-paired",
+                roles = listOf("music_server"),
+                lastUrl = deviceUrl,
+                michiId = anchor.sourceMichiId,
+                remoteMichiId = anchor.sourceMichiId,
+            ),
+        )
+        val checkpoints = RoomTransferCheckpointRepository(db.transferCheckpointDao())
+        val manager = LinkTransferManager(context, checkpoints)
+        musicRoot = manager.musicDir
+        return DefaultAirCatTransferClient(
+            transferManager = manager,
+            pairedDeviceRegistry = registry,
+            libraryRepository = repository,
+            checkpointRepository = checkpoints,
+            signedGrantSecurity = AirCatSignedGrantSecurity(AirCatHomeEnrollmentStore(context)),
+        )
+    }
+
+    /**
+     * A03/A04 need the Freeze Guard TLS-passthrough proxy. The proxy preserves
+     * the server certificate, so only the enrolled origin changes. Re-enroll
+     * the AirCat anchor with the proxy URL and run Home enrollment through it.
+     */
+    private suspend fun proxyAnchorAndLease(): Pair<AirCatHomeAnchor, org.michimusic.mobile.devices.home.HomeSessionLease> {
+        val proxyUrl = lab.getString("aircat_proxy_url").replace("://127.0.0.1", "://10.0.2.2")
+        val qr = JSONObject(httpGet("$baseUrl/api/v1/aircat/enrollment-qr", adminToken))
+        qr.put("pinnedBaseUrl", proxyUrl)
+        val rewritten = qr.toString()
+        // A source can hold only one anchor; the direct enrollment from @Before
+        // must be revoked before the same source is re-enrolled at the proxy origin.
+        val anchors = AirCatHomeEnrollmentStore(context)
+        anchors.revokeSource(anchor.sourceMichiId)
+        assertTrue(
+            "The proxy anchor must enroll",
+            anchors.enrollFromTrustedAdminQr(
+                rewritten, userConfirmedFingerprint = true, now = System.currentTimeMillis(),
+            ),
+        )
+        val proxyAnchor = AirCatHomeAnchor(
+            homeId = qr.getString("homeId"),
+            authorityMichiId = qr.getString("authorityMichiId"),
+            authorityPublicKeyBase64Url = qr.getString("authorityPublicKeyBase64Url"),
+            sourceMichiId = qr.getString("sourceMichiId"),
+            tlsSpkiSha256 = qr.getString("tlsSpkiSha256"),
+            pinnedBaseUrl = proxyUrl,
+        )
+        val pending = coordinator.requestEnrollment(proxyAnchor, "Michi Mobile Proxy Lab")
+        check(pending is HomeEnrollmentCoordinator.Outcome.Pending) { "Proxy enrollment failed: $pending" }
+        httpPost(
+            "$proxyUrl/api/v1/home/enrollment/${pending.requestId}/approve",
+            """{"approved_roles":${json.encodeToString(HomeEnrollmentCoordinator.DEFAULT_MOBILE_ROLES)}}""",
+            adminToken,
+        )
+        val stored = coordinator.refreshEnrollment(proxyAnchor)
+        check(stored is HomeEnrollmentCoordinator.Outcome.EnrolledOffline) { "Proxy approval failed: $stored" }
+        val session = HomeSessionAuthority(coordinator, store, identityProvider = { identity })
+        return proxyAnchor to session.ensureAuthenticated(proxyAnchor).getOrThrow()
     }
 
     @Before
@@ -192,37 +288,7 @@ class M71RealClientAirCatLabTest {
             signedGrant = grant,
             authorizationNonceBase64Url = request.clientNonceBase64Url,
         )
-        val db = Room.inMemoryDatabaseBuilder(context, MichiDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
-        database = db
-        val repository = DefaultMusicLibraryRepository(
-            libraryDao = db.libraryDao(),
-            identityDao = db.trackIdentityDao(),
-            locationDao = db.trackLocationDao(),
-            membershipDao = db.libraryMembershipDao(),
-        )
-        val registry = PairedDeviceRegistry(context, TokenStore(context))
-        registry.saveDevice(
-            PairedDevice(
-                deviceId = anchor.sourceMichiId,
-                deviceName = "Michi Lab Source",
-                serviceType = "micro_server",
-                deviceToken = "lab-paired",
-                roles = listOf("music_server"),
-                lastUrl = anchor.pinnedBaseUrl,
-                michiId = anchor.sourceMichiId,
-                remoteMichiId = anchor.sourceMichiId,
-            ),
-        )
-        val checkpoints = RoomTransferCheckpointRepository(db.transferCheckpointDao())
-        val transfer = DefaultAirCatTransferClient(
-            transferManager = LinkTransferManager(context, checkpoints),
-            pairedDeviceRegistry = registry,
-            libraryRepository = repository,
-            checkpointRepository = checkpoints,
-            signedGrantSecurity = AirCatSignedGrantSecurity(AirCatHomeEnrollmentStore(context)),
-        )
+        val transfer = transferClient()
 
         val files = transfer.executeTransfer(
             intent = intent,
@@ -271,5 +337,176 @@ class M71RealClientAirCatLabTest {
         check(stored is HomeEnrollmentCoordinator.Outcome.EnrolledOffline) { "Second approval failed: $stored" }
         assertEquals(firstSerial + 1L, stored.membership.serial)
         assertEquals(null, store.loadPending(anchor.homeId))
+    }
+
+    @Test
+    fun a02ActiveCancellationStopsARealTransferBeforePublication() = runBlocking {
+        // Cancel like the UI does: while the throttled download is receiving
+        // real bytes, not from a per-track progress event that fires after the
+        // first original has already been committed.
+        val (proxyAnchor, proxyLease) = proxyAnchorAndLease()
+        labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":128}""")
+        try {
+            val manifest = proxyLease.client.fetchAirCatManifest().getOrThrow()
+            val prepared = AirCatManifestFactory.prepare(
+                sourceDeviceId = proxyAnchor.sourceMichiId,
+                destinationMichiId = identity.michiId,
+                tracks = manifest.effectiveTracks,
+                nowMillis = System.currentTimeMillis(),
+            )
+            val request = AirCatGrantRequest.create(prepared.intent, prepared.manifest)
+            val grant = json.decodeFromString<AirCatSignedGrant>(
+                proxyLease.client.requestAirCatAuthorization(json.encodeToString(request)).getOrThrow(),
+            )
+            val intent = prepared.intent.copy(
+                signedGrant = grant,
+                authorizationNonceBase64Url = request.clientNonceBase64Url,
+            )
+            val transfer = transferClient(proxyAnchor.pinnedBaseUrl)
+            val job = async(Dispatchers.IO) {
+                transfer.executeTransfer(
+                    intent, prepared.manifest, proxyLease.client, 512L * 1024 * 1024,
+                )
+            }
+            var partialBytes = 0L
+            val watcher = launch(Dispatchers.IO) {
+                while (isActive && partialBytes == 0L) {
+                    partialBytes = musicRoot.listFiles().orEmpty()
+                        .filter {
+                            it.isFile &&
+                                (it.name.endsWith(".part") || it.name.endsWith(".tmp"))
+                        }
+                        .maxOfOrNull { it.length() } ?: 0L
+                    if (partialBytes == 0L) delay(20)
+                }
+                if (partialBytes > 0L) transfer.cancelTransfer(intent.transferId)
+            }
+            watcher.join()
+            val outcome = runCatching { job.await() }
+            assertTrue("Real bytes must be observed before cancelling", partialBytes > 0L)
+            assertTrue(
+                "The coordinator must report the transfer cancelled",
+                transfer.isTransferCancelled(intent.transferId),
+            )
+            assertTrue("Cancellation must end the transfer", outcome.isFailure || job.isCancelled)
+            assertTrue(
+                "A cancelled transfer must never be reported as processed",
+                intent.transferId !in transfer.processedTransferIds.value,
+            )
+            assertEquals(
+                "A cancelled transfer must not publish tracks",
+                0,
+                repository.observeTracks(org.michimusic.core.models.LibraryScope.All).first().size,
+            )
+            val partials = musicRoot.walkTopDown()
+                .filter { it.isFile && (it.name.endsWith(".part") || it.name.endsWith(".tmp")) }
+                .toList()
+            assertTrue("Cancelled bytes must not survive as partial files: $partials", partials.isEmpty())
+        } finally {
+            labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":0}""")
+        }
+    }
+
+    @Test
+    fun a03TcpDropThenResumeCompletesBothOriginals() = runBlocking {
+        val (proxyAnchor, proxyLease) = proxyAnchorAndLease()
+        labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":256}""")
+        try {
+            val manifest = proxyLease.client.fetchAirCatManifest().getOrThrow()
+            val prepared = AirCatManifestFactory.prepare(
+                sourceDeviceId = proxyAnchor.sourceMichiId,
+                destinationMichiId = identity.michiId,
+                tracks = manifest.effectiveTracks,
+                nowMillis = System.currentTimeMillis(),
+            )
+            val request = AirCatGrantRequest.create(prepared.intent, prepared.manifest)
+            val grant = json.decodeFromString<AirCatSignedGrant>(
+                proxyLease.client.requestAirCatAuthorization(json.encodeToString(request)).getOrThrow(),
+            )
+            val intent = prepared.intent.copy(
+                signedGrant = grant,
+                authorizationNonceBase64Url = request.clientNonceBase64Url,
+            )
+            val transfer = transferClient(proxyAnchor.pinnedBaseUrl)
+            // Only this attempt's bytes may trigger the cut: a previous failed
+            // run can leave a resumable .part behind.
+            musicRoot.listFiles()
+                ?.filter { it.name.endsWith(".part") || it.name.endsWith(".tmp") }
+                ?.forEach { it.delete() }
+            val dropped = CompletableDeferred<Int>()
+            val watcher = launch(Dispatchers.IO) {
+                // Wait for real bytes on disk, then cut repeatedly: a single
+                // drop can be absorbed by an OkHttp retry on a new connection.
+                while (isActive) {
+                    val partial = musicRoot.listFiles()?.firstOrNull { file ->
+                        (file.name.endsWith(".part") || file.name.endsWith(".tmp")) &&
+                            file.length() > 0L
+                    }
+                    if (partial != null) break
+                    delay(20)
+                }
+                var closedTotal = 0
+                repeat(8) {
+                    if (!isActive) return@launch
+                    val response = labControl("/lab/tcp/drop", """{"channel":"aircat"}""")
+                    closedTotal += Regex("\"sockets_closed\"\\s*:\\s*(\\d+)")
+                        .find(response)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                    delay(250)
+                }
+                dropped.complete(closedTotal)
+            }
+            val first = async(Dispatchers.IO) {
+                transfer.executeTransfer(
+                    intent, prepared.manifest, proxyLease.client, 512L * 1024 * 1024,
+                )
+            }
+            val socketsClosed = withTimeoutOrNull(60_000L) { dropped.await() } ?: 0
+            watcher.cancel()
+            if (socketsClosed == 0) first.cancel()
+            val interrupted: Result<List<File>> = try {
+                first.await()
+            } catch (error: Throwable) {
+                Result.failure(error)
+            }
+            assertTrue(
+                "A real TCP cut must close an active socket; attempt=$interrupted; " +
+                    "files=" + musicRoot.listFiles()?.joinToString { "${it.name}:${it.length()}" },
+                socketsClosed >= 1,
+            )
+            assertTrue("The TCP cut must abort the attempt: $interrupted", interrupted.isFailure)
+            val checkpoints = RoomTransferCheckpointRepository(database!!.transferCheckpointDao())
+                .getCheckpointsForDevice(proxyAnchor.sourceMichiId)
+            assertTrue(
+                "A partial checkpoint must survive the cut: $checkpoints",
+                checkpoints.any { it.receivedBytes > 0L },
+            )
+            assertTrue(
+                "A cut attempt must not publish the whole library",
+                repository.observeTracks(org.michimusic.core.models.LibraryScope.All).first().size <= 1,
+            )
+
+            labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":0}""")
+            val resumed = transfer.executeTransfer(
+                intent, prepared.manifest, proxyLease.client, 512L * 1024 * 1024, null,
+            ).getOrThrow()
+            assertEquals(2, resumed.size)
+            val expected = manifest.effectiveTracks
+                .associate { it.effectiveAirCatLogicalId to it.checksum!!.lowercase() }
+            resumed.forEach { file ->
+                val digest = MessageDigest.getInstance("SHA-256")
+                    .digest(file.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+                assertNotNull(
+                    "Resumed file must match a manifest SHA-256: $file",
+                    expected.keys.firstOrNull { digest == expected[it] },
+                )
+            }
+            assertEquals(
+                2,
+                repository.observeTracks(org.michimusic.core.models.LibraryScope.All).first().size,
+            )
+        } finally {
+            runCatching { labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":0}""") }
+        }
     }
 }
