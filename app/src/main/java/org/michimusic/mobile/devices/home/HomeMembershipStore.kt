@@ -174,78 +174,38 @@ class HomeMembershipStore internal constructor(
         expectedRequestId: String,
         record: MembershipRecord,
     ): MembershipWriteResult = synchronized(mutationLock) {
-        if (homeId.isBlank() || expectedRequestId.isBlank() ||
-            record.homeId != homeId || record.membership.homeId != homeId ||
-            (record.enrollmentRequestId.isNotBlank() &&
-                record.enrollmentRequestId != expectedRequestId)
-        ) {
-            return@synchronized MembershipWriteResult.STORAGE_FAILED
-        }
         val prefs = currentPrefs() ?: return@synchronized MembershipWriteResult.STORAGE_FAILED
         val pending = when (val result = readResult<PendingEnrollment>(pendingKey(homeId))) {
-            is ReadResult.Found -> {
-                if (result.value.requestId != expectedRequestId) {
-                    return@synchronized MembershipWriteResult.SUPERSEDED
-                }
-                result.value
-            }
+            is ReadResult.Found -> result.value
             ReadResult.Absent -> null
             ReadResult.Corrupt, ReadResult.Unavailable ->
                 return@synchronized MembershipWriteResult.STORAGE_FAILED
         }
         val current = when (val result = readResult<MembershipRecord>(membershipKey(homeId))) {
-            is ReadResult.Found -> {
-                val value = result.value
-                if (value.homeId != homeId || value.membership.homeId != homeId) {
-                    return@synchronized MembershipWriteResult.STORAGE_FAILED
-                }
-                if (value.membership.serial > record.membership.serial) {
-                    return@synchronized MembershipWriteResult.SUPERSEDED
-                }
-                // Same serial means same certificate generation: only an exact
-                // duplicate is idempotent, a different payload is a conflict.
-                if (value.membership.serial == record.membership.serial &&
-                    value.membership != record.membership
-                ) {
-                    return@synchronized MembershipWriteResult.SUPERSEDED
-                }
-                value
-            }
+            is ReadResult.Found -> result.value
             ReadResult.Absent -> null
             ReadResult.Corrupt, ReadResult.Unavailable ->
                 return@synchronized MembershipWriteResult.STORAGE_FAILED
         }
-        // The approval must be backed by the live request that produced it. A
-        // certificate bound to an older request is NOT a veto by itself: that
-        // request was already superseded by the pending one. When no pending
-        // row survives, only an idempotent replay of the stored certificate is
-        // accepted; a late approval with no live request is not trust.
-        val idempotentReplay =
-            current != null && current.enrollmentRequestId.isNotBlank() &&
-                current.enrollmentRequestId == expectedRequestId &&
-                current.membership == record.membership
-        if (pending == null && !idempotentReplay) {
-            return@synchronized MembershipWriteResult.SUPERSEDED
-        }
-        val next = prefs.getLong(SEQUENCE_KEY, 0L) + 1L
-        // Only a provably related outcome may be removed: either it belongs to
-        // the approved request, or it is a legacy row demonstrably older than
-        // the certificate it replaces. An outcome for another request, or one
-        // whose causality cannot be proven, is preserved.
         val outcome = when (val result = readResult<LastEnrollmentOutcome>(outcomeKey(homeId))) {
             is ReadResult.Found -> result.value
             ReadResult.Absent, ReadResult.Corrupt, ReadResult.Unavailable -> null
         }
-        val removeOutcome = outcome != null && (
-            outcome.requestId == expectedRequestId ||
-                (outcome.requestId.isBlank() && outcome.sequence > 0L &&
-                    current != null && outcome.sequence <= current.sequence)
-            )
+        val plan = planMembershipApproval(
+            homeId = homeId,
+            expectedRequestId = expectedRequestId,
+            record = record,
+            pending = pending,
+            current = current,
+            outcome = outcome,
+        )
+        if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
+        val next = prefs.getLong(SEQUENCE_KEY, 0L) + 1L
         val editor = prefs.edit()
             .putLong(SEQUENCE_KEY, next)
             .putString(membershipKey(homeId), json.encodeToString(record.copy(sequence = next)))
-        if (pending != null) editor.remove(pendingKey(homeId))
-        if (removeOutcome) editor.remove(outcomeKey(homeId))
+        if (plan.clearPending) editor.remove(pendingKey(homeId))
+        if (plan.clearOutcome) editor.remove(outcomeKey(homeId))
         if (editor.commit()) MembershipWriteResult.SAVED else MembershipWriteResult.STORAGE_FAILED
     }
 

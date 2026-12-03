@@ -40,40 +40,16 @@ interface HomeMembershipPersistence {
     /**
      * Request-fenced membership commit used by enrollment approval.
      *
-     * Production overrides this with one durable transaction that writes the
-     * membership and its sequence while clearing only the matching pending row
-     * and an outcome older than the replaced certificate. The default keeps
-     * test seams honest without pretending to be atomic.
+     * Implementations MUST evaluate the fence and commit the certificate, its
+     * sequence, the matching pending row and only a provably related outcome
+     * under one lock/transaction. There is deliberately no load-then-write
+     * default: a non-atomic fallback is not a valid implementation.
      */
     fun saveMembershipIf(
         homeId: String,
         expectedRequestId: String,
         record: HomeMembershipStore.MembershipRecord,
-    ): MembershipWriteResult {
-        if (homeId.isBlank() || expectedRequestId.isBlank() ||
-            record.homeId != homeId || record.membership.homeId != homeId ||
-            (record.enrollmentRequestId.isNotBlank() &&
-                record.enrollmentRequestId != expectedRequestId)
-        ) {
-            return MembershipWriteResult.STORAGE_FAILED
-        }
-        val pending = loadPending(homeId)
-        if (pending != null && pending.requestId != expectedRequestId) {
-            return MembershipWriteResult.SUPERSEDED
-        }
-        val current = loadMembership(homeId)
-        if (current?.enrollmentRequestId?.isNotBlank() == true &&
-            current.enrollmentRequestId != expectedRequestId
-        ) {
-            return MembershipWriteResult.SUPERSEDED
-        }
-        if (!saveMembership(record)) return MembershipWriteResult.STORAGE_FAILED
-        clearPendingIf(homeId, expectedRequestId)
-        // The request fence above already rejected a newer membership/pending;
-        // any outcome still present belongs to this approval or an older one.
-        clearLastOutcome(homeId)
-        return MembershipWriteResult.SAVED
-    }
+    ): MembershipWriteResult
 
     fun loadMembership(homeId: String): HomeMembershipStore.MembershipRecord?
 
@@ -97,4 +73,80 @@ interface HomeMembershipPersistence {
     fun saveLastOutcome(outcome: HomeMembershipStore.LastEnrollmentOutcome): Boolean = false
     fun loadLastOutcome(homeId: String): HomeMembershipStore.LastEnrollmentOutcome? = null
     fun clearLastOutcome(homeId: String): Boolean = false
+}
+
+/**
+ * Outcome of the pure H01/H02 approval fence: the write result plus which
+ * adjacent rows the caller may remove in the same durable transaction.
+ */
+internal data class MembershipApprovalPlan(
+    val result: MembershipWriteResult,
+    val clearPending: Boolean = false,
+    val clearOutcome: Boolean = false,
+)
+
+/**
+ * Shared by the production store and every test seam so a fake cannot accept
+ * an approval the real store would reject (or vice versa).
+ *
+ * Callers pass the already-decoded rows; a corrupt/unreadable row must be
+ * reported as [MembershipWriteResult.STORAGE_FAILED] before calling this.
+ */
+internal fun planMembershipApproval(
+    homeId: String,
+    expectedRequestId: String,
+    record: HomeMembershipStore.MembershipRecord,
+    pending: HomeMembershipStore.PendingEnrollment?,
+    current: HomeMembershipStore.MembershipRecord?,
+    outcome: HomeMembershipStore.LastEnrollmentOutcome?,
+): MembershipApprovalPlan {
+    if (homeId.isBlank() || expectedRequestId.isBlank() ||
+        record.homeId != homeId || record.membership.homeId != homeId ||
+        (record.enrollmentRequestId.isNotBlank() &&
+            record.enrollmentRequestId != expectedRequestId)
+    ) {
+        return MembershipApprovalPlan(MembershipWriteResult.STORAGE_FAILED)
+    }
+    if (pending != null && pending.requestId != expectedRequestId) {
+        return MembershipApprovalPlan(MembershipWriteResult.SUPERSEDED)
+    }
+    if (current != null && (current.homeId != homeId || current.membership.homeId != homeId)) {
+        return MembershipApprovalPlan(MembershipWriteResult.STORAGE_FAILED)
+    }
+    if (current != null && current.membership.serial > record.membership.serial) {
+        return MembershipApprovalPlan(MembershipWriteResult.SUPERSEDED)
+    }
+    // Same serial means same certificate generation: only an exact duplicate
+    // is idempotent, a different payload is a conflict.
+    if (current != null && current.membership.serial == record.membership.serial &&
+        current.membership != record.membership
+    ) {
+        return MembershipApprovalPlan(MembershipWriteResult.SUPERSEDED)
+    }
+    // The approval must be backed by the live request that produced it. A
+    // certificate bound to an older request is NOT a veto by itself: that
+    // request was already superseded by the pending one. When no pending row
+    // survives, only an idempotent replay of the stored certificate is
+    // accepted; a late approval with no live request is not trust.
+    val idempotentReplay = current != null &&
+        current.enrollmentRequestId.isNotBlank() &&
+        current.enrollmentRequestId == expectedRequestId &&
+        current.membership == record.membership
+    if (pending == null && !idempotentReplay) {
+        return MembershipApprovalPlan(MembershipWriteResult.SUPERSEDED)
+    }
+    // Only a provably related outcome may be removed: either it belongs to the
+    // approved request, or it is a legacy row demonstrably older than the
+    // certificate it replaces. An outcome for another request, or one whose
+    // causality cannot be proven, is preserved.
+    val clearOutcome = outcome != null && (
+        outcome.requestId == expectedRequestId ||
+            (outcome.requestId.isBlank() && outcome.sequence > 0L &&
+                current != null && outcome.sequence <= current.sequence)
+        )
+    return MembershipApprovalPlan(
+        result = MembershipWriteResult.SAVED,
+        clearPending = pending != null,
+        clearOutcome = clearOutcome,
+    )
 }

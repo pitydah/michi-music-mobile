@@ -438,6 +438,21 @@ class HomeSessionAuthorityTest {
         override fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean {
             memberships[record.homeId] = record; return true
         }
+        override fun saveMembershipIf(
+            homeId: String,
+            expectedRequestId: String,
+            record: HomeMembershipStore.MembershipRecord,
+        ): MembershipWriteResult = synchronized(this) {
+            val plan = planMembershipApproval(
+                homeId, expectedRequestId, record,
+                pendings[homeId], memberships[homeId], outcomes[homeId],
+            )
+            if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
+            memberships[homeId] = record
+            if (plan.clearPending) pendings.remove(homeId)
+            if (plan.clearOutcome) outcomes.remove(homeId)
+            MembershipWriteResult.SAVED
+        }
         override fun loadMembership(homeId: String): HomeMembershipStore.MembershipRecord? = memberships[homeId]
         override fun clearMembership(homeId: String): Boolean {
             memberships.remove(homeId); pendings.remove(homeId); outcomes.remove(homeId); return true

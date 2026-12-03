@@ -471,6 +471,22 @@ class HomeEnrollmentCoordinatorTest {
             if (failMembershipWrites) return false
             memberships[record.homeId] = record; return true
         }
+        override fun saveMembershipIf(
+            homeId: String,
+            expectedRequestId: String,
+            record: HomeMembershipStore.MembershipRecord,
+        ): MembershipWriteResult = synchronized(this) {
+            val plan = planMembershipApproval(
+                homeId, expectedRequestId, record,
+                pending[homeId], memberships[homeId], outcomes[homeId],
+            )
+            if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
+            if (failMembershipWrites) return@synchronized MembershipWriteResult.STORAGE_FAILED
+            memberships[homeId] = record
+            if (plan.clearPending) pending.remove(homeId)
+            if (plan.clearOutcome) outcomes.remove(homeId)
+            MembershipWriteResult.SAVED
+        }
         override fun loadMembership(homeId: String) = memberships[homeId]
         override fun readMembershipState(homeId: String): MembershipRead =
             memberships[homeId]?.let { MembershipRead.Found(it) } ?: MembershipRead.Absent

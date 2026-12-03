@@ -472,6 +472,44 @@ class HomeMembershipStoreStateTest {
     }
 
     @Test
+    fun `two store instances share one durable sequence and fence`() {
+        val other = HomeMembershipStore(context, { plain }, { error("must not delete") })
+        assertTrue(store.saveMembership(record(serial = 1L).copy(enrollmentRequestId = "p1")))
+        assertTrue(other.savePending(pending("p2")))
+
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            other.saveMembershipIf(
+                homeId,
+                "p2",
+                record(serial = 2L).copy(enrollmentRequestId = "p2"),
+            ),
+        )
+        assertEquals(2L, store.loadMembership(homeId)?.membership?.serial)
+        assertNull(store.loadPending(homeId))
+        assertEquals(3L, plain.getLong("store_sequence", 0L))
+    }
+
+    @Test
+    fun `storage exception during approval fails closed`() {
+        val prefs = mockk<SharedPreferences>()
+        every { prefs.getString("pending:$homeId", any()) } returns null
+        every { prefs.getString("membership:$homeId", any()) } throws
+            IllegalStateException("keystore lost")
+        every { prefs.edit() } returns mockk(relaxed = true)
+        val failing = HomeMembershipStore(context, { prefs }, { error("must not delete") })
+
+        assertEquals(
+            MembershipWriteResult.STORAGE_FAILED,
+            failing.saveMembershipIf(
+                homeId,
+                "p2",
+                record(serial = 2L).copy(enrollmentRequestId = "p2"),
+            ),
+        )
+    }
+
+    @Test
     fun `legacy outcome of unknown causality is preserved`() {
         assertTrue(store.saveMembership(record(serial = 1L).copy(enrollmentRequestId = "p1")))
         assertTrue(
