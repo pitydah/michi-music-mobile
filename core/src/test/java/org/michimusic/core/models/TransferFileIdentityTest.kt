@@ -112,4 +112,52 @@ class TransferFileIdentityTest {
             outsideTarget.delete()
         }
     }
+
+    @Test
+    fun resolveFiles_acceptsManagedRootUnderPlatformSymlinkedAncestor() {
+        val container = File(System.getProperty("java.io.tmpdir"), "test_alias_${System.currentTimeMillis()}")
+            .also { it.mkdirs() }
+        val realMusic = File(container, "real_music").also { it.mkdirs() }
+        val alias = File(container, "platform_alias")
+        try {
+            java.nio.file.Files.createSymbolicLink(alias.toPath(), container.toPath())
+            val musicDir = File(alias, "real_music")
+            assertTrue(java.nio.file.Files.isSymbolicLink(alias.toPath()))
+
+            val (finalFile, tempFile) = TransferFileIdentity.resolveFiles(
+                musicDir = musicDir,
+                remoteDeviceId = "node",
+                destinationLibraryId = "lib",
+                trackId = "track",
+                format = "flac",
+            )
+
+            // Platform ancestors above the managed root are trusted; the root
+            // itself is a real directory, so resolution must succeed.
+            assertTrue(finalFile.canonicalPath.startsWith(realMusic.canonicalPath))
+            assertTrue(tempFile.canonicalPath.startsWith(realMusic.canonicalPath))
+        } finally {
+            container.deleteRecursively()
+        }
+    }
+
+    @Test(expected = SecurityException::class)
+    fun resolveFiles_rejectsManagedRootThatIsItselfASymlink() {
+        val container = File(System.getProperty("java.io.tmpdir"), "test_root_link_${System.currentTimeMillis()}")
+            .also { it.mkdirs() }
+        val realMusic = File(container, "real_music").also { it.mkdirs() }
+        val linkedRoot = File(container, "linked_music")
+        try {
+            java.nio.file.Files.createSymbolicLink(linkedRoot.toPath(), realMusic.toPath())
+            TransferFileIdentity.resolveFiles(
+                musicDir = linkedRoot,
+                remoteDeviceId = "node",
+                destinationLibraryId = "lib",
+                trackId = "track",
+                format = "flac",
+            )
+        } finally {
+            container.deleteRecursively()
+        }
+    }
 }
