@@ -152,12 +152,33 @@ class DefaultAirCatTransferClient(
     private val clientScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
     private val resumeScheduler = AirCatResumeScheduler(clientScope, resumeLease)
 
+    /**
+     * A Home-bound lease never stores its bearer in the legacy `deviceToken`
+     * field: `michi_home_` tokens live only in the verified Home session. For
+     * that path the caller has already verified the signed grant, the enrolled
+     * TLS pin and the source anchor; a valid Home session for the same server
+     * authorizes the peer without a legacy registry token.
+     */
+    private fun homeSessionAuthorizes(remoteId: String, linkClient: LinkClient): Boolean =
+        linkClient.isHomeSessionValid() && linkClient.homeSessionServer == remoteId
+
+    private fun peerAuthorized(remoteId: String, linkClient: LinkClient): Boolean =
+        homeSessionAuthorizes(remoteId, linkClient) ||
+            peerTrust.matchesSessionToken(remoteId, linkClient.deviceToken)
+
+    private fun peerStatus(remoteId: String, linkClient: LinkClient): PeerPairingStatus =
+        if (homeSessionAuthorizes(remoteId, linkClient)) {
+            PeerPairingStatus.PAIRED_UNVERIFIED
+        } else {
+            peerTrust.status(remoteId)
+        }
+
     /** A23: recheck local pairing and expiry at meaningful file/commit boundaries.
      * This is NOT TLS/Ed25519 proof, nor a background revocation subscription.
      */
     private fun continuityRefusal(
         remoteId: String,
-        token: String,
+        linkClient: LinkClient,
         transferId: String,
         expiresAt: Long = 0L,
         sourceBaseUrl: String? = null,
@@ -170,8 +191,8 @@ class DefaultAirCatTransferClient(
         }
         val now = clock()
         val refusal = AirCatRuntimeGuardPolicy.refuse(
-            pairing = peerTrust.status(remoteId),
-            sessionTokenMatches = peerTrust.matchesSessionToken(remoteId, token),
+            pairing = peerStatus(remoteId, linkClient),
+            sessionTokenMatches = peerAuthorized(remoteId, linkClient),
             nowMillis = now,
             expiresAtMillis = expiresAt,
             cancelled = cancelledTransferIds.contains(transferId),
@@ -420,7 +441,7 @@ class DefaultAirCatTransferClient(
         // A22: directly-invoked AirCat clients must not bypass the session/registry
         // binding already checked by the Devices coordinator. This is local token
         // consistency, not proof of an authenticated TLS or Ed25519 remote peer.
-        if (!peerTrust.matchesSessionToken(intent.sourceMichiId, linkClient.deviceToken)) {
+        if (!peerAuthorized(intent.sourceMichiId, linkClient)) {
             val err = AirCatException.UnauthorizedPeer(intent.sourceMichiId)
             emitEvent(intent.transferId, 0, manifest.totalTracks, 0L, manifest.totalBytes,
                 AirCatTransferState.FAILED, error = err.message, onProgress = onProgress)
@@ -456,7 +477,7 @@ class DefaultAirCatTransferClient(
             progressLedger.authorizeRestart(intent.transferId) // explicit accepted new attempt
             emitEvent(intent.transferId, 0, manifest.totalTracks, 0L, manifest.totalBytes, AirCatTransferState.TRANSFERRING, onProgress = onProgress)
             for ((index, item) in manifest.items.withIndex()) {
-                continuityRefusal(intent.sourceMichiId, linkClient.deviceToken,
+                continuityRefusal(intent.sourceMichiId, linkClient,
                     intent.transferId, minOf(intent.expiresAt, verifiedGrant.expiresAtMillis),
                     sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                     return@withContext rejectedAtBoundary(
@@ -629,7 +650,7 @@ class DefaultAirCatTransferClient(
                     isCancelled = { cancelledTransferIds.contains(intent.transferId) },
                     isPaused = { pausedTransferIds.contains(intent.transferId) },
                     verifyTrust = {
-                        continuityRefusal(intent.sourceMichiId, linkClient.deviceToken,
+                        continuityRefusal(intent.sourceMichiId, linkClient,
                             intent.transferId, minOf(intent.expiresAt, verifiedGrant.expiresAtMillis),
                             sourceBaseUrl = linkClient.baseUrl)
                     },
@@ -672,7 +693,7 @@ class DefaultAirCatTransferClient(
                 val finalFile = downloadResult.getOrThrow()
                 // A23: a peer revoked during streaming must not be registered
                 // into Room or declared committed merely because SHA passed.
-                continuityRefusal(intent.sourceMichiId, linkClient.deviceToken,
+                continuityRefusal(intent.sourceMichiId, linkClient,
                     intent.transferId, minOf(intent.expiresAt, verifiedGrant.expiresAtMillis),
                     sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                     return@withContext rejectedAtBoundary(
@@ -776,7 +797,7 @@ class DefaultAirCatTransferClient(
                         manifest.totalBytes, AirCatTransferState.FAILED, error = err.message, onProgress = onProgress)
                     return@withContext Result.failure(err)
                 }
-                continuityRefusal(intent.sourceMichiId, linkClient.deviceToken,
+                continuityRefusal(intent.sourceMichiId, linkClient,
                     intent.transferId, minOf(intent.expiresAt, verifiedGrant.expiresAtMillis),
                     sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                     return@withContext rejectedAtBoundary(
@@ -979,8 +1000,8 @@ class DefaultAirCatTransferClient(
             return@withContext Result.failure(AirCatException.RevokedPeer(remoteDeviceId))
         }
         // AM2: use the registry adapter; never expose the stored token to AirCat.
-        if (peerTrust.status(remoteDeviceId) != PeerPairingStatus.PAIRED_UNVERIFIED ||
-            !peerTrust.matchesSessionToken(remoteDeviceId, linkClient.deviceToken)) {
+        if (peerStatus(remoteDeviceId, linkClient) != PeerPairingStatus.PAIRED_UNVERIFIED ||
+            !peerAuthorized(remoteDeviceId, linkClient)) {
             return@withContext Result.failure(AirCatException.UnauthorizedPeer(remoteDeviceId))
         }
 
@@ -1013,7 +1034,7 @@ class DefaultAirCatTransferClient(
                 return@withContext Result.failure(AirCatException.ProtocolError(
                     "AirCat: checkpoint FAILED posee journal; requiere inspección manual"))
             }
-            continuityRefusal(remoteDeviceId, linkClient.deviceToken, cp.transferId,
+            continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
                 sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                 return@withContext rejectedAtBoundary(
                     cp.transferId, 0, selected.size, 0L, 0L, refusal, onProgress)
@@ -1058,7 +1079,7 @@ class DefaultAirCatTransferClient(
             }
             // Re-check revocation and the presented Link token AFTER all journal
             // hashing and Room reads, immediately before releasing the backup.
-            continuityRefusal(remoteDeviceId, linkClient.deviceToken, cp.transferId,
+            continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
                 sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                 return@withContext rejectedAtBoundary(
                     cp.transferId, 0, selected.size, 0L, 0L, refusal, onProgress)
@@ -1149,7 +1170,7 @@ class DefaultAirCatTransferClient(
                     "Checkpoint de recuperación incompleto o de otro dispositivo"))
             }
             // Revocation or token change since recovery start blocks this item.
-            continuityRefusal(remoteDeviceId, linkClient.deviceToken, cp.transferId,
+            continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
                 minOf(resumeIntent.expiresAt, verifiedResume.expiresAtMillis),
                 sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                 return@withContext rejectedAtBoundary(
@@ -1193,7 +1214,7 @@ class DefaultAirCatTransferClient(
                 isCancelled = { cancelledTransferIds.contains(cp.transferId) },
                 isPaused = { pausedTransferIds.contains(cp.transferId) },
                 verifyTrust = {
-                    continuityRefusal(remoteDeviceId, linkClient.deviceToken, cp.transferId,
+                    continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
                         minOf(resumeIntent.expiresAt, verifiedResume.expiresAtMillis),
                         sourceBaseUrl = linkClient.baseUrl)
                 },
@@ -1229,7 +1250,7 @@ class DefaultAirCatTransferClient(
 
             val finalFile = downloadResult.getOrThrow()
             // A23: never import a file after revocation during its network stream.
-            continuityRefusal(remoteDeviceId, linkClient.deviceToken, cp.transferId,
+            continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
                 minOf(resumeIntent.expiresAt, verifiedResume.expiresAtMillis),
                 sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                 return@withContext rejectedAtBoundary(
@@ -1317,7 +1338,7 @@ class DefaultAirCatTransferClient(
                 return@withContext Result.failure(AirCatException.ProtocolError(
                     "Checkpoint de recuperación inconsistente: no se declara completado"))
             }
-            continuityRefusal(remoteDeviceId, linkClient.deviceToken, cp.transferId,
+            continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
                 minOf(resumeIntent.expiresAt, verifiedResume.expiresAtMillis),
                 sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                 return@withContext rejectedAtBoundary(
