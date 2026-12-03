@@ -210,6 +210,16 @@ class DefaultAirCatTransferClient(
         }
     }
 
+    /**
+     * A user cancellation is a terminal decision, unlike a recoverable network
+     * failure: the partial bytes and their checkpoint are discarded so the
+     * cancelled transfer can never be resumed or mistaken for recoverable state.
+     */
+    private suspend fun discardCancelledPartial(temp: File, checkpointKey: String) {
+        runCatching { if (temp.exists()) temp.delete() }
+        runCatching { checkpointRepository?.deleteCheckpoint(checkpointKey) }
+    }
+
     override fun adoptOwnedClient(transferId: String, client: LinkClient) {
         require(transferId.isNotBlank()) { "Transfer ID vacío" }
         check(ownedClients.putIfAbsent(transferId, client) == null) {
@@ -655,13 +665,28 @@ class DefaultAirCatTransferClient(
                             sourceBaseUrl = linkClient.baseUrl)
                     },
                 )
-                val downloadResult = linkClient.pinnedOriginalFileSource(
-                    verifiedGrant.tlsPin, grantHeader,
-                ).use { source ->
-                    transferManager.downloadTrack(source, downloadItem,
-                        beforeWrite = continuity::beforeWrite, beforeCommit = continuity::beforeCommit)
+                val downloadResult = try {
+                    linkClient.pinnedOriginalFileSource(
+                        verifiedGrant.tlsPin, grantHeader,
+                    ).use { source ->
+                        transferManager.downloadTrack(source, downloadItem,
+                            beforeWrite = continuity::beforeWrite,
+                            beforeCommit = continuity::beforeCommit)
+                    }
+                } catch (cancelled: CancellationException) {
+                    // A cancelled job unwinds at its next suspension and never
+                    // reaches the failure branches below. Discard the partial
+                    // here so a user cancel cannot leave a phantom resume.
+                    if (cancelledTransferIds.contains(intent.transferId)) {
+                        runCatching { tempCandidate.delete() }
+                    }
+                    throw cancelled
                 }
                 if (cancelledTransferIds.contains(intent.transferId)) {
+                    // A user cancellation is terminal, not a resumable network
+                    // failure: the preserved partial and its checkpoint must not
+                    // survive as a phantom resume.
+                    discardCancelledPartial(tempCandidate, effectiveKey)
                     emitEvent(intent.transferId, index, manifest.totalTracks, transferredBytesAcc, manifest.totalBytes, AirCatTransferState.CANCELLED, onProgress = onProgress)
                     return@withContext Result.failure(AirCatException.ProtocolError("Transferencia cancelada por el usuario"))
                 }
@@ -672,6 +697,7 @@ class DefaultAirCatTransferClient(
                 if (downloadResult.isFailure) {
                     val ex = downloadResult.exceptionOrNull() ?: Exception("Error descargando pista ${item.logicalTrackId}")
                     if (ex is CancellationException || cancelledTransferIds.contains(intent.transferId)) {
+                        discardCancelledPartial(tempCandidate, effectiveKey)
                         emitEvent(intent.transferId, index, manifest.totalTracks, transferredBytesAcc, manifest.totalBytes, AirCatTransferState.CANCELLED, onProgress = onProgress)
                         return@withContext Result.failure(AirCatException.ProtocolError("Transferencia cancelada por el usuario"))
                     }
