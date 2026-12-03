@@ -113,6 +113,11 @@ class HomeMembershipStore internal constructor(
         @SerialName("home_id") val homeId: String,
         val status: String,
         @SerialName("stored_at_millis") val storedAtMillis: Long,
+        /**
+         * Request this outcome belongs to. Empty only for legacy rows written
+         * before the field existed; such a row has no provable causation.
+         */
+        @SerialName("request_id") val requestId: String = "",
         val sequence: Long = 0L,
     )
 
@@ -194,12 +199,14 @@ class HomeMembershipStore internal constructor(
                 if (value.homeId != homeId || value.membership.homeId != homeId) {
                     return@synchronized MembershipWriteResult.STORAGE_FAILED
                 }
-                if (value.enrollmentRequestId.isNotBlank() &&
-                    value.enrollmentRequestId != expectedRequestId
-                ) {
+                if (value.membership.serial > record.membership.serial) {
                     return@synchronized MembershipWriteResult.SUPERSEDED
                 }
-                if (value.membership.serial > record.membership.serial) {
+                // Same serial means same certificate generation: only an exact
+                // duplicate is idempotent, a different payload is a conflict.
+                if (value.membership.serial == record.membership.serial &&
+                    value.membership != record.membership
+                ) {
                     return@synchronized MembershipWriteResult.SUPERSEDED
                 }
                 value
@@ -208,14 +215,32 @@ class HomeMembershipStore internal constructor(
             ReadResult.Corrupt, ReadResult.Unavailable ->
                 return@synchronized MembershipWriteResult.STORAGE_FAILED
         }
-        // A late approval without either the matching pending row or the
-        // matching certificate is not allowed to create trust from nothing.
-        if (pending == null && current == null) {
+        // The approval must be backed by the live request that produced it. A
+        // certificate bound to an older request is NOT a veto by itself: that
+        // request was already superseded by the pending one. When no pending
+        // row survives, only an idempotent replay of the stored certificate is
+        // accepted; a late approval with no live request is not trust.
+        val idempotentReplay =
+            current != null && current.enrollmentRequestId.isNotBlank() &&
+                current.enrollmentRequestId == expectedRequestId &&
+                current.membership == record.membership
+        if (pending == null && !idempotentReplay) {
             return@synchronized MembershipWriteResult.SUPERSEDED
         }
         val next = prefs.getLong(SEQUENCE_KEY, 0L) + 1L
-        val removeOutcome =
-            readResult<LastEnrollmentOutcome>(outcomeKey(homeId)) is ReadResult.Found
+        // Only a provably related outcome may be removed: either it belongs to
+        // the approved request, or it is a legacy row demonstrably older than
+        // the certificate it replaces. An outcome for another request, or one
+        // whose causality cannot be proven, is preserved.
+        val outcome = when (val result = readResult<LastEnrollmentOutcome>(outcomeKey(homeId))) {
+            is ReadResult.Found -> result.value
+            ReadResult.Absent, ReadResult.Corrupt, ReadResult.Unavailable -> null
+        }
+        val removeOutcome = outcome != null && (
+            outcome.requestId == expectedRequestId ||
+                (outcome.requestId.isBlank() && outcome.sequence > 0L &&
+                    current != null && outcome.sequence <= current.sequence)
+            )
         val editor = prefs.edit()
             .putLong(SEQUENCE_KEY, next)
             .putString(membershipKey(homeId), json.encodeToString(record.copy(sequence = next)))

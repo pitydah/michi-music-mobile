@@ -201,7 +201,10 @@ class HomeEnrollmentCoordinator(
                     membershipStore.clearPendingIf(anchor.homeId, pending.requestId)
                     membershipStore.saveLastOutcome(
                         HomeMembershipStore.LastEnrollmentOutcome(
-                            anchor.homeId, status.status, clock(),
+                            homeId = anchor.homeId,
+                            status = status.status,
+                            storedAtMillis = clock(),
+                            requestId = pending.requestId,
                         ),
                     )
                     Outcome.Rejected(status.status)

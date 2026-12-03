@@ -67,6 +67,16 @@ class HomeMembershipStoreStateTest {
         storedAtMillis = storedAt,
     )
 
+    private fun pending(requestId: String) = HomeMembershipStore.PendingEnrollment(
+        requestId = requestId,
+        claimToken = "claim-token-0123456789abcdef",
+        homeId = homeId,
+        sourceMichiId = "s".repeat(43),
+        deviceName = requestId,
+        requestedRoles = listOf("mobile_player"),
+        createdAtMillis = 1L,
+    )
+
     @Test
     fun `found absent corrupt and unavailable are distinct`() {
         assertTrue(store.saveMembership(record()))
@@ -188,7 +198,16 @@ class HomeMembershipStoreStateTest {
                 ),
             ),
         )
-        assertTrue(store.saveLastOutcome(HomeMembershipStore.LastEnrollmentOutcome(homeId, "rejected", 1L)))
+        assertTrue(
+            store.saveLastOutcome(
+                HomeMembershipStore.LastEnrollmentOutcome(
+                    homeId = homeId,
+                    status = "rejected",
+                    storedAtMillis = 1L,
+                    requestId = "n-request",
+                ),
+            ),
+        )
         val approved = record(serial = 2L).copy(enrollmentRequestId = "n-request")
 
         assertEquals(
@@ -292,6 +311,186 @@ class HomeMembershipStoreStateTest {
             MembershipClearResult.STORAGE_FAILED,
             failing.clearMembershipIf(homeId, membership()),
         )
+    }
+
+    // H01: the live pending request is the authority for an approval, not the
+    // request id frozen into the certificate it replaces.
+
+    @Test
+    fun `legitimate re-enrollment replaces a certificate bound to an older request`() {
+        assertTrue(store.saveMembership(record(serial = 1L).copy(enrollmentRequestId = "p1")))
+        assertTrue(store.savePending(pending("p2")))
+
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveMembershipIf(
+                homeId,
+                "p2",
+                record(serial = 2L).copy(enrollmentRequestId = "p2"),
+            ),
+        )
+        assertEquals(2L, store.loadMembership(homeId)?.membership?.serial)
+        assertEquals("p2", store.loadMembership(homeId)?.enrollmentRequestId)
+        assertNull(store.loadPending(homeId))
+    }
+
+    @Test
+    fun `a late approval never crosses a live newer pending request`() {
+        assertTrue(store.saveMembership(record(serial = 1L).copy(enrollmentRequestId = "p1")))
+        assertTrue(store.savePending(pending("p3")))
+
+        assertEquals(
+            MembershipWriteResult.SUPERSEDED,
+            store.saveMembershipIf(
+                homeId,
+                "p2",
+                record(serial = 2L).copy(enrollmentRequestId = "p2"),
+            ),
+        )
+        assertEquals(1L, store.loadMembership(homeId)?.membership?.serial)
+        assertEquals("p3", store.loadPending(homeId)?.requestId)
+    }
+
+    @Test
+    fun `same serial with a different certificate is superseded`() {
+        assertTrue(store.saveMembership(record(serial = 2L).copy(enrollmentRequestId = "p1")))
+        assertTrue(store.savePending(pending("p2")))
+        val different = record(serial = 2L).copy(
+            enrollmentRequestId = "p2",
+            membership = membership(serial = 2L).copy(signature = "x".repeat(86)),
+        )
+
+        assertEquals(
+            MembershipWriteResult.SUPERSEDED,
+            store.saveMembershipIf(homeId, "p2", different),
+        )
+        assertEquals("p1", store.loadMembership(homeId)?.enrollmentRequestId)
+        assertTrue(plain.contains("pending:$homeId"))
+    }
+
+    @Test
+    fun `duplicate approval of the same certificate is idempotent`() {
+        val approved = record(serial = 2L).copy(enrollmentRequestId = "p2")
+        assertTrue(store.saveMembership(approved))
+
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveMembershipIf(homeId, "p2", approved),
+        )
+        assertEquals(2L, store.loadMembership(homeId)?.membership?.serial)
+    }
+
+    @Test
+    fun `approval without pending or certificate cannot create trust`() {
+        assertEquals(
+            MembershipWriteResult.SUPERSEDED,
+            store.saveMembershipIf(
+                homeId,
+                "p2",
+                record(serial = 1L).copy(enrollmentRequestId = "p2"),
+            ),
+        )
+        assertNull(store.loadMembership(homeId))
+    }
+
+    // H02: a membership write may only delete an outcome whose relation to the
+    // approved request is provable. Sequence is the causality source, never the
+    // wall clock.
+
+    @Test
+    fun `unrelated newer outcome survives a legitimate approval`() {
+        assertTrue(store.saveMembership(record(serial = 1L).copy(enrollmentRequestId = "p1")))
+        assertTrue(
+            store.saveLastOutcome(
+                HomeMembershipStore.LastEnrollmentOutcome(
+                    homeId = homeId,
+                    status = "rejected",
+                    storedAtMillis = 2L,
+                    requestId = "p3",
+                ),
+            ),
+        )
+        assertTrue(store.savePending(pending("p2")))
+
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveMembershipIf(
+                homeId,
+                "p2",
+                record(serial = 2L).copy(enrollmentRequestId = "p2"),
+            ),
+        )
+        assertEquals("p3", store.loadLastOutcome(homeId)?.requestId)
+        assertEquals("rejected", store.loadLastOutcome(homeId)?.status)
+    }
+
+    @Test
+    fun `approval clears only the outcome of its own request`() {
+        assertTrue(store.saveMembership(record(serial = 1L).copy(enrollmentRequestId = "p1")))
+        assertTrue(store.savePending(pending("p2")))
+        assertTrue(
+            store.saveLastOutcome(
+                HomeMembershipStore.LastEnrollmentOutcome(
+                    homeId = homeId,
+                    status = "rejected",
+                    storedAtMillis = 2L,
+                    requestId = "p2",
+                ),
+            ),
+        )
+
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveMembershipIf(
+                homeId,
+                "p2",
+                record(serial = 2L).copy(enrollmentRequestId = "p2"),
+            ),
+        )
+        assertNull(store.loadLastOutcome(homeId))
+    }
+
+    @Test
+    fun `legacy outcome older than the replaced certificate is cleared`() {
+        assertTrue(
+            store.saveLastOutcome(
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "rejected", 1L),
+            ),
+        )
+        assertTrue(store.saveMembership(record(serial = 1L).copy(enrollmentRequestId = "p1")))
+        assertTrue(store.savePending(pending("p2")))
+
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveMembershipIf(
+                homeId,
+                "p2",
+                record(serial = 2L).copy(enrollmentRequestId = "p2"),
+            ),
+        )
+        assertNull(store.loadLastOutcome(homeId))
+    }
+
+    @Test
+    fun `legacy outcome of unknown causality is preserved`() {
+        assertTrue(store.saveMembership(record(serial = 1L).copy(enrollmentRequestId = "p1")))
+        assertTrue(
+            store.saveLastOutcome(
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "rejected", 2L),
+            ),
+        )
+        assertTrue(store.savePending(pending("p2")))
+
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveMembershipIf(
+                homeId,
+                "p2",
+                record(serial = 2L).copy(enrollmentRequestId = "p2"),
+            ),
+        )
+        assertEquals("rejected", store.loadLastOutcome(homeId)?.status)
+        assertEquals("", store.loadLastOutcome(homeId)?.requestId)
     }
 
 }
