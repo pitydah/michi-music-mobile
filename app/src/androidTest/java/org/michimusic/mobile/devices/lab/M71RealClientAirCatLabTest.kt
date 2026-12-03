@@ -25,7 +25,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
+import org.junit.FixMethodOrder
 import org.junit.Test
+import org.junit.runners.MethodSorters
 import org.junit.runner.RunWith
 import org.michimusic.data.cache.MichiDatabase
 import org.michimusic.data.repository.DefaultMusicLibraryRepository
@@ -60,6 +62,7 @@ import java.security.MessageDigest
  * and therefore cannot receive an injected trust manager.
  */
 @RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
 class M71RealClientAirCatLabTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val json = Json { ignoreUnknownKeys = true }
@@ -507,6 +510,96 @@ class M71RealClientAirCatLabTest {
             )
         } finally {
             runCatching { labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":0}""") }
+        }
+    }
+
+    @Test
+    fun z05RevocationAfterBytesCutsTransferAndRejectsResume() = runBlocking {
+        val (proxyAnchor, proxyLease) = proxyAnchorAndLease()
+        labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":256}""")
+        try {
+            val manifest = proxyLease.client.fetchAirCatManifest().getOrThrow()
+            val prepared = AirCatManifestFactory.prepare(
+                manifest.deviceId,
+                identity.michiId,
+                manifest.effectiveTracks,
+                System.currentTimeMillis(),
+            )
+            val request = AirCatGrantRequest.create(prepared.intent, prepared.manifest)
+            val grantJson = proxyLease.client.requestAirCatAuthorization(
+                json.encodeToString(request),
+            ).getOrThrow()
+            val grant = json.decodeFromString<AirCatSignedGrant>(grantJson)
+            val intent = prepared.intent.copy(
+                signedGrant = grant,
+                authorizationNonceBase64Url = request.clientNonceBase64Url,
+            )
+            val transfer = transferClient(proxyAnchor.pinnedBaseUrl)
+            val revokedAtBytes = CompletableDeferred<Long>()
+            val watcher = launch(Dispatchers.IO) {
+                while (isActive) {
+                    val partial = musicRoot.listFiles()?.firstOrNull {
+                        (it.name.endsWith(".part") || it.name.endsWith(".tmp")) &&
+                            it.length() > 0L
+                    }
+                    if (partial != null) {
+                        val bytes = partial.length()
+                        httpPost(
+                            "$baseUrl/api/v1/home/revoke",
+                            """{"device_michi_id":"${identity.michiId}","reason":"a05-midstream"}""",
+                            adminToken,
+                        )
+                        revokedAtBytes.complete(bytes)
+                        return@launch
+                    }
+                    delay(20)
+                }
+            }
+            val attempt = try {
+                transfer.executeTransfer(
+                    intent, prepared.manifest, proxyLease.client, 512L * 1024 * 1024,
+                )
+            } catch (error: Throwable) {
+                Result.failure(error)
+            }
+            val partialBytes = withTimeoutOrNull(60_000L) { revokedAtBytes.await() } ?: 0L
+            watcher.cancel()
+            assertTrue("Revocation must happen after bytes were received", partialBytes > 0L)
+            assertTrue("A revoked transfer must fail: $attempt", attempt.isFailure)
+            assertTrue(
+                "A revoked transfer must not publish the whole library",
+                repository.observeTracks(org.michimusic.core.models.LibraryScope.All)
+                    .first().size <= 1,
+            )
+            val leftoverPartials = musicRoot.listFiles()?.filter {
+                it.name.endsWith(".part") || it.name.endsWith(".tmp")
+            }.orEmpty()
+            // A revoke can cut the stream mid-file: the in-flight partial is then
+            // preserved for controlled cleanup, but the revoked session can never
+            // resume it. At most the current file may remain; nothing is final.
+            assertTrue(
+                "A revoked transfer left more than one in-flight partial: $leftoverPartials",
+                leftoverPartials.size <= 1,
+            )
+
+            val denied = proxyLease.client.requestAirCatAuthorization(
+                json.encodeToString(AirCatGrantRequest.create(prepared.intent, prepared.manifest)),
+            )
+            assertTrue("A revoked lease must not authorize new grants: $denied", denied.isFailure)
+
+            labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":0}""")
+            val resumed = try {
+                transfer.executeTransfer(
+                    intent, prepared.manifest, proxyLease.client, 512L * 1024 * 1024,
+                )
+            } catch (error: Throwable) {
+                Result.failure(error)
+            }
+            assertTrue("A revoked lease must not resume: $resumed", resumed.isFailure)
+        } finally {
+            runCatching {
+                labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":0}""")
+            }
         }
     }
 }
