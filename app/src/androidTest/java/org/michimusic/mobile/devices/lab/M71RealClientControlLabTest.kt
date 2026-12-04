@@ -419,10 +419,14 @@ class M71RealClientControlLabTest {
         val anchors = AirCatHomeEnrollmentStore(context)
         val before = checkNotNull(anchors.anchorForSource(anchor.sourceMichiId))
         val generationBefore = checkNotNull(authority.currentLease()).generation
-        val proxy = lab.getString("aircat_proxy_url")
+        val proxy = lab.getString("https_url")
             .replace("://127.0.0.1", "://10.0.2.2")
             .trimEnd('/')
-        assertTrue("The proxy must be a different origin", proxy != before.pinnedBaseUrl)
+        assertTrue("The candidate must be a different IP origin", proxy != before.pinnedBaseUrl)
+        assertTrue(
+            "The candidate must change the host, not only the port",
+            java.net.URI(proxy).host != java.net.URI(before.pinnedBaseUrl).host,
+        )
 
         val rebound = session.rebindHomeEndpointIfProven(anchor.sourceMichiId, proxy)
         assertTrue("The identity-proven endpoint change must rebind: $rebound", rebound.isSuccess)
