@@ -147,7 +147,7 @@
     },
     "candidate": {
       "branch": "fix/r1732-post-merge-final-convergence",
-      "head": "b8238ced",
+      "head": "47869de22e72b902adfff751579a32e377344977",
       "commits": [
         "f92cdbe0",
         "305d2226",
@@ -163,18 +163,15 @@
         "b8238ced"
       ],
       "ci": {
-        "run_id": "47255087345",
-        "status": "SUCCESS",
-        "head": "b8238ced",
-        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47255087345",
+        "run_id": "47258973318",
+        "status": "PENDING",
+        "head": "47869de22e72b902adfff751579a32e377344977",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47258973318",
         "previous_green": {
           "run_id": "47244752422",
           "head": "6bb2e706",
           "status": "SUCCESS"
-        },
-        "attempt": 2,
-        "conclusion": "success",
-        "note": "Job C F-Droid order-dependent coroutine flake did not reproduce on the failed-job rerun; Job G instrumented passed on attempt 1."
+        }
       },
       "real_lab": {
         "server_image": "michi-micro-server:r1.7.3.2-3511ecbdec",
@@ -409,10 +406,11 @@
     "historical_closed": [
       "Control play (z01 run 0130)",
       "AirCat cancel/resume/mid-stream (a02 0105, a03 0106, z05 0107)",
-      "SSE reconnect and reauthentication (a02 0114, a03 0129)"
+      "SSE reconnect and reauthentication (a02 0114, a03 0129)",
+      "Server-restart lease recovery (a05 run 0153)"
     ],
     "historical_partial": [
-      "SSE reconnect/reauth/IP/restart row: reconnect and reauth PASS, server-restart automatic recovery still NOT certified"
+      "SSE reconnect/reauth/restart row: reconnect, reauthentication and a real server restart PASS; a distinct endpoint IP-change subcase is not separately instrumented"
     ],
     "historical_blocked": [
       "Discovery multicast físico (emulator does not certify LAN)",
@@ -424,7 +422,9 @@
     "note": "The frozen candidate d8b9aaaf supersedes 64d831a1; previous evidence is retained as history but not counted as final."
   },
   "blockers": [
-    "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE."
+    "The SSE endpoint IP-change subcase is not separately instrumented; reconnect, reauthentication and server restart are certified on the real client.",
+    "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE.",
+    "The F-Droid full unit run can show order-dependent coroutine leakage (PlaylistsViewModelTest.moveTrack_validOperation_callsRepositoryExactlyOnce); the class passes in isolation and the failed-job CI rerun is in progress."
   ],
   "version_code": 868,
   "mobile_build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
