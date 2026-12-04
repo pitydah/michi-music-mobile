@@ -302,7 +302,17 @@
       "exact_apk_launch": "PASS versionCode 868"
     },
     "candidate": {
-      "status": "NOT_BUILT",
+      "status": "BUILT",
+      "version_code": 891,
+      "version_name": "0.1.0-alpha",
+      "source_head": "20fc1f7c4c644cc280e64a57b71416d35cb7d186",
+      "normal_sha256": "06b106f87ac84f1bd4c39d504330cd22b85672c2a6b18b9a82c059fe4d62f3f6",
+      "normal_size_bytes": 259190036,
+      "fdroid_sha256": "06782422c178fdd56ccf4b7758acbd44f87993d6dac38986a811f23daed7b099",
+      "fdroid_size_bytes": 259190048,
+      "signer_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
+      "package_debug": "org.michimusic.mobile.debug",
+      "install_launch": "PASS",
       "historical_version_code": 868,
       "historical_master_build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a"
     }
