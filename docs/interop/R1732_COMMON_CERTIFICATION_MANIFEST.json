@@ -147,7 +147,7 @@
     },
     "candidate": {
       "branch": "fix/r1732-post-merge-final-convergence",
-      "head": "20fc1f7c4c644cc280e64a57b71416d35cb7d186",
+      "head": "b8238ced",
       "commits": [
         "f92cdbe0",
         "305d2226",
@@ -155,16 +155,21 @@
         "3d995633",
         "211a2837",
         "20fc1f7c",
-        "6b662254"
+        "6b662254",
+        "5a2fbf8b",
+        "ab336aa0",
+        "ecbb48d8",
+        "10366d45",
+        "b8238ced"
       ],
       "ci": {
-        "run_id": "47240807346",
-        "status": "SUCCESS",
-        "head": "2b3e7dfaa3b9290269dac1c974a221c6667114b1",
-        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47240807346",
+        "run_id": "47255087345",
+        "status": "PENDING",
+        "head": "b8238ced",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47255087345",
         "previous_green": {
-          "run_id": "47237750711",
-          "head": "211a2837",
+          "run_id": "47244752422",
+          "head": "6bb2e706",
           "status": "SUCCESS"
         }
       },
@@ -203,25 +208,38 @@
         "elapsed_seconds": 217
       },
       "apk": {
-        "version_code": 891,
+        "version_code": 898,
         "version_name": "0.1.0-alpha",
-        "source_head": "20fc1f7c4c644cc280e64a57b71416d35cb7d186",
+        "source_head": "b8238ced",
         "package_debug": "org.michimusic.mobile.debug",
         "signer_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
         "normal": {
-          "path": "app/build/outputs/apk/normal/debug/app-normal-debug.apk",
-          "bytes": 259190036,
-          "sha256": "06b106f87ac84f1bd4c39d504330cd22b85672c2a6b18b9a82c059fe4d62f3f6",
+          "path": "build/verification/r1732-final/app-normal-debug-898.apk",
+          "bytes": 260027750,
+          "sha256": "55a7054683ff3069bbaca1122fd2df013cd8784d1d20fa202171b46d3470783f",
           "version_name": "0.1.0-alpha"
         },
         "fdroid": {
-          "path": "app/build/outputs/apk/fdroid/debug/app-fdroid-debug.apk",
+          "path": "build/verification/r1732-final/app-fdroid-debug-898.apk",
           "bytes": 259190048,
-          "sha256": "06782422c178fdd56ccf4b7758acbd44f87993d6dac38986a811f23daed7b099",
+          "sha256": "b92ed440be4081fde6129a397cb42051b44c699ddc9fa7ebb75bdc2f9f9dd429",
           "version_name": "0.1.0-alpha-fdroid"
         },
-        "install_launch": "PASS on emulator-5554 (PID 23293)",
-        "historical_version_code_preserved": 868
+        "install_launch": "PASS on emulator-5554 (PID 3535)",
+        "historical_version_code_preserved": 868,
+        "preserved_previous_candidate_version_code": 891,
+        "zimaos": {
+          "path": "build/verification/r1732-final/app-normal-debug-zimaos-ca-898.apk",
+          "bytes": 259190906,
+          "sha256": "f511728a4a2faf88bd9c2b890d14b802045cc7df03443bd87267b7f6e1aea6de",
+          "ca_pem_sha256": "43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438"
+        },
+        "frozen_lab": {
+          "path": "build/verification/r1732-final/app-normal-debug-frozen-lab-ca-898.apk",
+          "bytes": 259190906,
+          "sha256": "694ab51c65008508f38c4b8f0993c6cd65614d748c26001ff837795e99016c76",
+          "ca_pem_sha256": "57b49d8a0f01a64465b3dc6977a1bdf4acef269c19667d9422976088d362600c"
+        }
       }
     }
   },
@@ -303,18 +321,25 @@
     },
     "candidate": {
       "status": "BUILT",
-      "version_code": 891,
+      "version_code": 898,
       "version_name": "0.1.0-alpha",
-      "source_head": "20fc1f7c4c644cc280e64a57b71416d35cb7d186",
-      "normal_sha256": "06b106f87ac84f1bd4c39d504330cd22b85672c2a6b18b9a82c059fe4d62f3f6",
-      "normal_size_bytes": 259190036,
-      "fdroid_sha256": "06782422c178fdd56ccf4b7758acbd44f87993d6dac38986a811f23daed7b099",
+      "source_head": "b8238ced",
+      "normal_sha256": "55a7054683ff3069bbaca1122fd2df013cd8784d1d20fa202171b46d3470783f",
+      "normal_size_bytes": 260027750,
+      "fdroid_sha256": "b92ed440be4081fde6129a397cb42051b44c699ddc9fa7ebb75bdc2f9f9dd429",
       "fdroid_size_bytes": 259190048,
       "signer_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
       "package_debug": "org.michimusic.mobile.debug",
       "install_launch": "PASS",
       "historical_version_code": 868,
-      "historical_master_build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a"
+      "historical_master_build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+      "zimaos_sha256": "f511728a4a2faf88bd9c2b890d14b802045cc7df03443bd87267b7f6e1aea6de",
+      "zimaos_size_bytes": 259190906,
+      "zimaos_ca_pem_sha256": "43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438",
+      "frozen_lab_sha256": "694ab51c65008508f38c4b8f0993c6cd65614d748c26001ff837795e99016c76",
+      "frozen_lab_size_bytes": 259190906,
+      "frozen_lab_ca_pem_sha256": "57b49d8a0f01a64465b3dc6977a1bdf4acef269c19667d9422976088d362600c",
+      "preserved_previous_candidate_version_code": 891
     }
   },
   "certification": {
