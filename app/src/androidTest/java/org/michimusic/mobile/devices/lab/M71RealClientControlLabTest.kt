@@ -860,15 +860,24 @@ class M71RealClientControlLabTest {
             authority.state.value.phase != HomeSessionPhase.AUTHENTICATED
         }
         session.refreshRemoteSnapshotNow()
-        val renewed = withTimeout(20_000) {
-            var current: HomeSessionLease? = null
-            while (current == null || current!!.generation <= oldGeneration) {
-                current = authority.currentLease()
-                if (current == null || current!!.generation <= oldGeneration) delay(150)
-            }
-            current!!
+        val deadline = System.currentTimeMillis() + 20_000L
+        var renewed = authority.currentLease()
+        while ((renewed == null || renewed.generation <= oldGeneration) &&
+            System.currentTimeMillis() < deadline
+        ) {
+            delay(150)
+            renewed = authority.currentLease()
         }
-        assertTrue("Reauthentication must publish a newer generation", renewed.generation > oldGeneration)
+        val state = authority.state.value
+        val lease = checkNotNull(renewed) {
+            "Reauthentication must publish a newer lease; phase=${state.phase} " +
+                "generation=${renewed?.generation} error=${state.lastError}"
+        }
+        assertTrue(
+            "Reauthentication must publish a newer generation; " +
+                "phase=${state.phase} generation=${lease.generation} error=${state.lastError}",
+            lease.generation > oldGeneration,
+        )
         assertEquals("The valid membership must be preserved", serial, renewed.membershipSerial)
         assertNotEquals(before.client, renewed.client)
         waitUntil("Reauthentication must preserve remote authority") {
