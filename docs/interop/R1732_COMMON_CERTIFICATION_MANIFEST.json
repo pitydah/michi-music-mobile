@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "series": "r1.7.3.2",
-  "generated_at_utc": "2026-12-04T04:45:00Z",
-  "verdict": "R1732_FINAL_CANDIDATE_REAL_LAB_PASS_CI_PASS",
+  "generated_at_utc": "2026-12-04T05:00:00Z",
+  "verdict": "R1732_FINAL_CANDIDATE_REAL_LAB_PASS_PR_CI_PASS",
   "server_freeze": {
     "status": "MAIN_INTEGRATED_CI_PASS",
     "manifest_found": true,
@@ -147,7 +147,7 @@
     },
     "candidate": {
       "branch": "fix/r1732-post-merge-final-convergence",
-      "head": "68f8bd17",
+      "head": "d3dc5f30f44b68d814bbdfa414afe146e88fab62",
       "commits": [
         "f92cdbe0",
         "305d2226",
@@ -164,24 +164,21 @@
         "1d3bef00",
         "47869de2",
         "bce7cfa9",
-        "68f8bd17"
+        "68f8bd17",
+        "d3dc5f30"
       ],
       "ci": {
-        "run_id": "47258973318",
+        "run_id": "47263304958",
         "status": "SUCCESS",
-        "head": "47869de22e72b902adfff751579a32e377344977",
-        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47258973318",
         "jobs": "9/9 PASS",
+        "event": "pull_request",
+        "head": "d3dc5f30f44b68d814bbdfa414afe146e88fab62",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47263304958",
         "previous_green": {
-          "run_id": "47244752422",
-          "head": "6bb2e706",
-          "status": "SUCCESS"
-        },
-        "docs_ci": {
-          "run_id": "47261500662",
-          "status": "IN_PROGRESS",
-          "head": "68f8bd17",
-          "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47261500662"
+          "run_id": "47258973318",
+          "head": "47869de22e72b902adfff751579a32e377344977",
+          "status": "SUCCESS",
+          "jobs": "9/9 PASS"
         }
       },
       "real_lab": {
@@ -411,7 +408,7 @@
     "aircat_local_revocation_precedence": "PASS",
     "aircat_real_mobile_lab": "PASS_FINAL_HEAD (0101/0103/0105/0106/0107)",
     "aircat_full_class_single_lab": "BLOCKED_SERVER_INVALID_FIELDS_AFTER_FIRST_AUTHORIZE",
-    "ci_instrumented_job_g": "PASS (run 47258973318, Job G)",
+    "ci_instrumented_job_g": "PASS (run 47263304958, Job G)",
     "historical_baseline": "16/20 (80%)",
     "historical_score": "18.5/20 (92.5%)",
     "historical_closed": [
@@ -490,5 +487,13 @@
     "historical_20_20": "16/20 (80%) unchanged",
     "physical_certification": "SEPARATE_NOT_RUN"
   },
-  "mobile_master_head_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9"
+  "mobile_master_head_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
+  "pull_request": {
+    "number": 34,
+    "state": "DRAFT",
+    "base": "master",
+    "head": "fix/r1732-post-merge-final-convergence",
+    "url": "https://github.com/pitydah/michi-music-mobile/pull/34",
+    "merged": false
+  }
 }
