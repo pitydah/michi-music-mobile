@@ -448,6 +448,7 @@ class PlaybackSessionManagerTest {
 
         assertFalse(oldSuccess)
         coVerify(exactly = 1) { oldClient.sendPlaybackCommand("pause") }
+        coVerify(exactly = 0) { oldClient.sendPlaybackCommand("play") }
         verify(exactly = 0) { audioController.pause() }
     }
 

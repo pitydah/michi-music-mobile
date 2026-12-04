@@ -1395,6 +1395,11 @@ class PlaybackSessionManager(
                             return@launch
                         }
                         val expectedTrack = resolvedTrackIds.getOrNull(targetIndex)
+                        if (handoffEpoch != _sessionEpoch.get()) {
+                            rollbackOrphanedRemotePlayback(client, target.id, false)
+                            onResult(false, "El control cambió antes de iniciar la reproducción")
+                            return@launch
+                        }
                         val play = client.sendPlaybackCommand("play")
                         if (play.isFailure) {
                             rollbackOrphanedRemotePlayback(client, target.id, true)
