@@ -684,4 +684,91 @@ class M71RealClientControlLabTest {
         session.stop()
         println("M71 reauth PASS: generation=$oldGeneration->${renewed.generation}")
     }
+
+    @Test
+    fun a04ServerToMobileHandoffRestoresTheSameTrackAndPosition() = runBlocking {
+        mem("a04-start")
+        selectOutput(primaryReceiver)
+        attachServer()
+        waitUntil("The server must be the active remote endpoint") {
+            session.sessionState.value.activeEndpoint.id == anchor.sourceMichiId &&
+                session.isRemotePlaybackHost
+        }
+
+        lease.client.transferQueue(
+            QueueTransferRequest(
+                trackIds = listOf(flacId, mp3Id),
+                currentIndex = 0,
+                positionMs = 0,
+                source = "local",
+            ),
+        ).getOrThrow()
+        session.play()
+        awaitState("The server must play the FLAC before the handoff") {
+            it.effectiveTrackId == flacId && it.playing
+        }
+        val sourcePosition = withTimeout(15_000) {
+            var position = 0L
+            while (position < 1_500L) {
+                position = lease.client.getPlaybackState().getOrThrow()?.effectivePosition ?: 0L
+                if (position < 1_500L) delay(150)
+            }
+            position
+        }
+        session.refreshRemoteSnapshotNow()
+        waitUntil("The remote queue must be published before handing off") {
+            session.sessionState.value.queue.any { it.id == flacId }
+        }
+
+        // The phone needs a local byte source for the exact server track. This
+        // is the same managed copy an offline library would hold.
+        val downloaded = File(context.cacheDir, "m71-handoff-local.flac")
+        if (!downloaded.exists() || downloaded.length() != 3_402_074L) {
+            downloadFixture(flacId, downloaded)
+        }
+        val trackDao = checkNotNull(PlayerDependencies.trackDao) {
+            "The player track DAO must be available for local handoff playback"
+        }
+        trackDao.insert(
+            CachedTrack(
+                id = flacId,
+                title = "Fixture FLAC",
+                duration = 25_000,
+                size = 3_402_074,
+                format = "flac",
+                filepath = downloaded.absolutePath,
+                downloaded = true,
+                sourceId = anchor.sourceMichiId,
+            ),
+        )
+
+        val local = PlaybackEndpoint(
+            id = "local_phone",
+            name = "Este teléfono",
+            type = EndpointType.LOCAL_PHONE,
+            isLocal = true,
+            isConnected = true,
+        )
+        val done = CompletableDeferred<Pair<Boolean, String>>()
+        session.handoffTo(local) { ok, message -> done.complete(ok to message) }
+        val (ok, message) = withTimeout(30_000) { done.await() }
+        assertTrue("Server-to-Mobile handoff failed: $message", ok)
+        waitUntil("The handed-off local playback must start") {
+            audio.isReady.value && audio.state.value.isPlaying
+        }
+        val localPosition = audio.state.value.position
+        assertTrue(
+            "The local position must follow the server: server=$sourcePosition local=$localPosition",
+            kotlin.math.abs(localPosition - sourcePosition) <= 6_000L,
+        )
+        val serverAfter = lease.client.getPlaybackState().getOrThrow()
+        assertNotNull("The server state must remain readable", serverAfter)
+        assertFalse("The server must stop after handing authority to the phone", serverAfter!!.playing)
+        assertTrue(
+            "The local endpoint must own playback after the handoff",
+            session.sessionState.value.activeEndpoint.isLocal && !session.sessionState.value.isRemoteActive,
+        )
+        withContext(Dispatchers.Main) { audio.pause() }
+        println("M71 server->mobile handoff PASS: position=$sourcePosition")
+    }
 }
