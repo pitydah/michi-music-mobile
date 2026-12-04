@@ -27,7 +27,10 @@ import org.michimusic.link.LinkDiscovery
 import org.michimusic.link.PairedDevice
 import org.michimusic.link.PairedDeviceRegistry
 import org.michimusic.link.dto.PlaybackStateDto
+import org.michimusic.link.errors.LinkException
 import org.michimusic.player.AudioController
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLException
 
 /** Endpoint-scoped status, never inferred from the active phone queue. */
 data class RemoteEndpointPreview(
@@ -45,6 +48,9 @@ class PlaybackSessionManager(
     private val homeTrust: org.michimusic.mobile.devices.aircat.AirCatHomeAuthorityProvider? = null,
     private val homeSession: org.michimusic.mobile.devices.home.HomeSessionAuthority? = null,
     private val homeEndpointRebinder: HomeEndpointRebinder? = null,
+    private val endpointIdentityProver:
+        (suspend (org.michimusic.mobile.devices.aircat.AirCatHomeAnchor, String) -> Result<Unit>)? = null,
+    endpointRebindClock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -62,7 +68,7 @@ class PlaybackSessionManager(
     private var pairedDevicesSnapshot: List<PairedDevice> = emptyList()
 
     /** Discovery churn must not replay the same identity proof for one origin. */
-    private val endpointRebindAttempts = mutableSetOf<String>()
+    private val endpointRebindPolicy = HomeEndpointRebindPolicy(nowMs = endpointRebindClock)
 
     /** Endless observation job; owned explicitly so tests do not inherit it. */
     private var deviceObservation: Job? = null
@@ -295,9 +301,19 @@ class PlaybackSessionManager(
                 if (source.length == 43 && tlsReady && port != null) {
                     val host = if (peer.ip.contains(':')) "[${peer.ip.trim('[', ']')}]" else peer.ip
                     val candidate = "https://$host:$port"
-                    if (endpointRebindAttempts.add("$source@$candidate")) {
+                    if (endpointRebindPolicy.tryClaim(source, candidate)) {
                         scope.launch {
-                            rebindHomeEndpointIfProven(source, candidate)
+                            try {
+                                val result = rebindHomeEndpointIfProven(source, candidate)
+                                endpointRebindPolicy.complete(
+                                    source,
+                                    candidate,
+                                    classifyRebindOutcome(result),
+                                )
+                            } catch (cancelled: CancellationException) {
+                                endpointRebindPolicy.cancel(source, candidate)
+                                throw cancelled
+                            }
                         }
                     }
                 }
@@ -412,29 +428,18 @@ class PlaybackSessionManager(
         val rebinder = homeEndpointRebinder
             ?: return@withContext Result.failure(IllegalStateException("Home endpoint rebinding is unavailable"))
         val anchor = homeAnchorFor(deviceId)
-            ?: return@withContext Result.failure(IllegalStateException("No enrolled Home source for $deviceId"))
+            ?: run {
+                endpointRebindPolicy.releaseSource(deviceId)
+                return@withContext Result.failure(
+                    IllegalStateException("No enrolled Home source for $deviceId"),
+                )
+            }
         val candidate = candidateBaseUrl.trimEnd('/')
         if (candidate == anchor.pinnedBaseUrl.trimEnd('/')) return@withContext Result.success(Unit)
 
-        val probe = LinkClient(candidate, clientDeviceId = "michi-endpoint-proof")
-        try {
-            val pinned = probe.pinnedAirCatSession(anchor.tlsSpkiSha256)
-            try {
-                val info = pinned.getServerInfo().getOrElse { return@withContext Result.failure(it) }
-                if (info.michiId != anchor.sourceMichiId ||
-                    info.michiHomeId != anchor.homeId ||
-                    info.tlsReady == false
-                ) {
-                    return@withContext Result.failure(
-                        IllegalStateException("The candidate origin is not the enrolled Home source"),
-                    )
-                }
-            } finally {
-                pinned.close()
-            }
-        } finally {
-            probe.close()
-        }
+        val proof = endpointIdentityProver?.invoke(anchor, candidate)
+            ?: proveEndpointIdentity(anchor, candidate)
+        if (proof.isFailure) return@withContext proof
 
         if (!rebinder.rebindEndpointIfUnchanged(anchor, candidate)) {
             return@withContext Result.failure(
@@ -451,6 +456,51 @@ class PlaybackSessionManager(
             }
         }
         Result.success(Unit)
+    }
+
+    private suspend fun proveEndpointIdentity(
+        anchor: org.michimusic.mobile.devices.aircat.AirCatHomeAnchor,
+        candidate: String,
+    ): Result<Unit> {
+        val probe = LinkClient(candidate, clientDeviceId = "michi-endpoint-proof")
+        return try {
+            val pinned = probe.pinnedAirCatSession(anchor.tlsSpkiSha256)
+            try {
+                val info = pinned.getServerInfo().getOrElse { return Result.failure(it) }
+                if (info.michiId != anchor.sourceMichiId ||
+                    info.michiHomeId != anchor.homeId ||
+                    info.tlsReady == false
+                ) {
+                    Result.failure(
+                        IllegalStateException("The candidate origin is not the enrolled Home source"),
+                    )
+                } else {
+                    Result.success(Unit)
+                }
+            } finally {
+                pinned.close()
+            }
+        } finally {
+            probe.close()
+        }
+    }
+
+    private fun classifyRebindOutcome(
+        result: Result<Unit>,
+    ): HomeEndpointRebindPolicy.Outcome {
+        val error = result.exceptionOrNull() ?: return HomeEndpointRebindPolicy.Outcome.SUCCESS
+        return when (error) {
+            is LinkException.Revoked,
+            is LinkException.MemberRevoked -> HomeEndpointRebindPolicy.Outcome.REVOKED
+            is LinkException.Unauthorized,
+            is LinkException.Forbidden,
+            is LinkException.TlsRequired,
+            is LinkException.RevocationStoreUnavailable,
+            is SSLException,
+            is CertificateException -> HomeEndpointRebindPolicy.Outcome.TRUST
+            is IllegalStateException -> HomeEndpointRebindPolicy.Outcome.IDENTITY
+            else -> HomeEndpointRebindPolicy.Outcome.TRANSIENT
+        }
     }
 
     private fun currentClient(deviceId: String): LinkClient? {
