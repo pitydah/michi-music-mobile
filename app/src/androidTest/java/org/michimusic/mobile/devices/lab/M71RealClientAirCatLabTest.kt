@@ -121,6 +121,16 @@ class M71RealClientAirCatLabTest {
      * Real transfer client over the app's own storage, with the production
      * Room publish path. The music root is the app-private synced_music dir.
      */
+    /**
+     * Each destructive scenario must observe its own network bytes. Earlier
+     * scenarios in the same class may have completed the same originals, and
+     * the manager's durable receipt cache would otherwise reuse them without a
+     * transfer. The lab owns this disposable directory.
+     */
+    private fun clearManagedDownloads() {
+        musicRoot.listFiles()?.forEach { file -> runCatching { file.deleteRecursively() } }
+    }
+
     private fun transferClient(deviceUrl: String = anchor.pinnedBaseUrl): DefaultAirCatTransferClient {
         val db = Room.inMemoryDatabaseBuilder(context, MichiDatabase::class.java)
             .allowMainThreadQueries()
@@ -383,6 +393,7 @@ class M71RealClientAirCatLabTest {
                 authorizationNonceBase64Url = request.clientNonceBase64Url,
             )
             val transfer = transferClient(proxyAnchor.pinnedBaseUrl)
+            clearManagedDownloads()
             val job = async(Dispatchers.IO) {
                 transfer.executeTransfer(
                     intent, prepared.manifest, proxyLease.client, 512L * 1024 * 1024,
@@ -466,6 +477,7 @@ class M71RealClientAirCatLabTest {
                 authorizationNonceBase64Url = request.clientNonceBase64Url,
             )
             val transfer = transferClient(proxyAnchor.pinnedBaseUrl)
+            clearManagedDownloads()
             // Only this attempt's bytes may trigger the cut: a previous failed
             // run can leave a resumable .part behind.
             musicRoot.listFiles()
@@ -570,6 +582,7 @@ class M71RealClientAirCatLabTest {
                 authorizationNonceBase64Url = request.clientNonceBase64Url,
             )
             val transfer = transferClient(proxyAnchor.pinnedBaseUrl)
+            clearManagedDownloads()
             val revokedAtBytes = CompletableDeferred<Long>()
             val watcher = launch(Dispatchers.IO) {
                 while (isActive) {
