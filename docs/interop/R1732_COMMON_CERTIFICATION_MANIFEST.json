@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "series": "r1.7.3.2",
-  "generated_at_utc": "2026-12-04T01:25:00Z",
-  "verdict": "R1732_FINAL_CANDIDATE_REAL_LAB_PASS_CI_PENDING",
+  "generated_at_utc": "2026-12-04T02:00:00Z",
+  "verdict": "R1732_FINAL_CANDIDATE_REAL_LAB_PASS_CI_PASS",
   "server_freeze": {
     "status": "MAIN_INTEGRATED_CI_PASS",
     "manifest_found": true,
@@ -158,10 +158,10 @@
         "6b662254"
       ],
       "ci": {
-        "run_id": "47240392797",
-        "status": "PENDING",
-        "head": "a4482199",
-        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47240392797",
+        "run_id": "47240807346",
+        "status": "SUCCESS",
+        "head": "2b3e7dfaa3b9290269dac1c974a221c6667114b1",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47240807346",
         "previous_green": {
           "run_id": "47237750711",
           "head": "211a2837",
