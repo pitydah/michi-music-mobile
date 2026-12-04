@@ -144,10 +144,9 @@ class HomeEnrollmentCoordinator(
                 expiresAt = response.expiresAt,
                 createdAtMillis = clock(),
             )
-            if (!membershipStore.savePending(pending)) {
+            if (!membershipStore.savePendingAndResetOutcome(pending)) {
                 return Outcome.Failure("PENDING_PERSISTENCE_FAILED", "No se pudo guardar la solicitud pendiente")
             }
-            membershipStore.clearLastOutcome(anchor.homeId)
             Outcome.Pending(response.requestId, response.expiresAt)
         } finally {
             client.close()

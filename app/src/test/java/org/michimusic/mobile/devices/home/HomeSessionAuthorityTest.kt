@@ -548,6 +548,13 @@ class HomeSessionAuthorityTest {
         override fun savePending(pending: HomeMembershipStore.PendingEnrollment): Boolean {
             pendings[pending.homeId] = pending; return true
         }
+        override fun savePendingAndResetOutcome(
+            pending: HomeMembershipStore.PendingEnrollment,
+        ): Boolean = synchronized(this) {
+            if (!savePending(pending)) return@synchronized false
+            clearLastOutcome(pending.homeId)
+            true
+        }
         override fun loadPending(homeId: String): HomeMembershipStore.PendingEnrollment? = pendings[homeId]
         override fun clearPending(homeId: String): Boolean { pendings.remove(homeId); return true }
         override fun clearPendingIf(homeId: String, expectedRequestId: String): Boolean {

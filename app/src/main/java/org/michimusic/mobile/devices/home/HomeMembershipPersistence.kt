@@ -32,6 +32,14 @@ enum class MembershipWriteResult {
 
 interface HomeMembershipPersistence {
     fun savePending(pending: HomeMembershipStore.PendingEnrollment): Boolean
+
+    /**
+     * Atomically stores a new pending request and clears the previous terminal
+     * outcome in the same lock/commit. A concurrent later outcome must never be
+     * erased by a stale clear.
+     */
+    fun savePendingAndResetOutcome(pending: HomeMembershipStore.PendingEnrollment): Boolean
+
     fun loadPending(homeId: String): HomeMembershipStore.PendingEnrollment?
     fun clearPending(homeId: String): Boolean
     fun clearPendingIf(homeId: String, expectedRequestId: String): Boolean

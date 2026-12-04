@@ -472,6 +472,9 @@ class M71HomeLabTest {
             this.pending[pending.homeId] = pending
             return true
         }
+        override fun savePendingAndResetOutcome(
+            pending: HomeMembershipStore.PendingEnrollment,
+        ): Boolean = savePending(pending)
         override fun loadPending(homeId: String) = pending[homeId]
         override fun clearPending(homeId: String): Boolean {
             pending.remove(homeId)

@@ -312,6 +312,31 @@ class HomeMembershipStoreStateTest {
     }
 
     @Test
+    fun `starting a new enrollment atomically clears the prior outcome`() {
+        assertTrue(
+            store.saveLastOutcome(
+                HomeMembershipStore.LastEnrollmentOutcome(
+                    homeId, "rejected", 1L, requestId = "p0",
+                ),
+            ),
+        )
+        assertTrue(store.savePendingAndResetOutcome(pending("p1")))
+
+        assertNull(store.loadLastOutcome(homeId))
+        assertEquals("p1", store.loadPending(homeId)?.requestId)
+        assertEquals(
+            MembershipWriteResult.SUPERSEDED,
+            store.saveTerminalEnrollmentIf(
+                homeId,
+                "p0",
+                HomeMembershipStore.LastEnrollmentOutcome(homeId, "rejected", 2L, requestId = "p0"),
+            ),
+        )
+        assertNull(store.loadLastOutcome(homeId))
+        assertEquals("p1", store.loadPending(homeId)?.requestId)
+    }
+
+    @Test
     fun `failed terminal commit never reports durable state`() {
         val prefs = mockk<SharedPreferences>()
         val editor = mockk<SharedPreferences.Editor>()

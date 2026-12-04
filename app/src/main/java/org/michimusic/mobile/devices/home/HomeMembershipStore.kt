@@ -141,6 +141,18 @@ class HomeMembershipStore internal constructor(
             .commit()
     }
 
+    override fun savePendingAndResetOutcome(pending: PendingEnrollment): Boolean =
+        synchronized(mutationLock) {
+            if (pending.requestId.isBlank() || pending.claimToken.isBlank() ||
+                pending.claimToken.length !in 16..512) return@synchronized false
+            val prefs = currentPrefs() ?: return@synchronized false
+            val sequence = nextSequence(prefs) ?: return@synchronized false
+            prefs.edit()
+                .putString(pendingKey(pending.homeId), json.encodeToString(pending.copy(sequence = sequence)))
+                .remove(outcomeKey(pending.homeId))
+                .commit()
+        }
+
     override fun loadPending(homeId: String): PendingEnrollment? = synchronized(mutationLock) {
         read<PendingEnrollment>(pendingKey(homeId))
     }
