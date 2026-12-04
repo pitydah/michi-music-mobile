@@ -36,6 +36,7 @@ import org.junit.FixMethodOrder
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.MethodSorters
+import org.michimusic.core.models.DiscoveredPeer
 import org.michimusic.core.models.SyncConnectionState
 import org.michimusic.core.models.Track
 import org.michimusic.core.models.TrackSource
@@ -307,6 +308,25 @@ class M71RealClientControlLabTest {
         assertTrue("attachRemote failed: $message", ok)
         waitUntil("The server endpoint must become active") {
             session.sessionState.value.activeEndpoint.id == anchor.sourceMichiId
+        }
+    }
+
+    private suspend fun attachServerWithPeer() {
+        val host = java.net.URI(baseUrl).host
+        val peer = DiscoveredPeer(
+            alias = "Michi Lab Server",
+            ip = host,
+            port = 443,
+            deviceId = anchor.sourceMichiId,
+            michiId = anchor.sourceMichiId,
+        )
+        val attached = CompletableDeferred<Pair<Boolean, String>>()
+        session.attachRemote(endpoint, peer) { ok, message -> attached.complete(ok to message) }
+        val (ok, message) = withTimeout(15_000) { attached.await() }
+        assertTrue("attachRemote with a live peer failed: $message", ok)
+        waitUntil("The server endpoint must become active with its SSE transport") {
+            session.sessionState.value.activeEndpoint.id == anchor.sourceMichiId &&
+                session.isRemotePlaybackHost
         }
     }
 
@@ -775,7 +795,7 @@ class M71RealClientControlLabTest {
     @Test
     fun a05ServerRestartPreservesIdentityAndRecoversRemoteControl() = runBlocking {
         selectOutput(primaryReceiver)
-        attachServer()
+        attachServerWithPeer()
         waitUntil("The server must be the active remote endpoint") {
             session.sessionState.value.activeEndpoint.id == anchor.sourceMichiId &&
                 session.isRemotePlaybackHost
@@ -818,40 +838,39 @@ class M71RealClientControlLabTest {
         delay(5_000)
         selectOutput(primaryReceiver)
 
-        // No explicit ensureAuthenticated call: the production snapshot refresh
-        // must recover the Home authority after the server restart on its own.
+        // No explicit refresh or ensureAuthenticated call: the production SSE
+        // reconnect path must resynchronise and reauthenticate on its own.
         var lastPhase: HomeSessionPhase? = null
         var lastLease: HomeSessionLease? = null
         var lastState: String? = null
-        val renewed = withTimeoutOrNull(60_000) {
-            var ready: HomeSessionLease? = null
-            while (ready == null) {
-                session.refreshRemoteSnapshotNow()
-                delay(1_000)
+        val renewed = withTimeoutOrNull(90_000) {
+            while (true) {
                 val candidate = authority.currentLease()
                 lastLease = candidate
                 lastPhase = authority.state.value.phase
                 val state = candidate?.client?.getPlaybackState()
                 lastState = state?.exceptionOrNull()?.message ?: state?.getOrNull()?.state
                 if (candidate != null &&
-                    candidate.generation >= generationBefore &&
+                    candidate.generation > generationBefore &&
                     lastPhase == HomeSessionPhase.AUTHENTICATED &&
                     state?.isSuccess == true
                 ) {
-                    ready = candidate
+                    return@withTimeoutOrNull candidate
                 }
+                delay(500)
             }
-            ready
+            @Suppress("UNREACHABLE_CODE")
+            null
         }
         assertNotNull(
-            "The production refresh must recover the lease after the restart: " +
+            "The automatic SSE reconnect must recover the lease after the restart: " +
                 "phase=$lastPhase generation=${lastLease?.generation} state=$lastState",
             renewed,
         )
         val recoveredLease = renewed!!
         assertTrue(
-            "The recovered lease must not regress its generation",
-            recoveredLease.generation >= generationBefore,
+            "The recovered lease must be a strictly newer generation",
+            recoveredLease.generation > generationBefore,
         )
         // The restart recycles the server output session; its receiver sinks may
         // need an out-of-band re-registration that is not part of Mobile's Home
@@ -861,6 +880,17 @@ class M71RealClientControlLabTest {
         assertNotNull("The recovered lease must read the authoritative state", postRestartState)
         val postRestartQueue = recoveredLease.client.getQueue().getOrThrow()
         assertNotNull("The recovered lease must read the authoritative queue", postRestartQueue)
+        recoveredLease.client.transferQueue(
+            QueueTransferRequest(
+                trackIds = listOf(flacId, mp3Id),
+                currentIndex = 0,
+                positionMs = 0,
+                source = "local",
+            ),
+        ).getOrThrow()
+        waitUntil("The post-restart SSE event must converge on the new queue", 30_000) {
+            session.sessionState.value.queue.map { it.id } == listOf(flacId, mp3Id)
+        }
         session.stop()
         println(
             "M71 restart PASS: boot=$bootBefore->${after.optString("boot_id", after.optString("server_boot_id"))} " +

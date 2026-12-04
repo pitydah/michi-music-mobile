@@ -140,6 +140,7 @@ class PlaybackSessionManager(
 
     private var eventClient: org.michimusic.link.EventClient? = null
     private var eventJob: Job? = null
+    private var connectionJob: Job? = null
     private var homeRenewalJob: Job? = null
     @Volatile private var remoteBindingEpoch = 0L
     @Volatile private var boundRemoteDeviceId: String? = null
@@ -411,6 +412,19 @@ class PlaybackSessionManager(
                 else client.deviceToken.ifEmpty { client.sessionToken }
         }
         eventClient = ec
+        connectionJob = scope.launch(ioDispatcher) {
+            ec.connectionState.collect { state ->
+                // A reconnected transport is a new generation: resync the
+                // authoritative snapshot before applying later events.
+                if (state == org.michimusic.link.EventConnectionState.CONNECTED &&
+                    isRemoteSelected && binding == remoteBindingEpoch &&
+                    boundRemoteDeviceId == deviceId
+                ) {
+                    refreshRemotePlayback(client, peer, deviceId)
+                    refreshRemoteQueue(client, peer, deviceId)
+                }
+            }
+        }
         eventJob = scope.launch(ioDispatcher) {
             ec.events.collect { event ->
                 // Late event from an older transport generation is not applied.
@@ -603,6 +617,8 @@ class PlaybackSessionManager(
         _pendingQueueConfirmation.value = null
         homeRenewalJob?.cancel()
         homeRenewalJob = null
+        connectionJob?.cancel()
+        connectionJob = null
         eventJob?.cancel()
         eventJob = null
         eventClient?.disconnect()
@@ -805,7 +821,14 @@ class PlaybackSessionManager(
         org.michimusic.core.intelligence.MichiPlaybackIntentFence.confirmedLocalEndpoint()
     }
 
-    fun attachRemote(target: PlaybackEndpoint, onResult: (Boolean, String) -> Unit) {
+    fun attachRemote(target: PlaybackEndpoint, onResult: (Boolean, String) -> Unit) =
+        attachRemote(target, null, onResult)
+
+    internal fun attachRemote(
+        target: PlaybackEndpoint,
+        peerOverride: DiscoveredPeer?,
+        onResult: (Boolean, String) -> Unit,
+    ) {
         if (target.isLocal) {
             val current = _sessionState.value.activeEndpoint
             if (!current.isLocal && (current.type == EndpointType.STREAM_RECEIVER ||
@@ -858,7 +881,10 @@ class PlaybackSessionManager(
             duration = 0L,
         )
         // Connected paired hosts work even when multicast discovery is currently silent.
-        startRemoteSync(linkDiscovery.peers.value.values.firstOrNull { it.deviceId == target.id }, target.id)
+        startRemoteSync(
+            peerOverride ?: linkDiscovery.peers.value.values.firstOrNull { it.deviceId == target.id },
+            target.id,
+        )
         onResult(true, "Controlando ${target.name}")
     }
 
@@ -2589,11 +2615,11 @@ class PlaybackSessionManager(
                 confirmedAction = action,
                 confirmedTicket = conf.ticket,
             )
-            // A handoff exposes its queue conflict as a confirmation. Once the
-            // user resolves it and the destination confirms the transfer, the
-            // local source must stop: keeping both players audible would be an
-            // unauthorized double playback.
-            if (outcome is QueuePlaybackOutcome.Confirmed || outcome is QueuePlaybackOutcome.Accepted) {
+            // A handoff exposes its queue conflict as a confirmation. Only a
+            // fully confirmed destination proves playback started; ACCEPTED
+            // means the queue was received but playback is not verified, so the
+            // local source must keep playing until confirmation.
+            if (outcome is QueuePlaybackOutcome.Confirmed) {
                 val active = _sessionState.value.activeEndpoint
                 if (active.id == conf.ticket.endpointId && !active.isLocal) {
                     audioController?.pause()
