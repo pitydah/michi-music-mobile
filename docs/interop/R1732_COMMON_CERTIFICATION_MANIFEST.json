@@ -319,7 +319,16 @@
         "f04_server_to_mobile_handoff": "PASS_REAL_LAB (run 0136)",
         "f05_endpoint_change": "PASS_REAL_LAB_IDENTITY_PROVEN"
       },
-      "functional_head": "43a04f71"
+      "functional_head": "43a04f71",
+      "docs_head": "d57bb1ef50569519fd39377cb5b3f11af029d72a",
+      "docs_ci": {
+        "run_id": "47387696883",
+        "status": "SUCCESS",
+        "jobs": "9/9 PASS",
+        "head": "d57bb1ef50569519fd39377cb5b3f11af029d72a",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47387696883",
+        "note": "Attempt 2 after the known Robolectric Maven download failure in attempt 1; all jobs green."
+      }
     }
   },
   "apk": {
@@ -641,11 +650,11 @@
       },
       {
         "id": "H16",
-        "criterion": "Control handoff Mobile<->Server",
+        "criterion": "Control volume, stop and output switch",
         "previous": "PASS",
         "current": "PASS",
         "score": 1,
-        "evidence": "a01/a04 0181/0136",
+        "evidence": "a05/0188 authoritative state and output switch; historical harness volume/stop",
         "sha": "43a04f71"
       },
       {
@@ -668,11 +677,11 @@
       },
       {
         "id": "H19",
-        "criterion": "Production integration: Koin, rebind, snapshots",
-        "previous": "NOT_RUN",
+        "criterion": "Control handoff Mobile<->Server (both directions)",
+        "previous": "PASS",
         "current": "PASS",
         "score": 1,
-        "evidence": "P01/P02/P04/P05 runs 0001-0023",
+        "evidence": "Mobile->Server a01 0181, Server->Mobile a04 0136, full Control class 0008",
         "sha": "43a04f71"
       },
       {
@@ -685,7 +694,8 @@
         "sha": "n/a"
       }
     ],
-    "historical_realizable_without_hardware": "19/19 PASS (100%)"
+    "historical_realizable_without_hardware": "19/19 PASS (100%)",
+    "p01_p05_production_evidence": "Koin singleton Normal/F-Droid; P02 policy; real host IP 0019; discovery->rebind 0022; full Control 0008; P05 epoch guard 0023. Evidence supports H15/H18/H19, not a separate historical criterion."
   },
   "historical_evidence": {
     "micro_64d831a1_lab": "HISTORICAL_ONLY_NOT_FINAL_FREEZE",
