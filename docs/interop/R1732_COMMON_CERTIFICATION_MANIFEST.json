@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "series": "r1.7.3.2",
-  "generated_at_utc": "2026-12-04T02:00:00Z",
+  "generated_at_utc": "2026-12-04T04:10:00Z",
   "verdict": "R1732_FINAL_CANDIDATE_REAL_LAB_PASS_CI_PASS",
   "server_freeze": {
     "status": "MAIN_INTEGRATED_CI_PASS",
@@ -164,9 +164,10 @@
       ],
       "ci": {
         "run_id": "47258973318",
-        "status": "PENDING",
+        "status": "SUCCESS",
         "head": "47869de22e72b902adfff751579a32e377344977",
         "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47258973318",
+        "jobs": "9/9 PASS",
         "previous_green": {
           "run_id": "47244752422",
           "head": "6bb2e706",
@@ -400,7 +401,7 @@
     "aircat_local_revocation_precedence": "PASS",
     "aircat_real_mobile_lab": "PASS_FINAL_HEAD (0101/0103/0105/0106/0107)",
     "aircat_full_class_single_lab": "BLOCKED_SERVER_INVALID_FIELDS_AFTER_FIRST_AUTHORIZE",
-    "ci_instrumented_job_g": "PASS (run 47255087345, Job G)",
+    "ci_instrumented_job_g": "PASS (run 47258973318, Job G)",
     "historical_baseline": "16/20 (80%)",
     "historical_score": "18.5/20 (92.5%)",
     "historical_closed": [
@@ -423,8 +424,7 @@
   },
   "blockers": [
     "The SSE endpoint IP-change subcase is not separately instrumented; reconnect, reauthentication and server restart are certified on the real client.",
-    "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE.",
-    "The F-Droid full unit run can show order-dependent coroutine leakage (PlaylistsViewModelTest.moveTrack_validOperation_callsRepositoryExactlyOnce); the class passes in isolation and the failed-job CI rerun is in progress."
+    "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE."
   ],
   "version_code": 868,
   "mobile_build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
