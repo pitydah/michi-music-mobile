@@ -516,7 +516,7 @@ class LinkClient(
         val err = runCatching { json.decodeFromString<LinkErrorResponse>(body) }.getOrNull()
         val detail = err?.error ?: return null
         return when (detail.code) {
-            "UNAUTHORIZED" -> LinkException.Unauthorized
+            "UNAUTHORIZED", "INVALID_TOKEN" -> LinkException.Unauthorized
             "FORBIDDEN" -> LinkException.Forbidden
             "TOKEN_REVOKED", "MEMBER_REVOKED" -> LinkException.MemberRevoked
             "NOT_IMPLEMENTED" -> LinkException.NotImplemented
