@@ -1255,6 +1255,12 @@ class PlaybackSessionManager(
                             return@launch
                         }
                         val expectedTrack = resolvedTrackIds.getOrNull(targetIndex)
+                        val play = client.sendPlaybackCommand("play")
+                        if (play.isFailure) {
+                            rollbackOrphanedRemotePlayback(client, target.id, true)
+                            onResult(false, "La cola se transfirió pero el host no inició la reproducción")
+                            return@launch
+                        }
                         val confirmed = awaitRemotePlaybackConfirmation(
                             client = client,
                             expectedTrackId = expectedTrack,
@@ -1661,7 +1667,7 @@ class PlaybackSessionManager(
     private suspend fun awaitRemotePlaybackConfirmation(
         client: LinkClient,
         expectedTrackId: String?,
-        attempts: Int = 3,
+        attempts: Int = 25,
         intervalMs: Long = 120L,
     ): Boolean {
         repeat(attempts) { attempt ->
@@ -1672,8 +1678,9 @@ class PlaybackSessionManager(
                 if (expectedTrackId == null) return true
                 val queue = client.getQueue().getOrNull()
                 val index = state.queueIndex
-                val observed = queue?.effectiveTracks?.getOrNull(index)?.trackId
-                if (index >= 0 && observed != null && observed == expectedTrackId) return true
+                val queued = queue?.effectiveTracks?.getOrNull(index)?.trackId
+                val observed = queued ?: state.effectiveTrackId
+                if (observed == expectedTrackId) return true
             }
             if (attempt < attempts - 1) delay(intervalMs)
         }
