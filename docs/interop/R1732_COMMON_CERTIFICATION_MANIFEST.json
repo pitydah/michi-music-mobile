@@ -1,24 +1,24 @@
 {
   "schema": 1,
   "series": "r1.7.3.2",
-  "generated_at_utc": "2026-12-02",
-  "verdict": "MASTER_INTEGRATED_CI_PASS_BLOCKED_WAITING_SERVER_FREEZE",
+  "generated_at_utc": "2026-12-03",
+  "verdict": "R1732_CANDIDATE_REAL_LAB_PASS_CI_INSTRUMENTED_FLAKE",
   "server_freeze": {
-    "status": "FROZEN_CANDIDATE",
+    "status": "MAIN_INTEGRATED_CI_PASS",
     "manifest_found": true,
-    "manifest_sha256": "ab747a1dc2ecae09e80b4df3f6ace209fdeb6df62e59cbc36d22bd17e6c6a1dc",
+    "manifest_sha256": "7b32b16c783c7fdf43769c472b0bc0caf74699c2a1e7389dcc423847fc7b1a27",
     "manifest_path": "docs/interop/R1732_SERVER_FREEZE_HANDOFF.json",
-    "server_functional_sha": "d8b9aaafa64b78b347ea49a86d1515c9db75d760",
-    "server_documentation_sha": "dccb9f2e58d0e580c4d9d91dc1378d99a50da4c9",
-    "server_info_commit": "d8b9aaafa64b78b347ea49a86d1515c9db75d760",
-    "ci_run_id": "46766172279",
+    "server_functional_sha": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+    "server_documentation_sha": "05f1835d93ebeb7bda481c3ea10604eb9c350f5f",
+    "server_info_commit": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+    "ci_run_id": "47003289233",
     "ci_result": "23/23 PASS (3 publish skipped)",
-    "ci_url": "https://github.com/pitydah/michi-micro-server/actions/runs/46766172279",
-    "docker_image_tag": "michi-micro-server:r1.7.3.2-d8b9aaafa6",
-    "docker_image_id": "sha256:48568dbed57a1b3c60e3e70a3635078a092808c008b3cd0dac05a2dd139e48ac",
+    "ci_url": "https://github.com/pitydah/michi-micro-server/actions/runs/47003289233",
+    "docker_image_tag": "michi-micro-server:r1.7.3.2-3511ecbdec",
+    "docker_image_id": "sha256:4e94e8ae283196d1f91723fa8159ea943b3b4c48cdd4dad9fbd0c9cba183efc3",
     "oci_config_digest": "sha256:263cb279e108b66c60838c4011328900f82eb428877c5826edb3262c98161a75",
     "docker_architecture": "linux/amd64",
-    "tarball_sha256": "0e2cdc674e7f3bf28f70ef9363443fd4f8f7fe8ed44f75630cbe00c3f6d10754",
+    "tarball_sha256": "8ad03bf5ef41d528f9736dd663736ec9577609d5c725d9bfcaf55e2b0fd85671",
     "tarball_size_bytes": 224925696,
     "sqlite_517": "RESOLVED_AND_VERIFIED",
     "revocation": "PASS",
@@ -29,7 +29,7 @@
     "lab_fixture_version": "r1.7.3.2-freeze-guard-v2.1",
     "historical_candidate": "d8b9aaafa64b78b347ea49a86d1515c9db75d760",
     "integrated_main": {
-      "main_sha": "9f198504303df27aef8024c6bf2c494168db3694",
+      "main_sha": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
       "main_branch": "main",
       "pr_27": {
         "number": 27,
@@ -46,9 +46,29 @@
         "base": "main"
       },
       "handoff_sha256": "ab747a1dc2ecae09e80b4df3f6ace209fdeb6df62e59cbc36d22bd17e6c6a1dc",
-      "status": "BLOCKED_WAITING_SERVER_FREEZE",
-      "note": "No merged integrated main/freeze handoff published; d8b9aaaf is historical evidence only."
-    }
+      "status": "MAIN_INTEGRATED_CI_PASS"
+    },
+    "definitive": {
+      "status": "MAIN_INTEGRATED_CI_PASS",
+      "mobile_handoff_state": "READY_FOR_MOBILE_CERTIFICATION",
+      "server_functional_sha": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+      "server_info_commit": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+      "server_info_verified_at": "2026-12-03",
+      "ci_run_id": "47003289233",
+      "ci_result": "23/23 PASS (3 publish skipped)",
+      "docker_image_tag": "michi-micro-server:r1.7.3.2-3511ecbdec",
+      "docker_image_id": "sha256:4e94e8ae283196d1f91723fa8159ea943b3b4c48cdd4dad9fbd0c9cba183efc3",
+      "oci_manifest_or_index_digest": "sha256:4e94e8ae283196d1f91723fa8159ea943b3b4c48cdd4dad9fbd0c9cba183efc3",
+      "tarball_sha256": "8ad03bf5ef41d528f9736dd663736ec9577609d5c725d9bfcaf55e2b0fd85671",
+      "tarball_size_bytes": 224925696,
+      "docker_architecture": "linux/amd64",
+      "handoff_sha256": "7b32b16c783c7fdf43769c472b0bc0caf74699c2a1e7389dcc423847fc7b1a27",
+      "handoff_source": "pitydah/michi-micro-server@05f1835d93ebeb7bda481c3ea10604eb9c350f5f",
+      "physical": "NOT_RUN"
+    },
+    "handoff_source": "pitydah/michi-micro-server@05f1835d93ebeb7bda481c3ea10604eb9c350f5f",
+    "mobile_handoff_state": "READY_FOR_MOBILE_CERTIFICATION",
+    "candidate_state": "FROZEN_MAIN_CANDIDATE"
   },
   "link": {
     "sha": "c21692c8a47e6d141df8d3a26fed619a1cc531ff",
@@ -124,6 +144,41 @@
       "jobs_total": 9,
       "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46971304907",
       "note": "PR head 18da49e3 before merge"
+    },
+    "candidate": {
+      "branch": "fix/r1732-post-merge-final-convergence",
+      "head": "3d99563395f1270c9fefe6b62ed7798bab78e52c",
+      "commits": [
+        "f92cdbe0",
+        "305d2226",
+        "343c229d",
+        "3d995633",
+        "7d5252f9"
+      ],
+      "ci": {
+        "run_id": "47234788697",
+        "status": "PENDING_AT_MANIFEST_UPDATE",
+        "known_failure": "Job G instrumented flake (three different Compose UI tests); local counter-runs pass",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47234788697"
+      },
+      "real_lab": {
+        "server_image": "michi-micro-server:r1.7.3.2-3511ecbdec",
+        "server_commit": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+        "runs": {
+          "a01_and_repeatable_enrollment": "0073 PASS (lab 56a4c2c6)",
+          "a02_cancel_checkpoint": "0075 PASS (lab 258e5278)",
+          "a03_tcp_cut_resume": "0077 PASS (lab 337c6eff)",
+          "z05_revocation": "0079 PASS (lab 7a0d217e)"
+        },
+        "limitation": "Each test passes on a fresh lab; chaining a second AirCat authorization in one lab returns server INVALID_FIELDS."
+      },
+      "home": {
+        "kc04_causal_terminal_fence": "PASS (runs 0085-0087)",
+        "atomic_pending_reset": "PASS (run 0090)"
+      },
+      "aircat": {
+        "local_revocation_precedence": "PASS (run 0094)"
+      }
     }
   },
   "apk": {
@@ -201,6 +256,11 @@
       "frozen_lab_emulator_tls": "PASS",
       "integrated_micro_e2e": "BLOCKED_WAITING_SERVER_FREEZE",
       "exact_apk_launch": "PASS versionCode 868"
+    },
+    "candidate": {
+      "status": "NOT_BUILT",
+      "historical_version_code": 868,
+      "historical_master_build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a"
     }
   },
   "certification": {
@@ -238,18 +298,28 @@
     "master_integrated": "PASS",
     "master_ci": "PASS",
     "publication_audit": "PASS",
-    "micro_integrated_freeze": "BLOCKED_WAITING_SERVER_FREEZE",
-    "integration_score": "15/16 (93.75%)"
+    "micro_integrated_freeze": "MAIN_INTEGRATED_CI_PASS",
+    "integration_score": "15/16 (93.75%)",
+    "home_terminal_causal_sequence": "PASS",
+    "home_pending_reset_atomic": "PASS",
+    "aircat_revocation_precedence_home": "PASS",
+    "aircat_real_lab_a01_a05": "PASS_INDIVIDUAL_RUNS_0073_0075_0077_0079",
+    "home_causal_terminal_fence": "PASS",
+    "home_atomic_pending_reset": "PASS",
+    "aircat_local_revocation_precedence": "PASS",
+    "aircat_real_mobile_lab": "PASS_INDIVIDUAL_RUNS (0073/0075/0077/0079)",
+    "aircat_full_class_single_lab": "BLOCKED_SERVER_INVALID_FIELDS_AFTER_FIRST_AUTHORIZE",
+    "ci_instrumented_job_g": "FLAKE (three different Compose UI tests; local counter-runs PASS)"
   },
   "historical_evidence": {
     "micro_64d831a1_lab": "HISTORICAL_ONLY_NOT_FINAL_FREEZE",
     "note": "The frozen candidate d8b9aaaf supersedes 64d831a1; previous evidence is retained as history but not counted as final."
   },
   "blockers": [
-    "Micro integrated main/freeze handoff not published (BLOCKED_WAITING_SERVER_FREEZE)",
-    "Mobile UI adversarial live flows not run",
-    "Physical ZimaOS/phone absent",
-    "Release unsigned"
+    "CI Job G instrumented flake: a different Compose font-scale/editor UI test fails per attempt; the previously failing tests pass locally; no protected test was modified or relaxed.",
+    "Control/handoff and SSE Mobile UI scenarios remain NOT_RUN.",
+    "No definitive APK for the candidate branch; historical APK 868 is preserved.",
+    "Physical ZimaOS/phone validation remains NOT_RUN."
   ],
   "version_code": 868,
   "mobile_build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
@@ -290,7 +360,7 @@
     "late_approval_fenced": "PASS",
     "lease_generation_binding": "PASS",
     "atomic_sequence_commit": "PASS",
-    "micro_integrated_freeze": "BLOCKED",
+    "micro_integrated_freeze": "PASS",
     "merge_simulation": "PASS",
     "jvm_regression": "PASS",
     "instrumented_lint_arch_build": "PASS",
