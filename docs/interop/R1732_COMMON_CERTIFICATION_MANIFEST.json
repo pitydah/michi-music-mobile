@@ -163,7 +163,7 @@
     },
     "candidate": {
       "branch": "fix/r1732-post-merge-final-convergence",
-      "head": "aac187ba",
+      "head": "3f5b9f94",
       "commits": [
         "f92cdbe0",
         "305d2226",
@@ -186,16 +186,22 @@
         "83d4bbf8",
         "df42a7fc",
         "331c2ae7",
-        "aac187ba"
+        "aac187ba",
+        "00bb20f4",
+        "7fa52387",
+        "3d614ae6",
+        "a64d96a0",
+        "3bb64fb4",
+        "3f5b9f94"
       ],
       "ci": {
-        "run_id": "47321253370",
-        "status": "SUCCESS",
-        "jobs": "9/9 PASS",
+        "run_id": "47382066507",
+        "status": "PENDING",
+        "jobs": "pending",
         "event": "workflow_dispatch",
-        "head": "d3d6a1ffc38b9ddfe0841d7003afd4c4b3476269",
-        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47321253370",
-        "note": "Final Ascension III code CI: A/B/C/D/E/F/G/H and Quality Gate all green; Job G instrumented passed on this run."
+        "head": "3bb64fb452ce77a14a8afcc49cf62dedac9d2d45",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47382066507",
+        "note": "Final Ascension IV CI dispatched on the production Koin/P02/P04/P05/P06 head; result recorded after completion."
       },
       "real_lab": {
         "server_image": "michi-micro-server:r1.7.3.2-3511ecbdec",
@@ -212,7 +218,12 @@
           "f02_f03_sse_and_automatic_restart": "0170 PASS (lab 89b4c0ad, HEAD 83d4bbf8)",
           "f04_mobile_to_server_handoff": "0181 PASS (lab dde75b45, HEAD df42a7fc)",
           "f05_endpoint_rebind": "0186 PASS (a06 alone, lab 46804bb6); full Control/SSE/handoff class 0188 PASS 7/7 (lab 98e02d5b, HEAD aac187ba)",
-          "control_handoff_sse_restart_full_class": "0188 PASS 7/7 (a01 handoff, a02 SSE drop/reconnect, a03 reauth, a04 server->mobile, a05 control, a06 endpoint rebind, z05 restart; lab 98e02d5b)"
+          "control_handoff_sse_restart_full_class": "0188 PASS 7/7 (a01 handoff, a02 SSE drop/reconnect, a03 reauth, a04 server->mobile, a05 control, a06 endpoint rebind, z05 restart; lab 98e02d5b)",
+          "iv_p01_koin_production_graph": "PASS Normal and F-Droid connected (KoinProductionGraphInstrumentedTest; store == authority == rebinder)",
+          "iv_p02_endpoint_retry_policy": "PASS (HomeEndpointRebindPolicyTest 8 cases; discovery retry integration test)",
+          "iv_control_full_class": "PASS 7/7 (run 0008, lab 19b8f6d5, HEAD 3bb64fb4)",
+          "iv_aircat_full_class": "PASS 7/7 (run 0010, lab 19b8f6d5, HEAD 3bb64fb4)",
+          "iv_real_ip_change": "PASS (run 0019: 192.168.31.224 -> 10.0.2.2 same SPKI/home/michi id, generation renewed; negative origin rejected)"
         }
       },
       "home": {
@@ -237,37 +248,37 @@
         "elapsed_seconds": 217
       },
       "apk": {
-        "version_code": 914,
+        "version_code": 921,
         "version_name": "0.1.0-alpha",
-        "source_head": "aac187ba",
+        "source_head": "3bb64fb4",
         "package_debug": "org.michimusic.mobile.debug",
         "signer_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
         "normal": {
-          "path": "build/verification/r1732-final/app-normal-debug-914.apk",
-          "bytes": 264045218,
-          "sha256": "8fc8c7e5ca59375c543f563bae23b76bf18933b4b8ac85f0d783aedc7ad42a09"
+          "path": "build/verification/r1732-final/app-normal-debug-921.apk",
+          "bytes": 259222804,
+          "sha256": "b42385fe34e1504726a403bb51311bdcc2b61bd78f81f60f150639054a596ed2"
         },
         "fdroid": {
-          "path": "build/verification/r1732-final/app-fdroid-debug-914.apk",
-          "bytes": 259206432,
-          "sha256": "82f6fff79679ceb1382788efa8c544678cb3d97772c8fa19fd6292ef2ec4031a",
+          "path": "build/verification/r1732-final/app-fdroid-debug-921.apk",
+          "bytes": 259222816,
+          "sha256": "baa5bd9baf71c6ba2272f4198572fc0fae3b9b7e61d1b22f5892435fdef9c2fb",
           "version_name": "0.1.0-alpha-fdroid"
         },
         "zimaos": {
-          "path": "build/verification/r1732-final/app-normal-debug-zimaos-ca-914.apk",
-          "bytes": 264045288,
-          "sha256": "ce9e77a98f5034b2dda15eb871c9bf560a79df68e4676f990e87fcef1fc09180",
+          "path": "build/verification/r1732-final/app-normal-debug-zimaos-ca-921.apk",
+          "bytes": 264062892,
+          "sha256": "a244cb135279829dc4431cdc82875d4c7793ef7b965ae1bfb177bb7b9da16366",
           "ca_pem_sha256": "43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438"
         },
         "frozen_lab": {
-          "path": "build/verification/r1732-final/app-normal-debug-frozen-lab-ca-914.apk",
-          "bytes": 264045288,
-          "sha256": "c5c371f539751a4b795e87ba526260660a24e99dc042a98b39b810e09e00e4ae",
-          "ca_pem_sha256": "6b8e2edf20e41331210421272d6d43bfdb4ffdf9ccfc7f473b836528003c8b6e"
+          "path": "build/verification/r1732-final/app-normal-debug-frozen-lab-ca-921.apk",
+          "bytes": 264062892,
+          "sha256": "07d3c3da8ac8e6e9c5140e9daa42409bc7fa9e5912efc24a5e738cbab70054a7",
+          "ca_pem_sha256": "55c2fb93c8e97cda95414d09e82668f1195d720a6a33251e9b70a09b9476bce8"
         },
-        "install_launch": "PASS on emulator-5554 (PID 5621)",
+        "install_launch": "PASS on emulator-5554 (PID 6862)",
         "historical_version_code_preserved": 868,
-        "preserved_previous_candidate_version_code": 905
+        "preserved_previous_candidate_version_code": 914
       },
       "control_handoff_sse": {
         "class": "M71RealClientControlLabTest",
@@ -282,7 +293,7 @@
         "a05_server_restart": "PASS (run 0153; lease reauthentication and authoritative read)"
       },
       "limitations": {
-        "f05_endpoint_change": "The candidate origin is re-pinned only after the pinned TLS SPKI, michi_id and home_id are proven through server/info, and the store applies the update with an exact-anchor compare-and-swap. The discovery-driven invocation uses the same production method; the identity-proof path is instrumented, the discovery trigger itself is not separately instrumented.",
+        "f05_endpoint_change": "The candidate origin is re-pinned only after the pinned TLS SPKI, michi_id and home_id are proven through server/info, and the store applies the update with an exact-anchor compare-and-swap. Run 0019 certifies a real host IP change (192.168.31.224 -> 10.0.2.2, same SPKI/home/michi id) and rejects an origin without the pinned identity. The discovery-driven invocation uses the same production method; the automatic LAN discovery trigger is not separately instrumented.",
         "physical": "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE."
       },
       "certification": {
@@ -293,7 +304,7 @@
         "f04_server_to_mobile_handoff": "PASS_REAL_LAB (run 0136)",
         "f05_endpoint_change": "PASS_REAL_LAB_IDENTITY_PROVEN"
       },
-      "functional_head": "aac187ba"
+      "functional_head": "3bb64fb4"
     }
   },
   "apk": {
@@ -374,22 +385,22 @@
     },
     "candidate": {
       "status": "BUILT",
-      "version_code": 914,
+      "version_code": 921,
       "version_name": "0.1.0-alpha",
-      "source_head": "aac187ba",
-      "normal_sha256": "8fc8c7e5ca59375c543f563bae23b76bf18933b4b8ac85f0d783aedc7ad42a09",
-      "normal_size_bytes": 264045218,
-      "fdroid_sha256": "82f6fff79679ceb1382788efa8c544678cb3d97772c8fa19fd6292ef2ec4031a",
-      "fdroid_size_bytes": 259206432,
-      "zimaos_sha256": "ce9e77a98f5034b2dda15eb871c9bf560a79df68e4676f990e87fcef1fc09180",
-      "zimaos_size_bytes": 264045288,
+      "source_head": "3bb64fb4",
+      "normal_sha256": "b42385fe34e1504726a403bb51311bdcc2b61bd78f81f60f150639054a596ed2",
+      "normal_size_bytes": 259222804,
+      "fdroid_sha256": "baa5bd9baf71c6ba2272f4198572fc0fae3b9b7e61d1b22f5892435fdef9c2fb",
+      "fdroid_size_bytes": 259222816,
+      "zimaos_sha256": "a244cb135279829dc4431cdc82875d4c7793ef7b965ae1bfb177bb7b9da16366",
+      "zimaos_size_bytes": 264062892,
       "zimaos_ca_pem_sha256": "43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438",
-      "frozen_lab_sha256": "c5c371f539751a4b795e87ba526260660a24e99dc042a98b39b810e09e00e4ae",
-      "frozen_lab_size_bytes": 264045288,
-      "frozen_lab_ca_pem_sha256": "6b8e2edf20e41331210421272d6d43bfdb4ffdf9ccfc7f473b836528003c8b6e",
+      "frozen_lab_sha256": "07d3c3da8ac8e6e9c5140e9daa42409bc7fa9e5912efc24a5e738cbab70054a7",
+      "frozen_lab_size_bytes": 264062892,
+      "frozen_lab_ca_pem_sha256": "55c2fb93c8e97cda95414d09e82668f1195d720a6a33251e9b70a09b9476bce8",
       "signer_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
       "package_debug": "org.michimusic.mobile.debug",
-      "install_launch": "PASS on emulator-5554 (PID 5621)",
+      "install_launch": "PASS on emulator-5554 (PID 6862)",
       "historical_version_code": 868
     }
   },
@@ -438,19 +449,17 @@
     "home_atomic_pending_reset": "PASS",
     "aircat_local_revocation_precedence": "PASS",
     "aircat_real_mobile_lab": "PASS_FINAL_HEAD (0101/0103/0105/0106/0107)",
-    "aircat_full_class_single_lab": "BLOCKED_SERVER_INVALID_FIELDS_AFTER_FIRST_AUTHORIZE",
-    "ci_instrumented_job_g": "PASS (run 47263304958, Job G)",
+    "aircat_full_class_single_lab": "PASS 7/7 (run 0010, lab 19b8f6d5)",
+    "ci_instrumented_job_g": "PASS in run 47321253370; Final Ascension IV run 47382066507 pending",
     "historical_baseline": "16/20 (80%)",
-    "historical_score": "18.5/20 (92.5%)",
+    "historical_score": "19/20 (95%)",
     "historical_closed": [
       "Control play (z01 run 0130)",
       "AirCat cancel/resume/mid-stream (a02 0105, a03 0106, z05 0107)",
       "SSE reconnect and reauthentication (a02 0114, a03 0129)",
       "Server-restart lease recovery (a05 run 0153)"
     ],
-    "historical_partial": [
-      "SSE reconnect/reauth/restart row: reconnect, reauthentication and a real server restart PASS; a distinct endpoint IP-change subcase is not separately instrumented"
-    ],
+    "historical_partial": [],
     "historical_blocked": [
       "Discovery multicast físico (emulator does not certify LAN)",
       "ZimaOS/teléfono físico (BLOCKED_HARDWARE)"
@@ -461,7 +470,7 @@
     "note": "The frozen candidate d8b9aaaf supersedes 64d831a1; previous evidence is retained as history but not counted as final.",
     "historical_20_20": "16/20 (80%) baseline unchanged",
     "historical_current": "19/20 (95%)",
-    "historical_current_evidence": "Control play, AirCat cancel/resume, SSE reconnect/reauth/restart/endpoint and bidirectional handoff certified with the real Android client."
+    "historical_current_evidence": "Control play, AirCat cancel/resume, SSE reconnect/reauth/restart, a real host IP change with identity proof, and bidirectional handoff certified with the real Android client. Physical discovery/ZimaOS remain BLOCKED_HARDWARE."
   },
   "blockers": [
     "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE."

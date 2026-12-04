@@ -66,7 +66,7 @@
 | SSE reconnect/reauth/IP/restart | PASS | a02 reconexión, a03 reauth, z05 restart, a06 endpoint identity proof, 0188 7/7 |
 | Handoff Mobile → Server | PASS | a01 0181, pista y posición exactas, `play` confirmado |
 | Handoff Server → Mobile | PASS | a04 0136, cola autoritativa y reproducción local |
-| Endpoint/IP change | PASS | a06 0186: SPKI + michi_id + home_id probados antes del re-pin |
+| Endpoint/IP change | PASS | a06 0186 (endpoint) + run 0019: cambio real de host `192.168.31.224 → 10.0.2.2` con SPKI + michi_id + home_id probados antes del re-pin; origen sin identidad rechazado |
 | Discovery multicast físico | **NOT_RUN** | emulador no certifica LAN |
 | ZimaOS/teléfono físico | **NOT_RUN / BLOCKED_HARDWARE** | sin hardware |
 

@@ -1,6 +1,11 @@
 # R1.7.3.2 — Mobile Test Report (FINAL CLOSURE)
 
-## Final Ascension III — 2026-12-04
+## Final Ascension IV — 2026-12-04
+
+> **CURRENT_STATE.** Candidato de producción en `fix/r1732-post-merge-final-convergence`, HEAD funcional `3bb64fb4` (tests `3f5b9f94`), PR #34 DRAFT. Servidor definitivo `3511ecbdececd58ef68d1035aa75838cf807d1dd`, imagen `michi-micro-server:r1.7.3.2-3511ecbdec`. P01 corrige el binding Koin real (`AirCatHomeEnrollmentStore` es `HomeEndpointRebinder`; `PlayerModule` usa `get()`); P02 añade reintentos con backoff/cooldown; P04 ordena snapshots y confirma la pista efectivamente reproducida; P05 conserva handoff confirmado; P06 clase AirCat completa 7/7; P07 reproduce localmente los flakes UI7 sin modificarlos. Control real 7/7 (run 0008) y AirCat real 7/7 (run 0010) en lab `19b8f6d5`. Cambio real de IP `192.168.31.224 → 10.0.2.2` con prueba de identidad PASS (run 0019). Regresión App Normal JVM 0015 PASS (138 s). APK **921** Normal/F-Droid/ZimaOS-CA/Frozen-lab, firmante `ffc9339e…`, install/launch PASS (PID 6862). Histórico **19/20 (95 %)**; físicos BLOCKED_HARDWARE.
+- **versionCode:** **921**; `versionName` `0.1.0-alpha` / `0.1.0-alpha-fdroid`.
+
+## Final Ascension III — 2026-12-04 (HISTORICAL_ONLY)
 
 > **CURRENT_STATE.** Candidato final en `fix/r1732-post-merge-final-convergence`, HEAD funcional `aac187ba` (docs `d3d6a1ff`), PR #34 DRAFT. Servidor definitivo `3511ecbdececd58ef68d1035aa75838cf807d1dd`, imagen `michi-micro-server:r1.7.3.2-3511ecbdec`, CI Micro `47003289233` 23/23 PASS. AirCat real 0101/0103/0105/0106/0107 y F01 0166/0168; Control/SSE/handoff/restart/endpoint real 0188 7/7. Regresión JVM 0189 PASS (214 s). APK 914 Normal/F-Droid/ZimaOS-CA/Frozen-lab, firmante `ffc9339e…`, install/launch PASS (PID 5621). Histórico actual **19/20 (95 %)**; físicos siguen BLOCKED_HARDWARE. CI final pendiente en el cierre de este informe.
 
