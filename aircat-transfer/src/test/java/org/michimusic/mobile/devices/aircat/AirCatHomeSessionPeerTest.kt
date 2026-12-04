@@ -26,6 +26,11 @@ class AirCatHomeSessionPeerTest {
         override fun matchesSessionToken(deviceId: String, presentedToken: String): Boolean = false
     }
 
+    private class RevokedTrust : PeerTrustPort {
+        override fun status(deviceId: String): PeerPairingStatus = PeerPairingStatus.REVOKED
+        override fun matchesSessionToken(deviceId: String, presentedToken: String): Boolean = true
+    }
+
     @Test
     fun `a verified home session authorizes the source without a legacy registry token`() = runTest {
         val linkClient = mockk<LinkClient> {
@@ -66,6 +71,40 @@ class AirCatHomeSessionPeerTest {
     }
 
     @Test
+    fun `a revoked local peer is not revived by a valid home session`() = runTest {
+        val linkClient = mockk<LinkClient> {
+            every { baseUrl } returns "https://lab.example:19743"
+            every { deviceToken } returns ""
+            every { isHomeSessionValid(any()) } returns true
+            every { homeSessionServer } returns sourceId
+        }
+        val musicRoot = kotlin.io.path.createTempDirectory("aircat-root").toFile()
+        val manager = mockk<LinkTransferManager>()
+        every { manager.musicDir } returns musicRoot
+        try {
+            val client = DefaultAirCatTransferClient(
+                transferManager = manager,
+                pairedDeviceRegistry = mockk<PairedDeviceRegistry>(relaxed = true),
+                libraryRepository = mockk<MusicLibraryRepository>(relaxed = true),
+                checkpointRepository = FakeTransferCheckpointRepository(),
+                peerTrust = RevokedTrust(),
+                signedGrantSecurity = mockk {
+                    every { enrolledSourceReady(sourceId, any()) } returns true
+                },
+            )
+
+            val recovered = client.recoverIncompleteTransfers(sourceId, linkClient)
+
+            assertTrue(
+                "A local revocation must win over a valid Home session: ${recovered.exceptionOrNull()}",
+                recovered.exceptionOrNull() is AirCatException.RevokedPeer,
+            )
+        } finally {
+            musicRoot.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `a home session for another server still rejects the source`() = runTest {
         val linkClient = mockk<LinkClient> {
             every { baseUrl } returns "https://lab.example:19743"
@@ -87,5 +126,43 @@ class AirCatHomeSessionPeerTest {
         val recovered = client.recoverIncompleteTransfers(sourceId, linkClient)
 
         assertTrue(recovered.exceptionOrNull() is AirCatException.UnauthorizedPeer)
+    }
+
+    @Test
+    fun `a local registry revocation outranks a valid home session`() = runTest {
+        val linkClient = mockk<LinkClient> {
+            every { baseUrl } returns "https://lab.example:19743"
+            every { deviceToken } returns "legacy-token"
+            every { isHomeSessionValid(any()) } returns true
+            every { homeSessionServer } returns sourceId
+        }
+        val revoked = object : PeerTrustPort {
+            override fun status(deviceId: String): PeerPairingStatus = PeerPairingStatus.REVOKED
+            override fun matchesSessionToken(deviceId: String, presentedToken: String): Boolean = true
+        }
+        val musicRoot = kotlin.io.path.createTempDirectory("aircat-root").toFile()
+        val manager = mockk<LinkTransferManager>()
+        every { manager.musicDir } returns musicRoot
+        try {
+            val client = DefaultAirCatTransferClient(
+                transferManager = manager,
+                pairedDeviceRegistry = mockk<PairedDeviceRegistry>(relaxed = true),
+                libraryRepository = mockk<MusicLibraryRepository>(relaxed = true),
+                checkpointRepository = FakeTransferCheckpointRepository(),
+                peerTrust = revoked,
+                signedGrantSecurity = mockk {
+                    every { enrolledSourceReady(sourceId, any()) } returns true
+                },
+            )
+
+            val recovered = client.recoverIncompleteTransfers(sourceId, linkClient)
+
+            assertTrue(
+                "Registry revocation must win over a valid Home session: ${recovered.exceptionOrNull()}",
+                recovered.exceptionOrNull() is AirCatException.RevokedPeer,
+            )
+        } finally {
+            musicRoot.deleteRecursively()
+        }
     }
 }

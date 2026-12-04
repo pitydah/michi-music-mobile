@@ -163,12 +163,22 @@ class DefaultAirCatTransferClient(
     private fun homeSessionAuthorizes(remoteId: String, linkClient: LinkClient): Boolean =
         linkClient.isHomeSessionValid() && linkClient.homeSessionServer == remoteId
 
+    /**
+     * A local revocation is authoritative: a still-valid Home session or a
+     * legacy token must never re-grant a peer the registry has revoked.
+     */
+    private fun peerRevoked(remoteId: String): Boolean =
+        peerTrust.status(remoteId) == PeerPairingStatus.REVOKED
+
     private fun peerAuthorized(remoteId: String, linkClient: LinkClient): Boolean =
-        homeSessionAuthorizes(remoteId, linkClient) ||
-            peerTrust.matchesSessionToken(remoteId, linkClient.deviceToken)
+        !peerRevoked(remoteId) &&
+            (homeSessionAuthorizes(remoteId, linkClient) ||
+                peerTrust.matchesSessionToken(remoteId, linkClient.deviceToken))
 
     private fun peerStatus(remoteId: String, linkClient: LinkClient): PeerPairingStatus =
-        if (homeSessionAuthorizes(remoteId, linkClient)) {
+        if (peerRevoked(remoteId)) {
+            PeerPairingStatus.REVOKED
+        } else if (homeSessionAuthorizes(remoteId, linkClient)) {
             PeerPairingStatus.PAIRED_UNVERIFIED
         } else {
             peerTrust.status(remoteId)
@@ -1028,6 +1038,11 @@ class DefaultAirCatTransferClient(
         // Revoke the source in QR enrollment and even offline cleanup must stop;
         // this check reads local trust only and starts no HTTP connection.
         if (!signedGrantSecurity.enrolledSourceReady(remoteDeviceId, linkClient.baseUrl)) {
+            return@withContext Result.failure(AirCatException.RevokedPeer(remoteDeviceId))
+        }
+        // A local registry revocation is authoritative even while a Home session
+        // is still valid: a session cannot resurrect revoked peer privileges.
+        if (peerStatus(remoteDeviceId, linkClient) == PeerPairingStatus.REVOKED) {
             return@withContext Result.failure(AirCatException.RevokedPeer(remoteDeviceId))
         }
         // AM2: use the registry adapter; never expose the stored token to AirCat.
