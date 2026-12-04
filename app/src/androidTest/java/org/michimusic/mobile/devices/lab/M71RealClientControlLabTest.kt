@@ -445,7 +445,7 @@ class M71RealClientControlLabTest {
     }
 
     @Test
-    fun z01ControlRoundTripUsesAuthoritativeServerState() = runBlocking {
+    fun a05ControlRoundTripUsesAuthoritativeServerState() = runBlocking {
         selectOutput(primaryReceiver)
         assertEquals(primaryReceiver, selectedOutput())
         attachServer()
@@ -824,7 +824,7 @@ class M71RealClientControlLabTest {
     }
 
     @Test
-    fun a05ServerRestartPreservesIdentityAndRecoversRemoteControl() = runBlocking {
+    fun z05ServerRestartPreservesIdentityAndRecoversRemoteControl() = runBlocking {
         selectOutput(primaryReceiver)
         attachServerWithPeer()
         waitUntil("The server must be the active remote endpoint") {
