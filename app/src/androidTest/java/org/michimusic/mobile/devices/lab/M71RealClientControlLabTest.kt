@@ -771,4 +771,94 @@ class M71RealClientControlLabTest {
         withContext(Dispatchers.Main) { audio.pause() }
         println("M71 server->mobile handoff PASS: position=$sourcePosition")
     }
+
+    @org.junit.Ignore("Server restart recovery requires an explicit reauthentication; automatic recovery is not certified.")
+    @Test
+    fun a05ServerRestartPreservesIdentityAndRecoversRemoteControl() = runBlocking {
+        selectOutput(primaryReceiver)
+        attachServer()
+        waitUntil("The server must be the active remote endpoint") {
+            session.sessionState.value.activeEndpoint.id == anchor.sourceMichiId &&
+                session.isRemotePlaybackHost
+        }
+
+        val before = JSONObject(httpGet("$baseUrl/api/v1/server/info", adminToken))
+        val bootBefore = before.optString("boot_id", before.optString("server_boot_id"))
+        val generationBefore = checkNotNull(authority.currentLease()).generation
+        assertEquals(anchor.homeId, before.getString("michi_home_id"))
+        assertEquals(anchor.sourceMichiId, before.getString("michi_id"))
+
+        session.playNow(serverTrack(flacId, "Fixture FLAC"))
+        awaitState("The server must play before the restart") {
+            it.effectiveTrackId == flacId && it.playing
+        }
+
+        labControl("/lab/server/restart", "{}")
+
+        val after = withTimeout(90_000) {
+            var info: JSONObject? = null
+            while (info == null) {
+                info = runCatching {
+                    JSONObject(httpGet("$baseUrl/api/v1/server/info", adminToken))
+                }.getOrNull()?.takeIf { it.optBoolean("ready") && it.optBoolean("tls_ready") }
+                if (info == null) delay(500)
+            }
+            info!!
+        }
+        assertNotEquals(
+            "The lab restart must produce a new server boot",
+            bootBefore,
+            after.optString("boot_id", after.optString("server_boot_id")),
+        )
+        assertEquals("The Home identity must survive the restart", anchor.homeId, after.getString("michi_home_id"))
+        assertEquals("The server identity must survive the restart", anchor.sourceMichiId, after.getString("michi_id"))
+        assertEquals("The TLS pin must survive the restart", anchor.tlsSpkiSha256, after.optString("tls_spki_sha256", anchor.tlsSpkiSha256))
+
+        // The restart recycles the server output session. Give the receiver
+        // heartbeats time to reconnect and re-select the primary sink.
+        delay(5_000)
+        selectOutput(primaryReceiver)
+
+        // No explicit ensureAuthenticated call: the production snapshot refresh
+        // must recover the Home authority after the server restart on its own.
+        var lastPhase: HomeSessionPhase? = null
+        var lastLease: HomeSessionLease? = null
+        var lastState: String? = null
+        val renewed = withTimeoutOrNull(60_000) {
+            var ready: HomeSessionLease? = null
+            while (ready == null) {
+                session.refreshRemoteSnapshotNow()
+                delay(1_000)
+                val candidate = authority.currentLease()
+                lastLease = candidate
+                lastPhase = authority.state.value.phase
+                val state = candidate?.client?.getPlaybackState()
+                lastState = state?.exceptionOrNull()?.message ?: state?.getOrNull()?.state
+                if (candidate != null &&
+                    candidate.generation >= generationBefore &&
+                    lastPhase == HomeSessionPhase.AUTHENTICATED &&
+                    state?.isSuccess == true
+                ) {
+                    ready = candidate
+                }
+            }
+            ready
+        }
+        assertNotNull(
+            "The production refresh must recover the lease after the restart: " +
+                "phase=$lastPhase generation=${lastLease?.generation} state=$lastState",
+            renewed,
+        )
+        val recoveredLease = renewed!!
+        assertTrue(
+            "The recovered lease must not regress its generation",
+            recoveredLease.generation >= generationBefore,
+        )
+        session.playNow(serverTrack(mp3Id, "Fixture MP3"))
+        awaitState("Remote control must recover after the server restart", recoveredLease.client) {
+            it.effectiveTrackId == mp3Id && it.playing
+        }
+        session.stop()
+        println("M71 restart PASS: boot=$bootBefore->${after.optString("boot_id", after.optString("server_boot_id"))} gen=$generationBefore->${recoveredLease.generation}")
+    }
 }
