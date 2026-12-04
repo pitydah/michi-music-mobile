@@ -21,6 +21,7 @@ import org.michimusic.core.models.SyncConnectionState
 import org.michimusic.core.models.Track
 import org.michimusic.core.models.TrackSource
 import org.michimusic.link.LinkClient
+import org.michimusic.mobile.devices.aircat.HomeEndpointRebinder
 import org.michimusic.link.ConnectionManager
 import org.michimusic.link.LinkDiscovery
 import org.michimusic.link.PairedDevice
@@ -43,6 +44,7 @@ class PlaybackSessionManager(
     private val registry: PairedDeviceRegistry,
     private val homeTrust: org.michimusic.mobile.devices.aircat.AirCatHomeAuthorityProvider? = null,
     private val homeSession: org.michimusic.mobile.devices.home.HomeSessionAuthority? = null,
+    private val homeEndpointRebinder: HomeEndpointRebinder? = null,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
@@ -58,6 +60,9 @@ class PlaybackSessionManager(
      */
     @Volatile
     private var pairedDevicesSnapshot: List<PairedDevice> = emptyList()
+
+    /** Discovery churn must not replay the same identity proof for one origin. */
+    private val endpointRebindAttempts = mutableSetOf<String>()
 
     /** Endless observation job; owned explicitly so tests do not inherit it. */
     private var deviceObservation: Job? = null
@@ -281,6 +286,23 @@ class PlaybackSessionManager(
 
     private fun updateAvailableEndpoints() {
         val discoveredPeers = linkDiscovery.peers.value.values
+        if (homeEndpointRebinder != null && homeSession != null) {
+            discoveredPeers.forEach { peer ->
+                val source = peer.michiId
+                val port = peer.tlsPort?.takeIf { it > 0 }
+                    ?: peer.serverTlsPort?.takeIf { it > 0 }
+                val tlsReady = peer.tlsReady || peer.serverTlsReady == true
+                if (source.length == 43 && tlsReady && port != null) {
+                    val host = if (peer.ip.contains(':')) "[${peer.ip.trim('[', ']')}]" else peer.ip
+                    val candidate = "https://$host:$port"
+                    if (endpointRebindAttempts.add("$source@$candidate")) {
+                        scope.launch {
+                            rebindHomeEndpointIfProven(source, candidate)
+                        }
+                    }
+                }
+            }
+        }
         // Snapshot only: EncryptedSharedPreferences must never be read from the main
         // thread (StrictMode flagged it at every cold start). Until the first emission
         // lands the list is empty, which can only hide an endpoint, never authorize one.
@@ -376,6 +398,60 @@ class PlaybackSessionManager(
 
     private fun currentHomeLease(): org.michimusic.mobile.devices.home.HomeSessionLease? =
         homeSession?.currentLease(System.nanoTime() / 1_000_000L)
+
+    /**
+     * Re-pins an enrolled source to a new origin only after the candidate proves
+     * the same TLS SPKI, `michi_id` and `home_id`. A plain discovered IP is never
+     * authority: the proof runs against the pinned HTTPS origin, and the store
+     * applies the update only if the exact anchor snapshot is still current.
+     */
+    suspend fun rebindHomeEndpointIfProven(
+        deviceId: String,
+        candidateBaseUrl: String,
+    ): Result<Unit> = withContext(ioDispatcher) {
+        val rebinder = homeEndpointRebinder
+            ?: return@withContext Result.failure(IllegalStateException("Home endpoint rebinding is unavailable"))
+        val anchor = homeAnchorFor(deviceId)
+            ?: return@withContext Result.failure(IllegalStateException("No enrolled Home source for $deviceId"))
+        val candidate = candidateBaseUrl.trimEnd('/')
+        if (candidate == anchor.pinnedBaseUrl.trimEnd('/')) return@withContext Result.success(Unit)
+
+        val probe = LinkClient(candidate, clientDeviceId = "michi-endpoint-proof")
+        try {
+            val pinned = probe.pinnedAirCatSession(anchor.tlsSpkiSha256)
+            try {
+                val info = pinned.getServerInfo().getOrElse { return@withContext Result.failure(it) }
+                if (info.michiId != anchor.sourceMichiId ||
+                    info.michiHomeId != anchor.homeId ||
+                    info.tlsReady == false
+                ) {
+                    return@withContext Result.failure(
+                        IllegalStateException("The candidate origin is not the enrolled Home source"),
+                    )
+                }
+            } finally {
+                pinned.close()
+            }
+        } finally {
+            probe.close()
+        }
+
+        if (!rebinder.rebindEndpointIfUnchanged(anchor, candidate)) {
+            return@withContext Result.failure(
+                IllegalStateException("The enrolled Home source changed during endpoint verification"),
+            )
+        }
+        homeSession?.let { session ->
+            session.currentLease()?.let { lease ->
+                session.invalidateIfGeneration(
+                    anchor.homeId,
+                    lease.generation,
+                    "Endpoint Home actualizado",
+                )
+            }
+        }
+        Result.success(Unit)
+    }
 
     private fun currentClient(deviceId: String): LinkClient? {
         val anchor = homeAnchorFor(deviceId)

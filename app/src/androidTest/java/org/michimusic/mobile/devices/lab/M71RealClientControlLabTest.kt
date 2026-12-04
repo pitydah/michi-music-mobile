@@ -254,6 +254,7 @@ class M71RealClientControlLabTest {
             registry = registry,
             homeTrust = AirCatHomeEnrollmentStore(context),
             homeSession = authority,
+            homeEndpointRebinder = AirCatHomeEnrollmentStore(context),
             scope = scope,
             ioDispatcher = Dispatchers.IO,
         )
@@ -411,6 +412,36 @@ class M71RealClientControlLabTest {
         return HomeSessionAuthority(
             coordinator, store, identityProvider = { identity },
         ).ensureAuthenticated(proxyAnchor).getOrThrow()
+    }
+
+    @Test
+    fun a06EndpointChangeRebindsOnlyAfterIdentityProof() = runBlocking {
+        val anchors = AirCatHomeEnrollmentStore(context)
+        val before = checkNotNull(anchors.anchorForSource(anchor.sourceMichiId))
+        val generationBefore = checkNotNull(authority.currentLease()).generation
+        val proxy = lab.getString("aircat_proxy_url")
+            .replace("://127.0.0.1", "://10.0.2.2")
+            .trimEnd('/')
+        assertTrue("The proxy must be a different origin", proxy != before.pinnedBaseUrl)
+
+        val rebound = session.rebindHomeEndpointIfProven(anchor.sourceMichiId, proxy)
+        assertTrue("The identity-proven endpoint change must rebind: $rebound", rebound.isSuccess)
+        val after = checkNotNull(anchors.anchorForSource(anchor.sourceMichiId))
+        assertEquals(proxy, after.pinnedBaseUrl)
+        assertEquals(before.tlsSpkiSha256, after.tlsSpkiSha256)
+        assertEquals(before.homeId, after.homeId)
+
+        val renewed = authority.ensureAuthenticated(after).getOrThrow()
+        assertTrue("The old endpoint lease must be replaced", renewed.generation > generationBefore)
+        assertTrue("The renewed lease must read the new origin", renewed.client.getServerInfo().isSuccess)
+
+        val rejected = session.rebindHomeEndpointIfProven(
+            anchor.sourceMichiId,
+            "https://10.0.2.2:19390",
+        )
+        assertTrue("An origin without the pinned TLS identity must be rejected", rejected.isFailure)
+        assertEquals(after, anchors.anchorForSource(anchor.sourceMichiId))
+        println("M71 endpoint PASS: ${before.pinnedBaseUrl} -> ${after.pinnedBaseUrl} gen=$generationBefore->${renewed.generation}")
     }
 
     @Test
