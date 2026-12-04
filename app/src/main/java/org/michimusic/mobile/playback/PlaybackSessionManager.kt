@@ -156,6 +156,7 @@ class PlaybackSessionManager(
     @Volatile private var remoteBindingEpoch = 0L
     @Volatile private var boundRemoteDeviceId: String? = null
     @Volatile private var boundHomeGeneration: Long = 0L
+    private val remoteSnapshotBarrier = java.util.concurrent.atomic.AtomicLong(0L)
     private var remotePollingJob: Job? = null
     private var receiverHeartbeatJob: Job? = null
     private var currentReceiverSequence = 1L
@@ -620,6 +621,7 @@ class PlaybackSessionManager(
     /** Returns true when the read completed, false when the host could not be reached. */
     private suspend fun refreshRemotePlayback(client: LinkClient, peer: DiscoveredPeer?, deviceId: String): Boolean {
         val opEpoch = _sessionEpoch.get()
+        val snapshotBarrier = remoteSnapshotBarrier.incrementAndGet()
         // MIM-07: polling is the reauth tick for a Home endpoint. If the lease
         // expired, renew it through the single authority before reading state.
         val anchor = homeAnchorFor(deviceId)
@@ -652,10 +654,14 @@ class PlaybackSessionManager(
             // A stale read is not a network failure; it was already replaced.
             return true
         }
+        if (snapshotBarrier != remoteSnapshotBarrier.get()) return true
         val queueDto = activeClient.getQueue().getOrNull()
         if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != deviceId) return true
+        if (snapshotBarrier != remoteSnapshotBarrier.get()) return true
         withContext(Dispatchers.Main) {
-            applyRemoteState(peer, stateDto, queueDto, deviceId)
+            if (snapshotBarrier == remoteSnapshotBarrier.get()) {
+                applyRemoteState(peer, stateDto, queueDto, deviceId)
+            }
         }
         return true
     }
@@ -681,12 +687,19 @@ class PlaybackSessionManager(
 
     private suspend fun refreshRemoteQueue(client: LinkClient, peer: DiscoveredPeer?, deviceId: String) {
         val opEpoch = _sessionEpoch.get()
+        val snapshotBarrier = remoteSnapshotBarrier.incrementAndGet()
         client.getQueue().onSuccess { queueDto ->
-            if (isRemoteSelected && opEpoch == _sessionEpoch.get() && _sessionState.value.activeEndpoint.id == deviceId) {
+            if (isRemoteSelected && opEpoch == _sessionEpoch.get() && _sessionState.value.activeEndpoint.id == deviceId &&
+                snapshotBarrier == remoteSnapshotBarrier.get()
+            ) {
                 client.getPlaybackState().onSuccess { stateDto ->
-                    if (opEpoch == _sessionEpoch.get() && _sessionState.value.activeEndpoint.id == deviceId) {
+                    if (opEpoch == _sessionEpoch.get() && _sessionState.value.activeEndpoint.id == deviceId &&
+                        snapshotBarrier == remoteSnapshotBarrier.get()
+                    ) {
                         withContext(Dispatchers.Main) {
-                            applyRemoteState(peer, stateDto, queueDto, deviceId)
+                            if (snapshotBarrier == remoteSnapshotBarrier.get()) {
+                                applyRemoteState(peer, stateDto, queueDto, deviceId)
+                            }
                         }
                     }
                 }
@@ -1805,7 +1818,10 @@ class PlaybackSessionManager(
                 val queue = client.getQueue().getOrNull()
                 val index = state.queueIndex
                 val queued = queue?.effectiveTracks?.getOrNull(index)?.trackId
-                val observed = queued ?: state.effectiveTrackId
+                // The queue read happens after the state read and may describe a
+                // newer mutation. The playing snapshot is the authoritative
+                // evidence of what the host actually renders, so it must win.
+                val observed = state.effectiveTrackId?.takeIf { it.isNotBlank() } ?: queued
                 if (observed == expectedTrackId) return true
             }
             if (attempt < attempts - 1) delay(intervalMs)
