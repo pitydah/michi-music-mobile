@@ -254,7 +254,7 @@
         "a04_handoff_to_mobile": "PASS (run 0136)",
         "z01_authoritative_control": "PASS (run 0130)",
         "full_class": "PASS 5/5 (run 0137)",
-        "a05_server_restart": "NOT_CERTIFIED (@Ignore, automatic recovery did not complete)"
+        "a05_server_restart": "PASS (run 0153; lease reauthentication and authoritative read)"
       }
     }
   },
@@ -376,7 +376,7 @@
     "control_handoff": "PASS_MOBILE_REAL_LAB_BIDIRECTIONAL (a01 run 0126, a04 run 0136, full class 0137)",
     "sse_event_revoke": "PASS",
     "sse_reconnect": "PASS_MOBILE_REAL_LAB (a02 run 0114, automatic reconnect on the same client)",
-    "server_restart": "HARNESS_PASS_MOBILE_NOT_CERTIFIED",
+    "server_restart": "PASS_MOBILE_REAL_LAB (a05 run 0153: renewed lease generation, authoritative state and queue after a real restart; receiver sink reset excluded)",
     "emulator_apk_install_launch": "PASS",
     "emulator_server_identity": "PASS",
     "physical": "NOT_RUN",
@@ -424,7 +424,6 @@
     "note": "The frozen candidate d8b9aaaf supersedes 64d831a1; previous evidence is retained as history but not counted as final."
   },
   "blockers": [
-    "Server-restart automatic recovery is being certified on the final candidate; the Python harness restart PASS is not a Mobile substitute.",
     "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE."
   ],
   "version_code": 868,
