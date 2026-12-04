@@ -1,0 +1,66 @@
+package org.michimusic.core.diagnostics
+
+import org.michimusic.core.models.AudioSignalObservation
+import org.michimusic.core.models.SignalFormat
+import org.michimusic.core.models.SignalTruthEvidenceStage
+import org.michimusic.core.models.SignalTruthPlaybackOccurrence
+import org.michimusic.core.models.SignalTruthRuntimeEvidenceGate
+
+/** Manual local snapshot. No free-form metadata, identifiers, paths, epochs, raw claims,
+ * device names or addresses are serialized. Redaction is defense in depth, not the allowlist. */
+object SignalTruthDiagnosticsExporter {
+    fun createLocalReport(observation: AudioSignalObservation, nowElapsedMs: Long,
+        visibleQueueEntryId: String?, visibleTrackId: String?, visibleSourceId: String?,
+        occurrence: SignalTruthPlaybackOccurrence): String {
+        val safe = SignalTruthRuntimeEvidenceGate.filterForVisibleQueue(observation, nowElapsedMs,
+            visibleQueueEntryId, visibleTrackId, visibleSourceId, occurrence)
+        val local = safe.evidenceEpoch?.endpointId == "local_phone" && nowElapsedMs >= 0L
+        val dsp = safe.dspStatus
+        fun observed(stage: SignalTruthEvidenceStage) = local &&
+            SignalTruthRuntimeEvidenceGate.isCurrentlyObserved(safe, stage, nowElapsedMs)
+        fun format(value: SignalFormat?): String {
+            val f = value ?: return "unknown"
+            val rate = f.sampleRate.takeIf { it in 1..768_000 } ?: return "unknown"
+            val bits = f.bitDepth.takeIf { it in 1..64 }?.toString() ?: "unknown"
+            val channels = f.channels.takeIf { it in 1..32 }?.toString() ?: "unknown"
+            // Never serialize the original codec string, even if it looks like a codec.
+            val codec = when (f.codec.takeIf { it.length <= 64 }?.trim()?.lowercase(java.util.Locale.ROOT)) {
+                "flac", "audio/flac" -> "FLAC"
+                "alac", "audio/alac" -> "ALAC"
+                "aiff", "audio/aiff", "audio/x-aiff" -> "AIFF"
+                "wav", "audio/wav", "audio/x-wav" -> "WAV"
+                "mp3", "audio/mpeg" -> "MP3"
+                "aac", "audio/mp4a-latm" -> "AAC"
+                "opus", "audio/opus" -> "OPUS"
+                "vorbis", "audio/vorbis" -> "VORBIS"
+                "pcm", "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le", "audio/raw" -> "PCM"
+                else -> "unknown"
+            }
+            return "$codec; $rate Hz; $bits bit; $channels ch"
+        }
+        val pcm = observed(SignalTruthEvidenceStage.PCM_PROCESSOR)
+        val sink = observed(SignalTruthEvidenceStage.ANDROID_AUDIO_TRACK)
+        val effect = observed(SignalTruthEvidenceStage.DSP_APPLIED)
+        val post = observed(SignalTruthEvidenceStage.POST_DSP_PCM) && dsp.postDspPcmObserved &&
+            dsp.postDspFramesProcessed > 0L
+        fun frames(valid: Boolean, count: Long): String =
+            if (valid && count > 0L) count.toString() else "unknown"
+        val peak = dsp.postDspPeakSinceEpochDbfs?.takeIf { post && it.isFinite() && it in -1000f..1000f }
+        val lines = listOf(
+            "Michi Signal Truth diagnostic v1",
+            "scope=local snapshot; no physical DAC measurement",
+            "source_declared=${format(safe.sourceFormat.takeIf { local })}",
+            "decoded_observed=${format(safe.decodedFormat.takeIf { pcm })}",
+            "audiotrack_input_observed=${format(safe.outputConfig.takeIf { sink })}",
+            "android_route_observed=${observed(SignalTruthEvidenceStage.ANDROID_ROUTE)}",
+            "replaygain_frames=${frames(effect && dsp.replayGainPcmObserved, dsp.replayGainFramesProcessed)}",
+            "peq_frames=${frames(effect && dsp.headphonePeqActive, dsp.headphoneFramesProcessed)}",
+            "crossfeed_frames=${frames(effect && dsp.crossfeedActive, dsp.crossfeedFramesProcessed)}",
+            "post_dsp_frames=${frames(post, dsp.postDspFramesProcessed)}",
+            "post_dsp_sample_peak_dbfs=${peak?.let { java.lang.String.format(java.util.Locale.ROOT, "%.2f", it) } ?: "unknown"}",
+            "post_dsp_nonfinite_samples=${if (post && dsp.postDspNonFiniteSamples >= 0L) dsp.postDspNonFiniteSamples.toString() else "unknown"}",
+            "physical_output=unverified",
+        )
+        return lines.joinToString("\n", postfix = "\n") { SignalTruthDiagnosticsRedactor.redactLine(it) }
+    }
+}

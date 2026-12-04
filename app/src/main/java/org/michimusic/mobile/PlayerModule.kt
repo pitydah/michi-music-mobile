@@ -44,6 +44,7 @@ val playerModule = module {
             registry = get(),
             homeTrust = getOrNull(),
             homeSession = getOrNull(),
+            rtpAndroidContext = androidContext(),
         ).also { it.startDeviceObservation() }
     }
 }

@@ -23,6 +23,34 @@ import java.nio.ByteOrder
 class RtpAudioSenderTest {
 
     @Test
+    fun `stop invalidates captured PCM tap generation and sender receipt`() = runTest {
+        val receiver = DatagramSocket()
+        try {
+            val session = ReceiverSessionEffectiveDto(
+                transport = "rtp_udp", codec = "pcm_s16le", sampleRate = 48000,
+                bitDepth = 16, channels = 2, packetMs = 10, bufferMs = 120,
+                payloadType = 97, ssrc = 0xAABBCCL,
+                streamPort = receiver.localPort, volume = 70,
+            )
+            val sender = RtpAudioSender()
+            sender.start("127.0.0.1", session, this)
+            val active = sender.getMetrics()
+            assertTrue(active.isActive)
+            assertTrue(active.senderGeneration > 0L)
+            assertEquals(session.ssrc, active.ssrc)
+
+            sender.stop()
+            val stopped = sender.getMetrics()
+            assertFalse(stopped.isActive)
+            assertTrue(stopped.senderGeneration > active.senderGeneration)
+            assertFalse(sender.sendPcmChunkForGeneration(ByteArray(1920), active.senderGeneration))
+            assertEquals(0L, stopped.packetsSent)
+        } finally {
+            receiver.close()
+        }
+    }
+
+    @Test
     fun `buildRtpPacket generates valid RFC 3550 packet`() {
         val sender = RtpAudioSender()
         val payload = ByteArray(960) { (it % 128).toByte() }
@@ -224,7 +252,12 @@ class RtpAudioSenderTest {
         assertEquals(12 + 1920, pktA.length)
 
         // Switch to Session B
+        val oldMetrics = sender.getMetrics()
         sender.start("127.0.0.1", effectiveB, this)
+        val newMetrics = sender.getMetrics()
+        assertTrue(newMetrics.senderGeneration > oldMetrics.senderGeneration)
+        assertEquals(effectiveB.ssrc, newMetrics.ssrc)
+        assertTrue(oldMetrics.senderGeneration != newMetrics.senderGeneration)
         sender.sendPcmChunk(ByteArray(1920) { 20 })
 
         val bufB = ByteArray(2048)
@@ -237,6 +270,9 @@ class RtpAudioSenderTest {
         bbB.position(8)
         val ssrcB = bbB.int.toLong() and 0xFFFFFFFFL
         assertEquals(effectiveB.ssrc, ssrcB)
+        // A callback already captured by the PCM tap cannot queue into B.
+        assertFalse(sender.sendPcmChunkForGeneration(ByteArray(1920) { 1 }, oldMetrics.senderGeneration))
+        assertTrue(sender.sendPcmChunkForGeneration(ByteArray(1920) { 2 }, newMetrics.senderGeneration))
 
         sender.stop()
         receiverA.close()
