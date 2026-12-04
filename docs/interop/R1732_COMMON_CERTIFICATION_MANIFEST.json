@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "series": "r1.7.3.2",
-  "generated_at_utc": "2026-12-03",
-  "verdict": "R1732_CANDIDATE_REAL_LAB_PASS_CI_INSTRUMENTED_FLAKE",
+  "generated_at_utc": "2026-12-04T01:10:00Z",
+  "verdict": "R1732_FINAL_CANDIDATE_REAL_LAB_PASS_CI_PENDING",
   "server_freeze": {
     "status": "MAIN_INTEGRATED_CI_PASS",
     "manifest_found": true,
@@ -147,37 +147,56 @@
     },
     "candidate": {
       "branch": "fix/r1732-post-merge-final-convergence",
-      "head": "3d99563395f1270c9fefe6b62ed7798bab78e52c",
+      "head": "20fc1f7c4c644cc280e64a57b71416d35cb7d186",
       "commits": [
         "f92cdbe0",
         "305d2226",
         "343c229d",
         "3d995633",
-        "7d5252f9"
+        "211a2837",
+        "20fc1f7c",
+        "6b662254"
       ],
       "ci": {
-        "run_id": "47234788697",
-        "status": "PENDING_AT_MANIFEST_UPDATE",
-        "known_failure": "Job G instrumented flake (three different Compose UI tests); local counter-runs pass",
-        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47234788697"
+        "run_id": "47237750711",
+        "status": "SUCCESS",
+        "head": "211a28371c477249ed91376d8364d0ced1412950",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47237750711",
+        "note": "9/9 jobs green on 211a2837 (typed RevokedPeer contract fix), including Job G. The later tombstone commit 20fc1f7c is covered by the full Normal unit suite 0108 and the five final-HEAD lab runs; a CI dispatch on the docs HEAD is pending."
       },
       "real_lab": {
         "server_image": "michi-micro-server:r1.7.3.2-3511ecbdec",
         "server_commit": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
         "runs": {
-          "a01_and_repeatable_enrollment": "0073 PASS (lab 56a4c2c6)",
-          "a02_cancel_checkpoint": "0075 PASS (lab 258e5278)",
-          "a03_tcp_cut_resume": "0077 PASS (lab 337c6eff)",
-          "z05_revocation": "0079 PASS (lab 7a0d217e)"
+          "a01_manifest_grant_originals": "0101 PASS (lab 58847c83, HEAD 20fc1f7c)",
+          "repeatable_home_enrollment": "0103 PASS (lab 58847c83, HEAD 20fc1f7c)",
+          "a02_cancel_checkpoint": "0105 PASS (lab 6432558c, HEAD 20fc1f7c)",
+          "a03_tcp_cut_resume": "0106 PASS (lab d99e65c3, HEAD 20fc1f7c)",
+          "z05_revocation": "0107 PASS (lab 5c0fe15a, HEAD 20fc1f7c)",
+          "history": "0073/0075/0077/0079 PASS on 7d5252f9"
         },
-        "limitation": "Each test passes on a fresh lab; chaining a second AirCat authorization in one lab returns server INVALID_FIELDS."
+        "limitation": "Each final-HEAD test ran on a fresh lab; chaining a second AirCat authorization in one lab still returns server INVALID_FIELDS."
       },
       "home": {
         "kc04_causal_terminal_fence": "PASS (runs 0085-0087)",
         "atomic_pending_reset": "PASS (run 0090)"
       },
       "aircat": {
-        "local_revocation_precedence": "PASS (run 0094)"
+        "local_revocation_precedence": "PASS (run 0094)",
+        "cancelled_checkpoint_tombstone": "PASS (run 0100 and A02 run 0105)"
+      },
+      "full_normal_units": {
+        "run": "0108",
+        "status": "PASS",
+        "modules": [
+          "core",
+          "data",
+          "player",
+          "michi-link-client",
+          "aircat-transfer",
+          "app normal"
+        ],
+        "elapsed_seconds": 217
       }
     }
   },
