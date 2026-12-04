@@ -513,6 +513,86 @@ class M71RealClientControlLabTest {
     }
 
     @Test
+    fun a08ProductionManagerSseReconnectsAfterARealDrop() = runBlocking {
+        val koin = GlobalContext.get()
+        val manager = koin.get<PlaybackSessionManager>()
+        val koinAuthority = koin.get<HomeSessionAuthority>()
+        val anchors = AirCatHomeEnrollmentStore(context)
+        val before = checkNotNull(anchors.anchorForSource(anchor.sourceMichiId))
+        koinAuthority.ensureAuthenticated(before).getOrThrow()
+
+        val proxy = lab.getString("sse_proxy_url")
+            .replace("://127.0.0.1", "://10.0.2.2")
+            .trimEnd('/')
+        val proxyUri = java.net.URI(proxy)
+        val rebound = withContext(Dispatchers.IO) {
+            manager.rebindHomeEndpointIfProven(anchor.sourceMichiId, proxy)
+        }
+        assertTrue("The production manager must prove the SSE proxy origin: $rebound", rebound.isSuccess)
+        val after = checkNotNull(anchors.anchorForSource(anchor.sourceMichiId))
+        val lease = koinAuthority.ensureAuthenticated(after).getOrThrow()
+
+        withContext(Dispatchers.Main) { manager.selectLocalEndpoint() }
+        val peer = DiscoveredPeer(
+            alias = "Michi Lab SSE",
+            ip = proxyUri.host,
+            port = 443,
+            deviceId = anchor.sourceMichiId,
+            michiId = anchor.sourceMichiId,
+            tlsReady = true,
+            tlsPort = proxyUri.port,
+            serverTlsReady = true,
+            serverTlsPort = proxyUri.port,
+        )
+        val attached = CompletableDeferred<Pair<Boolean, String>>()
+        manager.attachRemote(endpoint, peer) { ok, message -> attached.complete(ok to message) }
+        val (ok, message) = withTimeout(15_000) { attached.await() }
+        assertTrue("The production manager must attach the SSE peer: $message", ok)
+        waitUntil("The production manager must own the remote session") {
+            manager.sessionState.value.activeEndpoint.id == anchor.sourceMichiId &&
+                manager.isRemotePlaybackHost
+        }
+
+        suspend fun queueOrder(expected: List<String>) {
+            waitUntil("The manager queue must converge to $expected", 30_000) {
+                manager.sessionState.value.queue.map { it.id } == expected
+            }
+        }
+
+        lease.client.transferQueue(
+            org.michimusic.link.dto.QueueTransferRequest(
+                trackIds = listOf(flacId, mp3Id),
+                currentIndex = 0,
+                positionMs = 0,
+                source = "local",
+            ),
+        ).getOrThrow()
+        queueOrder(listOf(flacId, mp3Id))
+
+        val drop = labControl("/lab/tcp/drop", """{"channel":"sse"}""")
+        val closed = Regex("sockets_closed[^0-9]*(\\d+)").find(drop)?.groupValues?.get(1)?.toInt() ?: 0
+        assertTrue("A real SSE socket must be cut: $drop", closed >= 1)
+        delay(2_000)
+
+        // No refresh call: the manager must reconnect and apply a later event.
+        lease.client.transferQueue(
+            org.michimusic.link.dto.QueueTransferRequest(
+                trackIds = listOf(mp3Id, flacId),
+                currentIndex = 0,
+                positionMs = 0,
+                source = "local",
+            ),
+        ).getOrThrow()
+        queueOrder(listOf(mp3Id, flacId))
+        val authoritative = lease.client.getQueue().getOrThrow()
+        assertEquals(
+            authoritative.effectiveTracks.map { it.trackId },
+            manager.sessionState.value.queue.map { it.id },
+        )
+        withContext(Dispatchers.Main) { manager.selectLocalEndpoint() }
+    }
+
+    @Test
     fun a05ControlRoundTripUsesAuthoritativeServerState() = runBlocking {
         selectOutput(primaryReceiver)
         assertEquals(primaryReceiver, selectedOutput())

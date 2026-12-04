@@ -131,11 +131,27 @@ class M71RealClientAirCatLabTest {
         musicRoot.listFiles()?.forEach { file -> runCatching { file.deleteRecursively() } }
     }
 
-    private fun transferClient(deviceUrl: String = anchor.pinnedBaseUrl): DefaultAirCatTransferClient {
-        val db = Room.inMemoryDatabaseBuilder(context, MichiDatabase::class.java)
-            .allowMainThreadQueries()
-            .build()
+    private fun transferClient(
+        deviceUrl: String = anchor.pinnedBaseUrl,
+        databaseName: String? = null,
+    ): DefaultAirCatTransferClient {
+        val db = if (databaseName == null) {
+            Room.inMemoryDatabaseBuilder(context, MichiDatabase::class.java)
+                .allowMainThreadQueries()
+                .build()
+        } else {
+            Room.databaseBuilder(context, MichiDatabase::class.java, databaseName)
+                .allowMainThreadQueries()
+                .build()
+        }
         database = db
+        return transferClientFor(db, deviceUrl)
+    }
+
+    private fun transferClientFor(
+        db: MichiDatabase,
+        deviceUrl: String,
+    ): DefaultAirCatTransferClient {
         repository = DefaultMusicLibraryRepository(
             libraryDao = db.libraryDao(),
             identityDao = db.trackIdentityDao(),
@@ -499,7 +515,7 @@ class M71RealClientAirCatLabTest {
                 repeat(8) {
                     if (!isActive) return@launch
                     val response = labControl("/lab/tcp/drop", """{"channel":"aircat"}""")
-                    closedTotal += Regex("\"sockets_closed\"\\s*:\\s*(\\d+)")
+                    closedTotal += Regex("sockets_closed[^0-9]*(\\d+)")
                         .find(response)?.groupValues?.get(1)?.toIntOrNull() ?: 0
                     delay(250)
                 }
@@ -736,5 +752,155 @@ class M71RealClientAirCatLabTest {
             2,
             repository.observeTracks(org.michimusic.core.models.LibraryScope.All).first().size,
         )
+    }
+
+    @Test
+    fun f02PersistentCheckpointSurvivesRoomReopenAndResumes() = runBlocking {
+        val databaseName = "m71-persistent-${System.nanoTime()}.db"
+        val (proxyAnchor, proxyLease) = proxyAnchorAndLease()
+        labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":256}""")
+        try {
+            val manifest = proxyLease.client.fetchAirCatManifest().getOrThrow()
+            val prepared = AirCatManifestFactory.prepare(
+                proxyAnchor.sourceMichiId,
+                identity.michiId,
+                manifest.effectiveTracks,
+                System.currentTimeMillis(),
+            )
+            val request = AirCatGrantRequest.create(prepared.intent, prepared.manifest)
+            val grantJson = proxyLease.client.requestAirCatAuthorization(
+                json.encodeToString(request),
+            ).getOrThrow()
+            val grant = json.decodeFromString<AirCatSignedGrant>(grantJson)
+            val intent = prepared.intent.copy(
+                signedGrant = grant,
+                authorizationNonceBase64Url = request.clientNonceBase64Url,
+            )
+
+            val transfer = transferClient(proxyAnchor.pinnedBaseUrl, databaseName)
+            clearManagedDownloads()
+            val dropped = CompletableDeferred<Int>()
+            val watcher = launch(Dispatchers.IO) {
+                while (isActive && !dropped.isCompleted) {
+                    val partial = musicRoot.listFiles()?.firstOrNull {
+                        (it.name.endsWith(".part") || it.name.endsWith(".tmp")) && it.length() > 0L
+                    }
+                    if (partial != null) {
+                        var closed = 0
+                        repeat(8) {
+                            val body = labControl("/lab/tcp/drop", """{"channel":"aircat"}""")
+                            closed += Regex("sockets_closed[^0-9]*(\\d+)")
+                                .find(body)?.groupValues?.get(1)?.toInt() ?: 0
+                            delay(250)
+                        }
+                        dropped.complete(closed)
+                    }
+                    delay(20)
+                }
+            }
+            val first = async(Dispatchers.IO) {
+                transfer.executeTransfer(intent, prepared.manifest, proxyLease.client, 512L * 1024 * 1024)
+            }
+            val socketsClosed = withTimeoutOrNull(60_000L) { dropped.await() } ?: 0
+            watcher.cancel()
+            if (socketsClosed == 0) first.cancel()
+            val interrupted = try {
+                first.await()
+            } catch (error: Throwable) {
+                Result.failure(error)
+            }
+            assertTrue("The persistent attempt must be cut by a real socket close", socketsClosed >= 1)
+            assertTrue("The first persistent attempt must fail: $interrupted", interrupted.isFailure)
+            val checkpoints = RoomTransferCheckpointRepository(database!!.transferCheckpointDao())
+                .getCheckpointsForDevice(proxyAnchor.sourceMichiId)
+            assertTrue(
+                "A persistent checkpoint with received bytes must exist before the reopen",
+                checkpoints.any { it.receivedBytes > 0L },
+            )
+
+            database!!.close()
+            val reopened = Room.databaseBuilder(context, MichiDatabase::class.java, databaseName)
+                .allowMainThreadQueries()
+                .build()
+            database = reopened
+            val resumedClient = transferClientFor(reopened, proxyAnchor.pinnedBaseUrl)
+            labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":0}""")
+            val resumed = resumedClient.executeTransfer(
+                intent,
+                prepared.manifest,
+                proxyLease.client,
+                512L * 1024 * 1024,
+                null,
+            ).getOrThrow()
+            assertEquals(2, resumed.size)
+            val expected = manifest.effectiveTracks
+                .associate { it.effectiveAirCatLogicalId to it.checksum!!.lowercase() }
+            resumed.forEach { file ->
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(file.readBytes())
+                    .joinToString("") { "%02x".format(it) }
+                assertNotNull(
+                    "A resumed file must match a manifest SHA-256: $file",
+                    expected.keys.firstOrNull { digest == expected[it] },
+                )
+            }
+            assertEquals(
+                2,
+                repository.observeTracks(org.michimusic.core.models.LibraryScope.All).first().size,
+            )
+        } finally {
+            runCatching { labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":0}""") }
+            runCatching { database?.close() }
+            runCatching { context.deleteDatabase(databaseName) }
+            runCatching { clearManagedDownloads() }
+        }
+    }
+
+    @Test
+    fun f04PersistentCancelledTombstoneIsExcludedAfterRoomReopen() = runBlocking {
+        val databaseName = "m71-persistent-tombstone-${System.nanoTime()}.db"
+        val (proxyAnchor, proxyLease) = proxyAnchorAndLease()
+        try {
+            val db = Room.databaseBuilder(context, MichiDatabase::class.java, databaseName)
+                .allowMainThreadQueries()
+                .build()
+            database = db
+            val transferId = "aircat_cancelled_${System.nanoTime()}"
+            val key = "${proxyAnchor.sourceMichiId}:$transferId:${proxyAnchor.sourceMichiId}:cancelled"
+            RoomTransferCheckpointRepository(db.transferCheckpointDao()).saveCheckpoint(
+                org.michimusic.core.models.PersistentCheckpoint(
+                    transferKey = key,
+                    transferId = transferId,
+                    remoteDeviceId = proxyAnchor.sourceMichiId,
+                    sourceLibraryId = proxyAnchor.sourceMichiId,
+                    destinationLibraryId = "lib_synced_${proxyAnchor.sourceMichiId}",
+                    trackId = "cancelled-track",
+                    remoteTrackId = "cancelled-remote",
+                    tempFilePath = "/outside/managed/root/partial",
+                    finalFilePath = "/outside/managed/root/final",
+                    expectedSize = 1024,
+                    receivedBytes = 512,
+                    transferState = org.michimusic.core.models.TransferStatus.CANCELLED,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                ),
+            )
+            db.close()
+
+            val reopened = Room.databaseBuilder(context, MichiDatabase::class.java, databaseName)
+                .allowMainThreadQueries()
+                .build()
+            database = reopened
+            val client = transferClientFor(reopened, proxyAnchor.pinnedBaseUrl)
+            val recovered = client.recoverIncompleteTransfers(proxyAnchor.sourceMichiId, proxyLease.client)
+            assertTrue(
+                "A CANCELLED tombstone must not become recoverable after a Room reopen: $recovered",
+                recovered.isSuccess && recovered.getOrThrow().isEmpty(),
+            )
+        } finally {
+            runCatching { database?.close() }
+            runCatching { context.deleteDatabase(databaseName) }
+            runCatching { clearManagedDownloads() }
+        }
     }
 }
