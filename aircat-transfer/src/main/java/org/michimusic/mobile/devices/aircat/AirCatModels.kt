@@ -1,5 +1,7 @@
 package org.michimusic.mobile.devices.aircat
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 
 enum class AirCatTransport {
@@ -39,6 +41,7 @@ data class AirCatCapabilities(
     val availableStorageBytes: Long = 0L,
 )
 
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class TransferIntent(
     val transferId: String,
@@ -49,6 +52,7 @@ data class TransferIntent(
     val selectionScope: String = "ALBUMS",
     val manifestVersion: Int = 1,
     val requiredScopes: List<String> = listOf("content:read", "content:transfer"),
+    @EncodeDefault
     val expiresAt: Long = System.currentTimeMillis() + 3600_000L,
     // Authenticated Home grant, never inferred from an announce or local token.
     val signedGrant: AirCatSignedGrant? = null,

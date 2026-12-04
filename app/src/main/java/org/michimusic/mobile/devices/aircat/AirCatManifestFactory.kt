@@ -60,6 +60,7 @@ internal object AirCatManifestFactory {
                 destinationMichiId = destinationMichiId,
                 sourceLibraryId = sourceDeviceId,
                 destinationLibraryId = "lib_synced_$sourceDeviceId",
+                expiresAt = nowMillis + 3600_000L,
             ),
             manifest = AirCatManifest(
                 manifestVersion = 1,

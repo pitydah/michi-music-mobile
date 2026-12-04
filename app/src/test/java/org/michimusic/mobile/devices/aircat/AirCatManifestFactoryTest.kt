@@ -1,5 +1,7 @@
 package org.michimusic.mobile.devices.aircat
 
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -7,6 +9,16 @@ import org.junit.Test
 import org.michimusic.link.dto.ManifestTrackDto
 
 class AirCatManifestFactoryTest {
+    @Test fun expiryIsDeterministicAndAlwaysOnTheWire() {
+        val tracks = listOf(
+            ManifestTrackDto(trackId = "source-1", size = 8L, title = "Song", format = "flac", checksum = "a".repeat(64)),
+        )
+        val prepared = AirCatManifestFactory.prepare("micro", "mobile", tracks, 1_000L)
+        assertEquals(3_601_000L, prepared.intent.expiresAt)
+        val encoded = Json.encodeToString(prepared.intent)
+        assertTrue("expiresAt must always be serialized: $encoded", encoded.contains("\"expiresAt\":3601000"))
+    }
+
     @Test fun preservesLocalAndRemoteIdAndExactlyCountsBytes() {
         val tracks = listOf(
             ManifestTrackDto(trackId = "source-1", size = 8L, title = "Song", format = "flac", checksum = "a".repeat(64)),

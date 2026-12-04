@@ -1,5 +1,6 @@
 package org.michimusic.mobile.devices.lab
 
+import android.util.Log
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -195,6 +196,22 @@ class M71RealClientAirCatLabTest {
         check(stored is HomeEnrollmentCoordinator.Outcome.EnrolledOffline) { "Proxy approval failed: $stored" }
         val session = HomeSessionAuthority(coordinator, store, identityProvider = { identity })
         return proxyAnchor to session.ensureAuthenticated(proxyAnchor).getOrThrow()
+    }
+
+    private fun rawAuthorize(body: String): String {
+        val bearer = lease.client.homeSessionBearer() ?: return "NO_HOME_BEARER"
+        val request = Request.Builder()
+            .url("$baseUrl/api/v1/aircat/authorize")
+            .header("Authorization", "Bearer $bearer")
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        return http.newCall(request).execute().use { response ->
+            "${response.code} ${response.body?.string().orEmpty()}"
+        }
+    }
+
+    private fun logJson(label: String, value: String) {
+        value.chunked(3000).forEach { Log.i("M71AUTH", "$label $it") }
     }
 
     @Before
@@ -619,5 +636,92 @@ class M71RealClientAirCatLabTest {
                 labControl("/lab/tcp/throttle", """{"channel":"aircat","kbps":0}""")
             }
         }
+    }
+
+    @Test
+    fun f01TwoConsecutiveAuthorizationsInOneLab() = runBlocking {
+        val manifest = lease.client.fetchAirCatManifest().getOrThrow()
+        assertEquals(anchor.sourceMichiId, manifest.deviceId)
+        val tracks = manifest.effectiveTracks
+        assertTrue("The fixture must expose at least two tracks", tracks.size >= 2)
+
+        val firstPrepared = AirCatManifestFactory.prepare(
+            anchor.sourceMichiId,
+            identity.michiId,
+            tracks,
+            System.currentTimeMillis(),
+        )
+        val firstRequest = AirCatGrantRequest.create(firstPrepared.intent, firstPrepared.manifest)
+        val firstJson = json.encodeToString(firstRequest)
+        logJson("first-request", firstJson)
+        val firstGrant = lease.client.requestAirCatAuthorization(firstJson)
+        if (firstGrant.isFailure) {
+            Log.e("M71AUTH", "first-production=${firstGrant.exceptionOrNull()} raw=${rawAuthorize(firstJson)}")
+        }
+        assertTrue("First authorize failed: $firstGrant", firstGrant.isSuccess)
+
+        val secondPrepared = AirCatManifestFactory.prepare(
+            anchor.sourceMichiId,
+            identity.michiId,
+            tracks,
+            System.currentTimeMillis(),
+        )
+        val secondRequest = AirCatGrantRequest.create(secondPrepared.intent, secondPrepared.manifest)
+        val secondJson = json.encodeToString(secondRequest)
+        logJson("second-request", secondJson)
+        val secondGrant = lease.client.requestAirCatAuthorization(secondJson)
+        if (secondGrant.isFailure) {
+            Log.e("M71AUTH", "second-production=${secondGrant.exceptionOrNull()} raw=${rawAuthorize(secondJson)}")
+        }
+        assertTrue("Second consecutive authorize failed: $secondGrant", secondGrant.isSuccess)
+    }
+
+    @Test
+    fun f01ThreeConsecutiveTransfersPublishInOneLab() = runBlocking {
+        val manifest = lease.client.fetchAirCatManifest().getOrThrow()
+        assertEquals(anchor.sourceMichiId, manifest.deviceId)
+        val tracks = manifest.effectiveTracks
+        assertTrue("The fixture must expose both originals", tracks.size >= 2)
+        val flac = tracks.first { it.format.equals("flac", ignoreCase = true) }
+        val mp3 = tracks.first { it.format.equals("mp3", ignoreCase = true) }
+        val transfer = transferClient()
+
+        suspend fun transferOne(track: org.michimusic.link.dto.ManifestTrackDto): File {
+            val prepared = AirCatManifestFactory.prepare(
+                anchor.sourceMichiId,
+                identity.michiId,
+                listOf(track),
+                System.currentTimeMillis(),
+            )
+            val request = AirCatGrantRequest.create(prepared.intent, prepared.manifest)
+            val grant = json.decodeFromString<AirCatSignedGrant>(
+                lease.client.requestAirCatAuthorization(json.encodeToString(request)).getOrThrow(),
+            )
+            val intent = prepared.intent.copy(
+                signedGrant = grant,
+                authorizationNonceBase64Url = request.clientNonceBase64Url,
+            )
+            val files = transfer.executeTransfer(
+                intent,
+                prepared.manifest,
+                lease.client,
+                512L * 1024 * 1024,
+            ).getOrThrow()
+            assertEquals(1, files.size)
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(files.single().readBytes())
+                .joinToString("") { "%02x".format(it) }
+            assertEquals(track.checksum?.lowercase(), digest)
+            return files.single()
+        }
+
+        transferOne(flac)
+        transferOne(mp3)
+        // AC02: the same track is a new independent intent, not a replay.
+        transferOne(flac)
+        assertEquals(
+            2,
+            repository.observeTracks(org.michimusic.core.models.LibraryScope.All).first().size,
+        )
     }
 }
