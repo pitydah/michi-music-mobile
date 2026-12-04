@@ -232,6 +232,20 @@ class DefaultAirCatTransferClient(
         // throw at its first suspension and leave a falsely recoverable row.
         withContext(NonCancellable) {
             runCatching { checkpointRepository?.deleteCheckpoint(checkpointKey) }
+            // If the delete did not stick, leave a terminal tombstone with no
+            // resumable bytes. Recovery and resume must never adopt a
+            // user-cancelled transfer as an interrupted network failure.
+            runCatching {
+                val repo = checkpointRepository ?: return@runCatching
+                if (repo.getCheckpoint(checkpointKey) != null) {
+                    repo.updateProgress(
+                        checkpointKey,
+                        0L,
+                        0L,
+                        org.michimusic.core.models.TransferStatus.CANCELLED,
+                    )
+                }
+            }
         }
     }
 
@@ -1055,8 +1069,9 @@ class DefaultAirCatTransferClient(
         // A24: the explicit user's allowed subset applies to ALL repair types,
         // including COMPLETED and COMMITTING journal cleanup (not only downloads).
         val selected = allCheckpoints.filter { cp ->
-            AirCatRecoveryAuthorizationPolicy.permits(
-                cp, remoteDeviceId, authorizedTrackIds, authorizedCriteria)
+            cp.transferState != org.michimusic.core.models.TransferStatus.CANCELLED &&
+                AirCatRecoveryAuthorizationPolicy.permits(
+                    cp, remoteDeviceId, authorizedTrackIds, authorizedCriteria)
         }
         // A33: validate the ENTIRE explicit repair selection before writing
         // Room/journals, not just its byte total. Reject duplicate destinations,

@@ -165,4 +165,52 @@ class AirCatHomeSessionPeerTest {
             musicRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun `a cancelled checkpoint tombstone is never selected for recovery`() = runTest {
+        val linkClient = mockk<LinkClient> {
+            every { baseUrl } returns "https://lab.example:19743"
+            every { deviceToken } returns ""
+            every { isHomeSessionValid(any()) } returns true
+            every { homeSessionServer } returns sourceId
+        }
+        val musicRoot = kotlin.io.path.createTempDirectory("aircat-root").toFile()
+        val manager = mockk<LinkTransferManager>()
+        every { manager.musicDir } returns musicRoot
+        val tombstone = org.michimusic.core.models.PersistentCheckpoint(
+            transferKey = "cancelled-key",
+            transferId = "cancelled-transfer",
+            remoteDeviceId = sourceId,
+            sourceLibraryId = sourceId,
+            destinationLibraryId = "lib_synced_cancelled",
+            trackId = "cancelled-track",
+            remoteTrackId = "cancelled-remote",
+            tempFilePath = "/outside/managed/root/partial",
+            finalFilePath = "/outside/managed/root/final",
+            expectedSize = 1024L,
+            transferState = org.michimusic.core.models.TransferStatus.CANCELLED,
+        )
+        try {
+            val client = DefaultAirCatTransferClient(
+                transferManager = manager,
+                pairedDeviceRegistry = mockk<PairedDeviceRegistry>(relaxed = true),
+                libraryRepository = mockk<MusicLibraryRepository>(relaxed = true),
+                checkpointRepository = FakeTransferCheckpointRepository(listOf(tombstone)),
+                peerTrust = LegacyOnlyTrust(),
+                signedGrantSecurity = mockk {
+                    every { enrolledSourceReady(sourceId, any()) } returns true
+                },
+            )
+
+            val recovered = client.recoverIncompleteTransfers(sourceId, linkClient)
+
+            assertTrue(
+                "A cancelled tombstone must be excluded before preflight: ${recovered.exceptionOrNull()}",
+                recovered.isSuccess,
+            )
+            assertTrue(recovered.getOrThrow().isEmpty())
+        } finally {
+            musicRoot.deleteRecursively()
+        }
+    }
 }
