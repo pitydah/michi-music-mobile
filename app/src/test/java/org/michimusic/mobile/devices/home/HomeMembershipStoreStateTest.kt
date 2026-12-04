@@ -191,10 +191,12 @@ class HomeMembershipStoreStateTest {
 
     @Test
     fun `late terminal response cannot replace a newer certificate`() {
+        // The certificate must be causally newer than the pending it outranks:
+        // write the pending first, then the approval, then the late P1 terminal.
+        assertTrue(store.savePending(pending("p1")))
         assertTrue(
             store.saveMembership(record(serial = 2L).copy(enrollmentRequestId = "p2")),
         )
-        assertTrue(store.savePending(pending("p1")))
         assertEquals(
             MembershipWriteResult.SUPERSEDED,
             store.saveTerminalEnrollmentIf(
@@ -257,6 +259,56 @@ class HomeMembershipStoreStateTest {
         )
         assertEquals("p2", store.loadPending(homeId)?.requestId)
         assertEquals(first, store.loadLastOutcome(homeId))
+    }
+
+    @Test
+    fun `older certificate does not veto a legitimate rejection of its successor`() {
+        assertTrue(
+            store.saveMembership(
+                record(serial = 1L).copy(enrollmentRequestId = "p1"),
+            ),
+        )
+        assertTrue(store.savePending(pending("p2")))
+
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveTerminalEnrollmentIf(
+                homeId,
+                "p2",
+                HomeMembershipStore.LastEnrollmentOutcome(
+                    homeId, "rejected", 5L, requestId = "p2",
+                ),
+            ),
+        )
+        assertNull(store.loadPending(homeId))
+        assertEquals("p2", store.loadLastOutcome(homeId)?.requestId)
+        assertEquals("p1", store.loadMembership(homeId)?.enrollmentRequestId)
+    }
+
+    @Test
+    fun `older outcome does not veto a legitimate rejection of its successor`() {
+        assertTrue(store.savePending(pending("p1")))
+        assertTrue(
+            store.saveLastOutcome(
+                HomeMembershipStore.LastEnrollmentOutcome(
+                    homeId, "rejected", 1L, requestId = "p1",
+                ),
+            ),
+        )
+        assertTrue(store.savePending(pending("p2")))
+
+        assertEquals(
+            MembershipWriteResult.SAVED,
+            store.saveTerminalEnrollmentIf(
+                homeId,
+                "p2",
+                HomeMembershipStore.LastEnrollmentOutcome(
+                    homeId, "rejected", 6L, requestId = "p2",
+                ),
+            ),
+        )
+        assertNull(store.loadPending(homeId))
+        assertEquals("p2", store.loadLastOutcome(homeId)?.requestId)
     }
 
     @Test

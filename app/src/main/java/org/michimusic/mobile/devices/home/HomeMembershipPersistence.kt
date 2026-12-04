@@ -201,14 +201,19 @@ internal fun planTerminalEnrollment(
     if (current != null && current.homeId != homeId) {
         return TerminalEnrollmentPlan(MembershipWriteResult.STORAGE_FAILED)
     }
-    // A certificate issued for another request is newer terminal state.
+    // A certificate issued for another request only wins when it is not older
+    // than the live request. An older P1 certificate must not veto P2's
+    // legitimate terminal response; causal order is the sequence, never a wall
+    // clock. The same rule applies to an outcome written by another request.
     if (current != null && current.enrollmentRequestId.isNotBlank() &&
-        current.enrollmentRequestId != expectedRequestId
+        current.enrollmentRequestId != expectedRequestId &&
+        (pending == null || current.sequence >= pending.sequence)
     ) {
         return TerminalEnrollmentPlan(MembershipWriteResult.SUPERSEDED)
     }
     if (existing != null && existing.requestId.isNotBlank() &&
-        existing.requestId != expectedRequestId
+        existing.requestId != expectedRequestId &&
+        (pending == null || existing.sequence >= pending.sequence)
     ) {
         return TerminalEnrollmentPlan(MembershipWriteResult.SUPERSEDED)
     }
