@@ -1,6 +1,18 @@
-# R1.7.3.2 — Mobile APK Delivery (INTEGRATED MASTER)
+# R1.7.3.2 — Mobile APK Delivery (FINAL CANDIDATE)
 
-## Integrated master — 2026-12-02
+## Final Ascension III — 2026-12-04
+
+- **Candidato:** `fix/r1732-post-merge-final-convergence`, HEAD funcional `aac187ba`, PR #34 DRAFT.
+- **versionCode:** **914**; `versionName` `0.1.0-alpha` / `0.1.0-alpha-fdroid`.
+- **Firma:** Android Debug v2, SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
+- **Normal:** 264,045,218 B, `8fc8c7e5ca59375c543f563bae23b76bf18933b4b8ac85f0d783aedc7ad42a09`.
+- **F-Droid:** 259,206,432 B, `82f6fff79679ceb1382788efa8c544678cb3d97772c8fa19fd6292ef2ec4031a`.
+- **ZimaOS-CA:** 264,045,288 B, `ce9e77a98f5034b2dda15eb871c9bf560a79df68e4676f990e87fcef1fc09180`, CA PEM `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438`.
+- **Frozen-lab CA:** 264,045,288 B, `c5c371f539751a4b795e87ba526260660a24e99dc042a98b39b810e09e00e4ae`, CA PEM `6b8e2edf20e41331210421272d6d43bfdb4ffdf9ccfc7f473b836528003c8b6e`.
+- **Install/launch:** PASS en `emulator-5554`, PID 5621.
+- **Histórico:** 868/891/898/905 preservados.
+
+## Integrated master — 2026-12-02 (HISTORICAL_ONLY)
 
 - **master:** `16f2d63b7a48b1b1d8d5d92e51560c3160439f8a` (merge commit of PR #33).
 - **Merge parents:** `55ab42bc628d6edd5c71d92caec9fdc6281b0f7e` + `18da49e30099e4ebabdf96d9091c63d0fea4f5bf`.

@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "series": "r1.7.3.2",
-  "generated_at_utc": "2026-12-04T12:00:00Z",
-  "verdict": "R1732_FINAL_ASCENSION_III_CI_PENDING",
+  "generated_at_utc": "2026-12-04T12:30:00Z",
+  "verdict": "R1732_FINAL_ASCENSION_III_REAL_LAB_PASS_CI_PASS",
   "server_freeze": {
     "status": "MAIN_INTEGRATED_CI_PASS",
     "manifest_found": true,
@@ -189,24 +189,13 @@
         "aac187ba"
       ],
       "ci": {
-        "run_id": "PENDING_FINAL_ASCENSION_III",
-        "status": "PENDING",
-        "jobs": "pending",
-        "head": "df42a7fcdc56ca866beaad48a4517cf30008415f",
-        "previous_green": {
-          "run_id": "47263304958",
-          "status": "SUCCESS",
-          "jobs": "9/9 PASS",
-          "event": "pull_request",
-          "head": "d3dc5f30f44b68d814bbdfa414afe146e88fab62",
-          "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47263304958",
-          "previous_green": {
-            "run_id": "47258973318",
-            "head": "47869de22e72b902adfff751579a32e377344977",
-            "status": "SUCCESS",
-            "jobs": "9/9 PASS"
-          }
-        }
+        "run_id": "47321253370",
+        "status": "SUCCESS",
+        "jobs": "9/9 PASS",
+        "event": "workflow_dispatch",
+        "head": "d3d6a1ffc38b9ddfe0841d7003afd4c4b3476269",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47321253370",
+        "note": "Final Ascension III code CI: A/B/C/D/E/F/G/H and Quality Gate all green; Job G instrumented passed on this run."
       },
       "real_lab": {
         "server_image": "michi-micro-server:r1.7.3.2-3511ecbdec",
@@ -303,7 +292,8 @@
         "f04_mobile_to_server_handoff": "PASS_REAL_LAB",
         "f04_server_to_mobile_handoff": "PASS_REAL_LAB (run 0136)",
         "f05_endpoint_change": "PASS_REAL_LAB_IDENTITY_PROVEN"
-      }
+      },
+      "functional_head": "aac187ba"
     }
   },
   "apk": {
@@ -468,7 +458,10 @@
   },
   "historical_evidence": {
     "micro_64d831a1_lab": "HISTORICAL_ONLY_NOT_FINAL_FREEZE",
-    "note": "The frozen candidate d8b9aaaf supersedes 64d831a1; previous evidence is retained as history but not counted as final."
+    "note": "The frozen candidate d8b9aaaf supersedes 64d831a1; previous evidence is retained as history but not counted as final.",
+    "historical_20_20": "16/20 (80%) baseline unchanged",
+    "historical_current": "19/20 (95%)",
+    "historical_current_evidence": "Control play, AirCat cancel/resume, SSE reconnect/reauth/restart/endpoint and bidirectional handoff certified with the real Android client."
   },
   "blockers": [
     "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE."
@@ -525,7 +518,22 @@
     "score": "15/16",
     "percentage": 93.75,
     "historical_20_20": "16/20 (80%) unchanged",
-    "physical_certification": "SEPARATE_NOT_RUN"
+    "physical_certification": "SEPARATE_NOT_RUN",
+    "aircat_full_class_single_lab": "PASS_F01_0166_0168_THREE_CONSECUTIVE_TRANSFERS",
+    "historical_baseline": "16/20 (80%)",
+    "historical_score": "19/20 (95%)",
+    "historical_closed": [
+      "Control play (a05/0188 real lab)",
+      "AirCat cancel/resume/mid-stream (0105/0106/0107; consecutive 0166/0168)",
+      "SSE reconnect, reauthentication and server restart (a02/a03/z05 0188)",
+      "SSE endpoint/IP change with identity proof (a06 0186)",
+      "Mobile→Server and Server→Mobile handoff (0181, 0136)"
+    ],
+    "historical_partial": [],
+    "historical_blocked": [
+      "Discovery multicast físico (emulator does not certify LAN)",
+      "ZimaOS/teléfono físico (BLOCKED_HARDWARE)"
+    ]
   },
   "mobile_master_head_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
   "pull_request": {

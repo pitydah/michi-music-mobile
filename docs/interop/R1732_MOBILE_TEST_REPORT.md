@@ -1,8 +1,12 @@
 # R1.7.3.2 — Mobile Test Report (FINAL CLOSURE)
 
-## Integrated master — 2026-12-02
+## Final Ascension III — 2026-12-04
 
-> **CURRENT_STATE.** Las secciones siguientes son `HISTORICAL_ONLY`.
+> **CURRENT_STATE.** Candidato final en `fix/r1732-post-merge-final-convergence`, HEAD funcional `aac187ba` (docs `d3d6a1ff`), PR #34 DRAFT. Servidor definitivo `3511ecbdececd58ef68d1035aa75838cf807d1dd`, imagen `michi-micro-server:r1.7.3.2-3511ecbdec`, CI Micro `47003289233` 23/23 PASS. AirCat real 0101/0103/0105/0106/0107 y F01 0166/0168; Control/SSE/handoff/restart/endpoint real 0188 7/7. Regresión JVM 0189 PASS (214 s). APK 914 Normal/F-Droid/ZimaOS-CA/Frozen-lab, firmante `ffc9339e…`, install/launch PASS (PID 5621). Histórico actual **19/20 (95 %)**; físicos siguen BLOCKED_HARDWARE. CI final pendiente en el cierre de este informe.
+
+## Integrated master — 2026-12-02 (HISTORICAL_ONLY)
+
+> **HISTORICAL_ONLY.** Las secciones siguientes describen el cierre de `16f2d63b` y no el candidato final.
 
 - **master:** `16f2d63b7a48b1b1d8d5d92e51560c3160439f8a`; merge commit de PR #33 con padres `55ab42bc` + `18da49e3`.
 - **PR #33:** MERGED el `2026-12-02T21:30:06Z`; 45 commits, 96 files.
