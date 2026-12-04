@@ -451,4 +451,16 @@ class UsbDacManagerTest {
         assertNull(manager.selectedDeviceId.value)
         assertTrue(manager.routeStatus.value is AudioRouteStatus.Failed)
     }
+    @Test fun oldControllerCannotClearNewUsbDisconnectSafetyCallback() {
+        val manager = UsbDacManager(mockContext, FakeAudioDeviceSource(), FakeAudioRouteObserver())
+        val first: () -> Unit = {}
+        val replacement: () -> Unit = {}
+        manager.onUsbDisconnectedListener = first
+        manager.onUsbDisconnectedListener = replacement
+        assertFalse(manager.clearUsbDisconnectedListenerIfOwned(first))
+        assertTrue(manager.onUsbDisconnectedListener === replacement)
+        assertTrue(manager.clearUsbDisconnectedListenerIfOwned(replacement))
+        assertNull(manager.onUsbDisconnectedListener)
+    }
+
 }

@@ -5,20 +5,25 @@ import org.michimusic.core.models.DspPipelineStatus
 
 /** Prevent the UI from attaching PCM and local-DSP observations to a different
  * visible track while independent StateFlows are settling after a handoff.
- * Track ID alone is NOT a global source/library/queue identity: this is a
- * conservative bridge until an owner+epoch receipt is available end-to-end.
+ * Source ID + track ID is necessary, but not sufficient to prove PCM ownership:
+ * playback/queue epochs are separate. A blank sourceId is the VALID local library; null means unknown.
  */
 internal object SignalTruthOwnerPolicy {
-    fun isVisibleTrackCurrent(observation: AudioSignalObservation, visibleTrackId: String?): Boolean =
-        visibleTrackId != null && observation.trackIdentity != null &&
-            visibleTrackId == observation.trackIdentity
+    fun isVisibleTrackCurrent(
+        observation: AudioSignalObservation,
+        visibleTrackId: String?,
+        visibleSourceId: String?,
+    ): Boolean = visibleTrackId != null && visibleSourceId != null &&
+        observation.trackIdentity == visibleTrackId &&
+        observation.trackSourceId != null && observation.trackSourceId == visibleSourceId
 
     fun forVisibleTrack(
         observation: AudioSignalObservation,
         visibleTrackId: String?,
         usesLocalDecoder: Boolean,
+        visibleSourceId: String? = null,
     ): AudioSignalObservation {
-        if (!usesLocalDecoder || isVisibleTrackCurrent(observation, visibleTrackId)) return observation
+        if (!usesLocalDecoder || isVisibleTrackCurrent(observation, visibleTrackId, visibleSourceId)) return observation
         // Preserve route status as status, not as a sample or sink receipt.
         // In particular, a recent route event must never refresh stale PCM.
         return observation.copy(

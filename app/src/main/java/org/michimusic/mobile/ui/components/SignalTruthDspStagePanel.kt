@@ -1,0 +1,127 @@
+package org.michimusic.mobile.ui.components
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.C
+import kotlinx.coroutines.delay
+import org.michimusic.core.models.SignalTruthEvidenceStage
+import org.michimusic.core.models.SignalTruthRuntimeEvidenceGate
+import org.michimusic.mobile.playback.SignalTruthDspStageProjection as Projection
+import org.michimusic.mobile.ui.theme.OnSurfaceVariant
+import org.michimusic.player.AudioRouteStatus
+import org.michimusic.player.PlayerDependencies
+import org.michimusic.player.ReplayGainAudioProcessor
+import org.michimusic.player.headphonePeqEligible
+
+/** Technical disclosure inside the existing graph. No DSP mutation or hardware access. */
+@Composable
+internal fun SignalTruthDspStagePanel(queueId: String?, trackId: String?, sourceId: String?) {
+    val owner by PlayerDependencies.outputAuthority.collectAsStateWithLifecycle()
+    val occurrence by PlayerDependencies.playbackEvidenceOccurrence.collectAsStateWithLifecycle()
+    val manager = PlayerDependencies.usbDacManager
+    val modeManager = PlayerDependencies.audioModeManager
+    val store = PlayerDependencies.headphoneProfileStore
+    val route by (manager?.routeStatus?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<AudioRouteStatus?>(null) })
+    val profile by (store?.state?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<org.michimusic.player.HeadphoneProfileState?>(null) })
+    val mode by (modeManager?.currentMode?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<org.michimusic.core.models.AudioProcessingMode?>(null) })
+    var rows by remember(owner, occurrence, route, profile, mode, queueId, trackId, sourceId) { mutableStateOf(emptyList<Projection.Row>()) }
+    LaunchedEffect(owner, occurrence, route, profile, mode, queueId, trackId, sourceId) {
+        while (true) {
+            rows = captureLocalStages(queueId, trackId, sourceId)
+            delay(250L)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("Etapas DSP locales", style = MaterialTheme.typography.titleSmall)
+        if (rows.isEmpty()) Text("Sin evidencia vinculada a la pista y salida actuales.", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+        for (row in rows) {
+            val state = when (row.state) {
+                Projection.State.OBSERVED -> "Observado"
+                Projection.State.CONFIGURED -> "Configurado"
+                Projection.State.UNKNOWN -> "Sin verificar"
+            }
+            Text("${row.label} · $state", style = MaterialTheme.typography.labelMedium)
+            Text(row.detail, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+        }
+        Text("Recibos independientes de software, no alineación muestra a muestra ni medición del DAC. El modo efectivo describe solo ReplayGain/preamp.",
+            style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+    }
+}
+private fun gainValue(r: ReplayGainAudioProcessor.CausalReadback) = Projection.Gain(r.frames, r.renderedGain,
+    r.rampFramesRemaining, r.bypassed, r.mode.name, r.selectedTag)
+private fun captureLocalStages(queueId: String?, trackId: String?, sourceId: String?): List<Projection.Row> {
+    if (queueId == null || trackId == null || sourceId == null) return emptyList()
+    val manager = PlayerDependencies.usbDacManager ?: return emptyList()
+    val store = PlayerDependencies.headphoneProfileStore ?: return emptyList()
+    val modeManager = PlayerDependencies.audioModeManager ?: return emptyList()
+    val tracker = PlayerDependencies.signalTruthTracker ?: return emptyList()
+    val rg = PlayerDependencies.replayGainProcessor ?: return emptyList()
+    val peq = PlayerDependencies.headphonePeqProcessor
+    fun context(): Projection.Context? {
+        if (PlayerDependencies.usbDacManager !== manager || PlayerDependencies.headphoneProfileStore !== store ||
+            PlayerDependencies.audioModeManager !== modeManager || PlayerDependencies.signalTruthTracker !== tracker ||
+            PlayerDependencies.replayGainProcessor !== rg || PlayerDependencies.headphonePeqProcessor !== peq ||
+            PlayerDependencies.rtpPcmAudioTap?.isEnabled == true) return null
+        val owner = PlayerDependencies.outputAuthority.value
+        val occurrence = PlayerDependencies.playbackEvidenceOccurrence.value
+        val route = manager.routeStatus.value as? AudioRouteStatus.Confirmed ?: return null
+        val mode = modeManager.currentMode.value
+        val profile = store.state.value
+        val raw = tracker.observation.value
+        val observed = SignalTruthRuntimeEvidenceGate.filterForVisibleQueue(raw, android.os.SystemClock.elapsedRealtime(),
+            queueId, trackId, sourceId, occurrence)
+        if (!owner.isLocal || owner.endpointId != "local_phone" || !occurrence.isBound ||
+            observed.evidenceEpoch == null || !SignalTruthRuntimeEvidenceGate.isCurrentlyObserved(observed,
+                SignalTruthEvidenceStage.PCM_PROCESSOR, android.os.SystemClock.elapsedRealtime())) return null
+        return Projection.Context(owner.revision, occurrence.sessionId, occurrence.mediaEpoch, queueId, trackId,
+            sourceId, manager.manualStallRouteGeneration, route.device.androidDeviceId, route.observedAtMs,
+            profile.localDspWriteRevision, profile.processingWriteRevision, mode.name, observed.audioTrackGeneration)
+    }
+    val before = context() ?: return emptyList()
+    val profile = store.state.value
+    val mode = modeManager.currentMode.value
+    val route = manager.routeStatus.value
+    val eligible = headphonePeqEligible(profile, route, mode)
+    val observation = SignalTruthRuntimeEvidenceGate.filterForVisibleQueue(tracker.observation.value,
+        android.os.SystemClock.elapsedRealtime(), queueId, trackId, sourceId, PlayerDependencies.playbackEvidenceOccurrence.value)
+    fun matches(a: org.michimusic.player.wave2.Wave2LocalFloatDspAudioProcessor.Authority) =
+        a.ownerRevision == before.ownerRevision && a.sessionId == before.sessionId && a.mediaEpoch == before.mediaEpoch &&
+            a.routeGeneration == before.routeGeneration && a.routeId == before.routeId &&
+            a.observedAtMs == before.routeObservedAt && a.profileRevision == before.profileRevision
+    val expected = org.michimusic.player.wave2.Wave2StageOwnerFence.Owner(before.ownerRevision,
+        before.sessionId,before.mediaEpoch,before.routeGeneration,before.routeId,before.routeObservedAt,before.mode)
+    val modeReceipt = modeManager.currentEffectiveModeReadback(rg, expected)
+    val gain = modeReceipt?.pcm ?: rg.currentGraphReadback(expected)
+    val peqReceipt = if (eligible) peq?.currentProfileRenderReceipt(before.peqRevision) else null
+    val cross = PlayerDependencies.currentLocalDspCrossfeedReceipt()?.takeIf { matches(it.authority) }
+    val src = PlayerDependencies.currentLocalDspSrcReceipt()?.takeIf { matches(it.authority) }
+    val quant = PlayerDependencies.currentLocalDspQuantizationReceipt()?.takeIf { matches(it.authority) }
+    val dsp = observation.dspStatus
+    val post = dsp.takeIf { it.postDspPcmObserved && it.postDspMediaEpoch == before.mediaEpoch &&
+        observation.evidenceEpoch?.playbackSessionId == before.sessionId &&
+        observation.audioTrackGeneration == before.audioTrackGeneration }
+    val requests = Projection.Requests(mode.name, rg.currentMode.name, eligible,
+        eligible && profile.crossfeedEnabled && profile.crossfeedAmount > 0f, profile.srcTargetHz,
+        profile.tpdfEnabled, dsp.isEqActive.takeIf { observation.evidenceEpoch != null })
+    val facts = Projection.Facts(gain?.let(::gainValue), modeReceipt?.let { Projection.Mode(it.mode.name, it.bypassed, gainValue(it.pcm)) },
+        peqReceipt?.let { Projection.Peq(it.frames,it.headroomDb,it.transientProtection) },
+        cross?.let { Projection.Crossfeed(it.frames,it.endAmount,it.settled) },
+        src?.let { Projection.Src(it.outputFrames,it.inputRateHz,it.outputRateHz,when(it.pcmEncoding) {
+            C.ENCODING_PCM_16BIT -> "PCM16"; C.ENCODING_PCM_24BIT -> "PCM24"; C.ENCODING_PCM_32BIT -> "PCM32";
+            C.ENCODING_PCM_FLOAT -> "Float32"; else -> "Unknown"
+        },it.pcm32SaturatedSamples) }, quant?.let { Projection.Quantization(it.frames,it.targetBits,it.ditherApplied,it.overRangeSamples) },
+        post?.postDspFramesProcessed ?: 0L, post?.postDspPeakSinceEpochDbfs)
+    // Same live control/route and processor instances; do not join two owners or generations.
+    val after = context()
+    return Projection.project(before, after, requests, facts)
+}

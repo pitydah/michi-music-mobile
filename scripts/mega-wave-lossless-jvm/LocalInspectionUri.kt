@@ -1,0 +1,6 @@
+package android.net
+class Uri private constructor(private val value:String) {
+    val scheme: String? get()=value.substringBefore(':', "").ifEmpty { null }
+    override fun toString()=value
+    companion object { fun parse(s:String)=Uri(s) }
+}

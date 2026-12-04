@@ -1,0 +1,104 @@
+package org.michimusic.mobile.playback
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.michimusic.core.models.AudioSignalObservation
+import org.michimusic.core.models.SignalEvidenceType
+import org.michimusic.core.models.SignalFormat
+
+class SignalTruthFourAxisProjectorTest {
+    private fun stage(id: String, type: SignalEvidenceType): SignalStageUi = SignalStageUi(
+        stableId = id,
+        branchId = id.substringBefore(':'),
+        label = id.substringAfter(':'),
+        summary = "",
+        evidenceType = type,
+        origin = "local_phone",
+        freshnessMs = 100L,
+    )
+    private fun graph(dest: SignalDestination, vararg stages: SignalStageUi): SignalGraphUi =
+        SignalGraphUi("session/occurrence", dest, stages.toList(), emptyList())
+
+    private fun observation(decodedHz: Int, outputHz: Int) = AudioSignalObservation(
+        sourceFormat = SignalFormat("audio/flac", 24, 96000, 2),
+        decodedFormat = SignalFormat("pcm_s24le", 24, decodedHz, 2),
+        outputConfig = SignalFormat("AudioTrack_PCM", 24, outputHz, 2),
+        decodedObservedAtMs = 200L,
+        outputObservedAtMs = 220L,
+    )
+
+    @Test fun differentSampleRatesDoNotClaimWhoResampled() {
+        val s = SignalTruthFourAxisProjector.project(observation(96000, 48000),
+            graph(SignalDestination.LOCAL,
+                stage("main:source", SignalEvidenceType.DECLARED),
+                stage("main:audio-track", SignalEvidenceType.OBSERVED),
+                stage("main:route", SignalEvidenceType.OBSERVED)))
+        assertEquals(SignalEvidenceType.OBSERVED, s.conversion.evidence)
+        assertTrue(s.conversion.value.contains("96000 → 48000 Hz"))
+        assertTrue(s.conversion.value.contains("causa no atribuida"))
+        assertTrue(s.boundary.caveat.contains("DAC físico"))
+        assertFalse(s.boundary.value.contains("bit-perfect", ignoreCase = true))
+    }
+
+    @Test fun sameRatesDoNotMeanBitPerfect() {
+        val s = SignalTruthFourAxisProjector.project(observation(44100, 44100),
+            graph(SignalDestination.LOCAL,
+                stage("main:source", SignalEvidenceType.DECLARED),
+                stage("main:audio-track", SignalEvidenceType.OBSERVED)))
+        assertTrue(s.conversion.value.contains("44100 Hz"))
+        assertTrue(s.conversion.caveat.contains("no identidad de bits"))
+        assertTrue(s.boundary.caveat.contains("DAC físico"))
+    }
+
+    @Test fun configuredDspIsNotReportedAsApplied() {
+        val s = SignalTruthFourAxisProjector.project(observation(48000, 48000),
+            graph(SignalDestination.LOCAL, stage("main:source", SignalEvidenceType.DECLARED),
+                stage("main:replaygain", SignalEvidenceType.CONFIGURED),
+                stage("main:peq", SignalEvidenceType.CONFIGURED)))
+        assertEquals(SignalEvidenceType.CONFIGURED, s.processing.evidence)
+        assertTrue(s.processing.value.contains("no confirmado"))
+    }
+
+    @Test fun appliedPcmReceiptIsLocalOnly() {
+        val s = SignalTruthFourAxisProjector.project(observation(96000, 96000),
+            graph(SignalDestination.LOCAL,
+                stage("main:replaygain", SignalEvidenceType.OBSERVED),
+                stage("main:peq", SignalEvidenceType.OBSERVED)))
+        assertEquals(SignalEvidenceType.OBSERVED, s.processing.evidence)
+        assertTrue(s.processing.value.contains("PCM procesado"))
+        assertTrue(s.processing.caveat.contains("no en AudioTrack ni DAC"))
+    }
+
+    @Test fun remoteRtpDoesNotInheritLocalPeqOrClaimReceiverDelivery() {
+        val s = SignalTruthFourAxisProjector.project(observation(96000, 96000),
+            graph(SignalDestination.MICHI_STREAM,
+                stage("main:replaygain", SignalEvidenceType.OBSERVED),
+                stage("main:peq", SignalEvidenceType.OBSERVED),
+                stage("rtp:rtp", SignalEvidenceType.OBSERVED),
+                stage("rtp:remote-receiver", SignalEvidenceType.UNKNOWN)))
+        assertFalse(s.processing.value.contains("peq"))
+        assertEquals("UDP enviado desde el teléfono", s.boundary.value)
+        assertTrue(s.boundary.caveat.contains("Recepción"))
+        assertEquals(SignalEvidenceType.UNKNOWN, s.conversion.evidence)
+    }
+
+    @Test fun remoteHostNeverUsesPhoneAudioTrackEvidence() {
+        val s = SignalTruthFourAxisProjector.project(observation(96000, 96000),
+            graph(SignalDestination.REMOTE_HOST,
+                stage("main:audio-track", SignalEvidenceType.OBSERVED),
+                stage("main:route", SignalEvidenceType.OBSERVED)))
+        assertEquals(SignalEvidenceType.UNKNOWN, s.processing.evidence)
+        assertEquals(SignalEvidenceType.UNKNOWN, s.conversion.evidence)
+        assertEquals(SignalEvidenceType.UNKNOWN, s.boundary.evidence)
+    }
+
+    @Test fun absentFormatAndRouteStayUnknown() {
+        val s = SignalTruthFourAxisProjector.project(AudioSignalObservation(),
+            graph(SignalDestination.LOCAL, stage("main:source", SignalEvidenceType.UNKNOWN)))
+        assertEquals(SignalEvidenceType.UNKNOWN, s.source.evidence)
+        assertEquals(SignalEvidenceType.UNKNOWN, s.conversion.evidence)
+        assertEquals(SignalEvidenceType.UNKNOWN, s.boundary.evidence)
+    }
+}

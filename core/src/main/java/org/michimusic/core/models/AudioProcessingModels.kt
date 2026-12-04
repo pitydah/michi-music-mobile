@@ -66,6 +66,9 @@ data class DspPipelineStatus(
     val headphoneFramesProcessed: Long = 0L,
     val headphoneClipSamples: Long = 0L,
     val upstreamPcmClipSamples: Long = 0L,
+    /** The upstream PCM processor rendered samples, even with ReplayGain disabled. */
+    val upstreamPcmObserved: Boolean = false,
+    val upstreamPcmFramesProcessed: Long = 0L,
     /** Applied gain reduction before RTP capture / PEQ (negative dB). */
     val upstreamSafetyReductionDb: Float = 0f,
     /** PCM processor receipt, not Android/DAC output proof. */
@@ -78,6 +81,19 @@ data class DspPipelineStatus(
     val headphonePeqAppliedRevision: Long = -1L,
     /** Timestamp for the PEQ PCM receipt, never reused from route. */
     val headphonePeqObservedAtMs: Long = 0L,
+    /** Wave 2 local PCM stage; neither value attests the physical USB output. */
+    val crossfeedActive: Boolean = false,
+    val crossfeedFramesProcessed: Long = 0L,
+    /** Local PCM observed AFTER all Michi DSP stages; NEVER a DAC/AudioFlinger meter. */
+    val postDspPcmObserved: Boolean = false,
+    /** Playback item epoch, not the renderer's internal flush revision. */
+    val postDspMediaEpoch: Long = 0L,
+    val postDspFramesProcessed: Long = 0L,
+    val postDspPeakSinceEpochDbfs: Float? = null,
+    /** Non-finite float PCM values, NOT proof of physical output clipping. */
+    val postDspNonFiniteSamples: Long = 0L,
+    /** Elapsed realtime clock; only useful when accompanied by owner-bound receipt. */
+    val postDspObservedAtElapsedMs: Long = 0L,
 )
 
 /**
@@ -102,6 +118,13 @@ data class AudioSignalObservation(
     val routeGeneration: Long = 0L,
     /** Origin track id, not a complete source/library/queue ownership receipt. */
     val trackIdentity: String? = null,
+    /** Source owner emitted by the playback service, NOT inferred from UI labels. */
+    val trackSourceId: String? = null,
+    /** Playback transition epoch. Decoder and PCM receipts must match this epoch. */
+    val mediaEpoch: Long = 0L,
+    /** Runtime v1 receipts are optional for legacy snapshots, but legacy snapshots never prove OBSERVED. */
+    val evidenceEpoch: SignalTruthEpoch? = null,
+    val evidenceReceipts: List<SignalTruthReceipt> = emptyList(),
 )
 
 @Serializable

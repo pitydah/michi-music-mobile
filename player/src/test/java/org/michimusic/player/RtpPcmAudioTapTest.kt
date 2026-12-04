@@ -387,6 +387,49 @@ class RtpPcmAudioTapTest {
     }
 
     @Test
+    fun `only PCM after Media3 flush creates an observed format receipt`() {
+        val tap = RtpPcmAudioTap()
+        tap.beginMediaEpoch(21L)
+        val config = AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT)
+        tap.configure(config)
+        assertNull(tap.formatReceipts.value.format) // configured != rendered
+        tap.flush()
+        assertNull(tap.formatReceipts.value.format) // flush != PCM input
+        fun pcm(): ByteBuffer = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).apply {
+            putShort(100.toShort()); putShort((-100).toShort()); flip()
+        }
+        tap.queueInput(pcm())
+        assertEquals(21L, tap.formatReceipts.value.mediaEpoch)
+        assertEquals(48000, tap.formatReceipts.value.format?.sampleRate)
+
+        tap.beginMediaEpoch(22L)
+        assertNull(tap.formatReceipts.value.format)
+        tap.queueInput(pcm()) // old renderer buffer: no new flush, no promotion
+        assertNull(tap.formatReceipts.value.format)
+        tap.flush()
+        tap.queueInput(pcm())
+        assertEquals(22L, tap.formatReceipts.value.mediaEpoch)
+        assertEquals(48000, tap.formatReceipts.value.format?.sampleRate)
+
+        tap.reset()
+        assertNull(tap.formatReceipts.value.format)
+    }
+
+    @Test
+    fun `media epoch invalidates previous PCM receipt even when format is identical`() {
+        val tap = RtpPcmAudioTap()
+        val pcm = org.michimusic.core.models.PcmFormat(48000, 2, 16, "pcm_s16le")
+        tap.beginMediaEpoch(10L)
+        tap.setFormatForTesting(pcm)
+        assertEquals(10L, tap.formatReceipts.value.mediaEpoch)
+        assertEquals(pcm, tap.formatReceipts.value.format)
+        tap.beginMediaEpoch(11L)
+        assertEquals(11L, tap.formatReceipts.value.mediaEpoch)
+        assertNull(tap.formatReceipts.value.format)
+        assertEquals(pcm, tap.activeFormat) // network negotiation remains available
+    }
+
+    @Test
     fun `disconnection stops sender and clears renegotiation locks`() {
         val tap = RtpPcmAudioTap()
         tap.configure(AudioProcessor.AudioFormat(44100, 2, C.ENCODING_PCM_16BIT))
@@ -399,5 +442,32 @@ class RtpPcmAudioTapTest {
         assertFalse(tap.isEnabled)
         assertFalse(tap.isRenegotiating)
         assertNull(tap.pcmChunkListener)
+    }
+
+    @Test
+    fun `PCM receipt sequence increases for configure flush buffer and epoch revocation`() {
+        val tap = RtpPcmAudioTap()
+        val initial = tap.formatReceipts.value.sequence
+        tap.beginMediaEpoch(201L)
+        val entered = tap.formatReceipts.value
+        assertTrue(entered.sequence > initial)
+        assertNull(entered.format)
+        tap.configure(AudioProcessor.AudioFormat(48000, 2, C.ENCODING_PCM_16BIT))
+        val configured = tap.formatReceipts.value
+        assertTrue(configured.sequence > entered.sequence)
+        tap.flush()
+        val flushed = tap.formatReceipts.value
+        assertTrue(flushed.sequence > configured.sequence)
+        assertNull(flushed.format)
+        val input = ByteBuffer.wrap(byteArrayOf(1, 2, 3, 4))
+        tap.queueInput(input)
+        val observed = tap.formatReceipts.value
+        assertTrue(observed.sequence > flushed.sequence)
+        assertNotNull(observed.format)
+        tap.beginMediaEpoch(202L)
+        val revoked = tap.formatReceipts.value
+        assertTrue(revoked.sequence > observed.sequence)
+        assertEquals(202L, revoked.mediaEpoch)
+        assertNull(revoked.format)
     }
 }

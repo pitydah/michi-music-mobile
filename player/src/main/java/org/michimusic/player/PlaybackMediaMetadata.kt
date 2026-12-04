@@ -17,9 +17,24 @@ import org.michimusic.core.models.Track
 internal object PlaybackMediaMetadata {
     const val EXTRA_TRACK_ID = "michi_track_id"
     const val EXTRA_SOURCE_ID = "michi_source_id"
+    const val EXTRA_QUEUE_ENTRY_ID = "michi_queue_entry_id"
     const val EXTRA_ORIGIN = "michi_origin"
+    /** R5: a virtual CUE row is never an independent physical library source. */
+    const val EXTRA_CUE_PHYSICAL_TRACK_ID = "michi_cue_physical_track_id"
+    const val EXTRA_CUE_FILE = "michi_cue_file"
+    const val EXTRA_CUE_TRACK_NUMBER = "michi_cue_track_number"
+    /** Published only after LibraryProvider verifies the entire physical clip. */
+    const val EXTRA_CUE_SERVICE_RESOLVED = "michi_cue_service_resolved"
 
-    fun build(track: Track, artworkBytes: ByteArray? = null): MediaMetadata {
+    data class CueReceipt(val physicalTrackId: String, val cueFile: String, val cueTrackNumber: Int)
+
+    fun build(
+        track: Track,
+        artworkBytes: ByteArray? = null,
+        queueEntryId: String? = null,
+        cueReceipt: CueReceipt? = null,
+        cueServiceResolved: Boolean = false,
+    ): MediaMetadata {
         val builder = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
@@ -33,6 +48,14 @@ internal object PlaybackMediaMetadata {
                     putString(EXTRA_TRACK_ID, track.id)
                     putString(EXTRA_SOURCE_ID, track.sourceId)
                     putString(EXTRA_ORIGIN, track.source.name)
+                    // Identifies this exact queue row, including duplicate tracks.
+                    if (!queueEntryId.isNullOrBlank()) putString(EXTRA_QUEUE_ENTRY_ID, queueEntryId)
+                    if (cueReceipt != null) {
+                        putString(EXTRA_CUE_PHYSICAL_TRACK_ID, cueReceipt.physicalTrackId)
+                        putString(EXTRA_CUE_FILE, cueReceipt.cueFile)
+                        putInt(EXTRA_CUE_TRACK_NUMBER, cueReceipt.cueTrackNumber)
+                        if (cueServiceResolved) putBoolean(EXTRA_CUE_SERVICE_RESOLVED, true)
+                    }
                 },
             )
             .apply {

@@ -162,6 +162,55 @@ class UsbDacManager(
     private val _mixerState = MutableStateFlow(UsbMixerState())
     val mixerState: StateFlow<UsbMixerState> = _mixerState.asStateFlow()
     private var lastMixerDevice: AudioDeviceInfo? = null
+    @Volatile internal var recoveredSpeakerMinGeneration: Long = Long.MAX_VALUE
+        private set
+    private val tier2Exclusions = org.michimusic.player.wave2.Wave2Tier2SessionExclusions()
+    private val mixerReadback = UsbMixerReadbackFence()
+    private val defaultMixerLease = UsbMixerPreferenceLease()
+    @Volatile private var mixerManagerReleased = false
+    @Volatile private var mixerSelectionKnown = false
+    @Volatile private var selectedMixerIdentity: UsbMixerPreferenceLease.Identity? = null
+    private val mixerWorker = org.michimusic.player.wave2.Wave2UsbMixerWorker
+    private val mixerReconcileQueued = java.util.concurrent.atomic.AtomicBoolean(false)
+    private var tier2QualificationRuntime: org.michimusic.player.wave2.Wave2Tier2OwnerRuntime? = null
+    private var tier2QualificationCleanupHandle: org.michimusic.player.wave2.Wave2NativeOutputReleaseFence.CleanupHandle? = null
+    @Volatile private var tier2OwnerRuntime: org.michimusic.player.wave2.Wave2Tier2OwnerRuntime? = null
+
+    /** Stable across AudioTrack restarts; changes only on physical output or user selection. */
+    private val manualStallRouteEpoch = java.util.concurrent.atomic.AtomicLong(0L)
+    private val lastManualStallPhysicalOutputs = java.util.concurrent.atomic.AtomicReference<Set<Int>>(emptySet())
+    val manualStallRouteGeneration: Long get() = manualStallRouteEpoch.get()
+
+    /** Synchronous render admission revoke; Binder cleanup is exclusively on the owner worker. */
+    internal fun revokeTier2OnFocusLoss(): Boolean {
+        val runtime = tier2OwnerRuntime ?: return false
+        if (!runtime.invalidateExclusiveForFocusLoss()) return false
+        scheduleOwnedMixerReconciliation()
+        return true
+    }
+
+    /** Only the installed owner bridge may clear its own Tier2 preference. */
+    fun clearTier2BitPerfect(deviceId: Int? = null) {
+        if (android.os.Build.VERSION.SDK_INT < 34) return
+        val runtime = tier2OwnerRuntime ?: return
+        if (!runtime.invalidateExclusiveForDevice(deviceId)) return
+        // The synchronous fence is the revocation. An old queued clear must
+        // not unconditionally revoke a newer transaction on the same DAC.
+        mixerWorker.execute { synchronized(this) {
+            if (tier2OwnerRuntime === runtime) runtime.reconcile(tier2LiveContext())
+        } }
+    }
+
+    /** An advertised Tier 2 sample rate can fail below AudioTrack. Fail safely and remember it. */
+    fun markTier2RateRejectedForSession(deviceId: Int, sampleRateHz: Int) {
+        tier2Exclusions.markRejected(deviceId, sampleRateHz)
+        clearTier2BitPerfect(deviceId)
+    }
+
+    fun isTier2RateEligibleForSession(deviceId: Int, sampleRateHz: Int): Boolean =
+        deviceId > 0 && sampleRateHz > 0 && !tier2Exclusions.isRejected(deviceId, sampleRateHz)
+
+    fun tier2RejectedRatesForSession(deviceId: Int): Set<Int> = tier2Exclusions.snapshotFor(deviceId)
 
     private val source: AudioDeviceSource = deviceSource ?: SystemAudioDeviceSource(audioManager)
 
@@ -192,7 +241,14 @@ class UsbDacManager(
      * Listener invocado cuando un dispositivo de salida USB se desconecta.
      * Utilizado para pausar la reproducción de inmediato y prevenir sonido abrupto por el altavoz.
      */
-    var onUsbDisconnectedListener: (() -> Unit)? = null
+    private val disconnectListenerLease = SignalTruthUsbDisconnectListenerLease()
+    var onUsbDisconnectedListener: (() -> Unit)?
+        get() = disconnectListenerLease.current()
+        set(value) { disconnectListenerLease.install(value) }
+
+    /** Closing an old player must not erase its successor's unplug-safety listener. */
+    fun clearUsbDisconnectedListenerIfOwned(callback: (() -> Unit)?): Boolean =
+        disconnectListenerLease.clearIfOwned(callback)
 
     private var preferredUsbDevice: AudioDeviceInfo? = null
     // Android device IDs are ephemeral. A missing selected USB route requires user recovery.
@@ -215,68 +271,405 @@ class UsbDacManager(
 
     fun getAudioRouteObserver(): AudioRouteObserver = routeObserver
 
-    /** Only currently observed USB routes can be configured. A request is NOT hardware proof. */
-    fun requestMixerRate(sampleRate: Int?): Boolean {
-        if (android.os.Build.VERSION.SDK_INT < 34) {
-            _mixerState.value = _mixerState.value.copy(message = "Requiere Android 14 o posterior")
-            return false
+    /** No Binder work on the owner publication or device callback thread. */
+    fun scheduleOwnedMixerReconciliation() {
+        if (android.os.Build.VERSION.SDK_INT < 34 || !mixerReconcileQueued.compareAndSet(false, true)) return
+        mixerWorker.execute {
+            mixerReconcileQueued.set(false)
+            reconcileOwnedMixerPreference()
         }
-        val observed = (routeStatus.value as? AudioRouteStatus.Confirmed)?.device
-        val device = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            ?.firstOrNull { it.id == observed?.androidDeviceId && isUsbAudioType(it.type) }
-        if (device == null) {
-            _mixerState.value = _mixerState.value.copy(message = "Reproduce por USB y confirma la ruta primero")
-            return false
-        }
-        return runCatching {
-            // A rate can be exposed in multiple mixer profiles. The generic
-            // frequency setting must NEVER accidentally choose bit-perfect.
-            val supported = audioManager?.getSupportedMixerAttributes(device).orEmpty()
-                .filter { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT }
-            if (sampleRate == null) {
-                val cleared = audioManager?.let { manager ->
-                    mediaAttributes?.let { attributes ->
-                        manager.clearPreferredMixerAttributes(attributes, device)
-                    }
-                } == true
-                if (cleared) mixerPreferences.edit().remove("rate_${device.productName}_${device.type}").apply()
-                _mixerState.value = _mixerState.value.copy(requestedRate = null,
-                    message = if (cleared) "Preferencia eliminada en Android" else "No se pudo borrar la preferencia")
-                cleared
-            } else {
-                val match = supported.firstOrNull { it.format.sampleRate == sampleRate }
-                if (match == null) {
-                    _mixerState.value = _mixerState.value.copy(message =
-                        "No hay perfil de mezclador normal para esta frecuencia; no se activó modo exclusivo")
-                    false
-                } else {
-                    val accepted = audioManager?.let { manager ->
-                        mediaAttributes?.let { attributes ->
-                            manager.setPreferredMixerAttributes(attributes, device, match)
-                        }
-                    } == true
-                    if (accepted) mixerPreferences.edit().putInt("rate_${device.productName}_${device.type}", sampleRate).apply()
-                    _mixerState.value = _mixerState.value.copy(requestedRate = if (accepted) sampleRate else null,
-                        message = if (accepted) "Preferencia aceptada por Android; reinicia la salida para que se aplique. DAC físico no medido"
-                        else "Android rechazó la preferencia")
-                    accepted
-                }
-            }
-        }.getOrElse { error ->
-            _mixerState.value = _mixerState.value.copy(message = "No se pudo configurar: ${error.javaClass.simpleName}")
-            false
+    }
+    private fun noteMixerSelection(device: AudioDeviceInfo?) {
+        // USBFS needs the same exact route identity on API 31–33. Only the
+        // separate HAL mixer reconciliation is API 34+.
+        selectedMixerIdentity = device?.mixerIdentity()
+        mixerSelectionKnown = true
+        scheduleOwnedMixerReconciliation()
+    }
+    private fun closeOwnedMixerLifecycle() {
+        mixerManagerReleased = true
+        scheduleOwnedMixerReconciliation()
+    }
+
+    private fun AudioDeviceInfo.mixerIdentity() = UsbMixerPreferenceLease.Identity(id, type, address)
+    private fun liveMixerDevice(id: Int): AudioDeviceInfo? = audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        ?.singleOrNull { it.id == id && isUsbAudioType(it.type) }
+
+    /** Called only by the canonical manager/owner. Never clear another transport's preference. */
+    @Synchronized fun clearOwnedDefaultMixerPreference(): Boolean {
+        val identity = defaultMixerLease.identity ?: return true
+        mixerReadback.beginWrite() // revoke even if cleanup cannot be verified
+        val manager = audioManager ?: return false
+        val attrs = mediaAttributes ?: return false
+        val cleared = runCatching {
+            val device = liveMixerDevice(identity.id) ?: return@runCatching false
+            if (device.mixerIdentity() != identity) return@runCatching false
+            val before = manager.getPreferredMixerAttributes(attrs, device)
+            if (!defaultMixerLease.mayClear(before?.let(::mixerProfileKey))) return@runCatching false
+            if (before != null && !manager.clearPreferredMixerAttributes(attrs, device)) return@runCatching false
+            val actual = manager.getPreferredMixerAttributes(attrs, device)?.let(::mixerProfileKey)
+            if (liveMixerDevice(identity.id)?.mixerIdentity() != identity) return@runCatching false
+            defaultMixerLease.releaseAfterVerifiedClear(identity, actual)
+        }.getOrDefault(false)
+        _mixerState.value = _mixerState.value.copy(requestedRate = if (cleared) null else _mixerState.value.requestedRate,
+            message = if (cleared) "Preferencia propia eliminada y verificada"
+            else "Limpieza HAL pendiente; adquisición exclusiva bloqueada")
+        return cleared
+    }
+
+    /** Release our own DEFAULT preference before USBFS claims the stopped renderer.
+     * Never clear a preference tied to another owner, device, or route generation. */
+    @Synchronized internal fun clearOwnedDefaultMixerForExclusive(
+        expected: org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context,
+        stillStopped: () -> Boolean,
+    ): Boolean {
+        fun current(): Boolean = runCatching {
+            val owner = PlayerDependencies.outputAuthority.value
+            expected.valid() && !mixerManagerReleased && PlayerDependencies.usbDacManager === this &&
+                owner.isLocal && owner.endpointId == "local_phone" && owner.revision == expected.ownerRevision &&
+                manualStallRouteGeneration == expected.routeGeneration && stillStopped()
+        }.getOrDefault(false)
+        if (!current()) return false
+        val identity = defaultMixerLease.identity ?: return current()
+        if (identity.id != expected.deviceId || identity.address != expected.deviceAddress ||
+            defaultMixerLease.ownerRevision != expected.ownerRevision) return false
+        return clearOwnedDefaultMixerPreference() && current()
+    }
+
+    /** Owner handoff or device change revokes the preference, not merely the UI receipt. */
+    @Synchronized fun reconcileOwnedMixerPreference() {
+        tier2OwnerRuntime?.reconcile(tier2LiveContext())
+        val identity = defaultMixerLease.identity ?: return
+        val owner = PlayerDependencies.outputAuthority.value
+        if (mixerManagerReleased || PlayerDependencies.usbDacManager !== this || !owner.isLocal || owner.endpointId != "local_phone" ||
+            owner.revision != defaultMixerLease.ownerRevision || (mixerSelectionKnown && selectedMixerIdentity != identity) ||
+            runCatching { liveMixerDevice(identity.id)?.mixerIdentity() }.getOrNull() != identity) {
+            clearOwnedDefaultMixerPreference()
         }
     }
 
-    private fun refreshMixerCaps(desired: AudioDeviceInfo?) {
-        if (lastMixerDevice?.id != desired?.id && android.os.Build.VERSION.SDK_INT >= 34) {
-            runCatching {
-                val attributes = mediaAttributes
-                if (attributes != null) {
-                    lastMixerDevice?.let { audioManager?.clearPreferredMixerAttributes(attributes, it) }
-                }
-            }
+    /** Snapshot only: never query Binder from a renderer guard. */
+    private fun tier2RendererContext(): org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context? {
+        if (mixerManagerReleased || isRecoveryRequired || PlayerDependencies.usbDacManager !== this ||
+            PlayerDependencies.audioModeManager?.currentMode?.value != org.michimusic.core.models.AudioProcessingMode.TRANSPARENT) return null
+        val owner = PlayerDependencies.outputAuthority.value
+        val occurrence = PlayerDependencies.playbackEvidenceOccurrence.value
+        val identity = selectedMixerIdentity ?: return null
+        if (!owner.isLocal || owner.endpointId != "local_phone" || !occurrence.isBound) return null
+        // During a stopped rebuild, Requested/LastObserved may be the only
+        // Android evidence. They must still name the same independently
+        // verified USB route; neither NoDevice nor an unknown route is a permit.
+        val observed = when (val route = routeStatus.value) {
+            is AudioRouteStatus.Confirmed -> route.device
+            is AudioRouteStatus.LastObserved -> route.device
+            is AudioRouteStatus.Requested -> route.device
+            else -> return null
         }
+        if (observed.androidDeviceId != identity.id || !isUsbAudioType(observed.androidType)) return null
+        return org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context(owner.revision, occurrence.sessionId,
+            occurrence.mediaEpoch, manualStallRouteGeneration, identity.id, identity.address)
+    }
+
+    internal fun captureTier2RendererGuard(generation: Long): org.michimusic.player.wave2.Wave2Tier2RendererGuard? =
+        tier2OwnerRuntime?.captureRendererGuard(generation, { tier2RendererContext() == it },
+            { task -> mixerWorker.execute { task() } })
+
+    private fun tier2LiveContext(): org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context? {
+        if (mixerManagerReleased || isRecoveryRequired || PlayerDependencies.usbDacManager !== this ||
+            PlayerDependencies.audioModeManager?.currentMode?.value != org.michimusic.core.models.AudioProcessingMode.TRANSPARENT) return null
+        val owner = PlayerDependencies.outputAuthority.value
+        val occurrence = PlayerDependencies.playbackEvidenceOccurrence.value
+        val identity = selectedMixerIdentity ?: return null
+        if (!owner.isLocal || owner.endpointId != "local_phone" || !occurrence.isBound ||
+            runCatching { liveMixerDevice(identity.id)?.mixerIdentity() }.getOrNull() != identity) return null
+        return org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context(owner.revision, occurrence.sessionId,
+            occurrence.mediaEpoch, manualStallRouteGeneration, identity.id, identity.address)
+    }
+
+    /** Fresh physical Android device identity for a revoked, previously admitted USBFS route.
+     * Unlike initial admission this does not require a live AudioTrack. Called on Main/IO,
+     * never from the renderer. A changed route generation requires full new admission. */
+    internal fun captureUsbReentryContext(previous: org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context):
+        org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context? = tier2LiveContext()?.takeIf {
+        it.ownerRevision == previous.ownerRevision && it.serviceSessionId == previous.serviceSessionId &&
+            it.routeGeneration == previous.routeGeneration && it.deviceId == previous.deviceId &&
+            it.deviceAddress == previous.deviceAddress && hasNoTier2LabHistory()
+    }
+
+    /** Snapshot for an explicit in-process lab command only; an announced profile
+     * or historical route alone cannot produce the initial consent context. */
+    internal fun hasNoTier2LabHistory(): Boolean = tier2OwnerRuntime == null && !mixerManagerReleased
+
+    internal fun isTier2LabAdmissionCurrent(context: org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context): Boolean =
+        tier2OwnerRuntime?.admissionCurrent(context) == true && !mixerManagerReleased
+
+    /** Re-use the existing IO renewal cadence; do not call Binder on PCM or Main. */
+    @Synchronized internal fun renewTier2HalEvidence(context: org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context): Boolean {
+        val runtime = tier2OwnerRuntime ?: return false
+        if (!runtime.admissionCurrent(context)) return false
+        runtime.reconcile(tier2LiveContext())
+        return runtime.admissionCurrent(context) && !mixerManagerReleased
+    }
+
+    internal fun captureTier2LabConsentContext(): org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context? {
+        val c = tier2RendererContext() ?: return null
+        val route = routeStatus.value as? AudioRouteStatus.Confirmed ?: return null
+        return c.takeIf { route.device.androidDeviceId == it.deviceId && isUsbAudioType(route.device.androidType) }
+    }
+
+    /** Lab-only owner entry: an explicit stopped-renderer permit, not a preference toggle.
+     * No playback or renderer is created here. */
+    @androidx.annotation.RequiresApi(34)
+    @Synchronized internal fun prepareTier2ForStoppedOwner(
+        request: org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Request,
+        safetyCurrent: () -> Boolean = { false },
+        stillStopped: () -> Boolean,
+    ): Boolean {
+        if (!org.michimusic.player.wave2.Wave2Tier2PcmContract.nativeEncoding(request.profile.encoding,
+                org.michimusic.player.wave2.Wave2PrecisionSinkFactory.isPrecisionEnabled()) ||
+            android.os.Build.VERSION.SDK_INT !in 34..35 || request.sdkInt != android.os.Build.VERSION.SDK_INT ||
+            tier2LiveContext() != request.context) return false
+        if (!request.context.valid() || !request.explicitUserConsent || !request.hardwareVolumeVerified ||
+            !request.rendererStopped || !request.transparentNoDsp || !request.singleUsbRoute ||
+            !request.profile.isBitPerfectBehavior || request.profile.channelIndexMask != 0 ||
+            request.profile.channelMask !in setOf(4,12) || request.profile.sampleRateHz !in 8_000..384_000 ||
+            !isTier2RateEligibleForSession(request.context.deviceId, request.profile.sampleRateHz)) return false
+        val manager = audioManager ?: return false
+        val attrs = mediaAttributes ?: return false
+        // DEFAULT may own a legitimate user-selected mixer preference. Retire
+        // only our exact lease after the renderer release fence and physical
+        // authority are confirmed; never clear a foreign preference.
+        fun authorizedStopped() = runCatching {
+            tier2LiveContext() == request.context && stillStopped() && safetyCurrent()
+        }.getOrDefault(false)
+        if (!authorizedStopped()) return false
+        val runtime = tier2OwnerRuntime ?: org.michimusic.player.wave2.Wave2Tier2OwnerRuntime(
+            org.michimusic.player.wave2.Wave2Tier2MixerRuntimeBridge(
+                org.michimusic.player.wave2.AndroidTier2PlatformMixerPort(manager, mixerWorker, mediaAttributes = attrs),
+                tier2Exclusions,
+                onPreferenceRevoked = {
+                    tier2OwnerRuntime?.invalidateRendererAdmission()
+                    scheduleOwnedMixerReconciliation()
+                },
+            ),
+        ).also { tier2OwnerRuntime = it }
+        return runtime.prepare(request, ::tier2LiveContext, stillStopped, safetyCurrent,
+            beforeNegotiate = { clearOwnedDefaultMixerForExclusive(request.context, ::authorizedStopped) && authorizedStopped() })
+    }
+
+    /** Check vacancy/profile before stopping ordinary playback; never mutate HAL. */
+    @androidx.annotation.RequiresApi(34)
+    @Synchronized internal fun canQualifyTier2Profile(
+        expected: org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context,
+        profile: org.michimusic.player.wave2.Tier2MixerProfileSpec,
+    ): Boolean {
+        val manager = audioManager ?: return false
+        val attrs = mediaAttributes ?: return false
+        if (android.os.Build.VERSION.SDK_INT !in 34..36 || tier2OwnerRuntime != null ||
+            tier2LiveContext() != expected || !org.michimusic.player.wave2.ProcessUsbReclamationRegistry.shared.isQuiescent() ||
+            !profile.isBitPerfectBehavior || profile.encoding !in setOf(2,21,22) ||
+            profile.sampleRateHz !in 8_000..384_000 || profile.channelMask !in setOf(4,12) || profile.channelIndexMask != 0 ||
+            !isTier2RateEligibleForSession(expected.deviceId, profile.sampleRateHz)) return false
+        return runCatching {
+            val port = org.michimusic.player.wave2.AndroidTier2PlatformMixerPort(manager, mixerWorker, mediaAttributes = attrs)
+            val inspection = port.inspect(expected.deviceId, expected.deviceAddress) ?: return@runCatching false
+            inspection.preferred == null && profile in inspection.supported &&
+                port.getSupportedMixerProfiles(expected.deviceId).count { it == profile } == 1 && tier2LiveContext() == expected
+        }.getOrDefault(false)
+    }
+
+    /** Control-plane DIAG04; never admits PCM. Caller holds process-wide native
+     * reservation. No DEFAULT preference is removed to make the test succeed. */
+    @androidx.annotation.RequiresApi(34)
+    @Synchronized internal fun qualifyTier2ForStoppedOwner(
+        expected: org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context,
+        profile: org.michimusic.player.wave2.Tier2MixerProfileSpec,
+        handle: org.michimusic.player.wave2.Wave2NativeOutputReleaseFence.CleanupHandle,
+        stillStopped: () -> Boolean,
+    ): org.michimusic.player.wave2.Tier2HalQualification {
+        val rejected = org.michimusic.player.wave2.Tier2HalQualification.REJECTED
+        val manager = audioManager ?: return rejected
+        val attrs = mediaAttributes ?: return rejected
+        if (android.os.Build.VERSION.SDK_INT !in 34..36 || tier2OwnerRuntime != null ||
+            tier2LiveContext() != expected || !stillStopped() || !handle.isCurrent() ||
+            !org.michimusic.player.wave2.ProcessUsbReclamationRegistry.shared.isQuiescent()) return rejected
+        val runtime = org.michimusic.player.wave2.Wave2Tier2OwnerRuntime(
+            org.michimusic.player.wave2.Wave2Tier2MixerRuntimeBridge(
+                org.michimusic.player.wave2.AndroidTier2PlatformMixerPort(manager, mixerWorker, mediaAttributes = attrs),
+                tier2Exclusions))
+        tier2QualificationRuntime = runtime
+        tier2QualificationCleanupHandle = handle
+        tier2OwnerRuntime = runtime
+        val result = runtime.qualifyStopped(expected, profile, android.os.Build.VERSION.SDK_INT, ::tier2LiveContext) {
+            stillStopped() && !manager.isMusicActive
+        }
+        // On uncertain cleanup keep the actual owner so reconciliation can retry;
+        // the caller retains the process allocation quarantine even after disposal.
+        if (result != org.michimusic.player.wave2.Tier2HalQualification.CLEANUP_UNCERTAIN) {
+            tier2QualificationRuntime = null
+            tier2QualificationCleanupHandle = null
+            tier2OwnerRuntime = null
+        }
+        return result
+    }
+
+    /** Cleanup-only on the ORIGINAL manager, even after its lifecycle closes.
+     * The successor cannot borrow its runtime: it presents the exact capability
+     * bound before mutation. The old port still verifies its own device, profile
+     * and lease. This exception does not authorize any other manager operation. */
+    @Synchronized internal fun retryStoppedTier2QualificationCleanup(
+        handle: org.michimusic.player.wave2.Wave2NativeOutputReleaseFence.CleanupHandle,
+        stillReserved: () -> Boolean): Boolean {
+        val runtime = tier2QualificationRuntime ?: return false
+        fun current() = tier2QualificationCleanupHandle === handle && handle.isCurrent() &&
+            tier2OwnerRuntime === runtime && tier2QualificationRuntime === runtime &&
+            runCatching { stillReserved() }.getOrDefault(false)
+        if (!current() || !runtime.retryStoppedQualificationCleanup() || !current()) return false
+        tier2QualificationRuntime = null
+        tier2QualificationCleanupHandle = null
+        tier2OwnerRuntime = null
+        return true
+    }
+
+    /** Only currently observed USB routes can be configured. A request is NOT hardware proof. */
+    fun requestMixerRate(sampleRate: Int?): Boolean = requestMixerRateWithReadback(sampleRate) != null
+
+    private fun mixerContext(): UsbMixerReadbackFence.Context? {
+        if (mixerManagerReleased || PlayerDependencies.usbDacManager !== this) return null
+        val owner = PlayerDependencies.outputAuthority.value
+        val observed = (routeStatus.value as? AudioRouteStatus.Confirmed)?.device ?: return null
+        if (!owner.isLocal || owner.endpointId != "local_phone" || !isUsbAudioType(observed.androidType) ||
+            (mixerSelectionKnown && selectedMixerIdentity?.id != observed.androidDeviceId)) return null
+        return UsbMixerReadbackFence.Context(owner.revision, manualStallRouteGeneration, observed.androidDeviceId)
+    }
+
+    private fun mixerProfileKey(profile: AudioMixerAttributes): UsbMixerReadbackFence.Profile =
+        UsbMixerReadbackFence.Profile(profile.format.sampleRate, profile.format.encoding,
+            profile.format.channelMask, profile.format.channelIndexMask,
+            profile.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT)
+
+    /** Read-only advertised HAL capabilities, not an exclusive lease or DAC measurement. */
+    fun inspectTier2AdvertisedProfiles(): List<String> = inspectTier2Profiles().map {
+        "${it.sampleRateHz} Hz · PCM ${when (it.encoding) { 2 -> 16; 21 -> 24; else -> 32 }} bit · máscara ${it.channelMask}/${it.channelIndexMask}"
+    }
+
+    @Synchronized fun inspectTier2Profiles(): List<org.michimusic.player.wave2.Tier2MixerProfileSpec> {
+        if (android.os.Build.VERSION.SDK_INT < 34 || isRecoveryRequired) return emptyList()
+        val captured = mixerContext() ?: return emptyList()
+        val manager = audioManager ?: return emptyList()
+        val attrs = mediaAttributes ?: return emptyList()
+        return runCatching {
+            val device = liveMixerDevice(captured.deviceId) ?: return@runCatching emptyList()
+            val identity = device.mixerIdentity()
+            // DIAG04 read-only production consumer uses the very same public HAL
+            // adapter as admission. No instrument is needed to inspect profiles.
+            val inspection = org.michimusic.player.wave2.AndroidTier2PlatformMixerPort(
+                manager, mixerWorker, mediaAttributes = attrs).inspect(identity.id, identity.address)
+                ?: return@runCatching emptyList()
+            val profiles = inspection.supported.filter {
+                it.isBitPerfectBehavior && it.encoding in setOf(2,21,22) &&
+                    it.sampleRateHz in 8_000..384_000 && it.channelMask in setOf(4,12) && it.channelIndexMask == 0 &&
+                    isTier2RateEligibleForSession(device.id, it.sampleRateHz)
+            }
+            if (mixerContext() != captured || liveMixerDevice(identity.id)?.mixerIdentity() != identity)
+                emptyList() else profiles
+        }.getOrDefault(emptyList())
+    }
+
+    /** A single synchronous transaction; the standard mixer never selects BIT_PERFECT. */
+    @Synchronized fun requestMixerRateWithReadback(sampleRate: Int?, expectedContext: UsbMixerReadbackFence.Context? = null): UsbMixerReadbackFence.Ticket? {
+        val write = mixerReadback.beginWrite()
+        if (tier2QualificationRuntime != null || org.michimusic.player.wave2.Wave2ProcessHalQualificationFence.shared.isReserved()) {
+            _mixerState.value = _mixerState.value.copy(message = "Calificación HAL pendiente de limpieza; no cambiar mezclador")
+            return null
+        }
+        if (android.os.Build.VERSION.SDK_INT < 34) {
+            _mixerState.value = _mixerState.value.copy(message = "Requiere Android 14 o posterior")
+            return null
+        }
+        val captured = mixerContext()
+        if (captured == null || (expectedContext != null && captured != expectedContext)) {
+            _mixerState.value = _mixerState.value.copy(message = "Reproduce por USB local y confirma la ruta primero")
+            return null
+        }
+        val manager = audioManager ?: return null
+        val attrs = mediaAttributes ?: return null
+        val device = runCatching { liveMixerDevice(captured.deviceId) }.getOrNull() ?: return null
+        val identity = device.mixerIdentity()
+        if (!defaultMixerLease.acquire(identity, captured.ownerRevision)) {
+            _mixerState.value = _mixerState.value.copy(message = "Otro transporte USB posee la sesión o hay limpieza pendiente")
+            return null
+        }
+        return try { runCatching {
+            val before = manager.getPreferredMixerAttributes(attrs, device)
+            if (before != null && before.mixerBehavior != AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT) return@runCatching null
+            val match = if (sampleRate == null) null else manager.getSupportedMixerAttributes(device)
+                .firstOrNull { it.mixerBehavior == AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT &&
+                    it.format.sampleRate == sampleRate }
+            if (sampleRate != null && match == null) {
+                _mixerState.value = _mixerState.value.copy(message = "No hay perfil normal para esta frecuencia")
+                return@runCatching null
+            }
+            val expected = match?.let(::mixerProfileKey)
+            if (mixerContext() != captured || liveMixerDevice(identity.id)?.mixerIdentity() != identity) return@runCatching null
+            if (defaultMixerLease.mutationPossible && !defaultMixerLease.mayClear(before?.let(::mixerProfileKey))) {
+                _mixerState.value = _mixerState.value.copy(message = "Preferencia externa; no se sobrescribe automáticamente")
+                return@runCatching null
+            }
+            if (org.michimusic.player.wave2.Wave2ProcessHalQualificationFence.shared.isReserved()) return@runCatching null
+            defaultMixerLease.beforeWrite(expected, before?.let(::mixerProfileKey))
+            val accepted = if (match == null) manager.clearPreferredMixerAttributes(attrs, device)
+                else manager.setPreferredMixerAttributes(attrs, device, match)
+            val observed = manager.getPreferredMixerAttributes(attrs, device)?.let(::mixerProfileKey)
+            val present = liveMixerDevice(identity.id)?.mixerIdentity() == identity
+            if (present && observed == null) defaultMixerLease.releaseAfterVerifiedClear(identity, null)
+            val ticket = mixerReadback.commit(write, captured, mixerContext(), expected, observed,
+                accepted && present)
+            if (ticket == null) {
+                _mixerState.value = _mixerState.value.copy(message = "Preferencia no confirmada por Android; estado incierto")
+                return@runCatching null
+            }
+            val key = "rate_${device.productName}_${device.type}"
+            if (sampleRate == null) mixerPreferences.edit().remove(key).apply()
+            else mixerPreferences.edit().putInt(key, sampleRate).apply()
+            _mixerState.value = _mixerState.value.copy(requestedRate = sampleRate,
+                message = if (sampleRate == null) "Última eliminación confirmada en Android"
+                else "Última solicitud HAL confirmada; esperando nueva salida. DAC físico no medido")
+            ticket
+        }.getOrElse { error ->
+            mixerReadback.revoke(write)
+            _mixerState.value = _mixerState.value.copy(message = "No se pudo confirmar: ${error.javaClass.simpleName}")
+            null
+        } } finally {
+            defaultMixerLease.releaseIfNeverMutated()
+            if (mixerContext() != captured) scheduleOwnedMixerReconciliation()
+        }
+    }
+
+    /** Re-read HAL off the UI thread; null/throw is not successful observation of a missing DAC. */
+    @Synchronized fun isMixerReadbackCurrent(ticket: UsbMixerReadbackFence.Ticket): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 34 || !mixerReadback.isCurrent(ticket, mixerContext())) return false
+        val manager = audioManager ?: return false
+        val attrs = mediaAttributes ?: return false
+        val device = runCatching { liveMixerDevice(ticket.context.deviceId) }.getOrNull() ?: run {
+            mixerReadback.revoke(ticket.revision); return false
+        }
+        val identity = device.mixerIdentity()
+        if (!defaultMixerLease.acquire(identity, ticket.context.ownerRevision)) {
+            mixerReadback.revoke(ticket.revision); return false
+        }
+        val matches = try { runCatching {
+            val actual = manager.getPreferredMixerAttributes(attrs, device)?.let(::mixerProfileKey)
+            val present = liveMixerDevice(identity.id)?.mixerIdentity() == identity
+            if (present && actual == null) defaultMixerLease.releaseAfterVerifiedClear(identity, null)
+            present && mixerReadback.matches(ticket, mixerContext(), actual)
+        }.getOrDefault(false) } finally { defaultMixerLease.releaseIfNeverMutated() }
+        if (!matches) mixerReadback.revoke(ticket.revision)
+        return matches
+    }
+
+    private fun refreshMixerCaps(desired: AudioDeviceInfo?) {
+        noteMixerSelection(desired) // worker clears only an owned preference
         lastMixerDevice = desired
         val rates = if (android.os.Build.VERSION.SDK_INT >= 34 && desired != null && isUsbAudioType(desired.type)) {
             // Filter out optional BIT_PERFECT profiles: an ordinary rate choice
@@ -306,6 +699,14 @@ class UsbDacManager(
         }
 
         val connectedIds = descriptors.map { it.androidDeviceId }.toSet()
+        if (lastManualStallPhysicalOutputs.getAndSet(connectedIds) != connectedIds) {
+            manualStallRouteEpoch.incrementAndGet()
+        }
+        // A physically removed DAC invalidates its HAL preference and rejected-rate lease.
+        lastMixerDevice?.takeIf { isUsbAudioType(it.type) && it.id !in connectedIds }?.let { lost ->
+            scheduleOwnedMixerReconciliation()
+            tier2Exclusions.clearDevice(lost.id)
+        }
         val explicitId = _selectedDeviceId.value
         val lostId = missingSelectedUsbOutput(explicitId, lastKnownUsbDeviceId, connectedIds)
         if (lostId != null && !recoveryRequired) {
@@ -416,6 +817,7 @@ class UsbDacManager(
         authorizedSpeakerId = null
         issuedRouteRequest = false // explicit reselect is a genuine retry
         _selectedDeviceId.value = deviceId
+        manualStallRouteEpoch.incrementAndGet()
         scanDevices()
     }
 
@@ -425,6 +827,7 @@ class UsbDacManager(
         pendingSpeakerRecoveryId = null
         authorizedSpeakerId = null
         _selectedDeviceId.value = null
+        manualStallRouteEpoch.incrementAndGet()
         scanDevices()
     }
 
@@ -449,6 +852,7 @@ class UsbDacManager(
             return false
         }
         pendingSpeakerRecoveryId = speaker.androidDeviceId
+        recoveredSpeakerMinGeneration = SignalTruthAudioRouteGenerationPolicy.nextRecoveryGenerationFloor()
         authorizedSpeakerId = speaker.androidDeviceId
         return true
     }
@@ -480,6 +884,7 @@ class UsbDacManager(
     }
 
     fun release() {
+        closeOwnedMixerLifecycle()
         source.removeListener(deviceChangeListener)
         if (source is SystemAudioDeviceSource) {
             source.release()

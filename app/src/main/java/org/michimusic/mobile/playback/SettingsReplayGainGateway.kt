@@ -12,9 +12,17 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.michimusic.player.ReplayGainAudioProcessor
 import org.michimusic.player.PlayerDependencies
 import org.michimusic.player.ReplayGainMode
 import org.michimusic.player.ReplayGainPreAmp
+
+internal data class SettingsReplayGainReadback(
+    val processor: ReplayGainAudioProcessor, val revision: Long,
+    val edit: SettingsReplayGainEdit? = null,
+)
 
 /** The original michi_settings preferences remain the only persistence authority.
  * No service, polling loop or DSP engine is created by opening Settings.
@@ -30,6 +38,10 @@ internal class SettingsReplayGainGateway(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("michi_settings", Context.MODE_PRIVATE)
     private val keys = setOf("replaygain_mode", "replaygain_preamp_with", "replaygain_preamp_without")
+
+    // Serialize the save and its PCM revision receipt together, including saves from Settings.
+    private val saveMutex = Mutex()
+    private var configuredReadback: SettingsReplayGainReadback? = null
 
     private val adapter = object : SettingsReplayGainTransactionPort {
         override suspend fun read(): SettingsReplayGainSnapshot = withContext(Dispatchers.IO) {
@@ -52,13 +64,21 @@ internal class SettingsReplayGainGateway(context: Context) {
                 val authority = PlayerDependencies.outputAuthority.value
                 if (!authority.isLocal || authority.endpointId != "local_phone" ||
                     PlayerDependencies.replayGainProcessor == null) return@withContext null
-                PlayerDependencies.configureReplayGain(value.mode,
+                val processor = PlayerDependencies.replayGainProcessor ?: return@withContext null
+                configuredReadback = null
+                val revision = processor.configureWithReceiptRevision(value.mode,
                     ReplayGainPreAmp(with = value.withTagsDb, without = value.withoutTagsDb))
                 val observed = PlayerDependencies.replayGainPreAmp
                 val configured = PlayerDependencies.replayGainMode == value.mode &&
                     kotlin.math.abs(observed.with - value.withTagsDb) < .01f &&
                     kotlin.math.abs(observed.without - value.withoutTagsDb) < .01f
-                if (configured) PlayerDependencies.signalTruthTracker?.recompute()
+                if (configured) {
+                    if (PlayerDependencies.replayGainProcessor === processor &&
+                        PlayerDependencies.outputAuthority.value == authority) {
+                        configuredReadback = SettingsReplayGainReadback(processor, revision)
+                    }
+                    PlayerDependencies.signalTruthTracker?.recompute()
+                }
                 configured
             }
     }
@@ -84,5 +104,16 @@ internal class SettingsReplayGainGateway(context: Context) {
      * the atomic update rather than leaving a preference ahead of the processor.
      */
     suspend fun save(edit: SettingsReplayGainEdit): SettingsReplayGainReceipt =
-        withContext(NonCancellable) { transaction.save(edit) }
+        saveWithReadback(edit).first
+
+    suspend fun saveWithReadback(edit: SettingsReplayGainEdit):
+        Pair<SettingsReplayGainReceipt, SettingsReplayGainReadback?> = withContext(NonCancellable) {
+        saveMutex.withLock {
+            configuredReadback = null
+            val receipt = transaction.save(edit)
+            val proof = configuredReadback.takeIf { receipt.status == SettingsReplayGainSaveStatus.CONFIGURED }
+            configuredReadback = null
+            receipt to proof?.copy(edit = edit)
+        }
+    }
 }

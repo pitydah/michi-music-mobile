@@ -7,7 +7,7 @@ import java.util.concurrent.atomic.AtomicLong
  * A receipt describes rendered PCM in the phone's software pipeline, never DAC output.
  * Control changes/Media3 flush invalidate earlier evidence before new gain is published.
  */
-internal class ReplayGainRenderEvidence {
+internal class ReplayGainRenderEvidence(private val nowNanos: () -> Long = android.os.SystemClock::elapsedRealtimeNanos) {
     internal data class Receipt(
         val revision: Long,
         val processedFrames: Long,
@@ -18,17 +18,21 @@ internal class ReplayGainRenderEvidence {
     private val requestedRevision = AtomicLong(0L)
     @Volatile private var lastReceipt: Receipt? = null
 
-    fun invalidate() {
+    private var observedAtNanos: Long? = null
+
+    @Synchronized fun invalidate() {
         requestedRevision.incrementAndGet()
         lastReceipt = null
+        observedAtNanos = null
     }
 
     fun captureRevision(): Long = requestedRevision.get()
 
     /** Called once per completed PCM buffer, not for each sample. */
-    fun confirm(revision: Long, frames: Int, remaining: Int, gain: Float) {
+    @Synchronized fun confirm(revision: Long, frames: Int, remaining: Int, gain: Float) {
         if (frames <= 0 || remaining < 0 || !gain.isFinite() || gain < 0f) return
         if (revision != requestedRevision.get()) return
+        observedAtNanos = nowNanos()
         val previous = lastReceipt
         // Once settled, retain one immutable proof without allocating on each audio buffer.
         if (previous?.revision == revision && previous.rampFramesRemaining == 0) return
@@ -41,10 +45,17 @@ internal class ReplayGainRenderEvidence {
     }
 
     /** Fail closed if a control change races with observation. */
-    fun snapshot(): Receipt? {
+    @Synchronized fun snapshot(): Receipt? {
         val before = requestedRevision.get()
         val receipt = lastReceipt
         val after = requestedRevision.get()
         return receipt?.takeIf { it.revision == before && before == after && it.processedFrames > 0L }
+    }
+
+    @Synchronized fun freshSnapshot(expectedRevision: Long, maxAgeNanos: Long = 3_000_000_000L): Receipt? {
+        val receipt = snapshot()?.takeIf { it.revision == expectedRevision } ?: return null
+        val observed = observedAtNanos ?: return null
+        val age = nowNanos() - observed
+        return receipt.takeIf { maxAgeNanos >= 0 && age in 0L..maxAgeNanos }
     }
 }

@@ -19,9 +19,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.michimusic.data.cache.HistoryEntity
 import org.michimusic.core.models.Track
+import org.michimusic.player.wave2.Wave2CueProgram
+import org.michimusic.player.wave2.Wave2CuePersistencePolicy
+import org.michimusic.player.wave2.Wave2CueQueueMutationPolicy
+import org.michimusic.player.wave2.Wave2CuePlaybackCommitPolicy
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "MichiAudio"
 
@@ -46,6 +53,60 @@ class AudioController(
     private var pendingQueueTracks: List<Track>? = null
     private var pendingStartIndex: Int = 0
     private var pendingAutoPlay: Boolean = false
+    // Serializes asynchronous SQLite queue snapshots. An older IO completion
+    // cannot overwrite a newer clear after an ephemeral CUE program starts.
+    private val queueSaveEpoch = AtomicLong(0L)
+    private val queueSaveMutex = Mutex()
+    /** Remains set during asynchronous MediaSession acceptance of a CUE queue. */
+    private var cueQueueNonDurable = false
+    /** One-shot pending CUE auto-play, released only on a service-rebuilt timeline.
+     * Never reused after a normal queue action, pause, or owner change.
+     */
+    private var pendingCueCommit: Wave2CuePlaybackCommitPolicy.Request? = null
+
+    private fun isCueQueue(): Boolean = cueQueueNonDurable ||
+        Wave2CueQueueMutationPolicy.isCueSession(_state.value.queue.map { it.id })
+
+    private fun settleCueCommit(ctrl: MediaController) {
+        val pending = pendingCueCommit ?: return
+        val owner = PlayerDependencies.outputAuthority.value
+        val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
+        val count = ctrl.mediaItemCount
+        val observed = if (count in 1..99) (0 until count).map { idx ->
+            val item = ctrl.getMediaItemAt(idx)
+            val extras = item.mediaMetadata.extras
+            Wave2CuePlaybackCommitPolicy.Observed(
+                Wave2CuePlaybackCommitPolicy.Clip(
+                    mediaId = item.mediaId,
+                    queueEntryId = extras?.getString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID).orEmpty(),
+                    uri = item.localConfiguration?.uri?.toString().orEmpty(),
+                    startMs = item.clippingConfiguration.startPositionMs,
+                    endMs = item.clippingConfiguration.endPositionMs,
+                ),
+                serviceVerified = extras?.getBoolean(
+                    PlaybackMediaMetadata.EXTRA_CUE_SERVICE_RESOLVED, false) == true,
+            )
+        } else emptyList()
+        val decision = if (!owner.isLocal || owner.endpointId != "local_phone" ||
+            !intent.localAllowed || intent.pending) {
+            Wave2CuePlaybackCommitPolicy.Decision.REJECTED
+        } else Wave2CuePlaybackCommitPolicy.evaluate(
+            pending, observed, ctrl.currentMediaItemIndex, owner.revision, intent.generation,
+        )
+        when (decision) {
+            Wave2CuePlaybackCommitPolicy.Decision.ACCEPTED -> {
+                pendingCueCommit = null
+                // A MediaSession resolution receipt, NOT a proof of DAC audio.
+                ctrl.play()
+            }
+            Wave2CuePlaybackCommitPolicy.Decision.REJECTED -> {
+                pendingCueCommit = null
+                ctrl.pause() // never start an unverified or owner-stale CUE
+                Log.w(TAG, "CUE resolution no longer matches the confirmed program")
+            }
+            Wave2CuePlaybackCommitPolicy.Decision.WAITING_FOR_SERVICE -> Unit
+        }
+    }
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -71,6 +132,7 @@ class AudioController(
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
             val ctrl = mediaController ?: return
             reconcileQueueFromController(ctrl)
+            settleCueCommit(ctrl)
         }
 
         // A seek within the same media item can fake an end-of-song listen.
@@ -96,14 +158,21 @@ class AudioController(
                     queue.find { it.id == id }
                 }
             }
-            intelligenceBridge.onTransition(mediaItem?.mediaId, track, queue, index, reason, ctrl.isPlaying)
+            // CUE clips are ephemeral projections, not new physical library rows.
+            // Never accumulate MI listening evidence under a virtual track ID.
+            val isCueVirtual = track?.let { Wave2CueProgram.isCueMediaId(it.id) } == true
+            val physicalListeningTrack = if (isCueVirtual) null else track
+            intelligenceBridge.onTransition(
+                if (isCueVirtual) null else mediaItem?.mediaId,
+                physicalListeningTrack, queue, index, reason, ctrl.isPlaying,
+            )
             if (track != null) {
                 _state.value = _state.value.copy(
                     currentTrack = track,
                     queueIndex = if (index >= 0) index else queue.indexOf(track),
                     position = 0L,
                 )
-                recordPlayback(track)
+                if (!Wave2CueProgram.isCueMediaId(track.id)) recordPlayback(track)
             } else if (mediaItem == null && ctrl.mediaItemCount == 0) {
                 _state.value = _state.value.copy(
                     currentTrack = null,
@@ -137,6 +206,7 @@ class AudioController(
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            pendingCueCommit = null
             intelligenceBridge.onError()
             val mapped = PlaybackErrorMapper.mapPlaybackError(error)
             _state.value = _state.value.copy(
@@ -207,6 +277,7 @@ class AudioController(
 
     override fun play() {
         ensureConnected()
+        if (pendingCueCommit != null) return // do not bypass MediaSession validation
         Log.d(TAG, "play requested")
         mediaController?.play()
     }
@@ -218,19 +289,38 @@ class AudioController(
     override fun playFromUserGesture(): Boolean {
         ensureConnected()
         val ctrl = mediaController ?: return false
+        if (pendingCueCommit != null) return false
         val owner = PlayerDependencies.outputAuthority.value
-        if (!owner.isLocal || owner.endpointId != "local_phone" || ctrl.mediaItemCount <= 0) {
+        val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
+        if (!owner.isLocal || owner.endpointId != "local_phone" || ctrl.mediaItemCount <= 0 ||
+            !intent.localAllowed || intent.pending) {
             return false
         }
         val manager = PlayerDependencies.usbDacManager
-        if (manager?.isRecoveryRequired == true && !manager.recoverToSpeakerAfterManualPlay()) {
-            Log.w(TAG, "USB: salida local segura no disponible; conserva pausa")
-            return false
-        }
+        // Do not consume the USB latch in this client. MediaSession owns the whole transaction.
+        val recoveryPending = manager?.isRecoveryRequired == true
         return try {
+            // Only this dedicated UI path proves an in-app human gesture to MediaSession.
+            Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
             ctrl.play()
-            true
+            // Media3 may remain IDLE after AudioTrack error even when
+            // playWhenReady was already true (no fresh callback to prepare).
+            // This is only reached after explicit user gesture and safe-route gate.
+            if (!recoveryPending && !Wave2UsbExclusiveUiControls.hasPendingAuthorizedResume() && ctrl.playWhenReady &&
+                UsbHotplugResumePolicy.needsPrepare(ctrl.playbackState, ctrl.mediaItemCount)) {
+                ctrl.prepare()
+            }
+            // An explicit Play can synchronously trigger a remote handoff or
+            // invalidate the queue. Do not report it as accepted after revocation.
+            val after = PlayerDependencies.outputAuthority.value
+            if (after != owner ||
+                !org.michimusic.core.intelligence.MichiPlaybackIntentFence.permits(intent.generation)) {
+                ctrl.pause()
+                if (manager?.recoveredSpeakerDeviceId != null) manager.failSpeakerRecovery()
+                false
+            } else true
         } catch (error: RuntimeException) {
+            Wave2InAppManualPlayLease.invalidate()
             // A synchronous rejection cannot be reported as an accepted play request.
             if (manager?.recoveredSpeakerDeviceId != null) manager.failSpeakerRecovery()
             Log.w(TAG, "Play no aceptado por MediaController", error)
@@ -238,7 +328,23 @@ class AudioController(
         }
     }
 
+    /** UI toggle uses current MediaController intent, not a delayed isPlaying snapshot. */
+    fun shouldPauseForUserToggle(): Boolean {
+        // A second tap while rebuilding is Pause/cancel, never another Play.
+        if (Wave2UsbExclusiveUiControls.hasPendingAuthorizedResume()) return true
+        val ctrl = mediaController ?: return _state.value.isPlaying
+        val playbackState = ctrl.playbackState
+        return Wave2UserTogglePolicy.shouldPause(
+            ctrl.isPlaying, ctrl.playWhenReady, playbackState == Player.STATE_BUFFERING,
+            playbackState == Player.STATE_READY,
+            PlayerDependencies.usbDacManager?.isRecoveryRequired == true,
+            Wave2ManualStallUiHint.hasFreshTicket(android.os.SystemClock.elapsedRealtime()),
+        )
+    }
+
     override fun pause() {
+        pendingCueCommit = null // explicit user pause cancels deferred CUE auto-play
+        Wave2InAppManualPlayLease.invalidate()
         ensureConnected()
         Log.d(TAG, "pause requested")
         mediaController?.pause()
@@ -284,6 +390,7 @@ class AudioController(
     }
 
     override fun setShuffleMode(enabled: Boolean) {
+        if (isCueQueue()) return // preserve the user-confirmed CUE track order
         ensureConnected()
         mediaController?.shuffleModeEnabled = enabled
     }
@@ -299,6 +406,7 @@ class AudioController(
     }
 
     override fun toggleShuffle() {
+        if (isCueQueue()) return
         ensureConnected()
         mediaController?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
     }
@@ -332,6 +440,8 @@ class AudioController(
     }
 
     override fun playQueue(tracks: List<Track>, startIndex: Int) {
+        pendingCueCommit = null
+        cueQueueNonDurable = false // explicit normal queue supersedes a virtual program
         val sleepTimerRemainingMs = _state.value.sleepTimerRemainingMs
         val startTrack = tracks.getOrNull(startIndex)
         Log.d(TAG, "playQueue requested")
@@ -353,6 +463,78 @@ class AudioController(
             return
         }
         executePlayQueue(tracks, startIndex, autoPlay = true, sleepTimerRemainingMs, startTrack)
+    }
+
+    /**
+     * First working CUE entry point on the app's actual MediaController.
+     * A caller must supply exact, already authorized LOCAL library rows.
+     * Failures leave the existing session queue untouched; no deferred queue
+     * commands, remote handoffs, automatic permissions or storage scans.
+     * CUE discovery / SAF UI remains deliberately separate.
+     */
+    fun playCueProgram(
+        cueText: String,
+        verifiedLocalFiles: Map<String, Track>,
+        startIndex: Int = 0,
+    ): Boolean {
+        val ctrl = mediaController ?: return false
+        val projected = Wave2CueSessionFactory.project(
+            cueText, verifiedLocalFiles, startIndex,
+        ) ?: return false
+        val before = _state.value
+        val authority = PlayerDependencies.outputAuthority.value
+        val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
+        if (!authority.isLocal || authority.endpointId != "local_phone" ||
+            !intent.localAllowed || intent.pending) return false
+        // This pending ticket is installed BEFORE setMediaItems can callback.
+        // The original unverified client projection must never be auto-played.
+        pendingCueCommit = Wave2CuePlaybackCommitPolicy.Request(
+            clips = projected.items.mapIndexed { index, item ->
+                Wave2CuePlaybackCommitPolicy.Clip(
+                    mediaId = item.mediaId,
+                    queueEntryId = projected.entries[index].entryId,
+                    uri = item.localConfiguration?.uri?.toString().orEmpty(),
+                    startMs = item.clippingConfiguration.startPositionMs,
+                    endMs = item.clippingConfiguration.endPositionMs,
+                )
+            },
+            startIndex = startIndex,
+            outputRevision = authority.revision,
+            intentGeneration = intent.generation,
+        )
+        cueQueueNonDurable = true
+        // Publish the exact queue entries BEFORE Media3 can synchronously
+        // callback onTimelineChanged. Otherwise reconciliation sees the old
+        // queue, fabricates placeholder rows and saves virtual IDs to SQLite.
+        _state.value = PlayerState(
+            currentTrack = projected.tracks[startIndex],
+            queue = projected.tracks,
+            queueEntries = projected.entries,
+            queueIndex = startIndex,
+            isPlaying = false,
+            playbackStatus = PlaybackStatus.Preparing,
+            duration = projected.tracks[startIndex].duration,
+            repeatMode = before.repeatMode,
+            shuffleMode = before.shuffleMode,
+            sleepTimerRemainingMs = before.sleepTimerRemainingMs,
+        )
+        // The MediaSession callback revalidates each clip against a physical
+        // library row. Dispatch rejection is asynchronous, NOT proof of playback.
+        try {
+            ctrl.setMediaItems(projected.items, startIndex, 0L)
+        } catch (failure: RuntimeException) {
+            pendingCueCommit = null
+            _state.value = before
+            cueQueueNonDurable = Wave2CuePersistencePolicy.containsTransientId(before.queue.map { it.id })
+            Log.w(TAG, "CUE queue dispatch was rejected synchronously", failure)
+            return false
+        }
+        // A virtual queue is transient: actively invalidate the former saved
+        // playlist even when no onTimelineChanged callback is emitted.
+        saveCurrentQueueToDb()
+        // Do NOT invoke ctrl.play() here: MediaSession resolution is asynchronous.
+        // settleCueCommit() releases play after the service-rebuilt full timeline.
+        return true
     }
 
     private fun executePendingPlayQueue() {
@@ -378,11 +560,11 @@ class AudioController(
                 position = idx,
             )
         }
-        val mediaItems = tracks.map { track ->
+        val mediaItems = tracks.mapIndexed { index, track ->
             MediaItem.Builder()
                 .setMediaId(LibraryProvider.buildSongId(track.id))
                 .setUri(track.filepath)
-                .setMediaMetadata(PlaybackMediaMetadata.build(track))
+                .setMediaMetadata(PlaybackMediaMetadata.build(track, queueEntryId = entries[index].entryId))
                 .build()
         }
         mediaController?.setMediaItems(mediaItems, startIndex, 0L)
@@ -410,54 +592,52 @@ class AudioController(
             }
             return
         }
-        val currentQueue = _state.value.queue
-        val remainingQueueTracks = currentQueue.toMutableList()
+        // Reconcile by the MediaItem's immutable occurrence token FIRST. ID-only
+        // matching folds repeated tracks (including distinct library owners) into
+        // the first queue row. Media3 carries the token during reorder/gapless.
+        val old = _state.value
+        val remaining = old.queueEntries.toMutableList()
         val reconciled = mutableListOf<Track>()
+        val reconciledEntries = mutableListOf<org.michimusic.core.models.QueueEntry>()
         var modified = false
-
         for (i in 0 until count) {
             val item = ctrl.getMediaItemAt(i)
-            val trackId = LibraryProvider.extractSongId(item.mediaId) ?: item.mediaId
-            val existingIndex = remainingQueueTracks.indexOfFirst { it.id == trackId }
-            if (existingIndex >= 0) {
-                reconciled.add(remainingQueueTracks.removeAt(existingIndex))
-            } else {
-                reconciled.add(
-                    Track(
-                        id = trackId,
-                        title = item.mediaMetadata.title?.toString() ?: "",
-                        artist = item.mediaMetadata.artist?.toString() ?: "",
-                        album = item.mediaMetadata.albumTitle?.toString() ?: "",
-                        filepath = item.localConfiguration?.uri?.toString() ?: "",
-                        duration = 0L,
-                    )
-                )
-                modified = true
-            }
+            val songId = LibraryProvider.extractSongId(item.mediaId) ?: item.mediaId
+            val metadata = item.mediaMetadata.extras
+            val sourceId = metadata?.getString(PlaybackMediaMetadata.EXTRA_SOURCE_ID)
+            val token = SignalTruthQueueEntryPolicy.verifiedEntryId(
+                songId, metadata?.getString(PlaybackMediaMetadata.EXTRA_TRACK_ID),
+                sourceId, metadata?.getString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID),
+            )
+            // Untagged legacy items can be displayed, but never inherit PCM.
+            val matchIndex = SignalTruthQueueEntryPolicy.findRow(
+                remaining, songId, sourceId, token,
+                { it.entryId }, { it.canonicalTrackId }, { it.track.sourceId },
+            )
+            val matched = matchIndex.takeIf { it >= 0 }?.let { remaining.removeAt(it) }
+            val track = matched?.track ?: Track(
+                id = songId,
+                title = item.mediaMetadata.title?.toString() ?: "",
+                artist = item.mediaMetadata.artist?.toString() ?: "",
+                album = item.mediaMetadata.albumTitle?.toString() ?: "",
+                filepath = item.localConfiguration?.uri?.toString() ?: "",
+                duration = 0L,
+                sourceId = sourceId ?: "",
+            ).also { modified = true }
+            reconciled += track
+            reconciledEntries += (matched ?: org.michimusic.core.models.QueueEntry(
+                entryId = token ?: java.util.UUID.randomUUID().toString(),
+                canonicalTrackId = track.id, track = track, position = i,
+            )).copy(position = i)
         }
-
-        if (modified || reconciled != currentQueue) {
+        val rowOrderChanged = reconciledEntries.map { it.entryId } != old.queueEntries.map { it.entryId }
+        if (modified || reconciled != old.queue || rowOrderChanged) {
             val activeIndex = ctrl.currentMediaItemIndex
-            val currentTrack = if (activeIndex in reconciled.indices) reconciled[activeIndex] else null
-            val existingEntries = _state.value.queueEntries.toMutableList()
-            val reconciledEntries = reconciled.mapIndexed { idx, trk ->
-                val matchIdx = existingEntries.indexOfFirst { it.canonicalTrackId == trk.id }
-                if (matchIdx >= 0) {
-                    existingEntries.removeAt(matchIdx).copy(position = idx)
-                } else {
-                    org.michimusic.core.models.QueueEntry(
-                        entryId = java.util.UUID.randomUUID().toString(),
-                        canonicalTrackId = trk.id,
-                        track = trk,
-                        position = idx,
-                    )
-                }
-            }
-            _state.value = _state.value.copy(
+            _state.value = old.copy(
                 queue = reconciled,
                 queueEntries = reconciledEntries,
                 queueIndex = activeIndex,
-                currentTrack = currentTrack ?: _state.value.currentTrack
+                currentTrack = reconciled.getOrNull(activeIndex) ?: old.currentTrack,
             )
             saveCurrentQueueToDb()
         }
@@ -507,6 +687,7 @@ class AudioController(
     }
 
     override fun addToQueue(track: Track) {
+        if (isCueQueue()) return
         val ctrl = mediaController
         if (ctrl == null) {
             pendingCommands.add(PendingQueueCommand.Add(track))
@@ -515,7 +696,7 @@ class AudioController(
         }
         val newQueue = _state.value.queue + track
         val newEntries = _state.value.queueEntries + org.michimusic.core.models.QueueEntry(
-            entryId = "entry_${_state.value.queueEntries.size}_${track.id}",
+            entryId = java.util.UUID.randomUUID().toString(),
             canonicalTrackId = track.id,
             track = track,
             position = newQueue.size - 1,
@@ -524,7 +705,7 @@ class AudioController(
             MediaItem.Builder()
                 .setMediaId(LibraryProvider.buildSongId(track.id))
                 .setUri(track.filepath)
-                .setMediaMetadata(PlaybackMediaMetadata.build(track))
+                .setMediaMetadata(PlaybackMediaMetadata.build(track, queueEntryId = newEntries.last().entryId))
                 .build(),
         )
         _state.value = _state.value.copy(queue = newQueue, queueEntries = newEntries)
@@ -532,6 +713,7 @@ class AudioController(
     }
 
     override fun playNext(track: Track) {
+        if (isCueQueue()) return
         val ctrl = mediaController
         if (ctrl == null) {
             pendingCommands.add(PendingQueueCommand.PlayNext(track))
@@ -545,7 +727,7 @@ class AudioController(
         currentEntries.add(
             insertIndex,
             org.michimusic.core.models.QueueEntry(
-                entryId = "entry_${System.currentTimeMillis()}_${track.id}",
+                entryId = java.util.UUID.randomUUID().toString(),
                 canonicalTrackId = track.id,
                 track = track,
                 position = insertIndex,
@@ -557,7 +739,7 @@ class AudioController(
             MediaItem.Builder()
                 .setMediaId(LibraryProvider.buildSongId(track.id))
                 .setUri(track.filepath)
-                .setMediaMetadata(PlaybackMediaMetadata.build(track))
+                .setMediaMetadata(PlaybackMediaMetadata.build(track, queueEntryId = currentEntries[insertIndex].entryId))
                 .build(),
         )
         _state.value = _state.value.copy(queue = currentQueue, queueEntries = reindexedEntries)
@@ -565,6 +747,7 @@ class AudioController(
     }
 
     override fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (isCueQueue()) return
         val ctrl = mediaController
         if (ctrl == null) {
             val trackId = _state.value.queue.getOrNull(fromIndex)?.id
@@ -594,6 +777,7 @@ class AudioController(
     }
 
     override fun removeFromQueue(index: Int) {
+        if (isCueQueue()) return
         val ctrl = mediaController
         if (ctrl == null) {
             val trackId = _state.value.queue.getOrNull(index)?.id
@@ -619,13 +803,16 @@ class AudioController(
     }
 
     override fun clearQueue() {
+        pendingCueCommit = null
         ensureConnected()
         Log.d(TAG, "clearQueue requested")
         pendingQueueTracks = null
         mediaController?.stop()
         mediaController?.clearMediaItems()
         cancelSleepTimer()
+        cueQueueNonDurable = false
         _state.value = PlayerState()
+        saveCurrentQueueToDb()
     }
 
     fun restoreQueue(
@@ -638,6 +825,14 @@ class AudioController(
         locationIds: List<String?> = emptyList(),
     ) {
         if (tracks.isEmpty()) return
+        // A legacy build might have stored virtual CUE rows in SQLite. Never
+        // turn those rows into apparently physical tracks after a cold start.
+        if (Wave2CuePersistencePolicy.containsTransientId(tracks.map { it.id })) {
+            saveCurrentQueueToDb() // clears the stale record on an empty startup queue
+            return
+        }
+        pendingCueCommit = null
+        cueQueueNonDurable = false // restored physical row queue is durable
         val entries = tracks.mapIndexed { idx, t ->
             val persistedEntryId = entryIds.getOrNull(idx)?.takeIf { it.isNotBlank() }
             val persistedLocationId = locationIds.getOrNull(idx)?.takeIf { it.isNotBlank() }
@@ -661,6 +856,7 @@ class AudioController(
     }
 
     fun release() {
+        pendingCueCommit = null
         intelligenceBridge.release()
         stopPositionUpdates()
         cancelSleepTimer()
@@ -673,19 +869,26 @@ class AudioController(
     private fun saveCurrentQueueToDb() {
         val appDao = PlayerDependencies.appDao ?: return
         val s = _state.value
+        val saveEpoch = queueSaveEpoch.incrementAndGet()
+        val transient = cueQueueNonDurable ||
+            Wave2CuePersistencePolicy.containsTransientId(s.queue.map { it.id })
+        // No persistent reconstruction of a sliced physical file is possible.
+        // Clear ALL queue columns atomically if any virtual CUE row is present.
+        val record = org.michimusic.data.cache.QueueEntity(
+            trackIds = if (transient) "" else s.queue.joinToString(",") { it.id },
+            startIndex = if (transient) 0 else s.queueIndex.coerceAtLeast(0),
+            positionMs = if (transient) 0L else s.position,
+            repeatMode = if (transient) 0 else s.repeatMode,
+            shuffleMode = if (transient) false else s.shuffleMode,
+            entryIds = if (transient) "" else s.queueEntries.joinToString(",") { it.entryId },
+            locationIds = if (transient) "" else s.queueEntries.joinToString(",") { it.locationId ?: "" },
+        )
         scope.launch {
             withContext(Dispatchers.IO) {
-                appDao.saveQueue(
-                    org.michimusic.data.cache.QueueEntity(
-                        trackIds = s.queue.joinToString(",") { it.id },
-                        startIndex = s.queueIndex.coerceAtLeast(0),
-                        positionMs = s.position,
-                        repeatMode = s.repeatMode,
-                        shuffleMode = s.shuffleMode,
-                        entryIds = s.queueEntries.joinToString(",") { it.entryId },
-                        locationIds = s.queueEntries.joinToString(",") { it.locationId ?: "" },
-                    )
-                )
+                queueSaveMutex.withLock {
+                    if (saveEpoch != queueSaveEpoch.get()) return@withLock
+                    appDao.saveQueue(record)
+                }
             }
         }
     }

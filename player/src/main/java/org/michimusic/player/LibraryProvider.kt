@@ -12,6 +12,9 @@ import org.michimusic.core.models.Artist
 import org.michimusic.core.models.Playlist
 import org.michimusic.core.models.Track
 import org.michimusic.core.models.TrackSource
+import org.michimusic.player.wave2.Wave2CueProgram
+import org.michimusic.player.wave2.Wave2CueBatchPolicy
+import org.michimusic.player.wave2.Wave2CueSessionReceipt
 
 import org.michimusic.data.repository.LocalMediaRepository
 
@@ -278,7 +281,157 @@ class LibraryProvider(
         return null
     }
 
+    /** Re-resolves a CUE clip against an independently enumerated physical
+     * local library row. MediaSession callers cannot invent source URI, owner,
+     * range or queue evidence by filling MediaMetadata.extras themselves.
+     * CUE filenames are NEVER interpreted as filesystem paths.
+     */
+    private suspend fun resolveVerifiedCueClip(item: MediaItem,
+        inspectedM4a: MutableMap<String, String?> = mutableMapOf()): MediaItem? {
+        val authority = PlayerDependencies.outputAuthority.value
+        if (!authority.isLocal || authority.endpointId != "local_phone" ||
+            !org.michimusic.core.intelligence.MichiPlaybackIntentFence.permits()) return null
+        val virtualId = extractSongId(item.mediaId) ?: return null
+        if (!Wave2CueProgram.isCueMediaId(virtualId)) return null
+        val extras = item.mediaMetadata.extras ?: return null
+        val physicalId = extras.getString(PlaybackMediaMetadata.EXTRA_CUE_PHYSICAL_TRACK_ID)
+            ?.takeIf { it.isNotBlank() } ?: return null
+        val cueFile = extras.getString(PlaybackMediaMetadata.EXTRA_CUE_FILE) ?: return null
+        val cueTrackNumber = extras.getInt(PlaybackMediaMetadata.EXTRA_CUE_TRACK_NUMBER, 0)
+        val requestedSource = extras.getString(PlaybackMediaMetadata.EXTRA_SOURCE_ID) ?: return null
+        val occurrence = SignalTruthQueueEntryPolicy.verifiedEntryId(
+            virtualId, extras.getString(PlaybackMediaMetadata.EXTRA_TRACK_ID),
+            requestedSource, extras.getString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID),
+        ) ?: return null
+        val requestedUri = item.localConfiguration?.uri?.toString() ?: return null
+        val startMs = item.clippingConfiguration.startPositionMs
+        val endMs = item.clippingConfiguration.endPositionMs
+        // SAF rows must be resolved against the current index even if the
+        // media browser still has a cached Track. MediaStore remains on its
+        // original resolver. The whole program receives a fresh read probe below.
+        val uri = Uri.parse(requestedUri)
+        val isSaf = uri.scheme == "content" && requestedSource.isNotBlank() &&
+            try { android.provider.DocumentsContract.isDocumentUri(context, uri) }
+            catch (cancelled: java.util.concurrent.CancellationException) { throw cancelled }
+            catch (_: RuntimeException) { return null }
+        val indexed = if (isSaf) {
+            val row = PlayerDependencies.trackDao?.getTrackBySource(requestedSource, physicalId)
+                ?.toTrack() ?: return null
+            listOf(row)
+        } else {
+            val candidates = cachedTracks.filter { it.id == physicalId && it.sourceId == requestedSource }
+            if (candidates.isEmpty())
+                PlayerDependencies.trackDao?.getTracksById(physicalId)?.map { it.toTrack() }.orEmpty()
+            else candidates
+        }
+        val matches = indexed.filter { physical ->
+            physical.id == physicalId && physical.sourceId == requestedSource &&
+                physical.source == TrackSource.LOCAL &&
+                Wave2CueSessionFactory.uriForOwnedPath(physical.filepath)?.toString() == requestedUri &&
+                Wave2CueSessionReceipt.authorized(
+                    Wave2CueSessionReceipt.Claim(
+                        virtualId, physicalId, requestedSource, cueFile, cueTrackNumber,
+                        requestedUri, startMs, endMs, occurrence,
+                    ),
+                    Wave2CueSessionReceipt.ObservedOwner(
+                        physical.id, physical.sourceId, requestedUri, physical.duration,
+                        local = physical.source == TrackSource.LOCAL,
+                    ),
+                )
+        }
+        // Duplicate library-owner rows are ambiguous even when IDs are equal.
+        if (matches.size != 1) return null
+        val physical = matches.single()
+        val virtual = physical.copy(
+            id = virtualId,
+            title = item.mediaMetadata.title?.toString()?.take(512)?.takeIf { it.isNotBlank() }
+                ?: "Track $cueTrackNumber",
+            artist = item.mediaMetadata.artist?.toString()?.take(512) ?: physical.artist,
+            album = item.mediaMetadata.albumTitle?.toString()?.take(512) ?: physical.album,
+            duration = endMs - startMs,
+            trackNumber = cueTrackNumber,
+            contentHash = "",
+            replayGainTrack = Float.NaN,
+            replayGainAlbum = Float.NaN,
+            observedArtistMbids = emptyList(),
+            observedAlbumArtistMbids = emptyList(),
+            observedRecordingMbids = emptyList(),
+            observedReleaseMbids = emptyList(),
+            observedTagsParsed = false,
+        )
+        // Never trust a client-side local tag across MediaSession. Reconstruct
+        // the exact window only from the verified canonical CUE claim and owner.
+        val exactEnabled = Wave2CueExactMediaSourceFactory.enabled()
+        // Inspect only the independently verified physical URI; never follow
+        // the FILE path in the CUE sheet or trust a client-supplied digest/tag.
+        // One bounded, ephemeral cache per atomic program (including negative results).
+        val alacDigest = if (exactEnabled && cueFile.endsWith(".m4a", ignoreCase = true)) {
+            if (inspectedM4a.containsKey(requestedUri)) inspectedM4a[requestedUri]
+            else if (inspectedM4a.size < 16) {
+                org.michimusic.player.wave2.Wave2AlacLocalInspection.digest(context, uri)
+                    .also { inspectedM4a[requestedUri] = it }
+            } else null
+        } else null
+        val exactTag = if (exactEnabled)
+            Wave2CueSessionFactory.verifiedServicePcmTag(item.mediaId, requestedUri, cueFile,
+                startMs, endMs, physical.duration, occurrence, alacDigest) else null
+        return item.buildUpon()
+            .setUri(requireNotNull(Wave2CueSessionFactory.uriForOwnedPath(physical.filepath)))
+            .setTag(exactTag)
+            .setMediaMetadata(PlaybackMediaMetadata.build(
+                virtual,
+                queueEntryId = occurrence,
+                cueReceipt = PlaybackMediaMetadata.CueReceipt(physical.id, cueFile, cueTrackNumber),
+                cueServiceResolved = true,
+            ))
+            .build()
+    }
+
     suspend fun resolveForPlayback(mediaItems: List<MediaItem>): List<MediaItem> {
+        val requestedIds = mediaItems.map { it.mediaId }
+        if (Wave2CueBatchPolicy.containsReservedCue(requestedIds)) {
+            // Unlike ordinary browse expansion, a CUE queue is an atomic
+            // user-confirmed program. One invalid clip revokes the ENTIRE list.
+            if (!Wave2CueBatchPolicy.isCanonicalRequest(requestedIds)) return emptyList()
+            val beforeAuthority = PlayerDependencies.outputAuthority.value
+            val beforeIntent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
+            if (!beforeAuthority.isLocal || beforeAuthority.endpointId != "local_phone" ||
+                !beforeIntent.localAllowed || beforeIntent.pending) return emptyList()
+            val resolvedClips = ArrayList<MediaItem>(mediaItems.size)
+            val receipts = ArrayList<Wave2CueBatchPolicy.VerifiedClip>(mediaItems.size)
+            val inspectedM4a = mutableMapOf<String, String?>()
+            for (requested in mediaItems) {
+                val verified = resolveVerifiedCueClip(requested, inspectedM4a) ?: return emptyList()
+                val extras = verified.mediaMetadata.extras ?: return emptyList()
+                receipts += Wave2CueBatchPolicy.VerifiedClip(
+                    mediaId = verified.mediaId,
+                    queueEntryId = extras.getString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID)
+                        ?: return emptyList(),
+                    physicalTrackId = extras.getString(PlaybackMediaMetadata.EXTRA_CUE_PHYSICAL_TRACK_ID)
+                        ?: return emptyList(),
+                    sourceId = extras.getString(PlaybackMediaMetadata.EXTRA_SOURCE_ID)
+                        ?: return emptyList(),
+                    sourceUri = verified.localConfiguration?.uri?.toString()
+                        ?: return emptyList(),
+                    trackNumber = extras.getInt(PlaybackMediaMetadata.EXTRA_CUE_TRACK_NUMBER, 0),
+                    startMs = verified.clippingConfiguration.startPositionMs,
+                    endMs = verified.clippingConfiguration.endPositionMs,
+                )
+                resolvedClips += verified
+            }
+            if (!Wave2CueBatchPolicy.acceptsWholeProgram(requestedIds, receipts)) return emptyList()
+            // Read each unique SAF URI off-main before the whole queue is admitted.
+            // A revoked grant rejects every clip, including previously verified ones.
+            val access = org.michimusic.player.wave2.Wave2SafAndroidRestorePreflight(context)
+                .inspectResolved(resolvedClips)
+            if (!access.decision.mayRestore) return emptyList()
+            // A handoff may happen during suspended DAO fallback resolution.
+            // A stale local CUE claim must not borrow the new output authority.
+            if (PlayerDependencies.outputAuthority.value != beforeAuthority ||
+                org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot() != beforeIntent)
+                return emptyList()
+            return resolvedClips
+        }
         val resolved = mutableListOf<MediaItem>()
         for (item in mediaItems) {
             val mediaId = item.mediaId
@@ -348,14 +501,37 @@ class LibraryProvider(
                         resolved.add(track.toPlayableSong(mediaId))
                     }
                 }
+                extractSongId(mediaId)?.let(Wave2CueProgram::isCueMediaId) == true -> {
+                    resolveVerifiedCueClip(item)?.let(resolved::add)
+                }
                 extractSongId(mediaId) != null -> {
                     extractSongId(mediaId)?.let { songId ->
-                        val track = cachedTracks.firstOrNull { it.id == songId }
-                            ?: PlayerDependencies.trackDao?.getTracksById(songId)
-                                ?.singleOrNull()?.toTrack()
-                        if (track != null) {
-                            resolved.add(track.toPlayableSong())
-                        }
+                        // Session callbacks replace MediaItems. Preserve the exact
+                        // queue occurrence ONLY after resolving its track/owner/URI.
+                        // Otherwise an A->B->A duplicate could borrow A's PCM.
+                        val incoming = item.mediaMetadata.extras
+                        val requestedSource = incoming?.getString(PlaybackMediaMetadata.EXTRA_SOURCE_ID)
+                        val queueToken = SignalTruthQueueEntryPolicy.verifiedEntryId(
+                            songId, incoming?.getString(PlaybackMediaMetadata.EXTRA_TRACK_ID),
+                            requestedSource, incoming?.getString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID),
+                        )
+                        val candidates = cachedTracks.filter { it.id == songId }
+                        val fallback = if (candidates.isEmpty() ||
+                            (queueToken != null && candidates.none { it.sourceId == requestedSource }))
+                            PlayerDependencies.trackDao?.getTracksById(songId)?.map { it.toTrack() }.orEmpty()
+                        else emptyList()
+                        val requestedUri = item.localConfiguration?.uri
+                        val resolvedTrack = SignalTruthQueueResolutionPolicy.resolve(
+                            songId,
+                            incoming?.getString(PlaybackMediaMetadata.EXTRA_TRACK_ID),
+                            requestedSource,
+                            incoming?.getString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID),
+                            requestedUri?.toString(), requestedUri?.path,
+                            candidates, fallback,
+                        )
+                        if (resolvedTrack != null) resolved.add(resolvedTrack.track.toPlayableSong(
+                            queueEntryId = resolvedTrack.queueEntryId,
+                        ))
                     }
                 }
             }
@@ -404,7 +580,8 @@ class LibraryProvider(
             )
             .build()
 
-    private fun Track.toPlayableSong(contextMediaId: String? = null): MediaItem {
+    private fun Track.toPlayableSong(contextMediaId: String? = null,
+        queueEntryId: String? = null): MediaItem {
         val uri = when {
             filepath.startsWith("content://") || filepath.startsWith("http://") || filepath.startsWith("https://") ->
                 filepath.toUri()
@@ -415,7 +592,7 @@ class LibraryProvider(
         return MediaItem.Builder()
             .setMediaId(mediaId)
             .setUri(uri)
-            .setMediaMetadata(PlaybackMediaMetadata.build(this))
+            .setMediaMetadata(PlaybackMediaMetadata.build(this, queueEntryId = queueEntryId))
             .build()
     }
 }

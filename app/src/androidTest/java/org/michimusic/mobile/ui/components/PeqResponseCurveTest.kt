@@ -14,10 +14,10 @@ class PeqResponseCurveTest {
 
     @Test fun calculatedCurveNeverClaimsThatRealHardwareWasMeasured() {
         compose.setContent {
-            PeqResponseCurve(bands = listOf(PeqBand(1_000f, 4f, 1f)), referenceSampleRate = 48_000)
+            PeqResponseCurve(bands = List(16) { PeqBand(1_000f, 4f, 1f) }, referenceSampleRate = 48_000)
         }
         compose.onNodeWithTag("peq_calculated_curve").assertExists()
-        compose.onNode(hasContentDescription("Curva teórica calculada de seis filtros paramétricos, frecuencia de referencia 48000 Hz. No mide el sonido ni confirma el efecto activo"))
+        compose.onNode(hasContentDescription("Curva teórica calculada de 16 filtros paramétricos, frecuencia de referencia 48000 Hz. No mide el sonido ni confirma el efecto activo"))
             .assertExists()
     }
 }

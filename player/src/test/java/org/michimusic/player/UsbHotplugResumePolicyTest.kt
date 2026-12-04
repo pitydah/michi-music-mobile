@@ -47,4 +47,35 @@ class UsbHotplugResumePolicyTest {
         assertFalse(UsbHotplugResumePolicy.isOutputFailure(4001))
         assertFalse(UsbHotplugResumePolicy.isOutputFailure(2000))
     }
+
+    @Test fun noAutomaticSpeakerFallbackWhenOnlyExternalOutputsArePresent() {
+        val usbA = OutputDescriptor(100, "DAC A", AudioDeviceInfo.TYPE_USB_DEVICE)
+        val usbB = OutputDescriptor(101, "DAC B", AudioDeviceInfo.TYPE_USB_DEVICE)
+        assertNull(UsbHotplugResumePolicy.safePhoneSpeaker(listOf(usbA, usbB)))
+        assertNull(UsbHotplugResumePolicy.safePhoneSpeaker(emptyList()))
+    }
+
+    @Test fun staleNativeDeviceCannotSatisfyManualRecovery() {
+        assertFalse(UsbHotplugResumePolicy.nativeSpeakerMatches(3, 3, AudioDeviceInfo.TYPE_USB_DEVICE))
+        assertFalse(UsbHotplugResumePolicy.nativeSpeakerMatches(null, 3, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+        assertFalse(UsbHotplugResumePolicy.nativeSpeakerMatches(3, null, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER))
+    }
+
+    @Test fun routeElsewhereEvidenceCannotBeMistakenForRecoveredSpeaker() {
+        val speaker = OutputDescriptor(2, "Phone", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val usb = OutputDescriptor(8, "USB", AudioDeviceInfo.TYPE_USB_DEVICE)
+        assertTrue(UsbHotplugResumePolicy.recoveredSpeakerMismatch(
+            AudioRouteStatus.RoutedElsewhere(speaker, usb, 10L), 2))
+        assertFalse(UsbHotplugResumePolicy.recoveredSpeakerMismatch(
+            AudioRouteStatus.RoutedElsewhere(speaker, usb, 10L), 3))
+        assertFalse(UsbHotplugResumePolicy.recoveredSpeakerMismatch(
+            AudioRouteStatus.Requested(speaker), 2))
+    }
+
+    @Test fun renderingFailureRangeIsClosedAndNotAPlaylistError() {
+        assertFalse(UsbHotplugResumePolicy.isOutputFailure(4999))
+        assertTrue(UsbHotplugResumePolicy.isOutputFailure(5000))
+        assertTrue(UsbHotplugResumePolicy.isOutputFailure(5999))
+        assertFalse(UsbHotplugResumePolicy.isOutputFailure(6000))
+    }
 }

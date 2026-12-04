@@ -3,17 +3,31 @@ package org.michimusic.mobile.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
+import org.michimusic.player.AudioModeManager
+import org.michimusic.player.AudioRouteStatus
+import org.michimusic.mobile.playback.AudioModeQuickStatus
+import org.michimusic.mobile.playback.ControlFeedbackContext
+import org.michimusic.mobile.playback.ControlReadbackEvidence
+import org.michimusic.mobile.playback.SignalTruthEditorKind
+import org.michimusic.mobile.playback.SignalTruthEditorsReadbackCoordinator
+import org.michimusic.mobile.playback.SignalTruthControlFeedbackState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.michimusic.core.models.AudioProcessingMode
@@ -33,12 +47,55 @@ internal fun SignalTruthAudioModeControls() {
     val current by (manager?.currentMode?.collectAsStateWithLifecycle() ?: remember {
         mutableStateOf(AudioProcessingMode.DSP)
     })
-    val coordinator = remember(manager) {
+    var modeTicket by remember(manager, outputAuthority.revision) { mutableStateOf<AudioModeManager.ModeWriteReceipt?>(null) }
+    var proof by remember(manager, outputAuthority.revision) {
+        mutableStateOf<Triple<AudioModeManager.ModeWriteReceipt, ControlFeedbackContext, Int>?>(null)
+    }
+    var pcmLabel by remember(manager, outputAuthority.revision) { mutableStateOf("") }
+    val readback = remember(manager) { SignalTruthEditorsReadbackCoordinator() }
+    val kind = SignalTruthEditorKind.AUDIO_PROCESSING_MODE
+    fun liveContext(): ControlFeedbackContext {
+        val owner = PlayerDependencies.outputAuthority.value
+        val occurrence = PlayerDependencies.playbackEvidenceOccurrence.value
+        val usb = PlayerDependencies.usbDacManager
+        return ControlFeedbackContext(owner.isLocal && owner.endpointId == "local_phone" &&
+            occurrence.isBound && usb?.routeStatus?.value is AudioRouteStatus.Confirmed,
+            owner.revision, occurrence.sessionId, occurrence.mediaEpoch, usb?.manualStallRouteGeneration ?: -1L)
+    }
+    val observedRoute = PlayerDependencies.usbDacManager?.routeStatus?.collectAsStateWithLifecycle()
+    val observedDeviceId = (observedRoute?.value as? AudioRouteStatus.Confirmed)?.device?.androidDeviceId
+    LaunchedEffect(proof, manager, current, outputAuthority, observedDeviceId) {
+        pcmLabel = ""
+        val (ticket, captured, deviceId) = proof ?: return@LaunchedEffect
+        if (current != ticket.mode) return@LaunchedEffect
+        readback.recordCommittedWrite(kind, captured, ticket.revision) ?: return@LaunchedEffect
+        while (true) {
+            val live = liveContext()
+            if (live != captured || PlayerDependencies.audioModeManager !== manager ||
+                (PlayerDependencies.usbDacManager?.routeStatus?.value as? AudioRouteStatus.Confirmed)
+                    ?.device?.androidDeviceId != deviceId) {
+                readback.clearEditor(kind)
+                proof = null
+                break
+            }
+            val receipt = manager?.currentModeReadback(ticket, PlayerDependencies.replayGainProcessor)
+            val projection = readback.projectForEditor(kind, live, ControlReadbackEvidence(
+                engineAcceptedConfig = true, appliedRevision = receipt?.revision ?: -1L,
+                framesProcessedInEpoch = receipt?.frames ?: 0L, hasFreshPcmReceipt = receipt != null))
+            pcmLabel = if (projection.state == SignalTruthControlFeedbackState.APPLIED_CAUSAL) {
+                if (ticket.expectedBypass) "ReplayGain/preamp: PCM local en bypass confirmado."
+                else "ReplayGain/preamp: PCM local bajo el modo seleccionado confirmado."
+            } else projection.statusLabel
+            delay(250L)
+        }
+    }
+    val coordinator = remember(manager, outputAuthority.revision) {
         SignalTruthAudioModeCoordinator(object : AudioModeQuickEngine {
             override fun currentMode(): AudioProcessingMode? = manager?.currentMode?.value
             override fun configure(mode: AudioProcessingMode): Boolean {
                 val target = manager ?: return false
-                target.setMode(mode)
+                if (PlayerDependencies.audioModeManager !== target) return false
+                modeTicket = target.setModeWithReadback(mode)
                 PlayerDependencies.signalTruthTracker?.recompute()
                 return target.currentMode.value == mode
             }
@@ -48,18 +105,32 @@ internal fun SignalTruthAudioModeControls() {
                 SignalTruthLocalAuthorityLease(it.endpointId, it.isLocal, it.revision)
             } })
     }
-    var feedback by remember { mutableStateOf<AudioModeQuickResult?>(null) }
+    var feedback by remember(outputAuthority.revision) { mutableStateOf<AudioModeQuickResult?>(null) }
     val enabled = manager != null && outputAuthority.isLocal && outputAuthority.endpointId == "local_phone"
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Modo de procesamiento", style = MaterialTheme.typography.titleSmall)
         Text("Transparente omite efectos del telefono; no significa bit-perfect.",
             style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-            listOf(AudioProcessingMode.AUTO, AudioProcessingMode.TRANSPARENT,
-                AudioProcessingMode.DSP).forEach { mode ->
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val stacked = signalTruthStackThreeChoices(maxWidth.value, LocalDensity.current.fontScale)
+            val modes = listOf(AudioProcessingMode.AUTO, AudioProcessingMode.TRANSPARENT,
+                AudioProcessingMode.DSP)
+            @Composable fun Choice(mode: AudioProcessingMode, modifier: Modifier) {
                 OutlinedButton(
-                    enabled = enabled, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                    onClick = { feedback = coordinator.choose(SignalDestination.LOCAL, mode) },
+                    enabled = enabled, modifier = modifier.heightIn(min = 48.dp)
+                        .semantics { selected = current == mode },
+                    onClick = {
+                        modeTicket = null
+                        proof = null
+                        pcmLabel = ""
+                        val captured = liveContext()
+                        val deviceId = (PlayerDependencies.usbDacManager?.routeStatus?.value as? AudioRouteStatus.Confirmed)?.device?.androidDeviceId
+                        feedback = coordinator.choose(SignalDestination.LOCAL, mode)
+                        val ticket = modeTicket
+                        if (feedback?.status == AudioModeQuickStatus.CONFIGURED && ticket != null &&
+                            captured.isLocalPhoneOwner && liveContext() == captured && deviceId != null)
+                            proof = Triple(ticket, captured, deviceId)
+                    },
                 ) {
                     Text((if (current == mode) "✓ " else "") + when (mode) {
                         AudioProcessingMode.AUTO -> "Auto"
@@ -68,8 +139,18 @@ internal fun SignalTruthAudioModeControls() {
                     })
                 }
             }
+            if (stacked) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    modes.forEach { Choice(it, Modifier.fillMaxWidth()) }
+                }
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    modes.forEach { Choice(it, Modifier.weight(1f)) }
+                }
+            }
         }
         feedback?.let { Text(it.message, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant) }
+        if (pcmLabel.isNotBlank()) Text(pcmLabel, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
         if (!enabled) Text("Sin autoridad local o sin motor de audio disponible.",
             style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
     }
