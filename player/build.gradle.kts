@@ -1,3 +1,7 @@
+import java.io.File
+import java.security.MessageDigest
+import java.util.Base64
+
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
@@ -22,9 +26,9 @@ android {
             require(source.isFile && source.length() in 1L..4096L)
             val raw = source.readBytes()
             require(raw.size in 1..4096 && raw.all { it.toInt() == 10 || it.toInt() in 32..126 })
-            val hash = java.security.MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it.toInt() and 255) }
+            val hash = MessageDigest.getInstance("SHA-256").digest(raw).joinToString("") { "%02x".format(it.toInt() and 255) }
             require(tier2ProvisionSha?.matches(Regex("[0-9a-f]{64}")) == true && hash == tier2ProvisionSha)
-            java.util.Base64.getEncoder().encodeToString(raw)
+            Base64.getEncoder().encodeToString(raw)
         }.orEmpty()
         buildConfigField("String", "WAVE2_TIER2_PROVISION", "\"$tier2Provision\"")
         buildConfigField("String", "WAVE2_TIER2_PROVISION_SHA256", "\"${tier2ProvisionSha.orEmpty()}\"")
@@ -123,8 +127,8 @@ val wave2Generate = tasks.register<org.gradle.api.tasks.Exec>("generateWave2Prec
     if (wave2PrecisionEnabled.get()) inputs.files(wave2Media3Source)
     outputs.dir(wave2Generated)
     doFirst {
-        val bin = java.io.File(System.getProperty("java.home"), "bin")
-        val javaExe = java.io.File(bin, "java").takeIf { it.isFile } ?: java.io.File(bin, "java.exe")
+        val bin = File(System.getProperty("java.home"), "bin")
+        val javaExe = File(bin, "java").takeIf { it.isFile } ?: File(bin, "java.exe")
         val args = mutableListOf(javaExe.absolutePath, wave2Generator.asFile.absolutePath,
             wave2Generated.get().asFile.absolutePath, if (wave2PrecisionEnabled.get()) "precision" else "stock")
         if (wave2PrecisionEnabled.get()) args.add(wave2Media3Source.singleFile.absolutePath)

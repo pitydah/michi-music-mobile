@@ -38,3 +38,7 @@ Indicadores de fuente candidatos R28.18: D2-S 95,9917%, D3-S 91,0583%; local sin
 3. Reejecutar suites de audio, biblioteca y UI; verificar regresiones de interoperabilidad reciente. Preparar APK de prueba solo después de build válido.
 4. Materializar dependencias lossless con proveniencia y licencias; validar DAC/USB/volumen/foco y Bluetooth en dispositivos con consentimiento. Mantener experimentos USB/Tier2 restringidos y no activar automáticamente playback.
 5. Conservar evidencia por commit y actualizar la matriz únicamente al satisfacer criterios. Sin merge a master ni distribución hasta gates y revisión explícitos.
+
+## Primer CI real — configuración Gradle
+
+Run 47445959546 sobre `35c124ca`: Build Normal, F-Droid, Lint y demás jobs alcanzaron errores de compilación de `player/build.gradle.kts` (7 diagnósticos; JavaPluginExtension `java` oculta el paquete Java dentro de Kotlin DSL). Corrección: imports explícitos `File`, `MessageDigest` y `Base64`, sin variar los pines, hashes, parámetros opt-in ni el generador de Precision Sink. Pendiente el resultado de CI del commit de corrección. No se desactiva ningún gate.
