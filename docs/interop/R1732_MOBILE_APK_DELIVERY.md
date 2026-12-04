@@ -2,15 +2,15 @@
 
 ## Final Ascension IV — 2026-12-04
 
-- **Candidato:** `fix/r1732-post-merge-final-convergence`, HEAD funcional `3bb64fb4`, tests `3f5b9f94`, PR #34 DRAFT.
-- **versionCode:** **921**; `versionName` `0.1.0-alpha` / `0.1.0-alpha-fdroid`.
+- **Candidato:** `fix/r1732-post-merge-final-convergence`, HEAD funcional `43a04f71`, PR #34 DRAFT; CI definitivo 47383671524 9/9 PASS.
+- **versionCode:** **926**; `versionName` `0.1.0-alpha` / `0.1.0-alpha-fdroid`.
 - **Firma:** Android Debug v2, SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
-- **Normal:** 259,222,804 B, `b42385fe34e1504726a403bb51311bdcc2b61bd78f81f60f150639054a596ed2`.
-- **F-Droid:** 259,222,816 B, `baa5bd9baf71c6ba2272f4198572fc0fae3b9b7e61d1b22f5892435fdef9c2fb`.
-- **ZimaOS-CA:** 264,062,892 B, `a244cb135279829dc4431cdc82875d4c7793ef7b965ae1bfb177bb7b9da16366`, CA PEM `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438`.
-- **Frozen-lab CA:** 264,062,892 B, `07d3c3da8ac8e6e9c5140e9daa42409bc7fa9e5912efc24a5e738cbab70054a7`, CA PEM `55c2fb93c8e97cda95414d09e82668f1195d720a6a33251e9b70a09b9476bce8`.
-- **Install/launch:** PASS en `emulator-5554`, PID 6862.
-- **Histórico:** 868/891/898/905/914 preservados.
+- **Normal:** 264,062,822 B, `0476fbf9f904d4da61a6e17b22be7297d7d3b60f8cd2e695527fb7d280492eb5`.
+- **F-Droid:** 259,222,816 B, `6439eacf64285ea308633bc7b6a208c0f011788e2d264355d3d7386b38a4d287`.
+- **ZimaOS-CA:** 264,062,892 B, `536d7165f91de08cf3494ba8d04c6c3b40aa649cf05ba66193e8c8c3f889e916`, CA PEM `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438`.
+- **Frozen-lab CA:** 264,062,892 B, `e2bc09d0410fa66996c06f666ce0ecb2f82fbf087ed09c1df84a5da25814d2c4`, CA PEM `55c2fb93c8e97cda95414d09e82668f1195d720a6a33251e9b70a09b9476bce8`.
+- **Install/launch:** PASS en `emulator-5554`, PID 7994.
+- **Histórico:** 868/891/898/905/914/921 preservados.
 
 ## Final Ascension III — 2026-12-04 (HISTORICAL_ONLY)
 
