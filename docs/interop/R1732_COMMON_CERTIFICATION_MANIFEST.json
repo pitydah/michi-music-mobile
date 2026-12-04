@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "series": "r1.7.3.2",
-  "generated_at_utc": "2026-12-04T01:10:00Z",
+  "generated_at_utc": "2026-12-04T01:25:00Z",
   "verdict": "R1732_FINAL_CANDIDATE_REAL_LAB_PASS_CI_PENDING",
   "server_freeze": {
     "status": "MAIN_INTEGRATED_CI_PASS",
@@ -158,11 +158,15 @@
         "6b662254"
       ],
       "ci": {
-        "run_id": "47237750711",
-        "status": "SUCCESS",
-        "head": "211a28371c477249ed91376d8364d0ced1412950",
-        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47237750711",
-        "note": "9/9 jobs green on 211a2837 (typed RevokedPeer contract fix), including Job G. The later tombstone commit 20fc1f7c is covered by the full Normal unit suite 0108 and the five final-HEAD lab runs; a CI dispatch on the docs HEAD is pending."
+        "run_id": "47240392797",
+        "status": "PENDING",
+        "head": "a4482199",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47240392797",
+        "previous_green": {
+          "run_id": "47237750711",
+          "head": "211a2837",
+          "status": "SUCCESS"
+        }
       },
       "real_lab": {
         "server_image": "michi-micro-server:r1.7.3.2-3511ecbdec",
@@ -197,6 +201,27 @@
           "app normal"
         ],
         "elapsed_seconds": 217
+      },
+      "apk": {
+        "version_code": 891,
+        "version_name": "0.1.0-alpha",
+        "source_head": "20fc1f7c4c644cc280e64a57b71416d35cb7d186",
+        "package_debug": "org.michimusic.mobile.debug",
+        "signer_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
+        "normal": {
+          "path": "app/build/outputs/apk/normal/debug/app-normal-debug.apk",
+          "bytes": 259190036,
+          "sha256": "06b106f87ac84f1bd4c39d504330cd22b85672c2a6b18b9a82c059fe4d62f3f6",
+          "version_name": "0.1.0-alpha"
+        },
+        "fdroid": {
+          "path": "app/build/outputs/apk/fdroid/debug/app-fdroid-debug.apk",
+          "bytes": 259190048,
+          "sha256": "06782422c178fdd56ccf4b7758acbd44f87993d6dac38986a811f23daed7b099",
+          "version_name": "0.1.0-alpha-fdroid"
+        },
+        "install_launch": "PASS on emulator-5554 (PID 23293)",
+        "historical_version_code_preserved": 868
       }
     }
   },
