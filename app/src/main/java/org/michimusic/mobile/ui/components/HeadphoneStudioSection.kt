@@ -65,6 +65,9 @@ fun HeadphoneStudioSection() {
         android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
     )
     var selectedBand by remember { mutableIntStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(state.bands.size) {
+        selectedBand = selectedBand.coerceIn(0, state.bands.lastIndex.coerceAtLeast(0))
+    }
     val canApply = headphonePeqEligible(state, route, audioMode)
     val switchEnabled = headphoneSwitchEnabled(
         config = state,
@@ -119,6 +122,37 @@ fun HeadphoneStudioSection() {
                 modifier = Modifier.testTag("headphone_enable"),
             )
         }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Crossfeed estéreo (auriculares)", fontSize = 12.sp, color = PureWhite)
+            Switch(
+                checked = state.crossfeedEnabled,
+                enabled = !state.legacyBandsTruncated,
+                onCheckedChange = store::setCrossfeedEnabled,
+                modifier = Modifier.testTag("wave2_crossfeed_enabled"),
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Dither TPDF final (DSP local)", fontSize = 12.sp, color = PureWhite)
+            Switch(checked = state.tpdfEnabled, enabled = !state.legacyBandsTruncated,
+                onCheckedChange = store::setTpdfEnabled, modifier = Modifier.testTag("wave2_tpdf_enabled"))
+        }
+        Text("Solo cuantización final de PCM 16/24 bits procesado; sin efectos no añade ruido.",
+            fontSize = 11.sp, color = OnSurfaceVariant)
+        Text("Intensidad Crossfeed: ${(state.crossfeedAmount * 100f).toInt()} %",
+            fontSize = 12.sp, color = PureWhite)
+        MichiFineSlider(
+            value = state.crossfeedAmount,
+            valueRange = 0f..0.30f,
+            onValueChange = { store.setCrossfeedAmount(it, persist = false) },
+            onValueChangeFinished = store::persistCurrent,
+            modifier = Modifier.testTag("wave2_crossfeed_strength"),
+        )
+        Text(
+            "Mezcla acústica variable (0–30 %) después del PEQ. Solo actúa en PCM estéreo local, " +
+                "con perfil habilitado, salida cableada/USB confirmada y modo DSP. " +
+                "No actúa en Michi Stream ni en Sin efectos.",
+            fontSize = 12.sp, color = OnSurfaceVariant,
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             listOf("Neutral", "Warm", "Voice").forEach { preset ->
                 // The rest of the app expresses a single choice with AeroSegmentedChoice.
@@ -152,9 +186,50 @@ fun HeadphoneStudioSection() {
                 )
             }
         }
-        Text("Reserva estimada de headroom: ${studioDbLabel(peqHeadroomDb(state.bands))}", fontSize = 12.sp, color = OnSurfaceVariant)
+        Text("Reserva espectral de referencia (sin cota transitoria; no confirma PCM): ${studioDbLabel(org.michimusic.player.peqEffectiveHeadroomDb(state.bands, state.requestedPreampDb))}", fontSize = 12.sp, color = OnSurfaceVariant)
+        HeadphonePeqHeadroomAdvisory(state.bands)
+        SignalTruthPeqReadbackStatus(state, route, audioMode)
+        HeadphoneOpraImportControl(store, state)
+        state.bands.getOrNull(selectedBand)?.let { band ->
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                org.michimusic.player.wave2.Wave2FilterKind.values().forEach { kind ->
+                    AeroSegmentedChoice(
+                        label = when (kind) {
+                            org.michimusic.player.wave2.Wave2FilterKind.PEAK -> "Campana"
+                            org.michimusic.player.wave2.Wave2FilterKind.LOW_SHELF -> "Low shelf"
+                            org.michimusic.player.wave2.Wave2FilterKind.HIGH_SHELF -> "High shelf"
+                        },
+                        selected = band.kind == kind,
+                        onClick = { store.editBand(selectedBand, band.copy(kind = kind), persist = true) },
+                        treatment = AeroSegmentTreatment.Filter,
+                        testTag = "peq_kind_${kind.name}",
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(8.dp))
         PeqResponseCurve(bands = state.bands, referenceSampleRate = 48_000)
+        Text("Filtros paramétricos: ${state.bands.size}/16", fontSize = 12.sp, color = OnSurfaceVariant)
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Button(
+                enabled = !state.legacyBandsTruncated && state.bands.size < org.michimusic.player.MICHI_PEQ_MAX_BAND_COUNT,
+                onClick = {
+                    store.addPeqBand()
+                    selectedBand = store.state.value.bands.lastIndex.coerceAtLeast(0)
+                },
+                modifier = Modifier.testTag("peq_add_band"),
+            ) { Text("Añadir filtro") }
+            Button(
+                enabled = !state.legacyBandsTruncated && state.bands.size > org.michimusic.player.MICHI_PEQ_BAND_COUNT && selectedBand in state.bands.indices,
+                onClick = {
+                    store.removePeqBand(selectedBand)
+                    selectedBand = selectedBand.coerceAtMost(store.state.value.bands.lastIndex).coerceAtLeast(0)
+                },
+                modifier = Modifier.testTag("peq_remove_band"),
+            ) { Text("Quitar filtro") }
+        }
+
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             state.bands.forEachIndexed { n, band ->

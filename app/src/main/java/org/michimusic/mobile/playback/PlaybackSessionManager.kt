@@ -43,6 +43,7 @@ class PlaybackSessionManager(
     private val registry: PairedDeviceRegistry,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val rtpAndroidContext: android.content.Context? = null,
 ) {
     private val _sessionState = MutableStateFlow(PlaybackSessionState())
     val sessionState: StateFlow<PlaybackSessionState> = _sessionState.asStateFlow()
@@ -142,11 +143,19 @@ class PlaybackSessionManager(
     private var receiverHeartbeatJob: Job? = null
     private var currentReceiverSequence = 1L
     private val rtpAudioSender = org.michimusic.link.rtp.RtpAudioSender()
-    internal var activeReceiverSessionId: String? = null
+    /** Bound only after a successful sender start; never derived from packet counters. */
+    @Volatile internal var activeRtpSenderGeneration: Long = 0L
+        private set
+    internal val activeReceiverRtpSsrc: Long? get() = activeReceiverEffective?.ssrc
+    @Volatile internal var activeReceiverSessionId: String? = null
     internal var activeReceiverSessionToken: String? = null
-    internal var activeReceiverEffective: org.michimusic.link.dto.ReceiverSessionEffectiveDto? = null
+    @Volatile internal var activeReceiverEffective: org.michimusic.link.dto.ReceiverSessionEffectiveDto? = null
     private var isRemoteSelected = false
     private var formatObserverJob: Job? = null
+    /** Android WifiLock is scoped to the ONE active ReceiverLite sender/session. */
+    private val rtpWifiLease = Wave2AndroidRtpWifiLease(rtpAndroidContext)
+    private var rtpWifiMonitorJob: Job? = null
+    private val rtpWifiLeaseRevision = java.util.concurrent.atomic.AtomicLong(0L)
 
     init {
         scope.launch {
@@ -550,7 +559,9 @@ class PlaybackSessionManager(
         }
         org.michimusic.player.PlayerDependencies.stopPcmStreaming()
         val finalMetrics = rtpAudioSender.getMetrics()
+        stopRtpWifiLease()
         rtpAudioSender.stop()
+        activeRtpSenderGeneration = 0L
         val activeEp = _sessionState.value.activeEndpoint
         if (activeEp.type == EndpointType.STREAM_RECEIVER || activeEp.capabilities.contains("AUDIO_OUTPUT")) {
             val client = connectionManager.getClient(activeEp.id)
@@ -693,8 +704,14 @@ class PlaybackSessionManager(
                 intentTicket, localReady)
             originalResult(success, message)
         }
-        nextSessionEpoch()
+        // Preserve both MI-15's immediate intent fence and Signal Truth's
+        // independent epoch against late network replies / transfer callbacks.
+        val handoffEpoch = nextSessionEpoch()
         _activeQueuePlaybackOp.set(null)
+        // One authority fence for ALL output types (phone, ReceiverLite and host).
+        // A network response must not commit a handoff after a newer user action.
+        fun handoffCurrent(): Boolean = SignalTruthReceiverEpochPolicy.isCurrent(
+            handoffEpoch, _sessionEpoch.get())
         if (target.isLocal) {
             // Handoff Remote -> Local (K46D-32)
             val prevEndpoint = _sessionState.value.activeEndpoint
@@ -703,24 +720,29 @@ class PlaybackSessionManager(
             val q = _sessionState.value.queue
             val idx = _sessionState.value.queueIndex
             val pos = _sessionState.value.position
+            // Capture the original session token BEFORE suspension. A newer handoff
+            // may replace activeReceiverSessionToken while pause is in flight.
+            val prevReceiverToken = activeReceiverSessionToken
 
             scope.launch {
+                if (!handoffCurrent()) return@launch
                 // 1. Pause remote first to avoid two simultaneous audible sources (K46D-38)
                 if (_sessionState.value.isRemoteActive) {
                     if (client == null) {
-                        onResult(false, "No hay conexión activa con ${prevEndpoint.name}")
+                        if (handoffCurrent()) onResult(false, "No hay conexión activa con ${prevEndpoint.name}")
                         return@launch
                     }
 
                     if (prevEndpoint.type == EndpointType.STREAM_RECEIVER || prevEndpoint.capabilities.contains("AUDIO_OUTPUT")) {
-                        val tok = activeReceiverSessionToken
                         val patchResult = runCatching {
                             client.patchReceiverLiteSession(
                                 org.michimusic.link.dto.ReceiverSessionPatchRequest(paused = true),
-                                sessionToken = tok
+                                sessionToken = prevReceiverToken
                             )
                         }.getOrElse { Result.failure(it) }
 
+                        // A slow pause of A must not transfer the phone queue after B was selected.
+                        if (!handoffCurrent()) return@launch
                         if (patchResult.isFailure) {
                             onResult(false, "No se pudo pausar el receptor Michi Stream")
                             return@launch
@@ -730,6 +752,7 @@ class PlaybackSessionManager(
                             client.sendPlaybackCommand("pause")
                         }.getOrElse { Result.failure(it) }
 
+                        if (!handoffCurrent()) return@launch
                         if (pauseResult.isFailure) {
                             onResult(false, "No se pudo pausar la reproducción en ${prevEndpoint.name}")
                             return@launch
@@ -737,6 +760,8 @@ class PlaybackSessionManager(
                     }
                 }
 
+                // Before any local mutation, revoke the stale pause callback.
+                if (!handoffCurrent()) return@launch
                 // 2. Prepare local playback queue and position
                 if (q.isNotEmpty()) {
                     audioController?.playQueue(q, idx.coerceAtLeast(0))
@@ -759,7 +784,9 @@ class PlaybackSessionManager(
                 scope.launch(ioDispatcher) {
                     prevClient?.deleteReceiverLiteSession(prevTok)
                 }
+                stopRtpWifiLease()
                 rtpAudioSender.stop()
+                activeRtpSenderGeneration = 0L
                 activeReceiverSessionId = null
                 activeReceiverSessionToken = null
                 activeReceiverEffective = null
@@ -776,9 +803,12 @@ class PlaybackSessionManager(
             }
 
             scope.launch {
+                if (!handoffCurrent()) return@launch
                 val targetHost = client.baseUrl.substringAfter("://").substringBefore(":")
                 val sInfo = runCatching { client.getServerInfo().getOrNull() }.getOrNull()
-                
+                // The server-info request may complete after a subsequent user handoff.
+                if (!handoffCurrent()) return@launch
+
                 val sourceFormat = org.michimusic.player.PlayerDependencies.getActivePcmFormat()
                 if (sourceFormat == null) {
                     onResult(false, "Esperando formato de audio del reproductor local")
@@ -797,6 +827,14 @@ class PlaybackSessionManager(
                 }
 
                 client.createReceiverLiteSession(req).onSuccess { sessionResp ->
+                    if (!handoffCurrent()) {
+                        // The receiver may have created a lease after the user changed output.
+                        // Delete only that orphan lease; never touch an active newer sender.
+                        scope.launch(ioDispatcher) {
+                            runCatching { client.deleteReceiverLiteSession(sessionResp.sessionToken) }
+                        }
+                        return@onSuccess
+                    }
                     val eff = sessionResp.effective
                     // Strict verification: effective parameters must match real audio source format
                     if (eff.sampleRate != sourceFormat.sampleRate ||
@@ -810,14 +848,22 @@ class PlaybackSessionManager(
                         return@onSuccess
                     }
 
-                    // 1. Start and verify RTP sender before activating PCM tap
-                    rtpAudioSender.start(
-                        targetHost = targetHost,
-                        effective = sessionResp.effective,
-                        scope = scope
-                    )
-
-                    if (!rtpAudioSender.isActive) {
+                    // 1. Start and verify RTP sender before activating PCM tap.
+                    // DNS/socket failures must not escape this onSuccess lambda or
+                    // leave an apparently active ReceiverLite session.
+                    val senderStarted = runCatching {
+                        rtpAudioSender.start(
+                            targetHost = targetHost,
+                            effective = sessionResp.effective,
+                            scope = scope
+                        )
+                        rtpAudioSender.isActive
+                    }.getOrDefault(false)
+                    activeRtpSenderGeneration = if (senderStarted)
+                        rtpAudioSender.currentSenderGeneration else 0L
+                    if (!senderStarted) {
+                        // Stop any half-initialized socket; preserve silence on failure.
+                        rtpAudioSender.stop()
                         scope.launch(ioDispatcher) {
                             client.deleteReceiverLiteSession(sessionResp.sessionToken)
                         }
@@ -829,11 +875,13 @@ class PlaybackSessionManager(
                     activeReceiverSessionToken = sessionResp.sessionToken
                     activeReceiverEffective = sessionResp.effective
                     currentReceiverSequence = 1L
+                    beginRtpWifiLease(target.id, sessionResp.sessionId)
 
                     // 2. Only once RTP is active, start PCM tap
+                    val pcmSenderGeneration = activeRtpSenderGeneration
                     org.michimusic.player.PlayerDependencies.startPcmStreaming(
                         listener = { pcmChunk ->
-                            rtpAudioSender.sendPcmChunk(pcmChunk)
+                            rtpAudioSender.sendPcmChunkForGeneration(pcmChunk, pcmSenderGeneration)
                         },
                         sessionToken = sessionResp.sessionToken,
                     )
@@ -866,6 +914,9 @@ class PlaybackSessionManager(
                                     err is org.michimusic.link.errors.LinkException.SessionConflict ||
                                     err is org.michimusic.link.errors.LinkException.ServerError) {
                                     withContext(Dispatchers.Main) {
+                                        if (!handoffCurrent() ||
+                                            activeReceiverSessionId != sessionResp.sessionId)
+                                            return@withContext
                                         selectLocalEndpoint()
                                     }
                                     break
@@ -878,7 +929,8 @@ class PlaybackSessionManager(
                     formatObserverJob?.cancel()
                     formatObserverJob = scope.launch {
                         org.michimusic.player.PlayerDependencies.pcmFormatFlow.collect { newFormat ->
-                            if (newFormat == null || !isRemoteSelected) return@collect
+                            if (newFormat == null || !isRemoteSelected || !handoffCurrent() ||
+                                activeReceiverSessionId != sessionResp.sessionId) return@collect
                             val currentEffective = activeReceiverEffective ?: return@collect
                             val matches = newFormat.sampleRate == currentEffective.sampleRate &&
                                 newFormat.bitDepth == currentEffective.bitDepth &&
@@ -904,7 +956,9 @@ class PlaybackSessionManager(
 
                     onResult(true, "Sesión de audio y transmisión RTP activa en ${target.name}")
                 }.onFailure { err ->
-                    // Honest UI & Sink safety: Do not leave local audio in an inconsistent state on failure
+                    // A late failure from an obsolete handoff cannot stop a newer
+                    // remote PCM sender or alter the newly selected audio output.
+                    if (!handoffCurrent()) return@onFailure
                     org.michimusic.player.PlayerDependencies.stopPcmStreaming()
                     onResult(false, "Fallo al crear sesión ReceiverLite en ${target.name}: ${err.message}")
                 }
@@ -919,6 +973,7 @@ class PlaybackSessionManager(
             }
 
             scope.launch {
+                if (!handoffCurrent()) return@launch
                 val q = _sessionState.value.queue
                 val idx = _sessionState.value.queueIndex
                 val pos = _sessionState.value.position
@@ -929,6 +984,7 @@ class PlaybackSessionManager(
                     val resolvedTrackIds = mutableListOf<String>()
 
                     for (track in q) {
+                        if (!handoffCurrent()) return@launch
                         // Ya pertenece al catálogo remoto (identificador de catálogo del servidor)
                         if (track.source == TrackSource.STREAMING && track.id.isNotEmpty() && !track.id.startsWith("content://")) {
                             resolvedTrackIds.add(track.id)
@@ -937,6 +993,7 @@ class PlaybackSessionManager(
 
                         // Pista local: resolver contra catálogo remoto
                         val searchResult = client.search(track.title).getOrNull()
+                        if (!handoffCurrent()) return@launch
                         val match = searchResult?.firstOrNull { candidate ->
                             // 1. Match by canonical content hash if available
                             val hashMatch = track.contentHash.isNotEmpty() &&
@@ -965,6 +1022,7 @@ class PlaybackSessionManager(
                         }
                     }
 
+                    if (!handoffCurrent()) return@launch
                     if (hasUnresolvableLocalTrack || resolvedTrackIds.size != q.size) {
                         onResult(false, "No se pudo transferir: algunas pistas locales no existen en el servidor ${target.name}")
                         return@launch
@@ -973,6 +1031,9 @@ class PlaybackSessionManager(
                     val resolvedTracks = q.mapIndexed { i, t -> t.copy(id = resolvedTrackIds[i]) }
                     val remoteSt = client.getPlaybackState().getOrNull()
                     val remoteQ = client.getQueue().getOrNull()
+                    // getPlaybackState/getQueue can suspend; do not reuse a stale
+                    // preflight or issue an irreversible queue transfer afterwards.
+                    if (!handoffCurrent()) return@launch
                     val remoteSize = remoteQ?.tracks?.size ?: 0
                     val remotePlaying = remoteSt?.playing == true
 
@@ -985,10 +1046,11 @@ class PlaybackSessionManager(
                         remotePlaying = remotePlaying,
                         proposedTracks = resolvedTracks,
                         proposedStartIndex = idx.coerceAtLeast(0),
-                        sessionEpoch = _sessionEpoch.get(),
+                        sessionEpoch = handoffEpoch,
                         snapshotFingerprint = remoteQ?.tracks?.joinToString(",") { it.trackId }
                     )
 
+                    if (!handoffCurrent()) return@launch
                     if (preflight is RemoteQueuePreflightDecision.ConfirmationRequired) {
                         _issuedTickets.values.removeIf { it.endpointId == target.id }
                         _issuedTickets[preflight.ticket.ticketId] = preflight.ticket
@@ -1010,7 +1072,16 @@ class PlaybackSessionManager(
                         source = "local",
                         queueId = remoteQ?.queueId?.ifBlank { null }
                     )
+                    if (!handoffCurrent()) return@launch
                     client.transferQueue(req).onSuccess {
+                        if (!handoffCurrent()) {
+                            // Remote success arrived after a newer owner selection.
+                            // Revoke the old host playback rather than leaving two audible owners.
+                            scope.launch(ioDispatcher) {
+                                runCatching { client.sendPlaybackCommand("pause") }
+                            }
+                            return@onSuccess
+                        }
                         audioController?.pause()
                         isRemoteSelected = true
                         _sessionState.value = _sessionState.value.copy(
@@ -1019,10 +1090,20 @@ class PlaybackSessionManager(
                         )
                         onResult(true, "Reproduciendo en ${target.name}")
                     }.onFailure {
+                        if (!handoffCurrent()) return@onFailure
                         onResult(false, "Error al transferir cola a ${target.name}")
                     }
                 } else {
+                    if (!handoffCurrent()) return@launch
                     client.sendPlaybackCommand("play").onSuccess {
+                        if (!handoffCurrent()) {
+                            // Remote success arrived after a newer owner selection.
+                            // Revoke the old host playback rather than leaving two audible owners.
+                            scope.launch(ioDispatcher) {
+                                runCatching { client.sendPlaybackCommand("pause") }
+                            }
+                            return@onSuccess
+                        }
                         audioController?.pause()
                         isRemoteSelected = true
                         _sessionState.value = _sessionState.value.copy(
@@ -1031,6 +1112,7 @@ class PlaybackSessionManager(
                         )
                         onResult(true, "Reproduciendo en ${target.name}")
                     }.onFailure {
+                        if (!handoffCurrent()) return@onFailure
                         onResult(false, "Error al iniciar reproducción en ${target.name}")
                     }
                 }
@@ -1066,6 +1148,7 @@ class PlaybackSessionManager(
                         }
                         audioController?.play()
                         _sessionState.value = _sessionState.value.copy(isPlaying = true, statusMessage = null)
+                        beginRtpWifiLease(activeEp.id, activeReceiverSessionId.orEmpty())
                     } else {
                         val errMsg = result?.exceptionOrNull()?.message ?: "Cliente no disponible"
                         _sessionState.value = _sessionState.value.copy(statusMessage = "Error reanudando audio en receptor: $errMsg")
@@ -1091,6 +1174,14 @@ class PlaybackSessionManager(
 
     fun pause() {
         val activeEp = _sessionState.value.activeEndpoint
+        if (activeEp.type == EndpointType.STREAM_RECEIVER || "AUDIO_OUTPUT" in activeEp.capabilities) {
+            stopRtpWifiLease() // release immediately, before asynchronous HTTP pause
+            if (_sessionState.value.isRemoteActive) {
+                // Human Pause must silence the local PCM tap even if the remote HTTP ACK fails.
+                org.michimusic.player.PlayerDependencies.pausePcmStreaming()
+                audioController?.pause()
+            }
+        }
         if (_sessionState.value.isRemoteActive) {
             val client = connectionManager.getClient(activeEp.id)
             if (activeEp.type == EndpointType.STREAM_RECEIVER || activeEp.capabilities.contains("AUDIO_OUTPUT")) {
@@ -1129,6 +1220,13 @@ class PlaybackSessionManager(
 
     fun stop() {
         val activeEp = _sessionState.value.activeEndpoint
+        if (activeEp.type == EndpointType.STREAM_RECEIVER || "AUDIO_OUTPUT" in activeEp.capabilities) {
+            stopRtpWifiLease()
+            if (_sessionState.value.isRemoteActive) {
+                org.michimusic.player.PlayerDependencies.stopPcmStreaming()
+                audioController?.pause()
+            }
+        }
         if (_sessionState.value.isRemoteActive) {
             val client = connectionManager.getClient(activeEp.id)
             if (activeEp.type == EndpointType.STREAM_RECEIVER || activeEp.capabilities.contains("AUDIO_OUTPUT")) {
@@ -1167,13 +1265,21 @@ class PlaybackSessionManager(
         }
     }
 
-    fun playPause() {
-        val isPlaying = _sessionState.value.isPlaying
-        if (isPlaying) pause() else if (_sessionState.value.isRemoteActive) play()
-        else if (audioController?.playFromUserGesture() != true) {
+    /** Only a direct UI action may clear the USB output-recovery latch. */
+    fun playFromUserGesture() {
+        if (_sessionState.value.isRemoteActive) {
+            play()
+        } else if (audioController?.playFromUserGesture() != true) {
             _sessionState.value = _sessionState.value.copy(
                 statusMessage = "No se pudo reanudar. Selecciona una salida de audio disponible.")
         }
+    }
+
+    fun playPause() {
+        val current = _sessionState.value
+        val shouldPause = if (current.isRemoteActive) current.isPlaying
+            else audioController?.shouldPauseForUserToggle() ?: current.isPlaying
+        if (shouldPause) pause() else playFromUserGesture()
     }
 
     fun skipNext() {
@@ -1502,6 +1608,30 @@ class PlaybackSessionManager(
         // No suspending work or owner-routing branch occurs between gate and command.
         localController.playQueue(tracks.toList(), startIndex)
         return true
+    }
+
+    /** Local-only CUE session dispatch. Never routes virtual clips to Michi Stream
+     * or borrows stale local authority during a pending handoff.
+     * The UI/library must supply separately authorized physical Track rows.
+     */
+    fun playCueProgram(
+        cueText: String, verifiedLocalFiles: Map<String, Track>, startIndex: Int = 0,
+    ): Boolean {
+        val state = _sessionState.value
+        val output = org.michimusic.player.PlayerDependencies.outputAuthority.value
+        val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
+        val stable = state.handoffState == HandoffState.IDLE ||
+            state.handoffState == HandoffState.LOCAL_PLAYING
+        if (!intent.localAllowed || intent.pending || isRemoteSelected ||
+            !org.michimusic.core.intelligence.MichiLocalPlaybackGate.permits(
+                state.activeEndpoint.id, state.activeEndpoint.isLocal,
+                state.isRemoteActive, stable,
+            ) || output.endpointId != "local_phone" || !output.isLocal) return false
+        val result = audioController?.playCueProgram(
+            cueText, verifiedLocalFiles, startIndex,
+        ) == true
+        if (result) intelligenceTickets.cancel()
+        return result
     }
 
     fun playQueue(
@@ -2301,6 +2431,11 @@ class PlaybackSessionManager(
         targetHost: String,
         newFormat: org.michimusic.core.models.PcmFormat
     ) {
+        val renegotiationEpoch = _sessionEpoch.get()
+        fun stillSelected(): Boolean = SignalTruthReceiverEpochPolicy.isCurrent(
+            renegotiationEpoch, _sessionEpoch.get()) && isRemoteSelected &&
+            _sessionState.value.activeEndpoint.id == target.id
+        if (!stillSelected()) return
         // 0. Temporarily pause playback clock so ExoPlayer doesn't advance and drop audio frames during ReceiverLite renegotiation
         val wasPlaying = audioController?.state?.value?.isPlaying == true
         if (wasPlaying) {
@@ -2315,7 +2450,11 @@ class PlaybackSessionManager(
         if (oldToken != null) {
             runCatching { client.deleteReceiverLiteSession(oldToken) }
         }
+        // Never stop a newly selected sender after a slow session-delete response.
+        if (!stillSelected()) return
+        stopRtpWifiLease()
         rtpAudioSender.stop()
+        activeRtpSenderGeneration = 0L
         activeReceiverSessionId = null
         activeReceiverSessionToken = null
         activeReceiverEffective = null
@@ -2323,6 +2462,7 @@ class PlaybackSessionManager(
 
         // 3. Negotiate new session with new PCM format
         val sInfo = client.getServerInfo().getOrNull()
+        if (!stillSelected()) return
         val newReq = org.michimusic.link.audio.AudioProfileNegotiator.negotiate(
             capabilities = sInfo?.audio,
             sourceFormat = newFormat,
@@ -2340,6 +2480,12 @@ class PlaybackSessionManager(
         }
 
         client.createReceiverLiteSession(newReq).onSuccess { sessionResp ->
+            if (!stillSelected()) {
+                // Network completed after output handoff. Revoke the orphan lease,
+                // but never switch the currently selected output or PCM tap.
+                runCatching { client.deleteReceiverLiteSession(sessionResp.sessionToken) }
+                return@onSuccess
+            }
             val eff = sessionResp.effective
             if (eff.sampleRate != newFormat.sampleRate ||
                 eff.bitDepth != newFormat.bitDepth ||
@@ -2348,6 +2494,7 @@ class PlaybackSessionManager(
                 if (sessionResp.sessionToken.isNotEmpty()) {
                     runCatching { client.deleteReceiverLiteSession(sessionResp.sessionToken) }
                 }
+                if (!stillSelected()) return@onSuccess
                 selectLocalEndpoint(
                     intent = PlaybackTransitionIntent.FORMAT_FAILURE,
                     reason = StreamErrorReason.FORMAT_UNSUPPORTED,
@@ -2362,16 +2509,24 @@ class PlaybackSessionManager(
             activeReceiverEffective = sessionResp.effective
             currentReceiverSequence = 1L
 
-            rtpAudioSender.start(
-                targetHost = targetHost,
-                effective = sessionResp.effective,
-                scope = scope
-            )
-
-            if (rtpAudioSender.isActive) {
+            val senderStarted = runCatching {
+                rtpAudioSender.start(
+                    targetHost = targetHost,
+                    effective = sessionResp.effective,
+                    scope = scope
+                )
+                rtpAudioSender.isActive
+            }.getOrDefault(false)
+            activeRtpSenderGeneration = if (senderStarted)
+                rtpAudioSender.currentSenderGeneration else 0L
+            if (senderStarted) {
+                beginRtpWifiLease(target.id, sessionResp.sessionId)
                 // Rebind PCM tap to new session token and sender
+                val pcmSenderGeneration = activeRtpSenderGeneration
                 org.michimusic.player.PlayerDependencies.startPcmStreaming(
-                    listener = { pcmChunk -> rtpAudioSender.sendPcmChunk(pcmChunk) },
+                    listener = { pcmChunk ->
+                        rtpAudioSender.sendPcmChunkForGeneration(pcmChunk, pcmSenderGeneration)
+                    },
                     sessionToken = sessionResp.sessionToken,
                 )
 
@@ -2409,6 +2564,8 @@ class PlaybackSessionManager(
                         )
                         if (hbResult.isFailure) {
                             withContext(Dispatchers.Main) {
+                                if (!stillSelected() || activeReceiverSessionId != sessionResp.sessionId)
+                                    return@withContext
                                 selectLocalEndpoint(
                                     intent = PlaybackTransitionIntent.SESSION_REVOKED,
                                     reason = StreamErrorReason.SESSION_EXPIRED,
@@ -2421,6 +2578,8 @@ class PlaybackSessionManager(
                     }
                 }
             } else {
+                rtpAudioSender.stop()
+                activeRtpSenderGeneration = 0L
                 selectLocalEndpoint(
                     intent = PlaybackTransitionIntent.RTP_FAILURE,
                     reason = StreamErrorReason.RTP_START_FAILED,
@@ -2429,6 +2588,8 @@ class PlaybackSessionManager(
                 )
             }
         }.onFailure {
+            // Obsolete negotiation failure may NOT switch the output of a newer session.
+            if (!stillSelected()) return@onFailure
             selectLocalEndpoint(
                 intent = PlaybackTransitionIntent.SESSION_REVOKED,
                 reason = StreamErrorReason.RECEIVER_NEGOTIATION_FAILED,
@@ -2439,6 +2600,55 @@ class PlaybackSessionManager(
     }
 
     fun getRtpMetrics(): org.michimusic.link.rtp.RtpMetrics = rtpAudioSender.getMetrics()
+
+    /** Active RTP sender is the sole lease authority, never remote-control host or local PCM. */
+    private fun beginRtpWifiLease(endpointId: String, sessionId: String) {
+        if (!rtpWifiLease.hasAndroidContext || sessionId.isBlank()) return
+        val generation = activeRtpSenderGeneration.takeIf { it > 0L } ?: return
+        val binding = RtpLeaseBinding(sessionId, generation, _sessionEpoch.get(), endpointId)
+        val revision = rtpWifiLeaseRevision.incrementAndGet()
+        rtpWifiMonitorJob?.cancel()
+        rtpWifiLease.begin(binding)
+        rtpWifiMonitorJob = scope.launch {
+            try {
+                // A handshake can finish before the activeEndpoint StateFlow is committed.
+                delay(250L)
+                while (isActive && rtpWifiLeaseRevision.get() == revision) {
+                    val state = _sessionState.value
+                    val stillCurrent = isRemoteSelected && state.isRemoteActive &&
+                        (state.activeEndpoint.type == EndpointType.STREAM_RECEIVER ||
+                            "AUDIO_OUTPUT" in state.activeEndpoint.capabilities) &&
+                        state.activeEndpoint.id == endpointId &&
+                        _sessionEpoch.get() == binding.ownerEpoch &&
+                        activeReceiverSessionId == sessionId &&
+                        activeRtpSenderGeneration == generation && rtpAudioSender.isActive
+                    val outcome = rtpWifiLease.tick(binding.takeIf { stillCurrent },
+                        sending = stillCurrent, playing = audioController?.state?.value?.isPlaying == true)
+                    if (outcome == RtpLeaseResult.NETWORK_CHANGED_REQUIRES_SAFE_PAUSE ||
+                        outcome == RtpLeaseResult.NETWORK_OUTAGE_REQUIRES_SAFE_PAUSE) {
+                        // No transparent rebind: the receiver's prior UDP 5-tuple is obsolete.
+                        if (stillCurrent) selectLocalEndpoint(
+                            intent = PlaybackTransitionIntent.NETWORK_LOST,
+                            reason = StreamErrorReason.NETWORK_LOST,
+                            message = "La red RTP cambió; sesión pausada para evitar doble audio",
+                            resumePlayback = false)
+                        break
+                    }
+                    if (!stillCurrent) break
+                    delay(1_000L)
+                }
+            } finally {
+                if (rtpWifiLeaseRevision.get() == revision) rtpWifiLease.end()
+            }
+        }
+    }
+
+    private fun stopRtpWifiLease() {
+        rtpWifiLeaseRevision.incrementAndGet()
+        rtpWifiMonitorJob?.cancel()
+        rtpWifiMonitorJob = null
+        rtpWifiLease.end()
+    }
 }
 
 private fun org.michimusic.link.dto.QueueTrackDto.toDomainTrack(sourceId: String = ""): Track {

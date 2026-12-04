@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import androidx.media3.common.Player
 import org.json.JSONArray
 import org.json.JSONObject
+import org.michimusic.player.wave2.Wave2CuePersistencePolicy
 
 class PlaybackStateStore(private val context: Context) {
 
@@ -19,12 +20,16 @@ class PlaybackStateStore(private val context: Context) {
     )
 
     fun save(state: SavedState) {
+        // A CUE clip is not a saved library row. Purge the whole queue rather
+        // than reviving an old physical playlist or serializing a fake track.
+        val safeState = if (Wave2CuePersistencePolicy.containsTransientId(state.mediaIds))
+            SavedState() else state
         val json = JSONObject().apply {
-            put("mediaIds", JSONArray(state.mediaIds))
-            put("startIndex", state.startIndex)
-            put("positionMs", state.positionMs)
-            put("repeatMode", state.repeatMode)
-            put("shuffleMode", state.shuffleMode)
+            put("mediaIds", JSONArray(safeState.mediaIds))
+            put("startIndex", safeState.startIndex)
+            put("positionMs", safeState.positionMs)
+            put("repeatMode", safeState.repeatMode)
+            put("shuffleMode", safeState.shuffleMode)
         }
         prefs.edit { putString(KEY_STATE, json.toString()) }
     }
@@ -37,6 +42,12 @@ class PlaybackStateStore(private val context: Context) {
             val ids = if (idsArr != null) {
                 (0 until idsArr.length()).map { idsArr.getString(it) }
             } else emptyList()
+            // Historical R5/R6 builds may already have written virtual IDs.
+            // Never attempt to resume a partially resolvable mixed playlist.
+            if (Wave2CuePersistencePolicy.containsTransientId(ids)) {
+                clear()
+                return SavedState()
+            }
             SavedState(
                 mediaIds = ids,
                 startIndex = json.optInt("startIndex", 0),

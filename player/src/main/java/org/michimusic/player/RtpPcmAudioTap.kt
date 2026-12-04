@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.michimusic.core.models.PcmFormat
 import java.nio.ByteBuffer
 
+/** PCM format seen by the tap after flush and a buffer; never proof of AudioTrack or DAC. */
+data class PcmFormatReceipt(val mediaEpoch: Long, val format: PcmFormat?, val sequence: Long = 0L)
+
 /**
  * Audio-only PCM tap between decoder and AudioTrack. Never let a downstream
  * network sender exception unwind into Media3's real-time audio renderer.
@@ -19,7 +22,9 @@ import java.nio.ByteBuffer
  * The sender must explicitly start again to recover.
  */
 @OptIn(UnstableApi::class)
-class RtpPcmAudioTap : BaseAudioProcessor() {
+class RtpPcmAudioTap(
+    private val nanoClock: () -> Long = System::nanoTime,
+) : BaseAudioProcessor() {
 
     @Volatile var pcmChunkListener: ((ByteArray) -> Unit)? = null
     @Volatile var isEnabled: Boolean = false
@@ -88,6 +93,35 @@ class RtpPcmAudioTap : BaseAudioProcessor() {
     val currentFormat: StateFlow<PcmFormat?> = _currentFormat.asStateFlow()
     val activeFormat: PcmFormat? get() = _currentFormat.value
 
+    @Volatile private var mediaEpoch = 0L
+    @Volatile private var renderPreparedEpoch = -1L
+    private val _formatReceipts = MutableStateFlow(PcmFormatReceipt(0L, null))
+    val formatReceipts: StateFlow<PcmFormatReceipt> = _formatReceipts.asStateFlow()
+    // Every publication has a monotonically increasing receipt sequence. Even if
+    // a StateFlow collector is delayed, older flush/null events cannot erase a
+    // newer post-buffer observation for the same track epoch.
+    private val receiptLock = Any()
+    private var receiptSequence: Long = 0L
+    @Volatile private var lastPositivePcmReceiptNs: Long = 0L
+    private fun publishReceipt(epoch: Long, format: PcmFormat?) {
+        synchronized(receiptLock) {
+            if (epoch != mediaEpoch) return
+            receiptSequence++
+            if (format != null) lastPositivePcmReceiptNs = nanoClock()
+            else lastPositivePcmReceiptNs = 0L
+            _formatReceipts.value = PcmFormatReceipt(epoch, format, receiptSequence)
+        }
+    }
+
+    /** Called on each Media3 item transition. A reused format is not new PCM evidence.
+     * Do not reset currentFormat here: the network sender may still need its format. */
+    fun beginMediaEpoch(epoch: Long) {
+        // A new song is not proof that the renderer has accepted its PCM.
+        renderPreparedEpoch = -1L
+        mediaEpoch = epoch
+        publishReceipt(epoch, null)
+    }
+
     /** Explicit recovery for a newly established sender connection. */
     fun resetDeliveryFault() {
         hasDeliveryFault = false
@@ -138,8 +172,19 @@ class RtpPcmAudioTap : BaseAudioProcessor() {
             isRenegotiating = true
             try { onFormatDiscontinuity?.invoke() } catch (_: Exception) { /* keep renderer safe */ }
         }
+        renderPreparedEpoch = -1L // pending configuration, not active PCM evidence
         _currentFormat.value = newFormat
+        publishReceipt(mediaEpoch, null)
         return inputAudioFormat
+    }
+
+    override fun onFlush() {
+        // Media3 made the pending format active: wait for a real PCM buffer.
+        val epoch = mediaEpoch
+        renderPreparedEpoch = epoch
+        if (mediaEpoch == epoch) {
+            publishReceipt(epoch, null)
+        }
     }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
@@ -179,6 +224,26 @@ class RtpPcmAudioTap : BaseAudioProcessor() {
             output.put(inputBuffer)
         }
         output.flip()
+        observeLocalPcmWithoutDelivery(remaining)
+    }
+
+    /** Actual decoder input observed by the local unified bus. Never dispatches
+     * sender callbacks or changes local mute. The bus fences remote activation. */
+    internal fun observeLocalPcmWithoutDelivery(bytes: Int) {
+        if (bytes <= 0) return
+        // A configured format is not evidence. Publish once per post-flush
+        // positive-size buffer. No per-buffer allocation after first receipt.
+        val epoch = mediaEpoch
+        val active = _currentFormat.value
+        if (active != null && renderPreparedEpoch == epoch && mediaEpoch == epoch) {
+            val prior = _formatReceipts.value
+            if (prior.mediaEpoch != epoch || prior.format != active ||
+                lastPositivePcmReceiptNs == 0L ||
+                nanoClock() - lastPositivePcmReceiptNs >= 2_000_000_000L) {
+                // Renewal is backed by fresh positive-size PCM input, not a timer or saved setting.
+                publishReceipt(epoch, active)
+            }
+        }
     }
 
     override fun onReset() {
@@ -186,10 +251,13 @@ class RtpPcmAudioTap : BaseAudioProcessor() {
         // Reset while streaming must force a new format handshake.
         isRenegotiating = isEnabled
         try { onFormatDiscontinuity?.invoke() } catch (_: Exception) { /* keep renderer safe */ }
+        renderPreparedEpoch = -1L
         _currentFormat.value = null
+        publishReceipt(mediaEpoch, null)
     }
 
     fun setFormatForTesting(format: PcmFormat?) {
         _currentFormat.value = format
+        publishReceipt(mediaEpoch, format)
     }
 }

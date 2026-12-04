@@ -173,6 +173,96 @@ class SignalTruthHeadphoneCoordinatorTest {
         assertEquals(false, engine.snap?.enabled)
         assertEquals(1, engine.disables)
     }
+    @Test fun expandedBankStillRequiresObservedHeadphoneRoute() {
+        val wired = observed(88, AudioDeviceInfo.TYPE_WIRED_HEADPHONES)
+        val speaker = observed(5, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val snap = HeadphoneQuickSnapshot("Custom", false, false, 16)
+        assertTrue(SignalTruthHeadphoneRoutePolicy.eligible(wired, AudioProcessingMode.DSP, snap))
+        assertFalse(SignalTruthHeadphoneRoutePolicy.eligible(speaker, AudioProcessingMode.DSP, snap))
+        assertFalse(SignalTruthHeadphoneRoutePolicy.eligible(wired, AudioProcessingMode.DSP, snap.copy(bandsCount = 17)))
+        assertFalse(SignalTruthHeadphoneRoutePolicy.eligible(wired, AudioProcessingMode.DSP, snap.copy(legacyBandsTruncated = true)))
+    }
+
+    @Test fun genericUsbConsentMustBeExplicitAndRouteConfirmed() {
+        val engine = Engine()
+        val usb = observed(88, AudioDeviceInfo.TYPE_USB_DEVICE)
+        assertTrue(SignalTruthHeadphoneRoutePolicy.requiresGenericUsbConsent(usb))
+        assertFalse(SignalTruthHeadphoneRoutePolicy.eligible(usb, AudioProcessingMode.DSP, engine.snap))
+        assertTrue(SignalTruthHeadphoneRoutePolicy.eligible(usb, AudioProcessingMode.DSP, engine.snap, true))
+        val coordinator = SignalTruthHeadphoneCoordinator(engine, currentRoute = { usb },
+            hasLocalAuthority = { true },
+            authorityLease = { SignalTruthLocalAuthorityLease("local_phone", true, 2L) })
+        assertEquals(HeadphoneQuickStatus.REJECTED,
+            coordinator.enableOnObservedRoute(SignalDestination.LOCAL, AudioProcessingMode.DSP).status)
+        assertEquals(0, engine.enableCalls)
+        assertEquals(HeadphoneQuickStatus.CONFIGURED,
+            coordinator.enableOnObservedRoute(SignalDestination.LOCAL, AudioProcessingMode.DSP,
+                true, consentedRoute = usb, consentedAuthorityRevision = 2L).status)
+        assertEquals(1, engine.enableCalls)
+    }
+
+    @Test fun genericConsentWithoutAuthorityLeaseIsRejected() {
+        val engine = Engine()
+        val usb = observed(88, AudioDeviceInfo.TYPE_USB_DEVICE)
+        val coordinator = SignalTruthHeadphoneCoordinator(engine, currentRoute = { usb },
+            hasLocalAuthority = { true })
+        assertEquals(HeadphoneQuickStatus.OUTPUT_CHANGED,
+            coordinator.enableOnObservedRoute(SignalDestination.LOCAL, AudioProcessingMode.DSP,
+                true, consentedRoute = usb).status)
+        assertEquals(0, engine.enableCalls)
+    }
+
+    @Test fun genericUsbConsentDoesNotAuthorizeSpeakerRequestedOrStream() {
+        val engine = Engine()
+        val speaker = observed(5, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        assertFalse(SignalTruthHeadphoneRoutePolicy.eligible(speaker, AudioProcessingMode.DSP, engine.snap, true))
+        val requested = AudioRouteStatus.Requested(
+            OutputDescriptor(88, "USB", AudioDeviceInfo.TYPE_USB_DEVICE))
+        assertFalse(SignalTruthHeadphoneRoutePolicy.eligible(requested, AudioProcessingMode.DSP, engine.snap, true))
+        val usb = observed(88, AudioDeviceInfo.TYPE_USB_DEVICE)
+        val coordinator = SignalTruthHeadphoneCoordinator(engine, currentRoute = { usb },
+            hasLocalAuthority = { true })
+        assertEquals(HeadphoneQuickStatus.WRONG_DESTINATION,
+            coordinator.enableOnObservedRoute(SignalDestination.MICHI_STREAM, AudioProcessingMode.DSP, true).status)
+        assertEquals(0, engine.enableCalls)
+    }
+
+    @Test fun genericConsentForOldRouteCannotEnableNewDac() {
+        val engine = Engine()
+        val original = observed(88, AudioDeviceInfo.TYPE_USB_DEVICE)
+        val replacement = observed(89, AudioDeviceInfo.TYPE_USB_DEVICE)
+        val coordinator = SignalTruthHeadphoneCoordinator(engine, currentRoute = { replacement },
+            hasLocalAuthority = { true })
+        assertEquals(HeadphoneQuickStatus.OUTPUT_CHANGED,
+            coordinator.enableOnObservedRoute(SignalDestination.LOCAL, AudioProcessingMode.DSP,
+                true, consentedRoute = original).status)
+        assertEquals(0, engine.enableCalls)
+    }
+
+    @Test fun genericConsentForOldAuthorityRevisionIsRevoked() {
+        val engine = Engine()
+        val usb = observed(88, AudioDeviceInfo.TYPE_USB_DEVICE)
+        val coordinator = SignalTruthHeadphoneCoordinator(engine,
+            currentRoute = { usb }, hasLocalAuthority = { true },
+            authorityLease = { SignalTruthLocalAuthorityLease("local_phone", true, 2L) })
+        assertEquals(HeadphoneQuickStatus.OUTPUT_CHANGED,
+            coordinator.enableOnObservedRoute(SignalDestination.LOCAL, AudioProcessingMode.DSP,
+                true, consentedRoute = usb, consentedAuthorityRevision = 1L).status)
+        assertEquals(0, engine.enableCalls)
+    }
+
+    @Test fun genericConsentForCurrentAuthorityRevisionMayConfigureOnly() {
+        val engine = Engine()
+        val usb = observed(88, AudioDeviceInfo.TYPE_USB_DEVICE)
+        val coordinator = SignalTruthHeadphoneCoordinator(engine,
+            currentRoute = { usb }, hasLocalAuthority = { true },
+            authorityLease = { SignalTruthLocalAuthorityLease("local_phone", true, 2L) })
+        assertEquals(HeadphoneQuickStatus.CONFIGURED,
+            coordinator.enableOnObservedRoute(SignalDestination.LOCAL, AudioProcessingMode.DSP,
+                true, consentedRoute = usb, consentedAuthorityRevision = 2L).status)
+        assertEquals(1, engine.enableCalls)
+    }
+
     @Test fun genericUsbDacIsNotProofOfHeadphones() {
         val engine = Engine()
         listOf(AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY).forEach { type ->

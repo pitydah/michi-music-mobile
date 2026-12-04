@@ -64,7 +64,7 @@ fun PeqResponseCurve(
                 )
                 .border(0.75.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
                 .semantics {
-                    contentDescription = "Curva teórica calculada de seis filtros paramétricos, " +
+                    contentDescription = "Curva teórica calculada de ${bands.size} filtros paramétricos, " +
                         "frecuencia de referencia ${referenceSampleRate} Hz. No mide el sonido ni confirma el efecto activo"
                 }
                 .testTag("peq_calculated_curve")

@@ -42,6 +42,7 @@ val playerModule = module {
             connectionManager = get(),
             linkDiscovery = get(),
             registry = get(),
+            rtpAndroidContext = androidContext(),
         ).also { it.startDeviceObservation() }
     }
 }

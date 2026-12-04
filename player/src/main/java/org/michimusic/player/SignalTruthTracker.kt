@@ -7,6 +7,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.michimusic.core.models.AudioSignalObservation
+import org.michimusic.core.models.EvidenceAuthority
+import org.michimusic.core.models.EvidenceState
+import org.michimusic.core.models.SignalTruthEpoch
+import org.michimusic.core.models.SignalTruthReceipt
+import org.michimusic.core.models.SignalTruthEvidencePolicy
+import org.michimusic.core.models.SignalTruthEvidenceStage
+import org.michimusic.core.models.SignalTruthRuntimeEvidenceGate
 import org.michimusic.core.models.BitPerfectStatus
 import org.michimusic.core.models.DspPipelineStatus
 import org.michimusic.core.models.PcmFormat
@@ -25,6 +32,10 @@ class SignalTruthTracker(
     private val usbDacManager: UsbDacManager? = null,
     private val headphonePeq: HeadphonePeqAudioProcessor? = null,
     private val headphoneProfileStore: HeadphoneProfileStore? = null,
+    /** Monotonic process clock shared with the UI consumer; injectable for JVM regression tests. */
+    private val elapsedClockMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    private val crossfeed: org.michimusic.player.wave2.Wave2CrossfeedAudioProcessor? = null,
+    private val postDspPcmObserver: Wave2PostDspPcmObserver? = null,
 ) {
     private val _observation = MutableStateFlow(AudioSignalObservation())
     val observation: StateFlow<AudioSignalObservation> = _observation.asStateFlow()
@@ -35,6 +46,17 @@ class SignalTruthTracker(
     private var currentFileFacts: SourceAudioFileFacts? = null
     private var currentMetadataTrack: Track? = null
     private var currentTrackIdentity: String? = null
+    private var currentTrackSourceId: String? = null
+    private var currentMediaEpoch: Long = 0L
+    private var playbackEvidenceSessionId: String? = null
+    private var playbackOccurrenceId: String? = null
+    private var pcmReceiptElapsedMs: Long? = null
+    private var pcmReceiptEpoch: Long = 0L
+    private var outputReceiptElapsedMs: Long? = null
+    private var outputReceiptEpoch: Long = 0L
+    private var dspReceiptElapsedMs: Long? = null
+    private var dspFrameFingerprint: String? = null
+    private var lastPcmReceiptSequence: Long = 0L
     private var sourceObservedAtMs = 0L
     private var decodedObservedAtMs = 0L
     private var outputObservedAtMs = 0L
@@ -43,13 +65,32 @@ class SignalTruthTracker(
     private var routeGeneration = 0L
     private var lastRouteFingerprint: String? = null
     private var instrumentationAvailable = true
+    /** A fallback renderer/sink lacks the instrumentation path for its entire lifetime.
+     * A transient ambiguous AudioTrack callback must only degrade the current track.
+     */
+    private var instrumentationPermanentlyUnavailable = false
+
+    private fun allowFreshInstrumentationForNextTrack() {
+        if (!instrumentationPermanentlyUnavailable) instrumentationAvailable = true
+    }
     // A configured effect may still exist while paused/stopped: do not label it
     // as actively processing samples unless Media3 reports actual playback.
     private var playbackActive = false
 
     fun setPlaybackActive(isPlaying: Boolean) {
         if (playbackActive != isPlaying) {
-            if (!isPlaying) replayGainProcessor?.invalidateRenderEvidence()
+            // Both pause and resume require fresh PCM from this playback interval.
+            // Prebuffered frames from the paused period must not become a new receipt.
+            postDspPcmObserver?.invalidateStageEvidence()
+            if (!isPlaying) {
+                replayGainProcessor?.invalidateRenderEvidence()
+                crossfeed?.invalidateRenderEvidence()
+                // A pause invalidates causal observation, but preserves configured options.
+                pcmReceiptElapsedMs = null
+                outputReceiptElapsedMs = null
+                dspReceiptElapsedMs = null
+                dspFrameFingerprint = null
+            }
             // Resuming needs new PEQ frames; a buffer from the previous play epoch is stale.
             headphonePeq?.invalidateRenderEvidence()
             playbackActive = isPlaying
@@ -60,6 +101,8 @@ class SignalTruthTracker(
     fun clearPlayback(resetInstrumentation: Boolean = false) {
         replayGainProcessor?.invalidateRenderEvidence()
         headphonePeq?.invalidateRenderEvidence()
+        crossfeed?.invalidateRenderEvidence()
+        postDspPcmObserver?.invalidateStageEvidence()
         playbackActive = false
         currentSourceFormat = null
         currentDecodedFormat = null
@@ -67,6 +110,16 @@ class SignalTruthTracker(
         currentFileFacts = null
         currentMetadataTrack = null
         currentTrackIdentity = null
+        currentTrackSourceId = null
+        currentMediaEpoch = 0L
+        playbackEvidenceSessionId = null
+        playbackOccurrenceId = null
+        pcmReceiptElapsedMs = null
+        pcmReceiptEpoch = 0L
+        outputReceiptElapsedMs = null
+        outputReceiptEpoch = 0L
+        dspReceiptElapsedMs = null
+        dspFrameFingerprint = null
         sourceObservedAtMs = 0L
         decodedObservedAtMs = 0L
         outputObservedAtMs = 0L
@@ -75,7 +128,13 @@ class SignalTruthTracker(
         // new hardware evidence and must not gain a fresh observation timestamp.
         // A real route callback changes the fingerprint and renews route time.
         trackGeneration++
-        if (resetInstrumentation) instrumentationAvailable = true
+        if (resetInstrumentation) {
+            // A recreated service owns a fresh RtpPcmAudioTap whose sequence restarts.
+            // Never reset this on ordinary track changes: the SAME tap stays monotonic.
+            instrumentationPermanentlyUnavailable = false
+            instrumentationAvailable = true
+            lastPcmReceiptSequence = 0L
+        }
         recompute()
     }
 
@@ -85,12 +144,18 @@ class SignalTruthTracker(
     }
 
     /** Media3 switched to an uninstrumented fallback; never present previous PCM measurements. */
-    fun markInstrumentationDegraded() {
+    fun markInstrumentationDegraded(permanent: Boolean = false) {
+        crossfeed?.invalidateRenderEvidence()
+        postDspPcmObserver?.invalidateStageEvidence()
+        if (permanent) instrumentationPermanentlyUnavailable = true
         instrumentationAvailable = false
         currentDecodedFormat = null
         currentOutputConfig = null
         decodedObservedAtMs = 0L
         outputObservedAtMs = 0L
+        pcmReceiptElapsedMs = null
+        outputReceiptElapsedMs = null
+        dspReceiptElapsedMs = null
         recompute()
     }
 
@@ -98,13 +163,32 @@ class SignalTruthTracker(
 
     /** Media3 may reuse AudioTrack across gapless tracks. Preserve only the actual sink
      * and route observation; old source and decoder facts must expire immediately. */
-    fun onMediaItemTransitionPending(trackIdentity: String? = null) {
+    fun onMediaItemTransitionPending(
+        trackIdentity: String? = null,
+        mediaEpoch: Long = 0L,
+        playbackSessionId: String? = null,
+        playbackOccurrenceId: String? = null,
+    ) {
         currentSourceFormat = null
         currentFileFacts = null
         currentMetadataTrack = null
         currentTrackIdentity = trackIdentity
-        replayGainProcessor?.invalidateRenderEvidence()
+        currentTrackSourceId = null // identity becomes known from guarded service metadata
+        currentMediaEpoch = mediaEpoch
+        // Only service-owned transition callbacks may mint these opaque tokens.
+        playbackEvidenceSessionId = playbackSessionId?.takeIf { it.isNotBlank() }
+        this.playbackOccurrenceId = playbackOccurrenceId?.takeIf { it.isNotBlank() }
+        pcmReceiptElapsedMs = null
+        pcmReceiptEpoch = 0L
+        outputReceiptElapsedMs = null // a reused sink needs a fresh playback-time sample
+        outputReceiptEpoch = 0L
+        dspReceiptElapsedMs = null
+        dspFrameFingerprint = null
+        postDspPcmObserver?.invalidateStageEvidence()
+        allowFreshInstrumentationForNextTrack()
+        replayGainProcessor?.invalidateOccurrenceEvidence()
         headphonePeq?.invalidateRenderEvidence()
+        crossfeed?.invalidateOccurrenceEvidence()
         currentDecodedFormat = null
         sourceObservedAtMs = 0L
         decodedObservedAtMs = 0L
@@ -119,6 +203,7 @@ class SignalTruthTracker(
         }
         replayGainProcessor?.invalidateRenderEvidence()
         headphonePeq?.invalidateRenderEvidence()
+        crossfeed?.invalidateRenderEvidence()
         // The decoder belongs to a track, not to the reusable AudioTrack sink.
         // Even if this is called without onMediaItemTransitionPending(), never
         // allow the previous track's PCM to appear under the new title.
@@ -127,39 +212,45 @@ class SignalTruthTracker(
         currentFileFacts = null
         currentMetadataTrack = null
         currentTrackIdentity = track.id.toString()
+        currentTrackSourceId = track.sourceId
+        currentMediaEpoch = 0L
+        playbackEvidenceSessionId = null
+        playbackOccurrenceId = null
+        pcmReceiptElapsedMs = null
+        outputReceiptElapsedMs = null
+        dspReceiptElapsedMs = null
+        dspFrameFingerprint = null
+        allowFreshInstrumentationForNextTrack()
         sourceObservedAtMs = 0L
         decodedObservedAtMs = 0L
         trackGeneration++
         recompute()
     }
 
+    /** Media3 renderer input callbacks do NOT carry a producer-signed track/epoch.
+     * They may arrive late during gapless A→B or decoder reuse. They are therefore
+     * not eligible to publish the current track's file/source format. Source format
+     * is populated only from owner+epoch-validated file/track metadata below.
+     * Decoded PCM is independently observed after flush + real input in RtpPcmAudioTap.
+     */
     @OptIn(UnstableApi::class)
+    @Suppress("UNUSED_PARAMETER")
     fun onDecoderInputFormat(format: Format) {
-        val sampleRate = if (format.sampleRate != Format.NO_VALUE) format.sampleRate else 0
-        val channels = if (format.channelCount != Format.NO_VALUE) format.channelCount else 0
-        val codec = format.sampleMimeType?.substringAfter('/')?.uppercase() ?: "Desconocido"
-
-        val actualMime = format.sampleMimeType ?: ""
-        val facts = currentFileFacts
-        val avg = format.averageBitrate.takeIf { it in 8_000..50_000_000 }
-        val peak = format.peakBitrate.takeIf { it in 8_000..50_000_000 }
-        val bitrate = facts?.bitrateBps?.takeIf { it > 0 } ?: avg ?: peak ?: 0
-        val kind = when { (facts?.bitrateBps ?: 0) > 0 -> "FILE_AVG"; avg != null -> "AVERAGE"; peak != null -> "PEAK"; else -> "UNKNOWN" }
-        val lossless = sourceHasRealDepth(actualMime, currentMetadataTrack?.format)
-        val next = SignalFormat(codec = actualMime.ifBlank { codec },
-            bitDepth = if (lossless) facts?.bitsPerSample ?: 0 else 0,
-            sampleRate = sampleRate.takeIf { it > 0 } ?: facts?.sampleRateHz ?: 0,
-            channels = channels, bitrateBps = bitrate, bitrateKind = kind)
-        if (currentSourceFormat != next) sourceObservedAtMs = System.currentTimeMillis()
-        currentSourceFormat = next
-        recompute()
+        // Intentionally no mutation: quarantined unowned renderer event.
     }
 
-    /** File-only metadata is delivered asynchronously and guarded by the service transition epoch. */
-    fun onTrackFileMetadata(track: Track, facts: SourceAudioFileFacts?) {
+    /** Metadata must be tied to the transition epoch that resolved the playable URI.
+     * A repeated ID, even from the same library, is not proof of the current epoch.
+     * Legacy direct onTrackChanged() calls may use epoch 0 (no pending transition).
+     */
+    fun onTrackFileMetadata(track: Track, facts: SourceAudioFileFacts?, mediaEpoch: Long? = null) {
+        if (currentMediaEpoch > 0L && mediaEpoch != currentMediaEpoch) return
+        if (mediaEpoch != null && mediaEpoch != currentMediaEpoch) return
         val nextIdentity = track.id.toString()
         if (currentTrackIdentity != null && currentTrackIdentity != nextIdentity) return
+        if (currentTrackSourceId != null && currentTrackSourceId != track.sourceId) return
         currentTrackIdentity = nextIdentity
+        currentTrackSourceId = track.sourceId
         currentMetadataTrack = track
         currentFileFacts = facts
         val previous = currentSourceFormat
@@ -197,14 +288,27 @@ class SignalTruthTracker(
             .any { it in declared }
     }
 
-    fun onPcmFormatDecoded(pcmFormat: PcmFormat?) {
+    fun onPcmFormatDecoded(pcmFormat: PcmFormat?, mediaEpoch: Long? = null,
+                           receiptSequence: Long? = null) {
         if (!instrumentationAvailable) return
+        // A nonzero media epoch requires both owner-binding and an ordered receipt.
+        // Otherwise a queued old null/configure event can revoke newer PCM evidence.
+        if (currentMediaEpoch > 0L && (mediaEpoch != currentMediaEpoch ||
+                    receiptSequence == null || receiptSequence <= lastPcmReceiptSequence)) return
+        if (mediaEpoch != null && mediaEpoch != currentMediaEpoch) return
+        if (receiptSequence != null) {
+            if (receiptSequence <= lastPcmReceiptSequence) return
+            lastPcmReceiptSequence = receiptSequence
+        }
         val next = pcmFormat?.takeIf {
             it.sampleRate > 0 && it.bitDepth > 0 && it.channels > 0
         }?.let {
             SignalFormat(codec = it.codec, bitDepth = it.bitDepth, sampleRate = it.sampleRate, channels = it.channels)
         }
         if (currentDecodedFormat != next) decodedObservedAtMs = if (next != null) System.currentTimeMillis() else 0L
+        pcmReceiptElapsedMs = if (next != null && currentMediaEpoch > 0L && receiptSequence != null)
+            elapsedClockMs() else null
+        pcmReceiptEpoch = if (pcmReceiptElapsedMs != null) currentMediaEpoch else 0L
         currentDecodedFormat = next
         recompute()
     }
@@ -212,9 +316,11 @@ class SignalTruthTracker(
     @OptIn(UnstableApi::class)
     fun onAudioTrackInitialized(sampleRate: Int, channelCount: Int, encoding: Int, generation: Long = 0L) {
         if (!instrumentationAvailable) return
-        if (generation > 0L && generation < currentAudioTrackGeneration) return
+        // No instance-generation receipt, no provable output configuration. Unknown
+        // and late renderer callbacks cannot replace the active AudioTrack evidence.
+        if (generation <= 0L || generation < currentAudioTrackGeneration) return
         val newAudioTrack = generation > currentAudioTrackGeneration
-        if (generation > 0L) currentAudioTrackGeneration = generation
+        currentAudioTrackGeneration = generation
         val bits = when (encoding) {
             androidx.media3.common.C.ENCODING_PCM_16BIT -> 16
             androidx.media3.common.C.ENCODING_PCM_24BIT -> 24
@@ -228,17 +334,29 @@ class SignalTruthTracker(
         if (newAudioTrack || currentOutputConfig != next) outputObservedAtMs =
             if (next != null) System.currentTimeMillis() else 0L
         currentOutputConfig = next
+        // Initialization alone is not an ongoing playback sample.
+        outputReceiptElapsedMs = null
+        outputReceiptEpoch = 0L
+        recompute()
+    }
+
+    /** A real AudioTrack in PLAYSTATE_PLAYING was checked by PlayerController. */
+    fun onAudioTrackPlaybackSample(generation: Long) {
+        if (!playbackActive || !instrumentationAvailable || currentOutputConfig == null ||
+            generation <= 0L || generation != currentAudioTrackGeneration || currentMediaEpoch <= 0L) return
+        outputReceiptEpoch = currentMediaEpoch
+        outputReceiptElapsedMs = elapsedClockMs()
         recompute()
     }
 
     fun onAudioTrackReleased(generation: Long = 0L) {
-        if (generation > 0L && generation < currentAudioTrackGeneration) {
-            // Callback from an older AudioTrack that finished releasing late;
-            // keep the current active AudioTrack's measurement intact.
-            return
-        }
+        // Releasing an unknown/older/future AudioTrack cannot revoke this sink.
+        // Only the currently bound producer instance owns the output evidence.
+        if (generation <= 0L || generation != currentAudioTrackGeneration) return
         currentOutputConfig = null
         outputObservedAtMs = 0L
+        outputReceiptElapsedMs = null
+        outputReceiptEpoch = 0L
         recompute()
     }
 
@@ -246,9 +364,43 @@ class SignalTruthTracker(
         val eqActive = playbackActive && audioEffects?.effectsState?.value?.isEnabled == true &&
             audioEffects?.hasActiveAudioSession == true
         val rgActive = playbackActive && instrumentationAvailable && replayGainProcessor?.isGainActive == true
-        val rgPcmReceipt = if (rgActive) replayGainProcessor?.currentRenderReceipt() else null
+        // This producer also runs the DSP preamp without ReplayGain. Count its
+        // PCM receipt independently of the ReplayGain toggle.
+        val upstreamReceipt = if (playbackActive && instrumentationAvailable)
+            replayGainProcessor?.currentRenderReceipt() else null
+        val rgPcmReceipt = if (rgActive) upstreamReceipt else null
         val peqReceipt = if (playbackActive && instrumentationAvailable)
             headphonePeq?.currentRenderReceipt() else null
+        val routeFingerprintBeforePostDsp = usbDacManager?.routeStatus?.value.toString()
+        if (routeFingerprintBeforePostDsp != lastRouteFingerprint) {
+            postDspPcmObserver?.invalidateStageEvidence()
+        }
+        // The service-owned occurrence and live decoder receipt are BOTH required.
+        // This is local PCM after DSP, not physical DAC output or host audio.
+        val postDspReceipt = if (playbackActive && instrumentationAvailable &&
+            currentMediaEpoch > 0L && pcmReceiptEpoch == currentMediaEpoch &&
+            !playbackEvidenceSessionId.isNullOrBlank() && !playbackOccurrenceId.isNullOrBlank() &&
+            currentTrackIdentity != null && currentTrackSourceId != null) {
+            postDspPcmObserver?.currentStageReceipt()?.takeIf { receipt ->
+                val now = elapsedClockMs()
+                receipt.mediaEpoch == currentMediaEpoch && receipt.hasMeasuredWindow &&
+                    receipt.peakSinceEpochDbfs.isFinite() &&
+                    receipt.observedAtElapsedMs in 1L..now &&
+                    now - receipt.observedAtElapsedMs < 3_000L
+            }
+        } else null
+        val dspFingerprint = if (playbackActive && instrumentationAvailable &&
+            ((upstreamReceipt?.processedFrames ?: 0L) > 0L ||
+                (peqReceipt?.processedFrames ?: 0L) > 0L)) {
+            "${upstreamReceipt?.processedFrames}:${peqReceipt?.revision}:${peqReceipt?.processedFrames}"
+        } else null
+        if (dspFingerprint == null) {
+            dspReceiptElapsedMs = null
+            dspFrameFingerprint = null
+        } else if (dspFrameFingerprint != dspFingerprint) {
+            dspFrameFingerprint = dspFingerprint
+            dspReceiptElapsedMs = elapsedClockMs()
+        }
         val rgVol = replayGainProcessor?.currentReplayGainVolume ?: 1f
         val rgDb = if (rgVol > 0f) (20f * kotlin.math.log10(rgVol)) else 0f
         val preampDb = if (playbackActive && instrumentationAvailable) {
@@ -277,8 +429,24 @@ class SignalTruthTracker(
             headphoneHeadroomDb = peqReceipt?.headroomDb ?: 0f,
             headphoneFramesProcessed = peqReceipt?.processedFrames ?: 0L,
             headphoneClipSamples = peqReceipt?.clippedSamples ?: 0L,
-            upstreamPcmClipSamples = if (playbackActive) replayGainProcessor?.pcmClipSamples ?: 0L else 0L,
+            // Wave 2 reports local processing only when the active session has
+            // independent upstream render evidence; never infer a remote/DAC receipt.
+            crossfeedActive = playbackActive && instrumentationAvailable &&
+                upstreamReceipt != null && crossfeed?.isApplied == true,
+            crossfeedFramesProcessed = if (playbackActive && instrumentationAvailable &&
+                upstreamReceipt != null && crossfeed?.isApplied == true)
+                crossfeed?.framesProcessed ?: 0L else 0L,
+            upstreamPcmClipSamples = if (upstreamReceipt != null)
+                replayGainProcessor?.pcmClipSamples ?: 0L else 0L,
+            upstreamPcmObserved = upstreamReceipt != null,
+            upstreamPcmFramesProcessed = upstreamReceipt?.processedFrames ?: 0L,
             upstreamSafetyReductionDb = if (playbackActive) replayGainProcessor?.safetyReductionDb ?: 0f else 0f,
+            postDspPcmObserved = postDspReceipt != null,
+            postDspMediaEpoch = postDspReceipt?.mediaEpoch ?: 0L,
+            postDspFramesProcessed = postDspReceipt?.processedFrames ?: 0L,
+            postDspPeakSinceEpochDbfs = postDspReceipt?.peakSinceEpochDbfs,
+            postDspNonFiniteSamples = postDspReceipt?.clippedSamples ?: 0L,
+            postDspObservedAtElapsedMs = postDspReceipt?.observedAtElapsedMs ?: 0L,
         )
 
         val routeStatusStr = when (val s = usbDacManager?.routeStatus?.value as? AudioRouteStatus) {
@@ -297,6 +465,10 @@ class SignalTruthTracker(
         if (newFingerprint != lastRouteFingerprint) {
             lastRouteFingerprint = newFingerprint
             routeGeneration++
+            // Route changes invalidate the last physical AudioTrack sample.
+            // Never relabel that sample with a newer routeGeneration.
+            outputReceiptElapsedMs = null
+            outputReceiptEpoch = 0L
             routeObservedAtMs = when (usbDacManager?.routeStatus?.value) {
                 is AudioRouteStatus.Confirmed, is AudioRouteStatus.RoutedElsewhere -> System.currentTimeMillis()
                 else -> 0L
@@ -304,6 +476,60 @@ class SignalTruthTracker(
         }
         // Conforme a D-03 del Plan Maestro V5, Mobile no ofrece ni infiere certificación bit-perfect
         val bitPerfectStatus = BitPerfectStatus.UNVERIFIABLE
+
+        val evidenceEpoch = if (currentMediaEpoch > 0L &&
+            !playbackEvidenceSessionId.isNullOrBlank() && !playbackOccurrenceId.isNullOrBlank() &&
+            currentTrackIdentity != null && currentTrackSourceId != null) {
+            SignalTruthEpoch(
+                playbackSessionId = playbackEvidenceSessionId!!,
+                trackGeneration = trackGeneration,
+                // The post-flush PCM tap epoch, not an unowned MediaCodec callback.
+                decoderGeneration = if (pcmReceiptEpoch == currentMediaEpoch) currentMediaEpoch else 0L,
+                audioTrackGeneration = currentAudioTrackGeneration,
+                routeGeneration = routeGeneration,
+                endpointId = "local_phone",
+                mediaEpoch = currentMediaEpoch,
+                sourceId = SignalTruthRuntimeEvidenceGate.sourceOwnerId(currentTrackSourceId!!),
+                // Stable for the service's actual transition occurrence, NOT an inferred UI row.
+                queueEntryId = playbackOccurrenceId,
+            )
+        } else null
+        val receipts = if (evidenceEpoch != null) buildList {
+            val now = elapsedClockMs()
+            fun addObserved(stage: SignalTruthEvidenceStage, authority: EvidenceAuthority,
+                            timestamp: Long?, ttl: Long, claim: String) {
+                if (timestamp == null || timestamp < 0L || timestamp > Long.MAX_VALUE - ttl) return
+                val receipt = SignalTruthReceipt(evidenceEpoch, stage, authority, EvidenceState.OBSERVED,
+                    timestamp, timestamp + ttl, claim)
+                if (SignalTruthEvidencePolicy.isObserved(receipt, evidenceEpoch, now)) add(receipt)
+            }
+            if (currentSourceFormat != null) {
+                val sourceReceipt = SignalTruthReceipt(
+                    evidenceEpoch, SignalTruthEvidenceStage.SOURCE,
+                    EvidenceAuthority.FILE_METADATA, EvidenceState.DECLARED,
+                    null, null, "Metadatos de archivo asignados a transición activa",
+                )
+                if (SignalTruthEvidencePolicy.evaluate(sourceReceipt, evidenceEpoch, now) ==
+                    org.michimusic.core.models.SignalTruthEvidenceVerdict.ACCEPTED) add(sourceReceipt)
+            }
+            if (playbackActive && instrumentationAvailable && currentDecodedFormat != null &&
+                pcmReceiptEpoch == currentMediaEpoch) addObserved(
+                SignalTruthEvidenceStage.PCM_PROCESSOR, EvidenceAuthority.PCM_PROCESSOR,
+                pcmReceiptElapsedMs, 15_000L, "PCM post-flush procesado por tap local")
+            if (postDspReceipt != null && currentDecodedFormat != null) addObserved(
+                SignalTruthEvidenceStage.POST_DSP_PCM, EvidenceAuthority.PCM_PROCESSOR,
+                postDspReceipt.observedAtElapsedMs, 3_000L,
+                "PCM observado tras DSP local; no acredita AudioTrack, HAL ni DAC")
+            if (playbackActive && instrumentationAvailable &&
+                ((upstreamReceipt?.processedFrames ?: 0L) > 0L ||
+                    (peqReceipt?.processedFrames ?: 0L) > 0L)) addObserved(
+                SignalTruthEvidenceStage.DSP_APPLIED, EvidenceAuthority.DSP_FRAME_COUNTER,
+                dspReceiptElapsedMs, 15_000L, "Fotogramas DSP procesados localmente")
+            if (playbackActive && instrumentationAvailable && currentOutputConfig != null &&
+                outputReceiptEpoch == currentMediaEpoch) addObserved(
+                SignalTruthEvidenceStage.ANDROID_AUDIO_TRACK, EvidenceAuthority.AUDIOTRACK_EVENT,
+                outputReceiptElapsedMs, 5_000L, "AudioTrack en reproducción comprobado")
+        } else emptyList()
 
         _observation.value = AudioSignalObservation(
             sourceFormat = currentSourceFormat,
@@ -321,6 +547,10 @@ class SignalTruthTracker(
             audioTrackGeneration = currentAudioTrackGeneration,
             routeGeneration = routeGeneration,
             trackIdentity = currentTrackIdentity,
+            trackSourceId = currentTrackSourceId,
+            mediaEpoch = currentMediaEpoch,
+            evidenceEpoch = evidenceEpoch,
+            evidenceReceipts = receipts,
         )
     }
 }

@@ -1,0 +1,110 @@
+{
+  "fixtures": {
+    "01_silence_44k1_s16.wav": {
+      "bytes": 176444,
+      "category": "silence",
+      "expected": "all_samples_zero",
+      "sha256": "4057d79667b576cff0a0c2a32dc8c1eb80c2cdedf9b52d1de53d37c02b2e647c"
+    },
+    "02_fullscale_48k_s16.wav": {
+      "bytes": 192044,
+      "category": "clipping",
+      "expected": "signed_extremes_present",
+      "sha256": "d4e4f35a8420b3b6b6591cb1b9c2512a8eea890706bbb4894a72e1acdbe1347b"
+    },
+    "03a_dither_input_sub_lsb_44k1_f32.wav": {
+      "bytes": 705644,
+      "category": "tpdf",
+      "expected": "float32_nonzero_sub_pcm16_lsb",
+      "sha256": "b1b9889f2668a4a8accead552eb676c6a8607e723167661d53d1b27020868f76"
+    },
+    "03b_dither_reference_tpdf_44k1_s16.wav": {
+      "bytes": 352844,
+      "category": "tpdf",
+      "expected": "deterministic_tpdf_reference_not_production_oracle",
+      "sha256": "f1dd6902405bab8ae8afc9ac55677b33fe137e09a5c3b66a625a120679a339a9"
+    },
+    "03c_dither_reference_no_tpdf_44k1_s16.wav": {
+      "bytes": 352844,
+      "category": "tpdf",
+      "expected": "deterministic_no_dither_reference",
+      "sha256": "24d598d6c0d8b67abc2ce3685b44af32e9fa363cd5968d9297a64d840e386cf3"
+    },
+    "03d_dither_input_near_lsb_44k1_f32.wav": {
+      "bytes": 352844,
+      "category": "tpdf",
+      "expected": "float32_nonzero_approx_minus_90dbfs",
+      "sha256": "a0e790791e135d60e828b36a122455f814891165025caf207c376cb9bf73ec19"
+    },
+    "04_gapless_full_44k1_s16.wav": {
+      "bytes": 352844,
+      "category": "gapless",
+      "expected": "direct_two_seconds_reference",
+      "sha256": "395d6e824d8af033c54322b9d3ab85c256e32391441aab0198299e78e70775fa"
+    },
+    "04a_gapless_part1_44k1_s16.wav": {
+      "bytes": 176444,
+      "category": "gapless",
+      "expected": "first_second",
+      "sha256": "01b653e057e3e7522ee039a883e32d25d4bd7965a2952f8621f8a056de357391"
+    },
+    "04b_gapless_part2_44k1_s16.wav": {
+      "bytes": 176444,
+      "category": "gapless",
+      "expected": "second_second",
+      "sha256": "01b653e057e3e7522ee039a883e32d25d4bd7965a2952f8621f8a056de357391"
+    },
+    "05_hires_96k_s16.wav": {
+      "bytes": 384044,
+      "category": "src",
+      "expected": "96khz_pcm16_not_24bit",
+      "sha256": "f3c4426f8d4542aba92708a680d0ad82deae8e420e4125d0c9789c6fee05fcca"
+    },
+    "06_multichannel_5_1_48k_s16.wav": {
+      "bytes": 576044,
+      "category": "multichannel",
+      "expected": "six_channels_pcm16",
+      "sha256": "db6afb6f595f5c5549f1fadfb95126b063c752df1fa42bfba02fdbc03c45f3d4"
+    },
+    "07_multifile_utf8.cue": {
+      "bytes": 271,
+      "category": "cue",
+      "expected": "utf8_two_files_index00_and_index01",
+      "sha256": "11f178a167cc16b3ead800cfbaedc27a487f74bd99adb8906acb15dae3b33c33"
+    },
+    "08_multifile_utf16le_bom.cue": {
+      "bytes": 544,
+      "category": "cue",
+      "expected": "utf16le_bom_two_files",
+      "sha256": "7fd777df37bdb44dd67a309c2b5c774f258aff7431b5001235e8c4755a8b5e9b"
+    },
+    "09_reject_traversal.cue": {
+      "bytes": 77,
+      "category": "cue_negative",
+      "expected": "must_reject_path_traversal",
+      "sha256": "4b43138750112bb38517e91b530182ef6809b20a016bb3a9d2a4537ee82736be"
+    },
+    "10_reject_missing_file.cue": {
+      "bytes": 70,
+      "category": "cue_negative",
+      "expected": "must_reject_missing_reference",
+      "sha256": "4f11ad8d6efc0300ab2d49ff0ceb006e27aa496debc4bf16f59fb83896243db9"
+    },
+    "11_reject_invalid_utf8.cue": {
+      "bytes": 2,
+      "category": "cue_negative",
+      "expected": "must_reject_malformed_encoding",
+      "sha256": "eddf68639913a3cb8331cdfe7f87559e0beccf2c289c0d90ac4d89b3204004f8"
+    },
+    "12_invalid_riff.wav": {
+      "bytes": 12,
+      "category": "wav_negative",
+      "expected": "must_reject_bad_wave_header",
+      "sha256": "b9098e9a42b65425950c5f482aa065183a827bf64579a8dcff6e0763057d66ce"
+    }
+  },
+  "format_version": 1,
+  "generator": "scripts/generate_wave2_pcm_corpus.py",
+  "hash_algorithm": "sha256",
+  "sample_origin": "synthetic_original_offline"
+}

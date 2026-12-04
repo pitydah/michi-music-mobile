@@ -9,6 +9,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
+import org.michimusic.mobile.playback.ControlFeedbackContext
+import org.michimusic.mobile.playback.ControlReadbackEvidence
+import org.michimusic.mobile.playback.SignalTruthEditorKind
+import org.michimusic.mobile.playback.SignalTruthEditorsReadbackCoordinator
+import org.michimusic.mobile.playback.SettingsReplayGainReadback
+import org.michimusic.mobile.playback.SettingsReplayGainSnapshot
+import org.michimusic.player.AudioRouteStatus
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
@@ -24,7 +33,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.michimusic.core.models.AudioProcessingMode
-import org.michimusic.mobile.playback.ReplayGainPreferenceModeObserver
 import org.michimusic.mobile.ui.theme.OnSurfaceVariant
 import org.michimusic.player.PlayerDependencies
 import org.michimusic.player.ReplayGainMode
@@ -43,12 +51,100 @@ internal fun SignalTruthReplayGainControls() {
     val scope = rememberCoroutineScope()
     var feedback by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf(false) }
-    // Settings/Wizard and this sheet use the same persisted mode. This observer
-    // updates the sheet when Settings changes it while Signal Truth is visible.
-    val savedModeReader = remember(context) { ReplayGainPreferenceModeObserver(context) }
-    val savedMode by produceState<ReplayGainMode?>(initialValue = null,
-        key1 = savedModeReader) {
-        savedModeReader.observe().collect { value = it }
+    // Read the one canonical preference store, including both preamps.
+    val saved by produceState<SettingsReplayGainSnapshot?>(initialValue = null, key1 = gateway) {
+        gateway.observe().collect { value = it }
+    }
+    val coordinator = remember { SignalTruthEditorsReadbackCoordinator() }
+    val kind = SignalTruthEditorKind.REPLAY_GAIN_OR_PREAMP
+    var proof by remember { mutableStateOf<Pair<SettingsReplayGainReadback, ControlFeedbackContext>?>(null) }
+    var pcmLabel by remember { mutableStateOf("") }
+
+    fun liveContext(): ControlFeedbackContext {
+        val owner = PlayerDependencies.outputAuthority.value
+        val occurrence = PlayerDependencies.playbackEvidenceOccurrence.value
+        val manager = PlayerDependencies.usbDacManager
+        return ControlFeedbackContext(
+            isLocalPhoneOwner = owner.isLocal && owner.endpointId == "local_phone" &&
+                occurrence.isBound && manager?.routeStatus?.value is AudioRouteStatus.Confirmed,
+            ownerRevision = owner.revision, serviceSessionId = occurrence.sessionId,
+            mediaEpoch = occurrence.mediaEpoch, routeGeneration = manager?.manualStallRouteGeneration ?: -1L,
+        )
+    }
+
+    LaunchedEffect(proof, outputAuthority, audioModeState?.value) {
+        pcmLabel = ""
+        val (token, captured) = proof ?: return@LaunchedEffect
+        coordinator.recordCommittedWrite(kind, captured, token.revision) ?: return@LaunchedEffect
+        while (true) {
+            val live = liveContext()
+            if (live != captured || !live.isLocalPhoneOwner ||
+                PlayerDependencies.replayGainProcessor !== token.processor ||
+                PlayerDependencies.audioModeManager?.currentMode?.value == AudioProcessingMode.TRANSPARENT) {
+                coordinator.clearEditor(kind)
+                pcmLabel = ""
+                proof = null
+                break
+            }
+            val rendered = token.processor.currentCausalReadback(token.revision)
+            pcmLabel = when {
+                rendered != null && rendered.rampFramesRemaining > 0 -> "PCM local: transición de ganancia en curso."
+                rendered?.bypassed == true -> "Guardado; ReplayGain omitido."
+                rendered?.mode == ReplayGainMode.OFF -> "PCM local confirmado; ReplayGain desactivado."
+                rendered != null && rendered.selectedTag == null -> "Guardado; pista aún no identificada."
+                rendered != null && token.edit is SettingsReplayGainEdit.WithTags && rendered.selectedTag != true ->
+                    "Preamp guardado; esta pista no usa etiquetas ReplayGain."
+                rendered != null && token.edit is SettingsReplayGainEdit.WithoutTags && rendered.selectedTag != false ->
+                    "Preamp guardado; esta pista usa etiquetas ReplayGain."
+                rendered != null && rendered.renderedGain == 1f -> "PCM local confirmado; ganancia neta unitaria."
+                else -> coordinator.projectForEditor(kind, live, ControlReadbackEvidence(
+                    engineAcceptedConfig = true, appliedRevision = rendered?.revision ?: -1L,
+                    framesProcessedInEpoch = rendered?.frames ?: 0L,
+                    hasFreshPcmReceipt = rendered != null,
+                )).statusLabel
+            }
+            delay(250L)
+        }
+    }
+
+    fun submit(edit: SettingsReplayGainEdit) {
+        if (pending) return
+        pending = true
+        feedback = null
+        proof = null
+        pcmLabel = ""
+        val lease = PlayerDependencies.outputAuthority.value
+        val captured = liveContext()
+        scope.launch {
+            try {
+                val current = PlayerDependencies.outputAuthority.value
+                if (!lease.isLocal || lease.endpointId != "local_phone" || current != lease) {
+                    feedback = "La salida cambió. No se envió ReplayGain."
+                } else {
+                    val (receipt, token) = gateway.saveWithReadback(edit)
+                    val after = PlayerDependencies.outputAuthority.value
+                    if (after != lease) {
+                        feedback = "La salida cambió durante el ajuste. Comprueba el valor guardado."
+                    } else {
+                        feedback = when (receipt.status) {
+                            SettingsReplayGainSaveStatus.CONFIGURED -> "Configurado y guardado."
+                            SettingsReplayGainSaveStatus.SAVED_FOR_LOCAL -> "Guardado; procesador no confirmado."
+                            SettingsReplayGainSaveStatus.ROLLED_BACK -> "Se restauró el estado anterior."
+                            SettingsReplayGainSaveStatus.REJECTED -> "El cambio fue rechazado."
+                            SettingsReplayGainSaveStatus.EXTERNAL_CHANGE -> "Otra pantalla modificó ReplayGain."
+                            SettingsReplayGainSaveStatus.STATE_UNCERTAIN -> "No se pudo confirmar la persistencia."
+                        }
+                        if (token != null && captured.isLocalPhoneOwner && liveContext() == captured) {
+                            proof = token to captured
+                        }
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                feedback = "Error al cambiar ReplayGain; comprueba la configuración."
+            } finally { pending = false }
+        }
     }
     val active = PlayerDependencies.replayGainMode.takeIf { PlayerDependencies.replayGainProcessor != null }
     val enabled = active != null && outputAuthority.isLocal && outputAuthority.endpointId == "local_phone"
@@ -69,47 +165,7 @@ internal fun SignalTruthReplayGainControls() {
                         ReplayGainMode.DYNAMIC -> "Dinámico"
                     }
                     OutlinedButton(
-                        onClick = {
-                            if (!pending) {
-                                pending = true
-                                feedback = null
-                                // Capture route epoch: never claim ownership of a later session.
-                                val lease = PlayerDependencies.outputAuthority.value
-                                scope.launch {
-                                    try {
-                                        val current = PlayerDependencies.outputAuthority.value
-                                        if (!lease.isLocal || lease.endpointId != "local_phone" ||
-                                            current.endpointId != lease.endpointId || current.revision != lease.revision) {
-                                            feedback = "La salida cambió. No se envió ReplayGain."
-                                        } else {
-                                            val receipt = gateway.save(SettingsReplayGainEdit.Mode(mode))
-                                            val after = PlayerDependencies.outputAuthority.value
-                                            feedback = if (after.revision != lease.revision ||
-                                                after.endpointId != lease.endpointId || !after.isLocal) {
-                                                "La salida cambió durante el ajuste. Comprueba el modo guardado."
-                                            } else when (receipt.status) {
-                                                SettingsReplayGainSaveStatus.CONFIGURED ->
-                                                    "Modo configurado y guardado; no certifica muestras procesadas."
-                                                SettingsReplayGainSaveStatus.SAVED_FOR_LOCAL ->
-                                                    "Modo guardado; procesador no confirmado."
-                                                SettingsReplayGainSaveStatus.ROLLED_BACK ->
-                                                    "El procesador rechazó el cambio; se restauró el estado anterior."
-                                                SettingsReplayGainSaveStatus.REJECTED ->
-                                                    "El cambio fue rechazado; no se guardó."
-                                                SettingsReplayGainSaveStatus.EXTERNAL_CHANGE ->
-                                                    "Otra pantalla modificó ReplayGain. Revisa el estado actualizado."
-                                                SettingsReplayGainSaveStatus.STATE_UNCERTAIN ->
-                                                    "No se pudo confirmar la persistencia de ReplayGain."
-                                            }
-                                        }
-                                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                        throw cancelled
-                                    } catch (_: Exception) {
-                                        feedback = "Error al cambiar ReplayGain; comprueba la configuración."
-                                    } finally { pending = false }
-                                }
-                            }
-                        },
+                        onClick = { submit(SettingsReplayGainEdit.Mode(mode)) },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                         enabled = enabled && !pending,
                     ) { Text(if (mode == active) "✓ $title" else title) }
@@ -123,7 +179,26 @@ internal fun SignalTruthReplayGainControls() {
             Text("Modo transparente: la selección se guarda, pero ReplayGain está omitido.",
                 style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
         }
-        val persistedMode = savedMode
+        saved?.let { values ->
+            listOf(true to values.withTagsDb, false to values.withoutTagsDb).forEach { (tagged, db) ->
+                val valid = db.isFinite() && db in -15f..15f
+                Text(if (tagged) "Preamp con etiquetas: ${db} dB" else "Preamp sin etiquetas: ${db} dB",
+                    style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(-1f, 1f).forEach { step ->
+                        val next = (db + step).coerceIn(-15f, 15f)
+                        OutlinedButton(
+                            enabled = enabled && !pending && valid && next != db,
+                            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                            onClick = { submit(if (tagged) SettingsReplayGainEdit.WithTags(next)
+                                else SettingsReplayGainEdit.WithoutTags(next)) },
+                        ) { Text(if (step < 0) "−1 dB" else "+1 dB") }
+                    }
+                }
+            }
+        }
+        if (pcmLabel.isNotBlank()) Text(pcmLabel, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+        val persistedMode = saved?.mode
         if (persistedMode != null && active != null && persistedMode != active) {
             Text("Preferencia guardada: ${persistedMode.name}; procesador actual: ${active.name}. " +
                 "La configuración no es evidencia de efecto aplicado al audio.",

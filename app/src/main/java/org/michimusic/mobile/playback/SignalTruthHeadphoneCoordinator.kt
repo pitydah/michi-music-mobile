@@ -25,15 +25,21 @@ internal interface HeadphoneQuickEngine {
 
 /** A visible enable action must never be offered for a speaker, unobserved route or bad preset. */
 internal object SignalTruthHeadphoneRoutePolicy {
-    fun eligible(route: AudioRouteStatus?, mode: AudioProcessingMode, snapshot: HeadphoneQuickSnapshot?): Boolean {
+    /** The OS can confirm a generic USB DAC, not the analog headphones behind it. */
+    fun requiresGenericUsbConsent(route: AudioRouteStatus?): Boolean =
+        (route as? AudioRouteStatus.Confirmed)?.device?.androidType in
+            setOf(AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY)
+
+    fun eligible(route: AudioRouteStatus?, mode: AudioProcessingMode,
+        snapshot: HeadphoneQuickSnapshot?, genericDacConsent: Boolean = false): Boolean {
         if (mode != AudioProcessingMode.DSP || snapshot == null || snapshot.legacyBandsTruncated ||
-            snapshot.bandsCount != 6) return false
+            snapshot.bandsCount !in 6..16) return false
         val confirmed = route as? AudioRouteStatus.Confirmed ?: return false
         return confirmed.observedAtMs > 0L && confirmed.device.androidDeviceId > 0 &&
-            confirmed.device.androidType in setOf(
+            (confirmed.device.androidType in setOf(
                 AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
                 AudioDeviceInfo.TYPE_WIRED_HEADSET,
-            )
+            ) || (genericDacConsent && requiresGenericUsbConsent(confirmed)))
     }
 }
 
@@ -51,7 +57,10 @@ internal class SignalTruthHeadphoneCoordinator(
     /** No speaker, requested route or stale observation may activate personal PEQ.
      * This only enables a *configured* profile. A new PCM receipt proves application.
      */
-    fun enableOnObservedRoute(destination: SignalDestination, mode: AudioProcessingMode): HeadphoneQuickResult {
+    fun enableOnObservedRoute(destination: SignalDestination, mode: AudioProcessingMode,
+        genericDacConsent: Boolean = false,
+        consentedRoute: AudioRouteStatus.Confirmed? = null,
+        consentedAuthorityRevision: Long? = null): HeadphoneQuickResult {
         val lease = authorityLease?.let { runCatching { it() }.getOrNull() }
         if (destination != SignalDestination.LOCAL || !current(lease)) {
             return HeadphoneQuickResult(HeadphoneQuickStatus.WRONG_DESTINATION,
@@ -72,9 +81,17 @@ internal class SignalTruthHeadphoneCoordinator(
         val confirmed = route as? AudioRouteStatus.Confirmed
             ?: return HeadphoneQuickResult(HeadphoneQuickStatus.UNAVAILABLE,
                 "Selecciona auriculares y espera a que Android confirme su ruta.")
-        if (!SignalTruthHeadphoneRoutePolicy.eligible(confirmed, mode, snapshot)) {
+        // Route/authority can change between checkbox tap, composition and CTA.
+        // A boolean alone must never authorize a *different* generic USB DAC.
+        if (SignalTruthHeadphoneRoutePolicy.requiresGenericUsbConsent(confirmed) &&
+            (!genericDacConsent || consentedRoute != confirmed || lease == null ||
+                consentedAuthorityRevision != lease.revision)) {
+            return HeadphoneQuickResult(HeadphoneQuickStatus.OUTPUT_CHANGED,
+                "Confirma de nuevo los auriculares para la ruta USB actual.")
+        }
+        if (!SignalTruthHeadphoneRoutePolicy.eligible(confirmed, mode, snapshot, genericDacConsent)) {
             return HeadphoneQuickResult(HeadphoneQuickStatus.REJECTED,
-                "Esta salida no es una ruta de auriculares compatible.")
+                "Para un DAC USB genérico confirma primero que conectaste los auriculares a su salida.")
         }
         if (!current(lease) || runCatching { currentRoute?.invoke() }.getOrNull() != confirmed) {
             return HeadphoneQuickResult(HeadphoneQuickStatus.OUTPUT_CHANGED,

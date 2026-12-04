@@ -51,6 +51,8 @@ internal object SignalTruthGraphProjector {
         rtpSenderSessionId: String? = null,
         rtpPacketsSent: Long = 0L,
         rtpSenderActive: Boolean = false,
+        rtpSenderReceipt: org.michimusic.core.models.SignalTruthReceipt? = null,
+        nowElapsedMs: Long = 0L,
     ): SignalGraphUi {
         val nodes = mutableListOf<SignalStageUi>()
         val edges = mutableListOf<SignalEdgeUi>()
@@ -80,12 +82,14 @@ internal object SignalTruthGraphProjector {
         fun addLegacy(
             layer: SignalLayer, branch: String, id: String, label: String,
             after: String? = nodes.lastOrNull()?.stableId,
+            extraNote: String? = null,
         ): String {
             val item = legacy(layer)
+            val notes = listOfNotNull(item?.confidenceNote, extraNote).joinToString(" ")
             return add(id, branch, label, item?.value ?: "No observado",
                 item?.evidenceType ?: SignalEvidenceType.UNKNOWN,
                 item?.originEndpointId ?: "unknown", item?.freshnessMs ?: 0L,
-                item?.confidenceNote, after = after)
+                notes.ifBlank { null }, after = after)
         }
         val source = addLegacy(SignalLayer.SOURCE, "main", "source", "Archivo / fuente", after = null)
         if (destination == SignalDestination.REMOTE_HOST) {
@@ -115,8 +119,9 @@ internal object SignalTruthGraphProjector {
                     else -> "$gainLabel · configurado; sin recibo PCM"
                 },
                 if (settled) SignalEvidenceType.OBSERVED else SignalEvidenceType.CONFIGURED, origin,
-                note = if (pcmObserved) "Recibo del procesador PCM local; no confirma AudioTrack, RTP ni DAC físico"
-                    else "El modo guardado no certifica muestras procesadas de esta revisión",
+                note = (if (pcmObserved) "Recibo del procesador PCM local; no confirma AudioTrack, RTP ni DAC físico"
+                    else "El modo guardado no certifica muestras procesadas de esta revisión") +
+                    " " + SignalTruthDiagnosticPolicy.upstreamClipSummary(dsp),
                 action = if (destination == SignalDestination.LOCAL)
                     SignalStageAction.REPLAY_GAIN else SignalStageAction.NONE)
         } else if (destination == SignalDestination.LOCAL) {
@@ -138,8 +143,12 @@ internal object SignalTruthGraphProjector {
             val split = nodes.last().stableId
             // A successful sender-side UDP call proves only local send, not arrival.
             // The session is explicitly supplied by the active ReceiverLite authority.
-            val hasSenderReceipt = SignalTruthRtpSenderReceipt.isValid(
-                destination, rtpSenderSessionId, rtpPacketsSent, rtpSenderActive)
+            val hasSenderReceipt = rtpSenderActive && rtpPacketsSent > 0L &&
+                !rtpSenderSessionId.isNullOrBlank() && rtpSenderReceipt != null &&
+                rtpSenderReceipt.epoch.transportSessionId == rtpSenderSessionId &&
+                org.michimusic.core.models.SignalTruthEvidencePolicy.isObserved(
+                    rtpSenderReceipt, rtpSenderReceipt.epoch, nowElapsedMs,
+                )
             val rtp = add("rtp", "rtp", "Transporte Michi Stream",
                 if (hasSenderReceipt) "UDP enviado desde teléfono · $rtpPacketsSent paquetes" else
                     "RTP solicitado · envío no observado",
@@ -169,16 +178,38 @@ internal object SignalTruthGraphProjector {
                 if (peqObserved) "PEQ · PCM procesado" else "Perfil seleccionado · pendiente de ruta o muestras",
                 if (peqObserved) SignalEvidenceType.OBSERVED else SignalEvidenceType.CONFIGURED,
                 origin, freshness = if (peqObserved) dsp.headphonePeqObservedAtMs else 0L,
-                note = if (peqObserved)
+                note = (if (peqObserved)
                     "Recibo de fotogramas PCM de la revisión PEQ vigente; no certifica AudioTrack, RTP ni DAC físico"
-                else "El preset elegido no demuestra aplicación: requiere ruta local autorizada y nuevos fotogramas PCM",
+                else "El preset elegido no demuestra aplicación: requiere ruta local autorizada y nuevos fotogramas PCM") +
+                    " " + SignalTruthDiagnosticPolicy.peqClipSummary(dsp),
                 action = SignalStageAction.HEADPHONE_PROFILE)
         } else {
             inactiveControl("headphones", "Perfil de auriculares",
                 if (dsp.headphonePeqConfigured) "Perfil seleccionado · aplicación pendiente de ruta"
                 else "Sin perfil PEQ aplicado", SignalStageAction.HEADPHONE_PROFILE)
         }
-        addLegacy(SignalLayer.ANDROID_OUTPUT, "main", "audio-track", "AudioTrack Android")
+        val postDsp = dsp.postDspPcmObserved &&
+            org.michimusic.core.models.SignalTruthRuntimeEvidenceGate.isCurrentlyObserved(
+                observation, org.michimusic.core.models.SignalTruthEvidenceStage.POST_DSP_PCM,
+                nowElapsedMs,
+            ) && dsp.postDspMediaEpoch == observation.mediaEpoch &&
+            dsp.postDspMediaEpoch > 0L && dsp.postDspFramesProcessed > 0L &&
+            dsp.postDspPeakSinceEpochDbfs?.isFinite() == true
+        if (postDsp) {
+            // Visible only after the runtime owner + stage TTL gate has admitted it.
+            // Never join this LOCAL post-crossfeed measurement to the RTP branch.
+            val peak = dsp.postDspPeakSinceEpochDbfs!!
+            val invalid = dsp.postDspNonFiniteSamples.takeIf { it > 0L }
+            add("post-dsp-pcm", "main", "PCM después del DSP",
+                String.format(Locale.US, "Pico local %.1f dBFS", peak) +
+                    (invalid?.let { " · $it muestras float no finitas" } ?: "") +
+                    " · ${dsp.postDspFramesProcessed} frames",
+                SignalEvidenceType.OBSERVED, origin,
+                freshness = dsp.postDspObservedAtElapsedMs,
+                note = "Medición de PCM dentro de Michi, tras el DSP; no mide recorte ni formato físico del DAC")
+        }
+        addLegacy(SignalLayer.ANDROID_OUTPUT, "main", "audio-track", "AudioTrack Android",
+            extraNote = SignalTruthDiagnosticPolicy.conversionSummary(observation))
         if (dsp.isEqActive) add("eq", "main", "Ecualizador de sesión Android",
             "EQ configurado", SignalEvidenceType.CONFIGURED, origin,
             note = processor?.confidenceNote, action = SignalStageAction.OPEN_EQ)
