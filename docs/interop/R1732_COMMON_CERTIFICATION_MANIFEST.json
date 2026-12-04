@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "series": "r1.7.3.2",
-  "generated_at_utc": "2026-12-04T05:00:00Z",
-  "verdict": "R1732_FINAL_CANDIDATE_REAL_LAB_PASS_PR_CI_PASS",
+  "generated_at_utc": "2026-12-04T12:00:00Z",
+  "verdict": "R1732_FINAL_ASCENSION_III_CI_PENDING",
   "server_freeze": {
     "status": "MAIN_INTEGRATED_CI_PASS",
     "manifest_found": true,
@@ -16,7 +16,7 @@
     "ci_url": "https://github.com/pitydah/michi-micro-server/actions/runs/47003289233",
     "docker_image_tag": "michi-micro-server:r1.7.3.2-3511ecbdec",
     "docker_image_id": "sha256:4e94e8ae283196d1f91723fa8159ea943b3b4c48cdd4dad9fbd0c9cba183efc3",
-    "oci_config_digest": "sha256:263cb279e108b66c60838c4011328900f82eb428877c5826edb3262c98161a75",
+    "oci_config_digest": "sha256:3d5c6b59fdc5a821da6a2aacc16d0d6892cd1d8efce1dd123d653f5f6307d465",
     "docker_architecture": "linux/amd64",
     "tarball_sha256": "8ad03bf5ef41d528f9736dd663736ec9577609d5c725d9bfcaf55e2b0fd85671",
     "tarball_size_bytes": 224925696,
@@ -33,20 +33,36 @@
       "main_branch": "main",
       "pr_27": {
         "number": 27,
-        "state": "OPEN",
+        "state": "MERGED",
         "isDraft": true,
         "head": "a9df2bf6b5e8119feb89dd38dd24e89d155cf4e6",
-        "base": "refactor/killcritic-interop-r1"
+        "base": "refactor/killcritic-interop-r1",
+        "merged_at": "2026-12-02T22:34:52Z",
+        "merge_commit_sha": "d7f7c54432ad5f90d01de64cd48bcd016597d64a"
       },
       "pr_26": {
         "number": 26,
-        "state": "OPEN",
+        "state": "MERGED",
         "isDraft": false,
         "head": "be9785cac5d1a464a9405d18d8516dc5f264e94a",
-        "base": "main"
+        "base": "main",
+        "merged_at": "2026-12-03T00:26:26Z",
+        "merge_commit_sha": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+        "merge_parents": [
+          "9f198504303df27aef8024c6bf2c494168db3694",
+          "d7f7c54432ad5f90d01de64cd48bcd016597d64a"
+        ]
       },
-      "handoff_sha256": "ab747a1dc2ecae09e80b4df3f6ace209fdeb6df62e59cbc36d22bd17e6c6a1dc",
-      "status": "MAIN_INTEGRATED_CI_PASS"
+      "handoff_sha256": "7b32b16c783c7fdf43769c472b0bc0caf74699c2a1e7389dcc423847fc7b1a27",
+      "status": "MAIN_INTEGRATED_CI_PASS",
+      "pr_28": {
+        "number": 28,
+        "state": "MERGED",
+        "head": "05f1835d93ebeb7bda481c3ea10604eb9c350f5f",
+        "base": "main",
+        "merge_commit_sha": "05f1835d93ebeb7bda481c3ea10604eb9c350f5f",
+        "note": "Documentation-only canonical handoff (schema v3.0)."
+      }
     },
     "definitive": {
       "status": "MAIN_INTEGRATED_CI_PASS",
@@ -147,7 +163,7 @@
     },
     "candidate": {
       "branch": "fix/r1732-post-merge-final-convergence",
-      "head": "d3dc5f30f44b68d814bbdfa414afe146e88fab62",
+      "head": "df42a7fcdc56ca866beaad48a4517cf30008415f",
       "commits": [
         "f92cdbe0",
         "305d2226",
@@ -165,20 +181,29 @@
         "47869de2",
         "bce7cfa9",
         "68f8bd17",
-        "d3dc5f30"
+        "d3dc5f30",
+        "8a1ab9af",
+        "83d4bbf8",
+        "df42a7fc"
       ],
       "ci": {
-        "run_id": "47263304958",
-        "status": "SUCCESS",
-        "jobs": "9/9 PASS",
-        "event": "pull_request",
-        "head": "d3dc5f30f44b68d814bbdfa414afe146e88fab62",
-        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47263304958",
+        "run_id": "PENDING_FINAL_ASCENSION_III",
+        "status": "PENDING",
+        "jobs": "pending",
+        "head": "df42a7fcdc56ca866beaad48a4517cf30008415f",
         "previous_green": {
-          "run_id": "47258973318",
-          "head": "47869de22e72b902adfff751579a32e377344977",
+          "run_id": "47263304958",
           "status": "SUCCESS",
-          "jobs": "9/9 PASS"
+          "jobs": "9/9 PASS",
+          "event": "pull_request",
+          "head": "d3dc5f30f44b68d814bbdfa414afe146e88fab62",
+          "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47263304958",
+          "previous_green": {
+            "run_id": "47258973318",
+            "head": "47869de22e72b902adfff751579a32e377344977",
+            "status": "SUCCESS",
+            "jobs": "9/9 PASS"
+          }
         }
       },
       "real_lab": {
@@ -190,9 +215,12 @@
           "a02_cancel_checkpoint": "0105 PASS (lab 6432558c, HEAD 20fc1f7c)",
           "a03_tcp_cut_resume": "0106 PASS (lab d99e65c3, HEAD 20fc1f7c)",
           "z05_revocation": "0107 PASS (lab 5c0fe15a, HEAD 20fc1f7c)",
-          "history": "0073/0075/0077/0079 PASS on 7d5252f9"
-        },
-        "limitation": "Each final-HEAD test ran on a fresh lab; chaining a second AirCat authorization in one lab still returns server INVALID_FIELDS."
+          "history": "0073/0075/0077/0079 PASS on 7d5252f9",
+          "f01_consecutive_aircat_authorizations": "0166 PASS (lab 0d0c5a9d, HEAD 8a1ab9af)",
+          "f01_three_consecutive_transfers": "0168 PASS (lab 4533a197, HEAD 8a1ab9af)",
+          "f02_f03_sse_and_automatic_restart": "0170 PASS (lab 89b4c0ad, HEAD 83d4bbf8)",
+          "f04_mobile_to_server_handoff": "0181 PASS (lab dde75b45, HEAD df42a7fc)"
+        }
       },
       "home": {
         "kc04_causal_terminal_fence": "PASS (runs 0085-0087)",
@@ -260,6 +288,18 @@
         "z01_authoritative_control": "PASS (run 0130)",
         "full_class": "PASS 5/5 (run 0137)",
         "a05_server_restart": "PASS (run 0153; lease reauthentication and authoritative read)"
+      },
+      "limitations": {
+        "f05_endpoint_change": "BLOCKED_EXTERNAL_CONTRACT: the Home anchor's pinnedBaseUrl is a trust anchor; the michi-link contract has no endpoint-rebind operation that re-verifies michiId/homeId/SPKI before re-pinning. Re-enrollment from a new admin QR remains the supported path.",
+        "physical": "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE."
+      },
+      "certification": {
+        "f01_consecutive_aircat": "PASS_REAL_LAB",
+        "f02_automatic_sse_reconnect": "PASS_REAL_LAB",
+        "f03_server_restart_recovery": "PASS_REAL_LAB",
+        "f04_mobile_to_server_handoff": "PASS_REAL_LAB",
+        "f04_server_to_mobile_handoff": "PASS_REAL_LAB (run 0136)",
+        "f05_endpoint_change": "BLOCKED_EXTERNAL_CONTRACT"
       }
     }
   },
@@ -430,7 +470,7 @@
     "note": "The frozen candidate d8b9aaaf supersedes 64d831a1; previous evidence is retained as history but not counted as final."
   },
   "blockers": [
-    "The SSE endpoint IP-change subcase is not separately instrumented; reconnect, reauthentication and server restart are certified on the real client.",
+    "F05 endpoint/IP change is not re-pinned automatically: the Home anchor pins pinnedBaseUrl and the michi-link contract defines no identity-proven rebind operation.",
     "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE."
   ],
   "version_code": 868,
