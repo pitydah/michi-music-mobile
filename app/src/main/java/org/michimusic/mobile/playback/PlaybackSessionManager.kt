@@ -490,10 +490,12 @@ class PlaybackSessionManager(
         }
         var stateResult = activeClient.getPlaybackState()
         // R1.6: a server restart/concurrent session rotation can invalidate a
-        // token that is still inside Mobile's TTL. Reauthenticate once through
-        // the single authority, then retry only this safe read. Mutations are
-        // never retried here.
-        if (stateResult.exceptionOrNull() is org.michimusic.link.errors.LinkException.Unauthorized &&
+        // token that is still inside Mobile's TTL. The server reports either
+        // Unauthorized or a boot-id mismatch; both require one reauthentication.
+        // Mutations are never retried here.
+        val stateError = stateResult.exceptionOrNull()
+        if ((stateError is org.michimusic.link.errors.LinkException.Unauthorized ||
+                stateError is org.michimusic.link.errors.LinkException.ServerBootMismatch) &&
             anchor != null && homeSession != null
         ) {
             val previousGeneration = currentHomeLease()?.generation ?: 0L
