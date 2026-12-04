@@ -240,6 +240,18 @@
           "sha256": "694ab51c65008508f38c4b8f0993c6cd65614d748c26001ff837795e99016c76",
           "ca_pem_sha256": "57b49d8a0f01a64465b3dc6977a1bdf4acef269c19667d9422976088d362600c"
         }
+      },
+      "control_handoff_sse": {
+        "class": "M71RealClientControlLabTest",
+        "server_image": "michi-micro-server:r1.7.3.2-3511ecbdec",
+        "server_commit": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+        "a01_handoff_to_server": "PASS (run 0126)",
+        "a02_sse_drop_reconnect": "PASS (run 0114)",
+        "a03_lease_reauthentication": "PASS (run 0129)",
+        "a04_handoff_to_mobile": "PASS (run 0136)",
+        "z01_authoritative_control": "PASS (run 0130)",
+        "full_class": "PASS 5/5 (run 0137)",
+        "a05_server_restart": "NOT_CERTIFIED (@Ignore, automatic recovery did not complete)"
       }
     }
   },
@@ -357,20 +369,20 @@
     "tls_android_final_server": "PASS",
     "aircat_original": "PASS",
     "aircat_cancel_resume_midstream": "PASS_HARNESS_V2_1",
-    "control_commands": "PASS",
-    "control_handoff": "PASS_HARNESS_V2_1",
+    "control_commands": "PASS_MOBILE_REAL_LAB (run 0130, authoritative server state)",
+    "control_handoff": "PASS_MOBILE_REAL_LAB_BIDIRECTIONAL (a01 run 0126, a04 run 0136, full class 0137)",
     "sse_event_revoke": "PASS",
-    "sse_reconnect": "PASS_HARNESS_V2_1",
-    "server_restart": "PASS_HARNESS_V2_1",
+    "sse_reconnect": "PASS_MOBILE_REAL_LAB (a02 run 0114, automatic reconnect on the same client)",
+    "server_restart": "HARNESS_PASS_MOBILE_NOT_CERTIFIED",
     "emulator_apk_install_launch": "PASS",
     "emulator_server_identity": "PASS",
     "physical": "NOT_RUN",
     "zimaos_ca_tls": "PASS",
     "zimaos_physical": "NOT_RUN",
     "zimaos_server_version": "be9785cac5d1a464a9405d18d8516dc5f264e94a",
-    "aircat_cancel_resume_mobile_ui": "NOT_RUN",
-    "control_handoff_mobile_ui": "NOT_RUN",
-    "sse_reconnect_mobile_ui": "NOT_RUN",
+    "aircat_cancel_resume_mobile_ui": "PASS_REAL_ANDROID_INSTRUMENTED (a02 0105, a03 0106, z05 0107)",
+    "control_handoff_mobile_ui": "PASS_REAL_ANDROID_INSTRUMENTED",
+    "sse_reconnect_mobile_ui": "PASS_REAL_ANDROID_INSTRUMENTED",
     "late_approval_fenced": "PASS",
     "lease_generation_binding": "PASS",
     "atomic_sequence_commit": "PASS",
@@ -386,19 +398,32 @@
     "home_causal_terminal_fence": "PASS",
     "home_atomic_pending_reset": "PASS",
     "aircat_local_revocation_precedence": "PASS",
-    "aircat_real_mobile_lab": "PASS_INDIVIDUAL_RUNS (0073/0075/0077/0079)",
+    "aircat_real_mobile_lab": "PASS_FINAL_HEAD (0101/0103/0105/0106/0107)",
     "aircat_full_class_single_lab": "BLOCKED_SERVER_INVALID_FIELDS_AFTER_FIRST_AUTHORIZE",
-    "ci_instrumented_job_g": "FLAKE (three different Compose UI tests; local counter-runs PASS)"
+    "ci_instrumented_job_g": "PASS (run 47255087345, Job G)",
+    "historical_baseline": "16/20 (80%)",
+    "historical_score": "18.5/20 (92.5%)",
+    "historical_closed": [
+      "Control play (z01 run 0130)",
+      "AirCat cancel/resume/mid-stream (a02 0105, a03 0106, z05 0107)",
+      "SSE reconnect and reauthentication (a02 0114, a03 0129)"
+    ],
+    "historical_partial": [
+      "SSE reconnect/reauth/IP/restart row: reconnect and reauth PASS, server-restart automatic recovery still NOT certified"
+    ],
+    "historical_blocked": [
+      "Discovery multicast físico (emulator does not certify LAN)",
+      "ZimaOS/teléfono físico (BLOCKED_HARDWARE)"
+    ]
   },
   "historical_evidence": {
     "micro_64d831a1_lab": "HISTORICAL_ONLY_NOT_FINAL_FREEZE",
     "note": "The frozen candidate d8b9aaaf supersedes 64d831a1; previous evidence is retained as history but not counted as final."
   },
   "blockers": [
-    "CI Job G instrumented flake: a different Compose font-scale/editor UI test fails per attempt; the previously failing tests pass locally; no protected test was modified or relaxed.",
-    "Control/handoff and SSE Mobile UI scenarios remain NOT_RUN.",
-    "No definitive APK for the candidate branch; historical APK 868 is preserved.",
-    "Physical ZimaOS/phone validation remains NOT_RUN."
+    "Server-restart automatic recovery is not certified: the Mobile a05 test is preserved with @Ignore because the 60 s automatic recovery did not complete; the Python harness restart PASS is not a Mobile substitute.",
+    "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE.",
+    "The F-Droid full unit run can show order-dependent coroutine leakage (PlaylistsViewModelTest.moveTrack_validOperation_callsRepositoryExactlyOnce); the class passes in isolation and a failed-job CI rerun is in progress."
   ],
   "version_code": 868,
   "mobile_build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
