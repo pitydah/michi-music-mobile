@@ -1382,6 +1382,36 @@ class PlaybackSessionManager(
         }
     }
 
+    /**
+     * Remote volume must travel through the endpoint's authoritative client.
+     * A Home-bound endpoint has no entry in [ConnectionManager]; reading that map
+     * silently dropped every volume command (M71 control defect).
+     */
+    fun setRemoteVolume(volume: Int) {
+        if (volume !in 0..100) return
+        val activeEp = _sessionState.value.activeEndpoint
+        if (activeEp.isLocal) return
+        val client = currentClient(activeEp.id) ?: return
+        val opEpoch = _sessionEpoch.get()
+        scope.launch(ioDispatcher) {
+            val result = client.sendSetVolume(volume)
+            if (opEpoch != _sessionEpoch.get() ||
+                _sessionState.value.activeEndpoint.id != activeEp.id
+            ) return@launch
+            if (result.isSuccess) {
+                _sessionState.value = _sessionState.value.copy(
+                    remoteVolume = volume,
+                    statusMessage = null,
+                )
+            } else {
+                val errMsg = result.exceptionOrNull()?.message ?: "Cliente remoto no conectado"
+                _sessionState.value = _sessionState.value.copy(
+                    statusMessage = "Error al enviar volume: $errMsg",
+                )
+            }
+        }
+    }
+
     fun stop() {
         val activeEp = _sessionState.value.activeEndpoint
         if (_sessionState.value.isRemoteActive) {
@@ -2551,12 +2581,22 @@ class PlaybackSessionManager(
             return
         }
         scope.launch {
-            requestQueuePlayback(
+            val outcome = requestQueuePlayback(
                 tracks = conf.proposedTracks,
                 startIndex = conf.proposedStartIndex,
                 confirmedAction = action,
                 confirmedTicket = conf.ticket,
             )
+            // A handoff exposes its queue conflict as a confirmation. Once the
+            // user resolves it and the destination confirms the transfer, the
+            // local source must stop: keeping both players audible would be an
+            // unauthorized double playback.
+            if (outcome is QueuePlaybackOutcome.Confirmed || outcome is QueuePlaybackOutcome.Accepted) {
+                val active = _sessionState.value.activeEndpoint
+                if (active.id == conf.ticket.endpointId && !active.isLocal) {
+                    audioController?.pause()
+                }
+            }
         }
     }
 

@@ -187,9 +187,9 @@ class RemoteViewModel(
         if (volume > 0) lastAudibleVolume = volume
         val activeEndpoint = sessionManager.sessionState.value.activeEndpoint
         if (!activeEndpoint.isLocal) {
-            viewModelScope.launch(ioDispatcher) {
-                connectionManager.getClient(activeEndpoint.id)?.sendSetVolume(volume)
-            }
+            // Home-bound endpoints keep their client in the Home lease, not in
+            // ConnectionManager. The session manager owns endpoint authority.
+            sessionManager.setRemoteVolume(volume)
         }
     }
 

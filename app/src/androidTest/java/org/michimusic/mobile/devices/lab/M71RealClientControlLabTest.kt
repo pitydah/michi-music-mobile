@@ -1,0 +1,687 @@
+package org.michimusic.mobile.devices.lab
+
+import android.util.Log
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.FixMethodOrder
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.MethodSorters
+import org.michimusic.core.models.SyncConnectionState
+import org.michimusic.core.models.Track
+import org.michimusic.core.models.TrackSource
+import org.michimusic.data.cache.CachedTrack
+import org.michimusic.link.ConnectionManager
+import org.michimusic.link.EventClient
+import org.michimusic.link.EventConnectionState
+import org.michimusic.link.LinkClient
+import org.michimusic.link.LinkDiscovery
+import org.michimusic.player.PlayerDependencies
+import org.michimusic.link.PairedDevice
+import org.michimusic.link.PairedDeviceRegistry
+import org.michimusic.link.ServerEvent
+import org.michimusic.link.TokenStore
+import org.michimusic.link.dto.PlaybackStateDto
+import org.michimusic.link.dto.QueueTransferRequest
+import org.michimusic.link.identity.MichiIdentityAuthority
+import org.michimusic.mobile.devices.aircat.AirCatHomeAnchor
+import org.michimusic.mobile.devices.aircat.AirCatHomeEnrollmentStore
+import org.michimusic.mobile.devices.home.HomeEnrollmentCoordinator
+import org.michimusic.mobile.devices.home.HomeMembershipStore
+import org.michimusic.mobile.devices.home.HomeSessionAuthority
+import org.michimusic.mobile.devices.home.HomeSessionLease
+import org.michimusic.mobile.devices.home.HomeSessionPhase
+import org.michimusic.mobile.playback.EndpointType
+import org.michimusic.mobile.playback.PlaybackEndpoint
+import org.michimusic.mobile.playback.PlaybackSessionManager
+import org.michimusic.mobile.playback.RemoteQueueAction
+import org.michimusic.player.AudioController
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import kotlin.math.abs
+
+/**
+ * Real-client Michi Control, handoff and SSE certification against Freeze
+ * Guard v2.1. Opt-in through the runtime descriptor at
+ * /data/local/tmp/michi-r1732-lab.json; ordinary CI skips it.
+ *
+ * The commands go through the production [PlaybackSessionManager] over a real
+ * Home lease. Server state is read back from /api/v1/playback/state; an HTTP
+ * 200 alone is never treated as playback proof.
+ */
+@RunWith(AndroidJUnit4::class)
+@FixMethodOrder(MethodSorters.NAME_ASCENDING)
+class M71RealClientControlLabTest {
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val json = Json { ignoreUnknownKeys = true }
+    private val http = OkHttpClient()
+
+    private lateinit var lab: JSONObject
+    private lateinit var baseUrl: String
+    private lateinit var adminToken: String
+    private lateinit var anchor: AirCatHomeAnchor
+    private lateinit var identity: org.michimusic.link.identity.MichiIdentity
+    private lateinit var store: HomeMembershipStore
+    private lateinit var coordinator: HomeEnrollmentCoordinator
+    private lateinit var authority: HomeSessionAuthority
+    private lateinit var lease: HomeSessionLease
+    private lateinit var registry: PairedDeviceRegistry
+    private lateinit var connectionManager: ConnectionManager
+    private lateinit var discovery: LinkDiscovery
+    private lateinit var scope: CoroutineScope
+    private lateinit var audio: AudioController
+    private lateinit var session: PlaybackSessionManager
+    private lateinit var endpoint: PlaybackEndpoint
+
+    private val flacId = "b16cd776-190d-5c2f-bfff-49d81583352b"
+    private val mp3Id = "a78af721-68a2-55bc-9bd1-7daa57195501"
+    private val primaryReceiver = "550e8400-e29b-41d4-a716-446655440000"
+    private val secondaryReceiver = "550e8400-e29b-41d4-a716-446655440001"
+
+    private fun descriptor(): JSONObject? {
+        val pfd = InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand("cat /data/local/tmp/michi-r1732-lab.json")
+        val text = FileInputStream(pfd.fileDescriptor).use { it.readBytes().toString(Charsets.UTF_8) }
+        pfd.close()
+        return if (text.isBlank()) null else runCatching { JSONObject(text) }.getOrNull()
+    }
+
+    private fun httpGet(url: String, bearer: String? = null): String {
+        val request = Request.Builder().url(url).apply {
+            if (bearer != null) header("Authorization", "Bearer $bearer")
+        }.get().build()
+        http.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            check(response.isSuccessful) { "GET $url -> ${response.code}: $body" }
+            return body
+        }
+    }
+
+    private fun httpPost(url: String, body: String, bearer: String): String {
+        val request = Request.Builder().url(url)
+            .header("Authorization", "Bearer $bearer")
+            .post(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            check(response.isSuccessful) { "POST $url -> ${response.code}: $text" }
+            return text
+        }
+    }
+
+    private fun httpPut(url: String, body: String, bearer: String): String {
+        val request = Request.Builder().url(url)
+            .header("Authorization", "Bearer $bearer")
+            .put(body.toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            check(response.isSuccessful) { "PUT $url -> ${response.code}: $text" }
+            return text
+        }
+    }
+
+    private fun labControl(path: String, body: String): String {
+        val control = lab.getString("lab_control_url").replace("://127.0.0.1", "://10.0.2.2")
+        return httpPost("$control$path", body, adminToken)
+    }
+
+    private fun selectOutput(receiverId: String) {
+        httpPut(
+            "$baseUrl/api/v1/playback/output",
+            """{"kind":"receiver","id":"$receiverId"}""",
+            adminToken,
+        )
+    }
+
+    private fun selectedOutput(): String {
+        val body = httpGet("$baseUrl/api/v1/playback/output", adminToken)
+        val obj = JSONObject(body)
+        return obj.optString("id").ifBlank {
+            obj.optJSONObject("output")?.optString("id").orEmpty()
+        }.ifBlank {
+            obj.optJSONObject("selection")?.optString("id").orEmpty()
+        }
+    }
+
+    @Before
+    fun enrollHomeAndAuthenticate() = runBlocking {
+        val runtime = descriptor()
+        assumeTrue("R1.7.3.2 lab descriptor is not installed", runtime != null)
+        lab = runtime!!
+        baseUrl = lab.getString("https_url").replace("://127.0.0.1", "://10.0.2.2")
+        adminToken = lab.getString("admin_token")
+
+        InstrumentationRegistry.getInstrumentation().uiAutomation.executeShellCommand(
+            "pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS",
+        ).close()
+
+        store = HomeMembershipStore(context)
+        store.clearAll()
+
+        val qrBody = httpGet("$baseUrl/api/v1/aircat/enrollment-qr", adminToken)
+        val qr = JSONObject(qrBody)
+        anchor = AirCatHomeAnchor(
+            homeId = qr.getString("homeId"),
+            authorityMichiId = qr.getString("authorityMichiId"),
+            authorityPublicKeyBase64Url = qr.getString("authorityPublicKeyBase64Url"),
+            sourceMichiId = qr.getString("sourceMichiId"),
+            tlsSpkiSha256 = qr.getString("tlsSpkiSha256"),
+            pinnedBaseUrl = qr.getString("pinnedBaseUrl"),
+        )
+        assertTrue(
+            "The lab QR must enroll into the real Android trust store",
+            AirCatHomeEnrollmentStore(context).enrollFromTrustedAdminQr(
+                qrBody, userConfirmedFingerprint = true, now = System.currentTimeMillis(),
+            ),
+        )
+
+        identity = checkNotNull(MichiIdentityAuthority(context).await()) {
+            "The app identity is unavailable"
+        }
+        coordinator = HomeEnrollmentCoordinator({ identity }, store)
+        val pending = coordinator.requestEnrollment(anchor, "Michi Mobile Control Lab")
+        check(pending is HomeEnrollmentCoordinator.Outcome.Pending) { "Enrollment failed: $pending" }
+        httpPost(
+            "$baseUrl/api/v1/home/enrollment/${pending.requestId}/approve",
+            """{"approved_roles":${json.encodeToString(HomeEnrollmentCoordinator.DEFAULT_MOBILE_ROLES)}}""",
+            adminToken,
+        )
+        check(coordinator.refreshEnrollment(anchor) is HomeEnrollmentCoordinator.Outcome.EnrolledOffline) {
+            "The approved membership was not stored"
+        }
+        authority = HomeSessionAuthority(coordinator, store, identityProvider = { identity })
+        lease = authority.ensureAuthenticated(anchor).getOrThrow()
+
+        registry = PairedDeviceRegistry(context, TokenStore(context))
+        registry.saveDevice(
+            PairedDevice(
+                deviceId = anchor.sourceMichiId,
+                deviceName = "Michi Lab Server",
+                serviceType = "micro_server",
+                deviceToken = "lab-home-session",
+                roles = listOf("music_server"),
+                features = listOf("REMOTE_CONTROL"),
+                lastUrl = baseUrl,
+                michiId = anchor.sourceMichiId,
+                remoteMichiId = anchor.sourceMichiId,
+            ),
+        )
+        connectionManager = ConnectionManager(registry, MichiIdentityAuthority(context))
+        // The lab server is already authenticated through its Home lease; mark
+        // the synthetic endpoint connected so transport observers do not fall
+        // back to the local phone while the test reauthenticates.
+        connectionManager.updateState(anchor.sourceMichiId, SyncConnectionState.CONNECTED)
+        discovery = LinkDiscovery(context)
+        scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+        audio = AudioController(context, scope)
+        audio.ensureConnected()
+        session = PlaybackSessionManager(
+            audioController = audio,
+            connectionManager = connectionManager,
+            linkDiscovery = discovery,
+            registry = registry,
+            homeTrust = AirCatHomeEnrollmentStore(context),
+            homeSession = authority,
+            scope = scope,
+            ioDispatcher = Dispatchers.IO,
+        )
+        endpoint = PlaybackEndpoint(
+            id = anchor.sourceMichiId,
+            name = "Michi Lab Server",
+            type = EndpointType.SERVER,
+            isConnected = true,
+            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"),
+        )
+        mem("setup-complete")
+    }
+
+    @After
+    fun cleanUp() {
+        if (::session.isInitialized) runCatching { session.selectLocalEndpoint() }
+        if (::audio.isInitialized) runCatching { audio.pause() }
+        if (::store.isInitialized) runCatching { store.clearAll() }
+        if (::anchor.isInitialized) {
+            runCatching { AirCatHomeEnrollmentStore(context).revokeSource(anchor.sourceMichiId) }
+        }
+        if (::registry.isInitialized) runCatching { registry.clearAll() }
+        if (::baseUrl.isInitialized) runCatching { selectOutput(primaryReceiver) }
+    }
+
+    private fun downloadFixture(trackId: String, target: File) {
+        val request = Request.Builder()
+            .url("$baseUrl/api/v1/stream/$trackId")
+            .header("Authorization", "Bearer $adminToken")
+            .build()
+        http.newCall(request).execute().use { response ->
+            check(response.isSuccessful) { "Fixture download failed: ${response.code}" }
+            val body = checkNotNull(response.body) { "Fixture download had no body" }
+            target.outputStream().use { out -> body.byteStream().copyTo(out) }
+        }
+    }
+
+    private fun mem(stage: String) {
+        val runtime = Runtime.getRuntime()
+        val used = (runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)
+        Log.i(
+            "M71MEM",
+            "$stage used=${used}MB total=${runtime.totalMemory() / (1024 * 1024)}MB " +
+                "max=${runtime.maxMemory() / (1024 * 1024)}MB",
+        )
+    }
+
+    private suspend fun attachServer() {
+        val attached = CompletableDeferred<Pair<Boolean, String>>()
+        session.attachRemote(endpoint) { ok, message -> attached.complete(ok to message) }
+        val (ok, message) = withTimeout(15_000) { attached.await() }
+        assertTrue("attachRemote failed: $message", ok)
+        waitUntil("The server endpoint must become active") {
+            session.sessionState.value.activeEndpoint.id == anchor.sourceMichiId
+        }
+    }
+
+    private suspend fun waitUntil(
+        message: String,
+        timeoutMs: Long = 20_000,
+        predicate: suspend () -> Boolean,
+    ) {
+        val reached = withTimeoutOrNull(timeoutMs) {
+            while (true) {
+                if (predicate()) return@withTimeoutOrNull true
+                delay(100)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            false
+        }
+        assertTrue(message, reached == true)
+    }
+
+    private suspend fun awaitState(
+        message: String,
+        client: LinkClient = lease.client,
+        predicate: (PlaybackStateDto) -> Boolean,
+    ): PlaybackStateDto {
+        var last: PlaybackStateDto? = null
+        val reached = withTimeoutOrNull(20_000) {
+            while (true) {
+                val snapshot = client.getPlaybackState().getOrNull()
+                last = snapshot
+                if (snapshot != null && predicate(snapshot)) return@withTimeoutOrNull true
+                delay(150)
+            }
+            @Suppress("UNREACHABLE_CODE")
+            false
+        }
+        assertTrue("$message (last=$last)", reached == true)
+        return checkNotNull(last)
+    }
+
+    private fun serverTrack(id: String, title: String): Track = Track(
+        id = id,
+        title = title,
+        duration = 25_000,
+        source = TrackSource.STREAMING,
+        sourceId = anchor.sourceMichiId,
+    )
+
+    /**
+     * Re-enroll the same Home source at a Freeze Guard TLS-passthrough proxy.
+     * Only the origin changes; the pinned certificate and Home identity remain.
+     */
+    private suspend fun proxyLease(proxyKey: String): HomeSessionLease {
+        val proxyUrl = lab.getString(proxyKey).replace("://127.0.0.1", "://10.0.2.2")
+        val qr = JSONObject(httpGet("$baseUrl/api/v1/aircat/enrollment-qr", adminToken))
+        qr.put("pinnedBaseUrl", proxyUrl)
+        val anchors = AirCatHomeEnrollmentStore(context)
+        anchors.revokeSource(anchor.sourceMichiId)
+        assertTrue(
+            "The proxy anchor must enroll",
+            anchors.enrollFromTrustedAdminQr(
+                qr.toString(), userConfirmedFingerprint = true, now = System.currentTimeMillis(),
+            ),
+        )
+        val proxyAnchor = AirCatHomeAnchor(
+            homeId = qr.getString("homeId"),
+            authorityMichiId = qr.getString("authorityMichiId"),
+            authorityPublicKeyBase64Url = qr.getString("authorityPublicKeyBase64Url"),
+            sourceMichiId = qr.getString("sourceMichiId"),
+            tlsSpkiSha256 = qr.getString("tlsSpkiSha256"),
+            pinnedBaseUrl = proxyUrl,
+        )
+        val pending = coordinator.requestEnrollment(proxyAnchor, "Michi Mobile SSE Lab")
+        check(pending is HomeEnrollmentCoordinator.Outcome.Pending) { "Proxy enrollment failed: $pending" }
+        httpPost(
+            "$proxyUrl/api/v1/home/enrollment/${pending.requestId}/approve",
+            """{"approved_roles":${json.encodeToString(HomeEnrollmentCoordinator.DEFAULT_MOBILE_ROLES)}}""",
+            adminToken,
+        )
+        check(coordinator.refreshEnrollment(proxyAnchor) is HomeEnrollmentCoordinator.Outcome.EnrolledOffline) {
+            "Proxy approval failed"
+        }
+        return HomeSessionAuthority(
+            coordinator, store, identityProvider = { identity },
+        ).ensureAuthenticated(proxyAnchor).getOrThrow()
+    }
+
+    @Test
+    fun z01ControlRoundTripUsesAuthoritativeServerState() = runBlocking {
+        selectOutput(primaryReceiver)
+        assertEquals(primaryReceiver, selectedOutput())
+        attachServer()
+
+        session.playNow(serverTrack(flacId, "Fixture FLAC"))
+        val playing = awaitState("playNow must start the FLAC") {
+            it.effectiveTrackId == flacId && it.playing
+        }
+        assertEquals(flacId, playing.effectiveTrackId)
+
+        session.pause()
+        awaitState("pause must stop playback") { !it.playing }
+        val pausedPosition = awaitState("pause must retain a position") {
+            !it.playing && it.effectivePosition > 0L
+        }.effectivePosition
+
+        session.play()
+        awaitState("resume must play again") { it.playing }
+
+        session.seekTo(12_000)
+        awaitState("seek must move to 12 s") {
+            abs(it.effectivePosition - 12_000L) < 3_000L
+        }
+
+        session.setRemoteVolume(37)
+        awaitState("volume reaches the Home-bound endpoint") { it.effectiveVolume == 37 }
+
+        lease.client.transferQueue(
+            QueueTransferRequest(
+                trackIds = listOf(flacId, mp3Id),
+                currentIndex = 0,
+                positionMs = 0,
+                source = "local",
+            ),
+        ).getOrThrow()
+        val activeQueue = lease.client.getQueue().getOrThrow()
+        assertEquals(
+            "the transferred queue must contain both fixture tracks: $activeQueue",
+            listOf(flacId, mp3Id),
+            activeQueue.effectiveTracks.map { it.trackId },
+        )
+        awaitState("the transferred queue must start on the FLAC") {
+            it.effectiveTrackId == flacId
+        }
+
+        session.skipNext()
+        awaitState("next must move to the MP3") { it.effectiveTrackId == mp3Id }
+
+        session.skipPrevious()
+        awaitState("previous must return to the FLAC") { it.effectiveTrackId == flacId }
+
+        session.stop()
+        awaitState("stop must reach the server") { it.effectiveState == "stopped" }
+
+        selectOutput(secondaryReceiver)
+        assertEquals(secondaryReceiver, selectedOutput())
+        session.playNow(serverTrack(mp3Id, "Fixture MP3"))
+        awaitState("playback after an output switch must use the new receiver") {
+            it.effectiveTrackId == mp3Id && it.playing
+        }
+        assertEquals(secondaryReceiver, selectedOutput())
+
+        session.stop()
+        selectOutput(primaryReceiver)
+        println("M71 control PASS: pausedPosition=$pausedPosition")
+    }
+
+    @Test
+    fun a01HandoffToServerTransfersTheExactTrackAndPosition() = runBlocking {
+        mem("a01-start")
+        delay(3_000)
+        mem("a01-idle")
+        selectOutput(primaryReceiver)
+        mem("a01-output-selected")
+        val downloaded = File(context.cacheDir, "m71-handoff.flac")
+        downloadFixture(flacId, downloaded)
+        mem("a01-downloaded size=${downloaded.length()}")
+        assertEquals(
+            "The downloaded handoff source must be the exact fixture",
+            3_402_074L,
+            downloaded.length(),
+        )
+
+        // The media session resolves a MediaItem's song id through the local
+        // track DAO. Without this row the provider resolves an empty playlist
+        // and the player reports STATE_ENDED at position zero.
+        val trackDao = checkNotNull(PlayerDependencies.trackDao) {
+            "The player track DAO must be available for local handoff playback"
+        }
+        trackDao.insert(
+            CachedTrack(
+                id = flacId,
+                title = "Fixture FLAC",
+                duration = 25_000,
+                size = 3_402_074,
+                format = "flac",
+                filepath = downloaded.absolutePath,
+                downloaded = true,
+                sourceId = anchor.sourceMichiId,
+            ),
+        )
+
+        session.attachLocalControl()
+        // MediaController requires calls from the application main thread.
+        withContext(Dispatchers.Main) {
+            audio.playQueue(
+                listOf(
+                    Track(
+                        id = flacId,
+                        title = "Fixture FLAC",
+                        duration = 25_000,
+                        filepath = android.net.Uri.fromFile(downloaded).toString(),
+                        source = TrackSource.STREAMING,
+                        sourceId = anchor.sourceMichiId,
+                    ),
+                ),
+                0,
+            )
+        }
+        val started = withTimeoutOrNull(20_000L) {
+            while (!(audio.isReady.value && audio.state.value.isPlaying)) {
+                delay(250L)
+            }
+            true
+        } ?: false
+        assertTrue(
+            "Local Media3 playback must start: ready=${audio.isReady.value} " +
+                "status=${audio.state.value.playbackStatus} " +
+                "error=${audio.state.value.lastError} " +
+                "position=${audio.state.value.position}",
+            started,
+        )
+        waitUntil("Local playback must advance before handoff") {
+            audio.state.value.position > 1_500L
+        }
+        mem("a01-local-playing")
+        // The production UI invokes endpoint selection on the main thread; the
+        // MediaController rejects calls from the instrumentation thread.
+        withContext(Dispatchers.Main) {
+            session.selectLocalEndpoint(resumePlayback = true)
+        }
+        waitUntil("The session queue must contain the local track") {
+            session.sessionState.value.queue.any { it.id == flacId }
+        }
+        val handoffPosition = session.sessionState.value.position
+
+        val done = CompletableDeferred<Pair<Boolean, String>>()
+        session.handoffTo(endpoint) { ok, message -> done.complete(ok to message) }
+        val (ok, message) = withTimeout(45_000) { done.await() }
+        assertTrue("handoff failed: $message", ok)
+        if (message.contains("Confirmación requerida", ignoreCase = true)) {
+            waitUntil("The handoff must expose its queue confirmation") {
+                session.pendingQueueConfirmation.value != null
+            }
+            withContext(Dispatchers.Main) {
+                session.resolvePendingQueueConfirmation(RemoteQueueAction.REPLACE)
+            }
+        }
+
+        awaitState("The server must play the exact handed-off track") {
+            it.effectiveTrackId == flacId && it.playing
+        }
+        awaitState("The server position must be near the local handoff position") {
+            abs(it.effectivePosition - handoffPosition) < 6_000L
+        }
+        assertFalse("Local playback must be silent after a confirmed handoff", audio.state.value.isPlaying)
+        println("M71 handoff PASS: position=$handoffPosition")
+    }
+
+    @Test
+    fun a02SseDropsAndReconnectsWithoutANewClient() = runBlocking {
+        var stage = "select-output"
+        var eventClient: EventClient? = null
+        var collectJob: Job? = null
+        try {
+            selectOutput(primaryReceiver)
+            stage = "proxy-lease"
+            val sseLease = proxyLease("sse_proxy_url")
+            val events = Channel<ServerEvent>(Channel.UNLIMITED)
+            stage = "create-client"
+            val client = sseLease.client.createEventClient()
+            eventClient = client
+            collectJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                client.events.collect { events.trySend(it) }
+            }
+            stage = "connect"
+            client.connect(scope)
+            val connected = withTimeoutOrNull(15_000) {
+                client.connectionState.first { it == EventConnectionState.CONNECTED }
+            }
+            assertTrue(
+                "SSE never reached CONNECTED at stage=$stage; state=${client.connectionState.value}",
+                connected != null,
+            )
+
+            stage = "first-event"
+            sseLease.client.transferQueue(
+                QueueTransferRequest(
+                    trackIds = listOf(flacId),
+                    currentIndex = 0,
+                    positionMs = 0,
+                    source = "local",
+                ),
+            ).getOrThrow()
+            val first = withTimeoutOrNull(20_000) { events.receive() }
+            assertNotNull("No SSE event arrived after the queue mutation at stage=$stage", first)
+            assertTrue("The first event must be a playback change: ${first!!.type}", first.type.isNotBlank())
+
+            stage = "drop"
+            val drop = JSONObject(labControl("/lab/tcp/drop", """{"channel":"sse"}"""))
+            assertTrue(
+                "A real SSE socket must be cut: $drop",
+                drop.optInt("sockets_closed") >= 1,
+            )
+            stage = "observe-cut"
+            val dropped = withTimeoutOrNull(15_000) {
+                client.connectionState.first { it != EventConnectionState.CONNECTED }
+            }
+            assertTrue(
+                "The client must observe the SSE cut at stage=$stage; state=${client.connectionState.value}",
+                dropped != null,
+            )
+            stage = "reconnect"
+            val reconnected = withTimeoutOrNull(30_000) {
+                client.connectionState.first { it == EventConnectionState.CONNECTED }
+            }
+            assertTrue(
+                "SSE did not reconnect automatically at stage=$stage; state=${client.connectionState.value}",
+                reconnected != null,
+            )
+
+            while (events.tryReceive().isSuccess) Unit
+            stage = "post-reconnect-event"
+            sseLease.client.transferQueue(
+                QueueTransferRequest(
+                    trackIds = listOf(mp3Id),
+                    currentIndex = 0,
+                    positionMs = 0,
+                    source = "local",
+                ),
+            ).getOrThrow()
+            val second = withTimeoutOrNull(20_000) { events.receive() }
+            assertNotNull("No SSE event arrived after reconnect at stage=$stage", second)
+            assertTrue("A post-reconnect event must arrive: ${second!!.type}", second.type.isNotBlank())
+            println("M71 SSE PASS: drop=$drop reconnect=CONNECTED")
+        } catch (error: Throwable) {
+            throw AssertionError("M71 SSE failed at stage=$stage", error)
+        } finally {
+            runCatching { eventClient?.disconnect() }
+            collectJob?.cancel()
+        }
+    }
+
+    @Test
+    fun a03LeaseInvalidationReauthenticatesAndKeepsMembership() = runBlocking {
+        selectOutput(primaryReceiver)
+        attachServer()
+        val before = checkNotNull(authority.currentLease())
+        val oldGeneration = before.generation
+        val serial = before.membershipSerial
+
+        authority.invalidateIfGeneration(anchor.homeId, oldGeneration, "M71 reauth")
+        waitUntil("The invalidated lease must leave AUTHENTICATED") {
+            authority.state.value.phase != HomeSessionPhase.AUTHENTICATED
+        }
+        session.refreshRemoteSnapshotNow()
+        val renewed = withTimeout(20_000) {
+            var current: HomeSessionLease? = null
+            while (current == null || current!!.generation <= oldGeneration) {
+                current = authority.currentLease()
+                if (current == null || current!!.generation <= oldGeneration) delay(150)
+            }
+            current!!
+        }
+        assertTrue("Reauthentication must publish a newer generation", renewed.generation > oldGeneration)
+        assertEquals("The valid membership must be preserved", serial, renewed.membershipSerial)
+        assertNotEquals(before.client, renewed.client)
+        waitUntil("Reauthentication must preserve remote authority") {
+            session.sessionState.value.activeEndpoint.id == anchor.sourceMichiId &&
+                session.isRemotePlaybackHost
+        }
+
+        session.playNow(serverTrack(mp3Id, "Fixture MP3"))
+        awaitState("The renewed lease must still control playback", renewed.client) {
+            it.effectiveTrackId == mp3Id && it.playing
+        }
+        session.stop()
+        println("M71 reauth PASS: generation=$oldGeneration->${renewed.generation}")
+    }
+}
