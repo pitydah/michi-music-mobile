@@ -223,7 +223,8 @@
           "iv_p02_endpoint_retry_policy": "PASS (HomeEndpointRebindPolicyTest 8 cases; discovery retry integration test)",
           "iv_control_full_class": "PASS 7/7 (run 0008, lab 19b8f6d5, HEAD 3bb64fb4)",
           "iv_aircat_full_class": "PASS 7/7 (run 0010, lab 19b8f6d5, HEAD 3bb64fb4)",
-          "iv_real_ip_change": "PASS (run 0019: 192.168.31.224 -> 10.0.2.2 same SPKI/home/michi id, generation renewed; negative origin rejected)"
+          "iv_real_ip_change": "PASS (run 0019: 192.168.31.224 -> 10.0.2.2 same SPKI/home/michi id, generation renewed; negative origin rejected)",
+          "iv_discovery_rebind_koin_manager": "PASS (run 0022: real Koin PlaybackSessionManager, production rebinder, discovered peer 10.0.2.2, automatic CAS and lease renewal; no manual rebind call)"
         }
       },
       "home": {
@@ -293,7 +294,7 @@
         "a05_server_restart": "PASS (run 0153; lease reauthentication and authoritative read)"
       },
       "limitations": {
-        "f05_endpoint_change": "The candidate origin is re-pinned only after the pinned TLS SPKI, michi_id and home_id are proven through server/info, and the store applies the update with an exact-anchor compare-and-swap. Run 0019 certifies a real host IP change (192.168.31.224 -> 10.0.2.2, same SPKI/home/michi id) and rejects an origin without the pinned identity. The discovery-driven invocation uses the same production method; the automatic LAN discovery trigger is not separately instrumented.",
+        "f05_endpoint_change": "The candidate origin is re-pinned only after the pinned TLS SPKI, michi_id and home_id are proven through server/info, and the store applies the update with an exact-anchor compare-and-swap. Run 0019 certifies a real host IP change (192.168.31.224 -> 10.0.2.2, same SPKI/home/michi id) and rejects an origin without the pinned identity. Run 0022 exercises the automatic discovery trigger through the Koin-built PlaybackSessionManager and the production rebinder; a physical LAN multicast capture remains part of the hardware validation.",
         "physical": "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE."
       },
       "certification": {
