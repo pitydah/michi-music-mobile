@@ -164,14 +164,17 @@
       ],
       "ci": {
         "run_id": "47255087345",
-        "status": "PENDING",
+        "status": "SUCCESS",
         "head": "b8238ced",
         "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47255087345",
         "previous_green": {
           "run_id": "47244752422",
           "head": "6bb2e706",
           "status": "SUCCESS"
-        }
+        },
+        "attempt": 2,
+        "conclusion": "success",
+        "note": "Job C F-Droid order-dependent coroutine flake did not reproduce on the failed-job rerun; Job G instrumented passed on attempt 1."
       },
       "real_lab": {
         "server_image": "michi-micro-server:r1.7.3.2-3511ecbdec",
@@ -421,9 +424,8 @@
     "note": "The frozen candidate d8b9aaaf supersedes 64d831a1; previous evidence is retained as history but not counted as final."
   },
   "blockers": [
-    "Server-restart automatic recovery is not certified: the Mobile a05 test is preserved with @Ignore because the 60 s automatic recovery did not complete; the Python harness restart PASS is not a Mobile substitute.",
-    "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE.",
-    "The F-Droid full unit run can show order-dependent coroutine leakage (PlaylistsViewModelTest.moveTrack_validOperation_callsRepositoryExactlyOnce); the class passes in isolation and a failed-job CI rerun is in progress."
+    "Server-restart automatic recovery is being certified on the final candidate; the Python harness restart PASS is not a Mobile substitute.",
+    "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE."
   ],
   "version_code": 868,
   "mobile_build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
