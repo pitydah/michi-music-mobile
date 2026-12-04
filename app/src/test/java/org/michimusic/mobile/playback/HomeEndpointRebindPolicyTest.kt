@@ -119,4 +119,103 @@ class HomeEndpointRebindPolicyTest {
         assertEquals(0, policy.entryCount())
         assertTrue(policy.tryClaim(source, candidate))
     }
+
+    @Test
+    fun `concurrent claims and completions preserve single ownership`() {
+        val policy = policy()
+        val candidate = "https://a:19743"
+        val workers = 16
+        val start = java.util.concurrent.CountDownLatch(1)
+        val done = java.util.concurrent.CountDownLatch(workers)
+        val owners = java.util.concurrent.atomic.AtomicInteger(0)
+        val failures = java.util.concurrent.atomic.AtomicInteger(0)
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(workers)
+        repeat(workers) {
+            pool.execute {
+                try {
+                    start.await()
+                    if (policy.tryClaim(source, candidate)) {
+                        owners.incrementAndGet()
+                        policy.complete(source, candidate, HomeEndpointRebindPolicy.Outcome.TRANSIENT)
+                    }
+                } catch (error: Throwable) {
+                    failures.incrementAndGet()
+                } finally {
+                    done.countDown()
+                }
+            }
+        }
+        start.countDown()
+        assertTrue(done.await(10, java.util.concurrent.TimeUnit.SECONDS))
+        pool.shutdownNow()
+
+        assertEquals(0, failures.get())
+        assertEquals("Exactly one worker may own the proof", 1, owners.get())
+        assertEquals(1, policy.entryCount())
+    }
+
+    @Test
+    fun `an older candidate ticket can never commit while a newer one is current`() {
+        val policy = policy()
+        val old = "https://old:19743"
+        val new = "https://new:19743"
+
+        val oldTicket = checkNotNull(policy.tryClaimTicket(source, old))
+        val newTicket = checkNotNull(policy.tryClaimTicket(source, new))
+
+        assertFalse(policy.isCurrent(source, old, oldTicket))
+        assertTrue(policy.isCurrent(source, new, newTicket))
+        policy.complete(source, old, HomeEndpointRebindPolicy.Outcome.SUCCESS, oldTicket)
+        assertTrue("The newer candidate is unaffected by a late old success", policy.isCurrent(source, new, newTicket))
+    }
+
+    @Test
+    fun `releasing the newest candidate restores the previous legitimate candidate`() {
+        val policy = policy()
+        val old = "https://old:19743"
+        val new = "https://new:19743"
+
+        val oldTicket = checkNotNull(policy.tryClaimTicket(source, old))
+        policy.cancel(source, old, oldTicket)
+        val newTicket = checkNotNull(policy.tryClaimTicket(source, new))
+        policy.releaseCandidate(source, new)
+
+        assertEquals(oldTicket, policy.latestEpoch(source))
+        assertEquals(oldTicket, policy.tryClaimTicket(source, old))
+        assertEquals(newTicket, newTicket)
+    }
+
+    @Test
+    fun `a scheduled retry is single and runs only after its backoff`() {
+        val policy = policy()
+        val candidate = "https://a:19743"
+
+        assertTrue(policy.tryClaim(source, candidate))
+        policy.complete(source, candidate, HomeEndpointRebindPolicy.Outcome.TRANSIENT)
+
+        assertEquals(1_000L, policy.scheduleRetry(source, candidate))
+        assertEquals("Only one retry worker may be scheduled", null, policy.scheduleRetry(source, candidate))
+        now += 1_000
+        policy.retryStarted(source, candidate)
+        assertTrue(policy.tryClaim(source, candidate))
+    }
+
+    @Test
+    fun `the sixth transient failure waits for the trust cooldown and then resets the budget`() {
+        val policy = policy()
+        val candidate = "https://a:19743"
+
+        repeat(5) {
+            assertTrue(policy.tryClaim(source, candidate))
+            policy.complete(source, candidate, HomeEndpointRebindPolicy.Outcome.TRANSIENT)
+            now += 60_000
+        }
+        assertTrue(policy.tryClaim(source, candidate))
+        policy.complete(source, candidate, HomeEndpointRebindPolicy.Outcome.TRANSIENT)
+        assertEquals(10 * 60_000L, policy.scheduleRetry(source, candidate))
+
+        now += 10 * 60_000L
+        policy.retryStarted(source, candidate)
+        assertTrue("The cooldown must start a fresh retry budget", policy.tryClaim(source, candidate))
+    }
 }

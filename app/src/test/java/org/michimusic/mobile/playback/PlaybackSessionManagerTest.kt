@@ -5,6 +5,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -140,26 +141,89 @@ class PlaybackSessionManagerTest {
 
         testDispatcher.scheduler.advanceUntilIdle()
         peers.value = mapOf(source to peer)
-        testDispatcher.scheduler.advanceUntilIdle()
+        testDispatcher.scheduler.runCurrent()
 
         assertEquals(1, proofCalls)
         assertEquals(0, rebinds)
 
-        peers.value = emptyMap()
-        testDispatcher.scheduler.advanceUntilIdle()
-        peers.value = mapOf(source to peer)
-        testDispatcher.scheduler.advanceUntilIdle()
-        assertEquals("The backoff must suppress an immediate replay", 1, proofCalls)
-
-        testDispatcher.scheduler.advanceTimeBy(1_000)
+        // No new peer emission: the manager must schedule the bounded retry itself.
         rebindNow += 1_000
-        peers.value = emptyMap()
-        testDispatcher.scheduler.advanceUntilIdle()
-        peers.value = mapOf(source to peer)
-        testDispatcher.scheduler.advanceUntilIdle()
+        testDispatcher.scheduler.advanceTimeBy(1_000)
+        testDispatcher.scheduler.runCurrent()
 
-        assertEquals(2, proofCalls)
+        assertEquals("The backoff retry must run without a new announcement", 2, proofCalls)
         assertEquals(1, rebinds)
+        manager.stopDeviceObservation()
+    }
+
+    @Test
+    fun `a late proof from an older candidate never overwrites the newer endpoint`() {
+        val source = "s".repeat(43)
+        val anchor = AirCatHomeAnchor(
+            homeId = "h".repeat(43),
+            authorityMichiId = "h".repeat(43),
+            authorityPublicKeyBase64Url = "a".repeat(43),
+            sourceMichiId = source,
+            tlsSpkiSha256 = "sha256/test",
+            pinnedBaseUrl = "https://old:19743",
+        )
+        val peers = MutableStateFlow<Map<String, DiscoveredPeer>>(emptyMap())
+        val linkDiscovery = mockk<LinkDiscovery>(relaxed = true)
+        every { linkDiscovery.peers } returns peers
+        val connectionManager = mockk<ConnectionManager>(relaxed = true)
+        every { connectionManager.connectionStates } returns MutableStateFlow(emptyMap())
+        val registry = mockk<PairedDeviceRegistry>(relaxed = true)
+        val homeTrust = mockk<AirCatHomeAuthorityProvider>(relaxed = true)
+        every { homeTrust.anchorForSource(source) } returns anchor
+        val homeSession = mockk<HomeSessionAuthority>(relaxed = true)
+        val bGate = CompletableDeferred<Unit>()
+        val cGate = CompletableDeferred<Unit>()
+        val rebinds = mutableListOf<String>()
+        val rebinder = object : HomeEndpointRebinder {
+            override fun rebindEndpointIfUnchanged(
+                expected: AirCatHomeAnchor,
+                newPinnedBaseUrl: String,
+            ): Boolean {
+                rebinds += newPinnedBaseUrl
+                return true
+            }
+        }
+        val manager = PlaybackSessionManager(
+            connectionManager = connectionManager,
+            linkDiscovery = linkDiscovery,
+            registry = registry,
+            homeTrust = homeTrust,
+            homeSession = homeSession,
+            homeEndpointRebinder = rebinder,
+            endpointIdentityProver = { _, candidate ->
+                if (candidate.contains("10.0.0.2")) bGate.await() else cGate.await()
+                Result.success(Unit)
+            },
+            scope = CoroutineScope(testDispatcher),
+            ioDispatcher = testDispatcher,
+        )
+        fun peer(ip: String) = DiscoveredPeer(
+            alias = ip,
+            ip = ip,
+            deviceId = source,
+            michiId = source,
+            tlsReady = true,
+            tlsPort = 19743,
+        )
+
+        testDispatcher.scheduler.advanceUntilIdle()
+        peers.value = mapOf("b" to peer("10.0.0.2"))
+        testDispatcher.scheduler.runCurrent()
+        peers.value = mapOf("b" to peer("10.0.0.2"), "c" to peer("10.0.0.3"))
+        testDispatcher.scheduler.runCurrent()
+
+        cGate.complete(Unit)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(listOf("https://10.0.0.3:19743"), rebinds)
+
+        bGate.complete(Unit)
+        testDispatcher.scheduler.runCurrent()
+        assertEquals("The late older proof must not overwrite C", listOf("https://10.0.0.3:19743"), rebinds)
         manager.stopDeviceObservation()
     }
 

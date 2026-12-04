@@ -294,29 +294,41 @@ class PlaybackSessionManager(
     private fun updateAvailableEndpoints() {
         val discoveredPeers = linkDiscovery.peers.value.values
         if (homeEndpointRebinder != null && homeSession != null) {
-            discoveredPeers.forEach { peer ->
+            val candidates = discoveredPeers.mapNotNull { peer ->
                 val source = peer.michiId
                 val port = peer.tlsPort?.takeIf { it > 0 }
                     ?: peer.serverTlsPort?.takeIf { it > 0 }
                 val tlsReady = peer.tlsReady || peer.serverTlsReady == true
                 if (source.length == 43 && tlsReady && port != null) {
                     val host = if (peer.ip.contains(':')) "[${peer.ip.trim('[', ']')}]" else peer.ip
-                    val candidate = "https://$host:$port"
-                    if (endpointRebindPolicy.tryClaim(source, candidate)) {
-                        scope.launch {
-                            try {
-                                val result = rebindHomeEndpointIfProven(source, candidate)
-                                endpointRebindPolicy.complete(
-                                    source,
-                                    candidate,
-                                    classifyRebindOutcome(result),
-                                )
-                            } catch (cancelled: CancellationException) {
-                                endpointRebindPolicy.cancel(source, candidate)
-                                throw cancelled
+                    source to "https://$host:$port"
+                } else {
+                    null
+                }
+            }
+            candidates.groupBy({ it.first }, { it.second }).forEach { (source, urls) ->
+                endpointRebindPolicy.retainCandidates(source, urls.toSet())
+            }
+            candidates.forEach { (source, candidate) ->
+                val ticket = endpointRebindPolicy.tryClaimTicket(source, candidate)
+                if (ticket != null) {
+                    scope.launch {
+                        try {
+                            val result = rebindHomeEndpointIfProven(source, candidate, ticket)
+                            val outcome = if (endpointRebindPolicy.isCurrent(source, candidate, ticket)) {
+                                classifyRebindOutcome(result)
+                            } else {
+                                HomeEndpointRebindPolicy.Outcome.SUPERSEDED
                             }
+                            endpointRebindPolicy.complete(source, candidate, outcome, ticket)
+                            scheduleEndpointRetryIfNeeded(source, candidate)
+                        } catch (cancelled: CancellationException) {
+                            endpointRebindPolicy.cancel(source, candidate, ticket)
+                            throw cancelled
                         }
                     }
+                } else {
+                    scheduleEndpointRetryIfNeeded(source, candidate)
                 }
             }
         }
@@ -366,6 +378,15 @@ class PlaybackSessionManager(
         _sessionState.value = _sessionState.value.copy(
             availableEndpoints = endpoints.distinctBy { it.id },
         )
+    }
+
+    private fun scheduleEndpointRetryIfNeeded(source: String, candidate: String) {
+        val delayMs = endpointRebindPolicy.scheduleRetry(source, candidate) ?: return
+        scope.launch {
+            delay(delayMs)
+            endpointRebindPolicy.retryStarted(source, candidate)
+            if (isActive) updateAvailableEndpoints()
+        }
     }
 
     private fun mapPeerToEndpoint(peer: DiscoveredPeer, isConnected: Boolean): PlaybackEndpoint {
@@ -425,6 +446,7 @@ class PlaybackSessionManager(
     suspend fun rebindHomeEndpointIfProven(
         deviceId: String,
         candidateBaseUrl: String,
+        ticket: Long? = null,
     ): Result<Unit> = withContext(ioDispatcher) {
         val rebinder = homeEndpointRebinder
             ?: return@withContext Result.failure(IllegalStateException("Home endpoint rebinding is unavailable"))
@@ -441,6 +463,12 @@ class PlaybackSessionManager(
         val proof = endpointIdentityProver?.invoke(anchor, candidate)
             ?: proveEndpointIdentity(anchor, candidate)
         if (proof.isFailure) return@withContext proof
+
+        if (ticket != null && !endpointRebindPolicy.isCurrent(deviceId, candidate, ticket)) {
+            return@withContext Result.failure(
+                IllegalStateException("A newer endpoint candidate superseded this proof"),
+            )
+        }
 
         if (!rebinder.rebindEndpointIfUnchanged(anchor, candidate)) {
             return@withContext Result.failure(
