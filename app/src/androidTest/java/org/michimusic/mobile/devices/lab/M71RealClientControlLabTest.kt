@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -24,6 +25,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import org.koin.core.context.GlobalContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -446,6 +448,68 @@ class M71RealClientControlLabTest {
         assertTrue("An origin without the pinned TLS identity must be rejected", rejected.isFailure)
         assertEquals(after, anchors.anchorForSource(anchor.sourceMichiId))
         println("M71 endpoint PASS: ${before.pinnedBaseUrl} -> ${after.pinnedBaseUrl} gen=$generationBefore->${renewed.generation}")
+    }
+
+    @Test
+    fun a07ProductionManagerRebindsFromDiscoveryWithoutManualProof() = runBlocking {
+        val koin = GlobalContext.get()
+        val manager = koin.get<PlaybackSessionManager>()
+        val discovery = koin.get<LinkDiscovery>()
+        val koinAuthority = koin.get<HomeSessionAuthority>()
+        val anchors = AirCatHomeEnrollmentStore(context)
+        val before = checkNotNull(anchors.anchorForSource(anchor.sourceMichiId))
+        val candidate = lab.getString("https_url")
+            .replace("://127.0.0.1", "://10.0.2.2")
+            .trimEnd('/')
+        assertTrue(
+            "The emitted peer must change the host",
+            java.net.URI(candidate).host != java.net.URI(before.pinnedBaseUrl).host,
+        )
+        koinAuthority.ensureAuthenticated(before).getOrThrow()
+        val generationBefore = checkNotNull(koinAuthority.currentLease()).generation
+
+        @Suppress("UNCHECKED_CAST")
+        val peersField = LinkDiscovery::class.java.getDeclaredField("_peers")
+            .apply { isAccessible = true }
+            .get(discovery) as MutableStateFlow<Map<String, DiscoveredPeer>>
+        try {
+            peersField.value = mapOf(
+                anchor.sourceMichiId to DiscoveredPeer(
+                    alias = "Michi Lab Discovery",
+                    ip = java.net.URI(candidate).host,
+                    deviceType = "micro_server",
+                    deviceId = anchor.sourceMichiId,
+                    michiId = anchor.sourceMichiId,
+                    service = "micro_server",
+                    tlsReady = true,
+                    tlsPort = java.net.URI(candidate).port,
+                    serverTlsReady = true,
+                    serverTlsPort = java.net.URI(candidate).port,
+                ),
+            )
+
+            val rebound = withTimeoutOrNull(60_000L) {
+                while (anchors.anchorForSource(anchor.sourceMichiId)?.pinnedBaseUrl != candidate) {
+                    delay(250)
+                }
+                true
+            }
+            assertTrue(
+                "Discovery must drive the production manager rebind without a manual proof call",
+                rebound == true,
+            )
+            val renewedAnchor = checkNotNull(anchors.anchorForSource(anchor.sourceMichiId))
+            val renewed = withTimeoutOrNull(30_000L) {
+                koinAuthority.ensureAuthenticated(renewedAnchor).getOrNull()
+            }
+            assertNotNull("The production lease must renew on the discovered origin", renewed)
+            assertTrue("The lease generation must advance after the rebind", renewed!!.generation > generationBefore)
+            assertTrue("The renewed lease must read the discovered origin", renewed.client.getServerInfo().isSuccess)
+            assertEquals(candidate, renewedAnchor.pinnedBaseUrl)
+            println("M71 discovery rebind PASS: ${before.pinnedBaseUrl} -> $candidate gen=$generationBefore->${renewed.generation}")
+        } finally {
+            peersField.value = emptyMap()
+        }
     }
 
     @Test
