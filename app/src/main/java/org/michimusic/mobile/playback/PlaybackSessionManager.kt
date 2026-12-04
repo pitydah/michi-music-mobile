@@ -448,7 +448,8 @@ class PlaybackSessionManager(
             )
         }
         homeSession?.let { session ->
-            session.currentLease()?.let { lease ->
+            val lease = runCatching { session.currentLease() }.getOrNull()
+            if (lease != null) {
                 session.invalidateIfGeneration(
                     anchor.homeId,
                     lease.generation,
