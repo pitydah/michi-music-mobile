@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "series": "r1.7.3.2",
-  "generated_at_utc": "2026-12-05T04:16:19Z",
+  "generated_at_utc": "2026-12-05T14:54:34.845Z",
   "verdict": "R1732_T5_HARDENING_MERGED_MASTER_CI_PASS",
   "server_freeze": {
     "status": "MAIN_INTEGRATED_CI_PASS",
@@ -93,73 +93,72 @@
   },
   "mobile": {
     "branch": "master",
-    "previous_head": "1d22f8f1e9fce6b483f3dfe4793b8309d17dfa90",
-    "build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
-    "functional_sha": "18da49e30099e4ebabdf96d9091c63d0fea4f5bf",
-    "docs_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
+    "previous_head": "043a5178f58c4cd8db5724ccfbc8cb1fed979302",
+    "build_sha": "e4a13617273baf3c6d36e264dc6a881e2523f8f9",
+    "functional_sha": "e4a13617273baf3c6d36e264dc6a881e2523f8f9",
+    "docs_sha": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
     "source_clean_checkout": true,
     "ci": {
-      "run_id": "46984230388",
-      "attempt": 2,
-      "event": "push",
-      "result": "PASS",
-      "jobs_passed": 9,
-      "jobs_total": 9,
-      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46984230388",
-      "note": "master HEAD 254721fc after docs addendum; merge commit 16f2d63b CI 46975008809 also 9/9"
-    },
-    "docs_ci": {
-      "run_id": "46984230388",
-      "attempt": 2,
-      "event": "push",
-      "result": "PASS",
-      "jobs_passed": 9,
-      "jobs_total": 9,
-      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46984230388",
-      "note": "master HEAD 254721fc after docs addendum; merge commit 16f2d63b CI 46975008809 also 9/9"
-    },
-    "head_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
-    "head_ci": {
-      "run_id": "46927259186",
+      "run_id": "47477811797",
       "attempt": 1,
       "event": "workflow_dispatch",
       "result": "PASS",
       "jobs_passed": 9,
       "jobs_total": 9,
-      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46927259186"
+      "jobs": "9/9 PASS",
+      "head": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47477811797",
+      "note": "Latest fully verified master CI before the documentation-only reconciliation. Instrumentation: 278 total, 233 passed, 45 skipped, 0 failed."
     },
-    "unit_counts": {
-      "app_normal": 3068,
-      "app_fdroid": 3068,
-      "core": 1095,
-      "data": 1073,
-      "player": 234,
-      "link": 297,
-      "aircat": 416,
-      "total_jvm": 6183,
-      "skips_opt_in": 4,
-      "instrumented_total": 236,
-      "instrumented_executed": 210,
-      "instrumented_skipped": 26,
-      "instrumented_failed": 0
-    },
-    "pr_branch": "fix/lote07-pairing-recovery",
-    "pr_number": 33,
-    "pr_state": "MERGED",
-    "merged_at": "2026-12-02T21:30:06Z",
-    "merge_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
-    "merge_parents": [
-      "55ab42bc628d6edd5c71d92caec9fdc6281b0f7e",
-      "18da49e30099e4ebabdf96d9091c63d0fea4f5bf"
-    ],
-    "prev_ci": {
-      "run_id": "46971304907",
+    "docs_ci": {
+      "run_id": "47477811797",
       "attempt": 1,
+      "event": "workflow_dispatch",
       "result": "PASS",
       "jobs_passed": 9,
       "jobs_total": 9,
-      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46971304907",
-      "note": "PR head 18da49e3 before merge"
+      "jobs": "9/9 PASS",
+      "head": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47477811797",
+      "note": "Latest fully verified master CI before the documentation-only reconciliation. Instrumentation: 278 total, 233 passed, 45 skipped, 0 failed."
+    },
+    "head_sha": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
+    "head_ci": {
+      "run_id": "47477811797",
+      "attempt": 1,
+      "event": "workflow_dispatch",
+      "result": "PASS",
+      "jobs_passed": 9,
+      "jobs_total": 9,
+      "jobs": "9/9 PASS",
+      "head": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47477811797",
+      "note": "Latest fully verified master CI before the documentation-only reconciliation. Instrumentation: 278 total, 233 passed, 45 skipped, 0 failed."
+    },
+    "unit_counts": {
+      "scope": "Latest independently inspected master instrumented job only. Historical PR #33 JVM counts preserved in historical_evidence.pr33_mobile_snapshot.",
+      "instrumented_total": 278,
+      "instrumented_executed": 233,
+      "instrumented_skipped": 45,
+      "instrumented_failed": 0,
+      "run_id": "47477811797"
+    },
+    "pr_branch": "fix/r1732-post-merge-final-convergence",
+    "pr_number": 34,
+    "pr_state": "MERGED",
+    "merged_at": "2026-12-05T03:51:04Z",
+    "merge_sha": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
+    "merge_parents": [
+      "043a5178f58c4cd8db5724ccfbc8cb1fed979302",
+      "79aadcd6a07d049ee06058b601dfa827d5218cd3"
+    ],
+    "prev_ci": {
+      "run_id": "47461969802",
+      "status": "SUCCESS",
+      "jobs": "9/9 PASS",
+      "head": "79aadcd6a07d049ee06058b601dfa827d5218cd3",
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47461969802",
+      "note": "Documentation-head run; duplicate PR run 47461969538 also green on attempt 2 after a transient Maven Central 429 in Job G."
     },
     "candidate": {
       "branch": "fix/r1732-post-merge-final-convergence",
@@ -373,6 +372,19 @@
         ],
         "workflow": "009ff6f013986af053997365b631a0a6",
         "note": "Run on the checked-out master tree fe781c08 with --rerun-tasks; exit 0 and no failed tasks."
+      },
+      "master_verified_head": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
+      "master_verified_ci": {
+        "run_id": "47477811797",
+        "attempt": 1,
+        "event": "workflow_dispatch",
+        "result": "PASS",
+        "jobs_passed": 9,
+        "jobs_total": 9,
+        "jobs": "9/9 PASS",
+        "head": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47477811797",
+        "note": "Latest fully verified master CI before the documentation-only reconciliation. Instrumentation: 278 total, 233 passed, 45 skipped, 0 failed."
       }
     }
   },
@@ -492,7 +504,8 @@
         926,
         931
       ]
-    }
+    },
+    "scope": "Legacy top-level APK 868 records are HISTORICAL_ONLY; apk.candidate and mobile.candidate.apk are the authoritative APK 933 records. No APK was rebuilt during this documentation correction."
   },
   "certification": {
     "cas_atomic_clear": "PASS",
@@ -530,7 +543,7 @@
     "master_ci": "PASS",
     "publication_audit": "PASS",
     "micro_integrated_freeze": "MAIN_INTEGRATED_CI_PASS",
-    "integration_score": "15/16 (93.75%)",
+    "integration_score": "HISTORICAL_ONLY legacy 15/16 (93.75%); not a current T5 score. See historical_evidence.legacy_integration_gates and current_certification.",
     "home_terminal_causal_sequence": "PASS",
     "home_pending_reset_atomic": "PASS",
     "aircat_revocation_precedence_home": "PASS",
@@ -539,8 +552,8 @@
     "home_atomic_pending_reset": "PASS",
     "aircat_local_revocation_precedence": "PASS",
     "aircat_real_mobile_lab": "PASS_FINAL_HEAD (0101/0103/0105/0106/0107)",
-    "aircat_full_class_single_lab": "PASS 7/7 (run 0010, lab 19b8f6d5)",
-    "ci_instrumented_job_g": "PASS (47459895725, attempt 1, 9/9 jobs)",
+    "aircat_full_class_single_lab": "PASS T5 full Android AirCat class 10/10 (run 0043); previous 7/7 run 0010 retained in candidate.real_lab.",
+    "ci_instrumented_job_g": "PASS (47477811797, attempt 1, 278 total, 233 passed, 45 skipped, 0 failed; full CI 9/9).",
     "historical_baseline": "16/20 (80%)",
     "historical_score": "19/20 (95%)",
     "historical_closed": [
@@ -748,10 +761,10 @@
     "r03_candidate_competition": "PASS (selection tickets; slow B cannot overwrite completed C)",
     "r04_manager_owned_sse": "PASS (full Control class 9/9 run 0026, a08 real SSE drop/reconnect)",
     "r05_persistent_aircat": "PASS (full AirCat 9/9 run 0027; file Room reopen/resume and CANCELLED tombstone)",
-    "r05_persistent_cancellation_limitation": "Cancellation during a persistent recovery was not reliably reproducible; general cancellation is certified by a02, not claimed as persistent.",
+    "r05_persistent_cancellation_limitation": "T5 f03 (AirCat class run 0043, 10/10) certifies explicit recovery cancellation at a deterministic pre-stream boundary with a valid on-disk PAUSED checkpoint, durable CANCELLED tombstone, Room reopen and same-intent replay refusal. a02 certifies real transfer cancellation; a03 certifies real TCP cut and Range resume. Cancellation after receiving new bytes in the resumed HTTP 206 stream and Android process death were not certified by f03.",
     "terminal_sprint_score": "100/100 (R01 15, R02 20, R03 20, R04 20, R05 15, R06 10)",
     "t5_pr_merged": "PASS (PR #34 MERGED as fe781c08; parents 043a5178 + 79aadcd6; tree 2543e097)",
-    "t5_master_ci": "PASS (47475497498 attempt 2, 9/9 PASS (attempt 2; Job C rerun after a single-suite order flake))",
+    "t5_master_ci": "PASS: merge fe781c08, run 47475497498 attempt 2 (9/9); last verified master 614ab7ff, run 47477811797 attempt 1 (9/9).",
     "t5_master_local_regression": "PASS (211.5 s, run 0001)"
   },
   "historical_evidence": {
@@ -760,26 +773,331 @@
     "historical_20_20": "16/20 (80%) baseline unchanged",
     "historical_current": "19/20 (95%)",
     "historical_current_evidence": "Control play, AirCat cancel/resume, SSE reconnect/reauth/restart, a real host IP change with identity proof, and bidirectional handoff certified with the real Android client. Physical discovery/ZimaOS remain BLOCKED_HARDWARE.",
-    "historical_realizable_without_hardware": "19/19 (100%)"
+    "historical_realizable_without_hardware": "19/19 (100%)",
+    "pr33_mobile_snapshot": {
+      "scope": "HISTORICAL_ONLY — original PR #33 / APK 868 metadata preserved verbatim from the previous manifest.",
+      "branch": "master",
+      "previous_head": "1d22f8f1e9fce6b483f3dfe4793b8309d17dfa90",
+      "build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+      "functional_sha": "18da49e30099e4ebabdf96d9091c63d0fea4f5bf",
+      "docs_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
+      "source_clean_checkout": true,
+      "ci": {
+        "run_id": "46984230388",
+        "attempt": 2,
+        "event": "push",
+        "result": "PASS",
+        "jobs_passed": 9,
+        "jobs_total": 9,
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46984230388",
+        "note": "master HEAD 254721fc after docs addendum; merge commit 16f2d63b CI 46975008809 also 9/9"
+      },
+      "docs_ci": {
+        "run_id": "46984230388",
+        "attempt": 2,
+        "event": "push",
+        "result": "PASS",
+        "jobs_passed": 9,
+        "jobs_total": 9,
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46984230388",
+        "note": "master HEAD 254721fc after docs addendum; merge commit 16f2d63b CI 46975008809 also 9/9"
+      },
+      "head_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
+      "head_ci": {
+        "run_id": "46927259186",
+        "attempt": 1,
+        "event": "workflow_dispatch",
+        "result": "PASS",
+        "jobs_passed": 9,
+        "jobs_total": 9,
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46927259186"
+      },
+      "unit_counts": {
+        "app_normal": 3068,
+        "app_fdroid": 3068,
+        "core": 1095,
+        "data": 1073,
+        "player": 234,
+        "link": 297,
+        "aircat": 416,
+        "total_jvm": 6183,
+        "skips_opt_in": 4,
+        "instrumented_total": 236,
+        "instrumented_executed": 210,
+        "instrumented_skipped": 26,
+        "instrumented_failed": 0
+      },
+      "pr_branch": "fix/lote07-pairing-recovery",
+      "pr_number": 33,
+      "pr_state": "MERGED",
+      "merged_at": "2026-12-02T21:30:06Z",
+      "merge_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
+      "merge_parents": [
+        "55ab42bc628d6edd5c71d92caec9fdc6281b0f7e",
+        "18da49e30099e4ebabdf96d9091c63d0fea4f5bf"
+      ],
+      "prev_ci": {
+        "run_id": "46971304907",
+        "attempt": 1,
+        "result": "PASS",
+        "jobs_passed": 9,
+        "jobs_total": 9,
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46971304907",
+        "note": "PR head 18da49e3 before merge"
+      }
+    },
+    "legacy_integration_gates": {
+      "scope": "HISTORICAL_ONLY — archived original ledger. Its reported score 15/16 conflicts with its recorded PASS flags; not a current T5 certification.",
+      "history_protected": "PASS",
+      "full_diff_audit": "PASS",
+      "protected_features": "PASS",
+      "late_approval_fenced": "PASS",
+      "lease_generation_binding": "PASS",
+      "atomic_sequence_commit": "PASS",
+      "micro_integrated_freeze": "PASS",
+      "merge_simulation": "PASS",
+      "jvm_regression": "PASS",
+      "instrumented_lint_arch_build": "PASS",
+      "publication_audit": "PASS",
+      "pr_ready_and_merged": "PASS",
+      "master_remote_ancestry_tree": "PASS",
+      "master_ci_9_9": "PASS",
+      "apk_868_provenance": "PASS",
+      "docs_state_ledger_desktop": "PASS",
+      "score": "15/16",
+      "percentage": 93.75,
+      "historical_20_20": "16/20 (80%) unchanged",
+      "physical_certification": "SEPARATE_NOT_RUN",
+      "aircat_full_class_single_lab": "PASS_F01_0166_0168_THREE_CONSECUTIVE_TRANSFERS",
+      "historical_baseline": "16/20 (80%)",
+      "historical_score": "19/20 (95%)",
+      "historical_closed": [
+        "Control play (a05/0188 real lab)",
+        "AirCat cancel/resume/mid-stream (0105/0106/0107; consecutive 0166/0168)",
+        "SSE reconnect, reauthentication and server restart (a02/a03/z05 0188)",
+        "SSE endpoint/IP change with identity proof (a06 0186)",
+        "Mobile→Server and Server→Mobile handoff (0181, 0136)"
+      ],
+      "historical_partial": [],
+      "historical_blocked": [
+        "Physical validation (LAN multicast discovery + ZimaOS/phone) — BLOCKED_HARDWARE, combined 20th criterion, scored 0"
+      ],
+      "historical_matrix": [
+        {
+          "id": "H01",
+          "criterion": "Server info and definitive commit 3511ecbd",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "server/info E01",
+          "sha": "3511ecbd"
+        },
+        {
+          "id": "H02",
+          "criterion": "TLS Android CA + SPKI pinning",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "APK CA trust + pinned TLS",
+          "sha": "3511ecbd"
+        },
+        {
+          "id": "H03",
+          "criterion": "Legacy QR pairing",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "historical evidence",
+          "sha": "16f2d63b"
+        },
+        {
+          "id": "H04",
+          "criterion": "Ed25519 PIN pairing",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "R1732PinLabTest",
+          "sha": "16f2d63b"
+        },
+        {
+          "id": "H05",
+          "criterion": "PIN rate limit 429",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "R1732PinLabTest",
+          "sha": "16f2d63b"
+        },
+        {
+          "id": "H06",
+          "criterion": "Home enrollment and authentication",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "Home suites + lab enrollment",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H07",
+          "criterion": "Home revocation",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "Home suites + z05",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H08",
+          "criterion": "AirCat manifest",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "a01 0101",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H09",
+          "criterion": "AirCat authorize and signed grant",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "a01 + f01 0166/0168",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H10",
+          "criterion": "AirCat original download and SHA-256",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "a01 0101",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H11",
+          "criterion": "AirCat nonce replay rejection",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "historical harness + contract tests",
+          "sha": "3511ecbd"
+        },
+        {
+          "id": "H12",
+          "criterion": "AirCat post-revocation refusal",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "z05 0107",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H13",
+          "criterion": "SSE authentication and event reception",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "a02 0114",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H14",
+          "criterion": "SSE revocation",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "z05 + SSE revoke",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H15",
+          "criterion": "Control play, pause, seek, volume, stop, queue",
+          "previous": "NOT_RUN",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "a05/0188 authoritative state",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H16",
+          "criterion": "Control handoff Mobile<->Server",
+          "previous": "PASS",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "a01/a04 0181/0136",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H17",
+          "criterion": "AirCat cancel and Range resume",
+          "previous": "NOT_RUN",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "a02/a03/z05 0105-0107",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H18",
+          "criterion": "SSE reconnect, reauth, restart, endpoint/IP",
+          "previous": "NOT_RUN",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "a02/a03/z05/a06/a07 0019/0022",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H19",
+          "criterion": "Production integration: Koin, rebind, snapshots",
+          "previous": "NOT_RUN",
+          "current": "PASS",
+          "score": 1,
+          "evidence": "P01/P02/P04/P05 runs 0001-0023",
+          "sha": "43a04f71"
+        },
+        {
+          "id": "H20",
+          "criterion": "Physical validation: LAN multicast discovery + ZimaOS/phone",
+          "previous": "BLOCKED",
+          "current": "BLOCKED",
+          "score": 0,
+          "evidence": "BLOCKED_HARDWARE",
+          "sha": "n/a"
+        }
+      ],
+      "historical_realizable_without_hardware": "19/19 PASS (100%)",
+      "iv_p01_koin": "PASS",
+      "iv_p02_endpoint_retry": "PASS",
+      "iv_p03_identity_continuity": "PASS",
+      "iv_p04_sse_manager": "PASS",
+      "iv_p05_adversarial_handoff": "PASS",
+      "iv_p06_aircat_full_class": "PASS",
+      "iv_p07_ci": "PASS 47383671524 9/9",
+      "iv_p08_apk": "PASS versionCode 926"
+    },
+    "legacy_integration_score": "15/16 (93.75%)",
+    "pre_t5_persistent_cancellation_limitation": "Cancellation during a persistent recovery was not reliably reproducible; general cancellation is certified by a02, not claimed as persistent.",
+    "previous_manifest_generated_at_utc": "2026-12-05T04:16:19Z"
   },
   "blockers": [
     "Physical validation (LAN multicast discovery + ZimaOS/phone) remains BLOCKED_HARDWARE and is scored 0 in the historical matrix."
   ],
   "version_code": 933,
-  "mobile_build_sha": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
+  "mobile_build_sha": "e4a13617273baf3c6d36e264dc6a881e2523f8f9",
   "mobile_functional_sha": "e4a13617273baf3c6d36e264dc6a881e2523f8f9",
   "mobile_source_clean_checkout": true,
   "mobile_ci": {
-    "run_id": "47475497498",
-    "attempt": 2,
-    "event": "push",
+    "run_id": "47477811797",
+    "attempt": 1,
+    "event": "workflow_dispatch",
     "result": "PASS",
-    "jobs": "9/9 PASS (attempt 2; Job C rerun after a single-suite order flake)",
-    "head": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
-    "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47475497498",
-    "note": "Post-merge master CI on the ordinary merge commit; Job C was rerun after a single-suite order flake in MichiIntelligenceSettingsUiTest that passes alone on F-Droid."
+    "jobs_passed": 9,
+    "jobs_total": 9,
+    "jobs": "9/9 PASS",
+    "head": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
+    "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47477811797",
+    "note": "Latest fully verified master CI before the documentation-only reconciliation. Instrumentation: 278 total, 233 passed, 45 skipped, 0 failed."
   },
-  "mobile_docs_sha": "79aadcd6a07d049ee06058b601dfa827d5218cd3",
+  "mobile_docs_sha": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
   "harness_verify": {
     "fixture": "r1.7.3.2-freeze-guard-v2.1",
     "image": "michi-micro-server:r1.7.3.2-d8b9aaafa6",
@@ -790,9 +1108,10 @@
       "Control 8-case handoff matrix",
       "AirCat TCP drop + Range 206 + mid-stream revoke + TOCTOU 409",
       "SSE TCP drop/reconnect + R15-09 rotation + docker restart"
-    ]
+    ],
+    "scope": "HISTORICAL_ONLY — d8b9 pre-final freeze evidence, not the definitive 3511ecbd server certification."
   },
-  "mobile_head_sha": "79aadcd6a07d049ee06058b601dfa827d5218cd3",
+  "mobile_head_sha": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
   "mobile_master_sha": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
   "mobile_merge_sha": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
   "mobile_pr_head_sha": "79aadcd6a07d049ee06058b601dfa827d5218cd3",
@@ -814,11 +1133,11 @@
     "master_ci_9_9": "PASS",
     "apk_868_provenance": "PASS",
     "docs_state_ledger_desktop": "PASS",
-    "score": "15/16",
-    "percentage": 93.75,
-    "historical_20_20": "16/20 (80%) unchanged",
+    "score": "HISTORICAL_ONLY: 15/16 (unreconciled legacy aggregate)",
+    "percentage": null,
+    "historical_20_20": "HISTORICAL_ONLY: 16/20 (80%) reported baseline; current score 19/20.",
     "physical_certification": "SEPARATE_NOT_RUN",
-    "aircat_full_class_single_lab": "PASS_F01_0166_0168_THREE_CONSECUTIVE_TRANSFERS",
+    "aircat_full_class_single_lab": "PASS T5 full Android AirCat class 10/10 (run 0043)",
     "historical_baseline": "16/20 (80%)",
     "historical_score": "19/20 (95%)",
     "historical_closed": [
@@ -970,11 +1289,11 @@
       },
       {
         "id": "H16",
-        "criterion": "Control handoff Mobile<->Server",
+        "criterion": "Control volume, stop and output switch",
         "previous": "PASS",
         "current": "PASS",
         "score": 1,
-        "evidence": "a01/a04 0181/0136",
+        "evidence": "a05/0188 authoritative state and output switch; historical harness volume/stop",
         "sha": "43a04f71"
       },
       {
@@ -992,16 +1311,16 @@
         "previous": "NOT_RUN",
         "current": "PASS",
         "score": 1,
-        "evidence": "a02/a03/z05/a06/a07 0019/0022",
+        "evidence": "a02/a03/z05/a06/a07 + R04 0026 (manager SSE)",
         "sha": "43a04f71"
       },
       {
         "id": "H19",
-        "criterion": "Production integration: Koin, rebind, snapshots",
-        "previous": "NOT_RUN",
+        "criterion": "Control handoff Mobile<->Server (both directions)",
+        "previous": "PASS",
         "current": "PASS",
         "score": 1,
-        "evidence": "P01/P02/P04/P05 runs 0001-0023",
+        "evidence": "a01 0181, a04 0136, full Control 0026",
         "sha": "43a04f71"
       },
       {
@@ -1022,9 +1341,10 @@
     "iv_p05_adversarial_handoff": "PASS",
     "iv_p06_aircat_full_class": "PASS",
     "iv_p07_ci": "PASS 47383671524 9/9",
-    "iv_p08_apk": "PASS versionCode 926"
+    "iv_p08_apk": "PASS versionCode 926",
+    "scope": "LEGACY_LEDGER — archived PR #33/earlier integration evidence; not the current T5 integration gate score. The reported historical aggregate and PASS flags do not reconcile; no new legacy score is inferred."
   },
-  "mobile_master_head_sha": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
+  "mobile_master_head_sha": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
   "pull_request": {
     "number": 34,
     "state": "MERGED",
@@ -1042,5 +1362,44 @@
     "merge_tree": "2543e097bea17b6a4d9884c9d536f3f2b6c94e38",
     "tree_matches_candidate": true
   },
-  "mobile_candidate_version_code": 933
+  "mobile_candidate_version_code": 933,
+  "mobile_reference_semantics": {
+    "mobile_build_sha": "Exact source commit of the preserved APK 933.",
+    "mobile_functional_sha": "Last functional candidate commit.",
+    "mobile_merge_sha": "Ordinary PR #34 merge commit.",
+    "mobile_master_sha": "Integrated master merge baseline; immutable.",
+    "mobile_pr_head_sha": "Immutable PR #34 head at merge.",
+    "mobile_docs_sha": "Last verified documentation HEAD before this reconciliation.",
+    "mobile_head_sha": "Last observed and fully CI-verified master HEAD, not a self-referential prediction.",
+    "mobile_master_head_sha": "Last observed and fully CI-verified master HEAD. This documentation commit and subsequent live HEAD must be resolved from Git; no CI is attributed to a future commit."
+  },
+  "current_certification": {
+    "scope": "R1.7.3.2 + T5; documentation reconciliation only",
+    "pr": 34,
+    "merge_sha": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
+    "verified_master_head": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
+    "master_ci": {
+      "run_id": "47477811797",
+      "attempt": 1,
+      "event": "workflow_dispatch",
+      "result": "PASS",
+      "jobs_passed": 9,
+      "jobs_total": 9,
+      "jobs": "9/9 PASS",
+      "head": "614ab7ff89b74e8c4415af0e176ef38baf4e29c5",
+      "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47477811797",
+      "note": "Latest fully verified master CI before the documentation-only reconciliation. Instrumentation: 278 total, 233 passed, 45 skipped, 0 failed."
+    },
+    "historical_matrix_path": "certification.historical_matrix",
+    "historical_pass": 19,
+    "historical_total": 20,
+    "historical_percentage": 95,
+    "realizable_pass_reported": 19,
+    "realizable_total": 19,
+    "physical": "BLOCKED_HARDWARE",
+    "apk_version_code": 933,
+    "apk_source_sha": "e4a13617273baf3c6d36e264dc6a881e2523f8f9",
+    "post_merge_tree_equivalence": "PASS — no files differ between PR head 79aadcd6 and merge fe781c08",
+    "new_commit_ci": "NOT_RUN_AT_AUTHORING — consult GitHub Actions for the reconciliation commit; no new functional test or build is claimed."
+  }
 }
