@@ -13,7 +13,8 @@ package org.michimusic.mobile.playback
  *
  * Two candidates for the same Home source may be proved concurrently, but only
  * the newest claimed candidate may commit. A ticket identifies that claim and a
- * late proof from an older candidate is rejected before the store CAS.
+ * late proof from an older candidate cannot publish. Selection and the local
+ * store CAS share one publication fence; network proofs stay outside it.
  */
 internal class HomeEndpointRebindPolicy(
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
@@ -36,12 +37,16 @@ internal class HomeEndpointRebindPolicy(
         var touchedAtMs: Long = 0L,
         var epoch: Long = 0L,
         var retryScheduled: Boolean = false,
+        var retryTicket: Long = 0L,
         var settled: Boolean = false,
     )
 
     private val attempts = LinkedHashMap<String, Attempt>()
     private val latestEpochBySource = HashMap<String, Long>()
     private var epochCounter = 0L
+    private var retryCounter = 0L
+
+    internal data class RetryClaim(val ticket: Long, val delayMs: Long)
 
     /** Returns true only when this caller owns the single in-flight proof. */
     @Synchronized
@@ -59,6 +64,10 @@ internal class HomeEndpointRebindPolicy(
         evictStale(now)
         val key = key(sourceMichiId, candidateBaseUrl)
         val existing = attempts[key]
+        val selected = selectedAttempt(sourceMichiId)
+        // A proven, still-announced winner is sticky. Discovery ordering alone
+        // must never bounce the anchor between two valid origins.
+        if (selected?.settled == true) return null
         if (existing == null && attempts.size >= maxEntries) {
             evictStale(now)
             if (attempts.size >= maxEntries) return null
@@ -72,25 +81,24 @@ internal class HomeEndpointRebindPolicy(
             entry.nextAttemptAtMs = 0L
             entry.transientFailures = 0
         }
-        if (entry.settled) {
-            // A completed claim may be proved again (for example a later update),
-            // but it becomes a new epoch so any older proof stays superseded.
-            entry.settled = false
-            entry.epoch = ++epochCounter
-            latestEpochBySource[sourceMichiId] = entry.epoch
+        if (entry.inFlight || now < entry.nextAttemptAtMs || now < entry.trustedUntilMs) return null
+        // A newly discovered candidate may retire a slow proof. Previously known
+        // candidates wait while the selected proof is in flight, avoiding churn.
+        if (existing != null && selected !== entry && selected?.inFlight == true) return null
+        if (selected != null && selected !== entry) {
+            selected.inFlight = false
+            selected.retryScheduled = false
+            selected.retryTicket = 0L
+            selected.settled = false
         }
-        if (entry.epoch == 0L) {
-            entry.epoch = ++epochCounter
-            latestEpochBySource[sourceMichiId] = entry.epoch
-        } else if (latestEpochBySource[sourceMichiId] != entry.epoch) {
-            // An older candidate cannot prove again while a newer claim exists.
-            return null
-        }
-        if (entry.settled || entry.inFlight || now < entry.nextAttemptAtMs || now < entry.trustedUntilMs) {
-            return null
-        }
+        // Every acquisition (including retry) gets a unique ticket. An old
+        // completion/cancellation can never mutate a new acquisition of its key.
+        entry.epoch = ++epochCounter
+        latestEpochBySource[sourceMichiId] = entry.epoch
+        entry.settled = false
         entry.inFlight = true
         entry.retryScheduled = false
+        entry.retryTicket = 0L
         return entry.epoch
     }
 
@@ -100,21 +108,45 @@ internal class HomeEndpointRebindPolicy(
      * boolean side effect is the single-retry-worker claim.
      */
     @Synchronized
-    fun scheduleRetry(sourceMichiId: String, candidateBaseUrl: String): Long? {
+    fun scheduleRetry(sourceMichiId: String, candidateBaseUrl: String): Long? =
+        scheduleRetryClaim(sourceMichiId, candidateBaseUrl)?.delayMs
+
+    @Synchronized
+    fun scheduleRetryClaim(sourceMichiId: String, candidateBaseUrl: String): RetryClaim? {
         val now = nowMs()
         val entry = attempts[key(sourceMichiId, candidateBaseUrl)] ?: return null
-        if (entry.inFlight || entry.retryScheduled) return null
+        if (entry.inFlight || entry.retryScheduled || entry.settled) return null
         if (latestEpochBySource[sourceMichiId] != entry.epoch) return null
         val retryAt = maxOf(entry.nextAttemptAtMs, entry.trustedUntilMs)
         if (retryAt <= now) return null
         entry.retryScheduled = true
+        entry.retryTicket = ++retryCounter
         entry.touchedAtMs = now
-        return retryAt - now
+        return RetryClaim(entry.retryTicket, retryAt - now)
     }
 
     @Synchronized
+    fun isRetryCurrent(sourceMichiId: String, candidateBaseUrl: String, ticket: Long): Boolean {
+        val entry = attempts[key(sourceMichiId, candidateBaseUrl)] ?: return false
+        return entry.retryScheduled && entry.retryTicket == ticket &&
+            latestEpochBySource[sourceMichiId] == entry.epoch && !entry.settled
+    }
+
+    @Synchronized
+    fun retryStarted(sourceMichiId: String, candidateBaseUrl: String, ticket: Long): Boolean {
+        if (!isRetryCurrent(sourceMichiId, candidateBaseUrl, ticket)) return false
+        val entry = attempts.getValue(key(sourceMichiId, candidateBaseUrl))
+        entry.retryScheduled = false
+        entry.retryTicket = 0L
+        return true
+    }
+
+    // Compatibility for the existing deterministic policy tests. Production
+    // always uses the ticketed overload so a retired timer cannot clear a new one.
+    @Synchronized
     fun retryStarted(sourceMichiId: String, candidateBaseUrl: String) {
-        attempts[key(sourceMichiId, candidateBaseUrl)]?.retryScheduled = false
+        val entry = attempts[key(sourceMichiId, candidateBaseUrl)] ?: return
+        retryStarted(sourceMichiId, candidateBaseUrl, entry.retryTicket)
     }
 
     /** True while this exact claim is the newest selection for its source. */
@@ -124,6 +156,30 @@ internal class HomeEndpointRebindPolicy(
         return entry.epoch == ticket &&
             latestEpochBySource[sourceMichiId] == ticket &&
             entry.inFlight
+    }
+
+    /**
+     * Linearize the selection check and the synchronous local trust-store CAS.
+     * The caller runs this on IO. The callback must not perform network work,
+     * suspend or call back into discovery. Null means the proof was retired.
+     */
+    @Synchronized
+    fun publishIfCurrent(
+        sourceMichiId: String,
+        candidateBaseUrl: String,
+        ticket: Long,
+        localCas: () -> Boolean,
+    ): Boolean? {
+        if (!isCurrent(sourceMichiId, candidateBaseUrl, ticket)) return null
+        val committed = localCas()
+        if (committed) {
+            val entry = attempts.getValue(key(sourceMichiId, candidateBaseUrl))
+            entry.settled = true
+            entry.transientFailures = 0
+            entry.nextAttemptAtMs = 0L
+            entry.trustedUntilMs = 0L
+        }
+        return committed
     }
 
     fun complete(sourceMichiId: String, candidateBaseUrl: String, outcome: Outcome) {
@@ -141,8 +197,11 @@ internal class HomeEndpointRebindPolicy(
         val key = key(sourceMichiId, candidateBaseUrl)
         val entry = attempts[key] ?: return
         if (ticket != null && entry.epoch != ticket) return
+        // A retired proof has no authority even over its own old retry state.
+        if (!entry.inFlight || latestEpochBySource[sourceMichiId] != entry.epoch) return
         entry.inFlight = false
         entry.retryScheduled = false
+        entry.retryTicket = 0L
         entry.touchedAtMs = now
         when (outcome) {
             Outcome.SUCCESS -> {
@@ -151,6 +210,9 @@ internal class HomeEndpointRebindPolicy(
                 // released only when discovery stops announcing it or the source
                 // is revoked.
                 entry.settled = true
+                entry.transientFailures = 0
+                entry.nextAttemptAtMs = 0L
+                entry.trustedUntilMs = 0L
             }
             Outcome.TRANSIENT -> {
                 entry.transientFailures += 1
@@ -187,6 +249,7 @@ internal class HomeEndpointRebindPolicy(
         if (ticket != null && entry.epoch != ticket) return
         entry.inFlight = false
         entry.retryScheduled = false
+        entry.retryTicket = 0L
         entry.touchedAtMs = nowMs()
     }
 
@@ -214,6 +277,8 @@ internal class HomeEndpointRebindPolicy(
     fun retainCandidates(sourceMichiId: String, candidates: Set<String>) {
         val prefix = "$sourceMichiId@"
         val wanted = candidates.map { key(sourceMichiId, it) }.toSet()
+        val now = nowMs()
+        attempts.forEach { (key, entry) -> if (key in wanted) entry.touchedAtMs = now }
         val staleKeys = attempts.keys.filter { it.startsWith(prefix) && it !in wanted }
         if (staleKeys.isEmpty()) return
         var removedLatest = false
@@ -230,6 +295,28 @@ internal class HomeEndpointRebindPolicy(
         }
     }
 
+    /** A real failure of the selected transport permits failover even while
+     * its announcement is still visible. Other/stale origins cannot retire it. */
+    @Synchronized
+    fun reportUnreachable(sourceMichiId: String, candidateBaseUrl: String): Boolean {
+        val entry = attempts[key(sourceMichiId, candidateBaseUrl)] ?: return false
+        if (!entry.settled || entry.inFlight || selectedAttempt(sourceMichiId) !== entry) return false
+        entry.settled = false
+        entry.transientFailures = 1
+        entry.nextAttemptAtMs = nowMs() + BACKOFF_MS.first()
+        entry.trustedUntilMs = 0L
+        entry.touchedAtMs = nowMs()
+        return true
+    }
+
+    /** Reconcile the complete discovery snapshot, including vanished sources. */
+    @Synchronized
+    fun retainDiscoveredCandidates(candidates: Map<String, Set<String>>) {
+        val knownSources = attempts.keys.map { it.substringBefore('@') }.toSet()
+        (knownSources - candidates.keys).forEach { releaseSource(it) }
+        candidates.forEach { (source, urls) -> retainCandidates(source, urls) }
+    }
+
     @Synchronized
     fun releaseAll() {
         attempts.clear()
@@ -241,6 +328,12 @@ internal class HomeEndpointRebindPolicy(
 
     @Synchronized
     internal fun latestEpoch(sourceMichiId: String): Long? = latestEpochBySource[sourceMichiId]
+
+    private fun selectedAttempt(sourceMichiId: String): Attempt? {
+        val epoch = latestEpochBySource[sourceMichiId] ?: return null
+        val prefix = "$sourceMichiId@"
+        return attempts.entries.firstOrNull { it.key.startsWith(prefix) && it.value.epoch == epoch }?.value
+    }
 
     private fun clearLatestIfOwned(sourceMichiId: String, epoch: Long) {
         if (latestEpochBySource[sourceMichiId] != epoch) return
@@ -254,13 +347,14 @@ internal class HomeEndpointRebindPolicy(
 
     private fun evictStale(now: Long) {
         attempts.entries.removeAll { (_, entry) ->
-            !entry.inFlight &&
+            !entry.inFlight && !entry.retryScheduled && !entry.settled &&
                 now - entry.touchedAtMs > STALE_AFTER_MS &&
                 now >= entry.nextAttemptAtMs &&
                 now >= entry.trustedUntilMs
         }
-        val sources = attempts.values.map { it.epoch }
-        latestEpochBySource.entries.removeAll { (_, epoch) -> epoch !in sources }
+        latestEpochBySource.toMap().forEach { (source, epoch) ->
+            if (selectedAttempt(source) == null) clearLatestIfOwned(source, epoch)
+        }
     }
 
     private fun key(sourceMichiId: String, candidateBaseUrl: String): String =

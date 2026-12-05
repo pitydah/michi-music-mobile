@@ -3,10 +3,13 @@ package org.michimusic.mobile.playback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +18,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.michimusic.core.models.DiscoveredPeer
 import org.michimusic.core.models.SyncConnectionState
@@ -69,6 +75,16 @@ class PlaybackSessionManager(
 
     /** Discovery churn must not replay the same identity proof for one origin. */
     private val endpointRebindPolicy = HomeEndpointRebindPolicy(nowMs = endpointRebindClock)
+
+    // Owned by the same scope dispatcher as the discovery collectors. Tokens
+    // keep late completion/cancellation from removing a replacement worker.
+    private data class EndpointRebindWork(val ticket: Long, val retry: Boolean, val job: Job)
+    private val endpointRebindWork = mutableMapOf<Pair<String, String>, EndpointRebindWork>()
+    // The local CAS may block on encrypted preferences. Every manager-side
+    // policy operation takes this suspending gate first, so Main never waits
+    // on the policy monitor while an IO coroutine is committing to disk.
+    private val endpointRebindGate = Mutex()
+    private val endpointDiscoveryEpoch = java.util.concurrent.atomic.AtomicLong(0L)
 
     /** Endless observation job; owned explicitly so tests do not inherit it. */
     private var deviceObservation: Job? = null
@@ -306,29 +322,12 @@ class PlaybackSessionManager(
                     null
                 }
             }
-            candidates.groupBy({ it.first }, { it.second }).forEach { (source, urls) ->
-                endpointRebindPolicy.retainCandidates(source, urls.toSet())
-            }
-            candidates.forEach { (source, candidate) ->
-                val ticket = endpointRebindPolicy.tryClaimTicket(source, candidate)
-                if (ticket != null) {
-                    scope.launch {
-                        try {
-                            val result = rebindHomeEndpointIfProven(source, candidate, ticket)
-                            val outcome = if (endpointRebindPolicy.isCurrent(source, candidate, ticket)) {
-                                classifyRebindOutcome(result)
-                            } else {
-                                HomeEndpointRebindPolicy.Outcome.SUPERSEDED
-                            }
-                            endpointRebindPolicy.complete(source, candidate, outcome, ticket)
-                            scheduleEndpointRetryIfNeeded(source, candidate)
-                        } catch (cancelled: CancellationException) {
-                            endpointRebindPolicy.cancel(source, candidate, ticket)
-                            throw cancelled
-                        }
+            val discoveryEpoch = endpointDiscoveryEpoch.incrementAndGet()
+            scope.launch {
+                endpointRebindGate.withLock {
+                    if (discoveryEpoch == endpointDiscoveryEpoch.get()) {
+                        reconcileEndpointRebindWork(candidates.distinct())
                     }
-                } else {
-                    scheduleEndpointRetryIfNeeded(source, candidate)
                 }
             }
         }
@@ -380,13 +379,109 @@ class PlaybackSessionManager(
         )
     }
 
-    private fun scheduleEndpointRetryIfNeeded(source: String, candidate: String) {
-        val delayMs = endpointRebindPolicy.scheduleRetry(source, candidate) ?: return
-        scope.launch {
-            delay(delayMs)
-            endpointRebindPolicy.retryStarted(source, candidate)
-            if (isActive) updateAvailableEndpoints()
+    private fun reconcileEndpointRebindWork(candidates: List<Pair<String, String>>) {
+        val wanted = candidates.toSet()
+        endpointRebindPolicy.retainDiscoveredCandidates(
+            candidates.groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() },
+        )
+        pruneEndpointRebindWork(wanted)
+        candidates.forEach { (source, candidate) ->
+            val key = source to candidate
+            if (endpointRebindWork[key]?.job?.isActive == true) return@forEach
+            val ticket = endpointRebindPolicy.tryClaimTicket(source, candidate)
+            if (ticket == null) {
+                scheduleEndpointRetryIfNeeded(source, candidate)
+                return@forEach
+            }
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val result = try {
+                        rebindHomeEndpointIfProven(source, candidate, ticket)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Result.failure(error)
+                    }
+                    val scheduled = endpointRebindGate.withLock {
+                        val outcome = if (endpointRebindPolicy.isCurrent(source, candidate, ticket)) {
+                            classifyRebindOutcome(result)
+                        } else {
+                            HomeEndpointRebindPolicy.Outcome.SUPERSEDED
+                        }
+                        endpointRebindPolicy.complete(source, candidate, outcome, ticket)
+                        removeEndpointRebindWork(key, ticket, retry = false)
+                        scheduleEndpointRetryIfNeeded(source, candidate)
+                    }
+                    // A failed selected proof may leave another announced
+                    // candidate ready. Its own backoff is preserved.
+                    if (scheduled && isActive) updateAvailableEndpoints()
+                } finally {
+                    withContext(NonCancellable) {
+                        endpointRebindGate.withLock {
+                            // Only clean up work still owned by this exact job.
+                            if (endpointRebindWork[key]?.let { !it.retry && it.ticket == ticket } == true) {
+                                endpointRebindPolicy.cancel(source, candidate, ticket)
+                                removeEndpointRebindWork(key, ticket, retry = false)
+                            }
+                        }
+                    }
+                }
+            }
+            endpointRebindWork[key] = EndpointRebindWork(ticket, retry = false, job = job)
+            job.start()
         }
+        // A newly claimed candidate can retire a proof/timer started earlier
+        // in this same discovery snapshot.
+        pruneEndpointRebindWork(wanted)
+    }
+
+    private fun pruneEndpointRebindWork(wanted: Set<Pair<String, String>>) {
+        endpointRebindWork.toMap().forEach { (key, work) ->
+            val (source, candidate) = key
+            val valid = key in wanted && if (work.retry) {
+                endpointRebindPolicy.isRetryCurrent(source, candidate, work.ticket)
+            } else {
+                endpointRebindPolicy.isCurrent(source, candidate, work.ticket)
+            }
+            if (!valid) {
+                endpointRebindWork.remove(key)
+                work.job.cancel()
+            }
+        }
+    }
+
+    private fun removeEndpointRebindWork(key: Pair<String, String>, ticket: Long, retry: Boolean) {
+        val work = endpointRebindWork[key]
+        if (work?.ticket == ticket && work.retry == retry) endpointRebindWork.remove(key)
+    }
+
+    private fun scheduleEndpointRetryIfNeeded(source: String, candidate: String): Boolean {
+        val key = source to candidate
+        if (endpointRebindWork[key]?.job?.isActive == true) return false
+        val claim = endpointRebindPolicy.scheduleRetryClaim(source, candidate) ?: return false
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                delay(claim.delayMs)
+                val ready = endpointRebindGate.withLock {
+                    val valid = endpointRebindPolicy.retryStarted(source, candidate, claim.ticket)
+                    removeEndpointRebindWork(key, claim.ticket, retry = true)
+                    valid
+                }
+                if (ready && isActive) updateAvailableEndpoints()
+            } finally {
+                withContext(NonCancellable) {
+                    endpointRebindGate.withLock {
+                        if (endpointRebindWork[key]?.let { it.retry && it.ticket == claim.ticket } == true) {
+                            endpointRebindPolicy.retryStarted(source, candidate, claim.ticket)
+                            removeEndpointRebindWork(key, claim.ticket, retry = true)
+                        }
+                    }
+                }
+            }
+        }
+        endpointRebindWork[key] = EndpointRebindWork(claim.ticket, retry = true, job = job)
+        job.start()
+        return true
     }
 
     private fun mapPeerToEndpoint(peer: DiscoveredPeer, isConnected: Boolean): PlaybackEndpoint {
@@ -452,31 +547,54 @@ class PlaybackSessionManager(
             ?: return@withContext Result.failure(IllegalStateException("Home endpoint rebinding is unavailable"))
         val anchor = homeAnchorFor(deviceId)
             ?: run {
-                endpointRebindPolicy.releaseSource(deviceId)
+                endpointRebindGate.withLock {
+                    if (ticket == null || endpointRebindPolicy.isCurrent(deviceId, candidateBaseUrl, ticket)) {
+                        endpointRebindPolicy.releaseSource(deviceId)
+                    }
+                }
                 return@withContext Result.failure(
                     IllegalStateException("No enrolled Home source for $deviceId"),
                 )
             }
         val candidate = candidateBaseUrl.trimEnd('/')
-        if (candidate == anchor.pinnedBaseUrl.trimEnd('/')) return@withContext Result.success(Unit)
+        val changed = candidate != anchor.pinnedBaseUrl.trimEnd('/')
+        // An automatic winner must actually prove reachability and identity;
+        // matching the previously persisted address alone is not proof of health.
+        if (!changed && ticket == null) return@withContext Result.success(Unit)
 
         val proof = endpointIdentityProver?.invoke(anchor, candidate)
             ?: proveEndpointIdentity(anchor, candidate)
         if (proof.isFailure) return@withContext proof
+        currentCoroutineContext().ensureActive()
 
-        if (ticket != null && !endpointRebindPolicy.isCurrent(deviceId, candidate, ticket)) {
+        val committed = endpointRebindGate.withLock {
+            currentCoroutineContext().ensureActive()
+            if (ticket == null) {
+                // Explicit rebind keeps the exact-anchor CAS and retires prior
+                // automatic candidates only after a successful local commit.
+                rebinder.rebindEndpointIfUnchanged(anchor, candidate).also { success ->
+                    if (success && changed) endpointRebindPolicy.releaseSource(deviceId)
+                }
+            } else {
+                endpointRebindPolicy.publishIfCurrent(deviceId, candidate, ticket) {
+                    rebinder.rebindEndpointIfUnchanged(anchor, candidate)
+                }
+            }
+        }
+        if (committed == null) {
             return@withContext Result.failure(
                 IllegalStateException("A newer endpoint candidate superseded this proof"),
             )
         }
-
-        if (!rebinder.rebindEndpointIfUnchanged(anchor, candidate)) {
+        if (!committed) {
             return@withContext Result.failure(
                 IllegalStateException("The enrolled Home source changed during endpoint verification"),
             )
         }
+        if (!changed) return@withContext Result.success(Unit)
         homeSession?.let { session ->
-            val lease = runCatching { session.currentLease() }.getOrNull()
+            // Never invalidate a lease already renewed for a newer origin.
+            val lease = runCatching { session.currentLease()?.takeIf { it.matches(anchor) } }.getOrNull()
             if (lease != null) {
                 session.invalidateIfGeneration(
                     anchor.homeId,
@@ -589,7 +707,11 @@ class PlaybackSessionManager(
                 ) return@collect
                 when (event.type) {
                     "playback_state_changed" -> refreshRemotePlayback(client, peer, deviceId)
-                    "queue_changed" -> refreshRemoteQueue(client, peer, deviceId)
+                    // The definitive Micro queue-transfer route publishes
+                    // queue_transferred; queue_changed remains the client fixture
+                    // type. Both invalidate the cached queue. Playback state is
+                    // refreshed through its own event or the reconnect resync.
+                    "queue_transferred", "queue_changed" -> refreshRemoteQueue(client, peer, deviceId)
                 }
             }
         }
@@ -618,7 +740,9 @@ class PlaybackSessionManager(
                         jitter = kotlin.random.Random.nextDouble() * 0.2,
                     ) ?: RemotePollingPolicy.PLAYING_INTERVAL_MS
                     delay(delayMs)
-                    if (isRemoteSelected && binding == remoteBindingEpoch) {
+                    if (isRemoteSelected && binding == remoteBindingEpoch &&
+                        ec.connectionState.value != org.michimusic.link.EventConnectionState.CONNECTED
+                    ) {
                         if (refreshRemotePlayback(client, peer, deviceId)) consecutiveFailures = 0
                         else consecutiveFailures++
                     }
@@ -650,6 +774,7 @@ class PlaybackSessionManager(
     /** Returns true when the read completed, false when the host could not be reached. */
     private suspend fun refreshRemotePlayback(client: LinkClient, peer: DiscoveredPeer?, deviceId: String): Boolean {
         val opEpoch = _sessionEpoch.get()
+        val binding = remoteBindingEpoch
         val snapshotBarrier = remoteSnapshotBarrier.incrementAndGet()
         // MIM-07: polling is the reauth tick for a Home endpoint. If the lease
         // expired, renew it through the single authority before reading state.
@@ -678,7 +803,19 @@ class PlaybackSessionManager(
             activeClient = renewed.client
             stateResult = activeClient.getPlaybackState()
         }
-        val stateDto = stateResult.getOrNull() ?: return false
+        val stateDto = stateResult.getOrNull() ?: run {
+            if (anchor != null && stateResult.exceptionOrNull() is LinkException.NetworkError) {
+                scope.launch {
+                    val retired = endpointRebindGate.withLock {
+                        isRemoteSelected && opEpoch == _sessionEpoch.get() &&
+                            binding == remoteBindingEpoch && _sessionState.value.activeEndpoint.id == deviceId &&
+                            endpointRebindPolicy.reportUnreachable(anchor.sourceMichiId, anchor.pinnedBaseUrl)
+                    }
+                    if (retired) updateAvailableEndpoints()
+                }
+            }
+            return false
+        }
         if (!isRemoteSelected || opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != deviceId) {
             // A stale read is not a network failure; it was already replaced.
             return true
@@ -688,7 +825,11 @@ class PlaybackSessionManager(
         if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != deviceId) return true
         if (snapshotBarrier != remoteSnapshotBarrier.get()) return true
         withContext(Dispatchers.Main) {
-            if (snapshotBarrier == remoteSnapshotBarrier.get()) {
+            if (isRemoteSelected && opEpoch == _sessionEpoch.get() &&
+                binding == remoteBindingEpoch && _sessionState.value.activeEndpoint.id == deviceId &&
+                snapshotBarrier == remoteSnapshotBarrier.get() &&
+                (anchor == null || currentHomeLease()?.client === activeClient)
+            ) {
                 applyRemoteState(peer, stateDto, queueDto, deviceId)
             }
         }
@@ -716,6 +857,8 @@ class PlaybackSessionManager(
 
     private suspend fun refreshRemoteQueue(client: LinkClient, peer: DiscoveredPeer?, deviceId: String) {
         val opEpoch = _sessionEpoch.get()
+        val binding = remoteBindingEpoch
+        val homeBound = client.homeAnchorRequired || client.homeSessionBearer() != null
         val snapshotBarrier = remoteSnapshotBarrier.incrementAndGet()
         client.getQueue().onSuccess { queueDto ->
             if (isRemoteSelected && opEpoch == _sessionEpoch.get() && _sessionState.value.activeEndpoint.id == deviceId &&
@@ -726,7 +869,11 @@ class PlaybackSessionManager(
                         snapshotBarrier == remoteSnapshotBarrier.get()
                     ) {
                         withContext(Dispatchers.Main) {
-                            if (snapshotBarrier == remoteSnapshotBarrier.get()) {
+                            if (isRemoteSelected && opEpoch == _sessionEpoch.get() &&
+                                binding == remoteBindingEpoch && _sessionState.value.activeEndpoint.id == deviceId &&
+                                snapshotBarrier == remoteSnapshotBarrier.get() &&
+                                (!homeBound || currentHomeLease()?.client === client)
+                            ) {
                                 applyRemoteState(peer, stateDto, queueDto, deviceId)
                             }
                         }
@@ -781,6 +928,7 @@ class PlaybackSessionManager(
 
     private fun stopRemoteSync() {
         remoteBindingEpoch++
+        remoteSnapshotBarrier.incrementAndGet()
         boundRemoteDeviceId = null
         _pendingQueueConfirmation.value = null
         homeRenewalJob?.cancel()

@@ -227,17 +227,14 @@ class DefaultAirCatTransferClient(
      * cancelled transfer can never be resumed or mistaken for recoverable state.
      */
     private suspend fun discardCancelledPartial(temp: File, checkpointKey: String) {
-        runCatching { if (temp.exists()) temp.delete() }
         // The caller is usually already cancelled. A plain suspend delete would
         // throw at its first suspension and leave a falsely recoverable row.
         withContext(NonCancellable) {
-            runCatching { checkpointRepository?.deleteCheckpoint(checkpointKey) }
-            // If the delete did not stick, leave a terminal tombstone with no
-            // resumable bytes. Recovery and resume must never adopt a
-            // user-cancelled transfer as an interrupted network failure.
+            val repo = checkpointRepository
+            // Persist the terminal decision before touching bytes. A failed
+            // unlink must never turn cancellation back into a resumable partial.
             runCatching {
-                val repo = checkpointRepository ?: return@runCatching
-                if (repo.getCheckpoint(checkpointKey) != null) {
+                if (repo?.getCheckpoint(checkpointKey) != null) {
                     repo.updateProgress(
                         checkpointKey,
                         0L,
@@ -246,6 +243,10 @@ class DefaultAirCatTransferClient(
                     )
                 }
             }
+            runCatching { if (temp.exists()) temp.delete() }
+            // Cleanup is best-effort; the tombstone written above stays if the
+            // final delete fails, so recovery and resume can never adopt it.
+            runCatching { repo?.deleteCheckpoint(checkpointKey) }
         }
     }
 
@@ -579,6 +580,17 @@ class DefaultAirCatTransferClient(
                 // final location and checkpoint counters must all corroborate.
                 val existingCp = checkpointRepository?.getCheckpoint(effectiveKey)
                     ?: checkpointRepository?.getCheckpoint(legacyKey)
+                if (existingCp?.transferState == org.michimusic.core.models.TransferStatus.CANCELLED &&
+                    existingCp.transferId == intent.transferId
+                ) {
+                    // A persisted cancellation is terminal even after a new
+                    // client/process: do not replace its tombstone with DOWNLOADING.
+                    val refusal = AirCatException.ProtocolError("AIRC_CANCELLED_TRANSFER_REQUIRES_NEW_INTENT")
+                    emitEvent(intent.transferId, index, manifest.totalTracks, transferredBytesAcc,
+                        manifest.totalBytes, AirCatTransferState.CANCELLED,
+                        error = refusal.message, onProgress = onProgress)
+                    return@withContext Result.failure(refusal)
+                }
                 val existingLocationProven = libraryRepository?.getLocationsForTrack(item.logicalTrackId)?.any { location ->
                     location.uri == finalCandidate.absolutePath &&
                         location.type == TrackLocationType.SYNCED_MANAGED &&
@@ -1218,6 +1230,56 @@ class DefaultAirCatTransferClient(
         var allItemsChecksumVerified = true
         val allItemsLibraryCommitted = true
 
+        // The authorized recovery selection already passed full path preflight.
+        // Persist cancellation BEFORE attempting byte cleanup. A failed unlink
+        // must never turn a terminal decision into a resumable partial. Leave
+        // promoted journals/rollback sidecars intact for explicit repair.
+        suspend fun terminalizeCancelledRecovery(transferId: String): Result<Unit> =
+            withContext(NonCancellable) {
+                runCatching {
+                    pendingCheckpoints.filter { it.transferId == transferId }.forEach { planned ->
+                        val current = repo.getCheckpoint(planned.transferKey) ?: return@forEach
+                        check(current.transferId == planned.transferId &&
+                            current.remoteDeviceId == planned.remoteDeviceId &&
+                            current.sourceLibraryId == planned.sourceLibraryId &&
+                            current.destinationLibraryId == planned.destinationLibraryId &&
+                            current.trackId == planned.trackId && current.remoteTrackId == planned.remoteTrackId &&
+                            current.tempFilePath == planned.tempFilePath && current.finalFilePath == planned.finalFilePath &&
+                            current.expectedSize == planned.expectedSize &&
+                            current.expectedSha256.equals(planned.expectedSha256, ignoreCase = true)) {
+                            "AIRC_CANCEL_CHECKPOINT_CHANGED"
+                        }
+                        // A track already durably published before cancellation
+                        // keeps its valid receipt. Never undo an existing commit.
+                        if (current.transferState == org.michimusic.core.models.TransferStatus.COMPLETED) return@forEach
+                        repo.updateProgress(planned.transferKey, 0L, 0L,
+                            org.michimusic.core.models.TransferStatus.CANCELLED)
+                        check(repo.getCheckpoint(planned.transferKey)?.transferState ==
+                            org.michimusic.core.models.TransferStatus.CANCELLED) {
+                            "AIRC_CANCEL_TOMBSTONE_NOT_DURABLE"
+                        }
+                        if (!transferManager.hasPendingRecovery(File(planned.finalFilePath))) {
+                            runCatching {
+                                val partial = File(planned.tempFilePath)
+                                if (partial.exists()) partial.delete()
+                            }
+                        }
+                    }
+                }
+            }
+
+        suspend fun cancelledRecovery(transferId: String, index: Int): Result<List<File>> {
+            val durable = terminalizeCancelledRecovery(transferId)
+            if (durable.isFailure) {
+                val refusal = AirCatException.ProtocolError("AIRC_CANCEL_TOMBSTONE_NOT_DURABLE")
+                emitEvent(transferId, index, pendingCheckpoints.size, bytesAccumulated, totalExpectedBytes,
+                    AirCatTransferState.FAILED, error = refusal.message, onProgress = onProgress)
+                return Result.failure(refusal)
+            }
+            return rejectedAtBoundary(transferId, index, pendingCheckpoints.size, bytesAccumulated,
+                totalExpectedBytes, AirCatException.ProtocolError("Transferencia cancelada por el usuario"), onProgress)
+        }
+
         pendingCheckpoints.forEachIndexed { index, cp ->
             val strictRefusal = AirCatStrictFilePolicy.refusal(
                 cp.remoteTrackId, cp.expectedSize, cp.expectedSha256)
@@ -1229,6 +1291,9 @@ class DefaultAirCatTransferClient(
                 cp.finalFilePath.isBlank() || cp.remoteDeviceId != remoteDeviceId) {
                 return@withContext Result.failure(AirCatException.InvalidManifestStructure(
                     "Checkpoint de recuperación incompleto o de otro dispositivo"))
+            }
+            if (cancelledTransferIds.contains(cp.transferId)) {
+                return@withContext cancelledRecovery(cp.transferId, index)
             }
             // Revocation or token change since recovery start blocks this item.
             continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
@@ -1280,16 +1345,39 @@ class DefaultAirCatTransferClient(
                         sourceBaseUrl = linkClient.baseUrl)
                 },
             )
-            val downloadResult = linkClient.pinnedOriginalFileSource(
-                verifiedResume.tlsPin, resumeGrantHeader,
-            ).use { source ->
-                transferManager.downloadTrack(source, downloadItem,
-                    beforeWrite = continuity::beforeWrite, beforeCommit = continuity::beforeCommit)
+            // The progress callback may itself be the user-cancellation boundary.
+            if (cancelledTransferIds.contains(cp.transferId)) {
+                return@withContext cancelledRecovery(cp.transferId, index)
+            }
+            val downloadResult = try {
+                linkClient.pinnedOriginalFileSource(
+                    verifiedResume.tlsPin, resumeGrantHeader,
+                ).use { source ->
+                    transferManager.downloadTrack(source, downloadItem,
+                        beforeWrite = continuity::beforeWrite, beforeCommit = continuity::beforeCommit)
+                }
+            } catch (cancelled: CancellationException) {
+                // Lifecycle cancellation is not a user decision: preserve its
+                // checkpoint. Only explicit cancellation terminalizes the plan.
+                if (cancelledTransferIds.contains(cp.transferId)) {
+                    terminalizeCancelledRecovery(cp.transferId).exceptionOrNull()?.let { cancelled.addSuppressed(it) }
+                }
+                throw cancelled
+            }
+            if (cancelledTransferIds.contains(cp.transferId)) {
+                return@withContext cancelledRecovery(cp.transferId, index)
             }
             if (downloadResult.isFailure) {
                 val ex = downloadResult.exceptionOrNull() ?: Exception("Error reanudando ${cp.trackId}")
+                if (ex is CancellationException) throw ex
                 val tempCandidate = File(cp.tempFilePath)
                 val preservedBytes = if (tempCandidate.exists()) tempCandidate.length() else 0L
+                if (pausedTransferIds.contains(cp.transferId)) {
+                    repo.updateProgress(cp.transferKey, preservedBytes,
+                        minOf(cp.verifiedBytes, preservedBytes), org.michimusic.core.models.TransferStatus.PAUSED)
+                    return@withContext rejectedAtBoundary(cp.transferId, index, pendingCheckpoints.size,
+                        bytesAccumulated, totalExpectedBytes, AirCatException.ProtocolError("Transferencia pausada"), onProgress)
+                }
                 repo.updateProgress(
                     transferKey = cp.transferKey,
                     receivedBytes = preservedBytes,
@@ -1357,6 +1445,11 @@ class DefaultAirCatTransferClient(
                     remoteTrackId = cp.remoteTrackId,
                     availability = LocationAvailability.AVAILABLE,
                 )
+                // Recheck the user decision after metadata reads, immediately
+                // before Room publication. An already committed item is not undone.
+                if (cancelledTransferIds.contains(cp.transferId)) {
+                    return@withContext cancelledRecovery(cp.transferId, index)
+                }
                 try {
                     library.registerTrackWithLocation(
                         identity = trackIdentity,

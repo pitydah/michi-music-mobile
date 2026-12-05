@@ -37,7 +37,9 @@ class HomeEndpointRebindPolicyTest {
         assertFalse(policy.tryClaim(source, "https://a:19743"))
         policy.complete(source, "https://a:19743", HomeEndpointRebindPolicy.Outcome.SUCCESS)
 
-        assertTrue("A successful proof must release the entry", policy.tryClaim(source, "https://a:19743"))
+        assertFalse("A confirmed and still announced winner must remain stable", policy.tryClaim(source, "https://a:19743"))
+        policy.retainDiscoveredCandidates(emptyMap())
+        assertTrue("A disappeared winner must be eligible for a fresh proof", policy.tryClaim(source, "https://a:19743"))
     }
 
     @Test
@@ -181,8 +183,10 @@ class HomeEndpointRebindPolicyTest {
         policy.releaseCandidate(source, new)
 
         assertEquals(oldTicket, policy.latestEpoch(source))
-        assertEquals(oldTicket, policy.tryClaimTicket(source, old))
-        assertEquals(newTicket, newTicket)
+        val fresh = checkNotNull(policy.tryClaimTicket(source, old))
+        assertTrue("Fallback must mint a fresh proof ticket", fresh > newTicket)
+        assertFalse(policy.isCurrent(source, old, oldTicket))
+        assertTrue(policy.isCurrent(source, old, fresh))
     }
 
     @Test

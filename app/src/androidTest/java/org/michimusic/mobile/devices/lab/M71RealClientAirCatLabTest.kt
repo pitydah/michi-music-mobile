@@ -857,6 +857,92 @@ class M71RealClientAirCatLabTest {
     }
 
     @Test
+    fun f03ExplicitRecoveryCancellationAtStreamingBoundaryIsDurable() = runBlocking {
+        val databaseName = "m71-persistent-cancel-${System.nanoTime()}.db"
+        val (proxyAnchor, proxyLease) = proxyAnchorAndLease()
+        try {
+            val manifest = proxyLease.client.fetchAirCatManifest().getOrThrow()
+            val prepared = AirCatManifestFactory.prepare(
+                proxyAnchor.sourceMichiId, identity.michiId, manifest.effectiveTracks,
+                System.currentTimeMillis(),
+            )
+            val request = AirCatGrantRequest.create(prepared.intent, prepared.manifest)
+            val grant = json.decodeFromString<AirCatSignedGrant>(
+                proxyLease.client.requestAirCatAuthorization(json.encodeToString(request)).getOrThrow(),
+            )
+            val intent = prepared.intent.copy(signedGrant = grant,
+                authorizationNonceBase64Url = request.clientNonceBase64Url)
+            val item = prepared.manifest.items.first()
+            val client = transferClient(proxyAnchor.pinnedBaseUrl, databaseName)
+            clearManagedDownloads()
+            val (final, partial) = org.michimusic.core.models.TransferFileIdentity.resolveFiles(
+                musicDir = musicRoot, remoteDeviceId = intent.sourceMichiId,
+                destinationLibraryId = intent.destinationLibraryId, trackId = item.logicalTrackId,
+                format = item.format, planId = intent.transferId,
+            )
+            val key = org.michimusic.core.models.DownloadItem(
+                trackId = item.logicalTrackId, remoteTrackId = item.remoteTrackId,
+                title = item.title, format = item.format, checksum = item.sha256, size = item.size,
+                remoteDeviceId = intent.sourceMichiId, destinationLibraryId = intent.destinationLibraryId,
+                planId = intent.transferId, requiresLibraryCommit = true,
+            ).effectiveTransferKey
+            // Seed a managed partial only for a deterministic cancellation
+            // boundary test. This is not a claim of a mid-stream Range response.
+            val bytes = minOf(128L, item.size - 1L).toInt()
+            assertTrue(bytes > 0)
+            partial.writeBytes(ByteArray(bytes))
+            val checkpoints = RoomTransferCheckpointRepository(database!!.transferCheckpointDao())
+            checkpoints.saveCheckpoint(org.michimusic.core.models.PersistentCheckpoint(
+                transferKey = key, transferId = intent.transferId, remoteDeviceId = intent.sourceMichiId,
+                sourceLibraryId = intent.sourceLibraryId, destinationLibraryId = intent.destinationLibraryId,
+                trackId = item.logicalTrackId, remoteTrackId = item.remoteTrackId,
+                tempFilePath = partial.absolutePath, finalFilePath = final.absolutePath,
+                expectedSize = item.size, receivedBytes = bytes.toLong(), verifiedBytes = 0L,
+                expectedSha256 = item.sha256,
+                transferState = org.michimusic.core.models.TransferStatus.PAUSED,
+                createdAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis(),
+            ))
+            var requested = false
+            val cancelled = client.recoverIncompleteTransfers(
+                proxyAnchor.sourceMichiId, proxyLease.client,
+                authorizedTrackIds = setOf(item.logicalTrackId),
+                authorizationIntent = intent, authorizationManifest = prepared.manifest,
+                onProgress = { event ->
+                    if (!requested && event.state == org.michimusic.mobile.devices.aircat.AirCatTransferState.TRANSFERRING) {
+                        requested = true
+                        client.cancelTransfer(intent.transferId)
+                    }
+                },
+            )
+            assertTrue("The explicit recovery must reach the cancellation boundary", requested)
+            assertTrue("Cancelled recovery must fail rather than publish", cancelled.isFailure)
+            assertEquals(org.michimusic.core.models.TransferStatus.CANCELLED,
+                checkpoints.getCheckpoint(key)?.transferState)
+            assertTrue("The unpromoted partial must be discarded", !partial.exists())
+            assertTrue("No final may be published", !final.exists())
+            database!!.close()
+            val reopened = Room.databaseBuilder(context, MichiDatabase::class.java, databaseName)
+                .allowMainThreadQueries().build()
+            database = reopened
+            val fresh = transferClientFor(reopened, proxyAnchor.pinnedBaseUrl)
+            val durable = RoomTransferCheckpointRepository(reopened.transferCheckpointDao())
+            assertEquals(org.michimusic.core.models.TransferStatus.CANCELLED, durable.getCheckpoint(key)?.transferState)
+            val recovered = fresh.recoverIncompleteTransfers(proxyAnchor.sourceMichiId, proxyLease.client)
+            assertTrue(recovered.isSuccess && recovered.getOrThrow().isEmpty())
+            val replay = fresh.executeTransfer(intent, prepared.manifest, proxyLease.client, 512L * 1024 * 1024)
+            assertTrue("The same cancelled intent must remain terminal after Room reopen", replay.isFailure)
+            assertTrue("The persisted tombstone, not an unrelated failure, must reject replay: $replay",
+                replay.exceptionOrNull()?.message?.contains("AIRC_CANCELLED_TRANSFER_REQUIRES_NEW_INTENT") == true)
+            assertEquals(org.michimusic.core.models.TransferStatus.CANCELLED, durable.getCheckpoint(key)?.transferState)
+            assertEquals(0, repository.observeTracks(org.michimusic.core.models.LibraryScope.All).first().size)
+        } finally {
+            runCatching { database?.close() }
+            runCatching { context.deleteDatabase(databaseName) }
+            runCatching { clearManagedDownloads() }
+        }
+    }
+
+    @Test
     fun f04PersistentCancelledTombstoneIsExcludedAfterRoomReopen() = runBlocking {
         val databaseName = "m71-persistent-tombstone-${System.nanoTime()}.db"
         val (proxyAnchor, proxyLease) = proxyAnchorAndLease()

@@ -559,37 +559,113 @@ class M71RealClientControlLabTest {
             }
         }
 
-        lease.client.transferQueue(
-            org.michimusic.link.dto.QueueTransferRequest(
-                trackIds = listOf(flacId, mp3Id),
-                currentIndex = 0,
-                positionMs = 0,
-                source = "local",
-            ),
-        ).getOrThrow()
-        queueOrder(listOf(flacId, mp3Id))
+        // Observe the actual transport owned by Koin's manager. Do not construct
+        // an independent EventClient that could pass while the manager fails.
+        val eventField = PlaybackSessionManager::class.java.getDeclaredField("eventClient")
+            .apply { isAccessible = true }
+        val ownedClient = withTimeout(15_000L) {
+            var candidate = eventField.get(manager) as? EventClient
+            while (candidate == null) {
+                delay(50)
+                candidate = eventField.get(manager) as? EventClient
+            }
+            checkNotNull(candidate)
+        }
+        withTimeout(15_000L) {
+            ownedClient.connectionState.first { it == EventConnectionState.CONNECTED }
+        }
+        val transitions = Channel<EventConnectionState>(Channel.UNLIMITED)
+        val events = Channel<ServerEvent>(Channel.UNLIMITED)
+        val stateObserver = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+            ownedClient.connectionState.collect { transitions.trySend(it) }
+        }
+        val eventObserver = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+            ownedClient.events.collect { events.trySend(it) }
+        }
+        var liveObserver: Job? = null
+        try {
+            lease.client.transferQueue(
+                org.michimusic.link.dto.QueueTransferRequest(
+                    trackIds = listOf(flacId, mp3Id),
+                    currentIndex = 0,
+                    positionMs = 0,
+                    source = "local",
+                ),
+            ).getOrThrow()
+            queueOrder(listOf(flacId, mp3Id))
+            while (transitions.tryReceive().isSuccess) Unit
+            while (events.tryReceive().isSuccess) Unit
 
-        val drop = labControl("/lab/tcp/drop", """{"channel":"sse"}""")
-        val closed = Regex("sockets_closed[^0-9]*(\\d+)").find(drop)?.groupValues?.get(1)?.toInt() ?: 0
-        assertTrue("A real SSE socket must be cut: $drop", closed >= 1)
-        delay(2_000)
+            val drop = labControl("/lab/tcp/drop", """{"channel":"sse"}""")
+            val closed = Regex("sockets_closed[^0-9]*(\\d+)").find(drop)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            assertTrue("A real SSE socket must be cut: $drop", closed >= 1)
+            withTimeout(15_000L) {
+                while (transitions.receive() == EventConnectionState.CONNECTED) Unit
+            }
+            withTimeout(30_000L) {
+                while (transitions.receive() != EventConnectionState.CONNECTED) Unit
+            }
+            assertTrue("The manager-owned transport must reconnect without manual replacement",
+                eventField.get(manager) === ownedClient)
+            while (events.tryReceive().isSuccess) Unit
 
-        // No refresh call: the manager must reconnect and apply a later event.
-        lease.client.transferQueue(
-            org.michimusic.link.dto.QueueTransferRequest(
-                trackIds = listOf(mp3Id, flacId),
-                currentIndex = 0,
-                positionMs = 0,
-                source = "local",
-            ),
-        ).getOrThrow()
-        queueOrder(listOf(mp3Id, flacId))
-        val authoritative = lease.client.getQueue().getOrThrow()
-        assertEquals(
-            authoritative.effectiveTracks.map { it.trackId },
-            manager.sessionState.value.queue.map { it.id },
-        )
-        withContext(Dispatchers.Main) { manager.selectLocalEndpoint() }
+            // A reconnect legitimately refreshes the Home lease and may install
+            // a newer manager-owned EventClient after the old one reached
+            // CONNECTED. Observe whatever the manager owns after that resync;
+            // the assertion is that no manual client is created by the test.
+            delay(750)
+            val liveClient = withTimeout(15_000L) {
+                var candidate = eventField.get(manager) as? EventClient
+                while (candidate == null || candidate.connectionState.value != EventConnectionState.CONNECTED) {
+                    delay(50)
+                    candidate = eventField.get(manager) as? EventClient
+                }
+                checkNotNull(candidate)
+            }
+            val liveEvents = Channel<ServerEvent>(Channel.UNLIMITED)
+            liveObserver = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                liveClient.events.collect { liveEvents.trySend(it) }
+            }
+
+            lease.client.transferQueue(
+                org.michimusic.link.dto.QueueTransferRequest(
+                    trackIds = listOf(mp3Id, flacId),
+                    currentIndex = 0,
+                    positionMs = 0,
+                    source = "local",
+                ),
+            ).getOrThrow()
+            // Polling alone cannot satisfy this assertion: require the real
+            // queue event on the manager-owned reconnected transport. The
+            // definitive 3511ecbd server publishes queue transfers as
+            // queue_transferred; queue_changed is only a client fixture type.
+            val observedTypes = mutableListOf<String>()
+            val postReconnect = withTimeoutOrNull(20_000L) {
+                while (true) {
+                    val observed = liveEvents.receive()
+                    observedTypes += observed.type
+                    if (observed.type == "queue_transferred") return@withTimeoutOrNull observed
+                }
+                @Suppress("UNREACHABLE_CODE")
+                null
+            }
+            assertNotNull(
+                "No post-reconnect queue event arrived on the manager-owned SSE transport; " +
+                    "types=$observedTypes managerOwnsLive=${eventField.get(manager) === liveClient} " +
+                    "state=${liveClient.connectionState.value} " +
+                    "queue=${manager.sessionState.value.queue.map { it.id }}",
+                postReconnect,
+            )
+            queueOrder(listOf(mp3Id, flacId))
+            val authoritative = lease.client.getQueue().getOrThrow()
+            assertEquals(authoritative.effectiveTracks.map { it.trackId }, manager.sessionState.value.queue.map { it.id })
+            assertEquals(EventConnectionState.CONNECTED, ownedClient.connectionState.value)
+        } finally {
+            stateObserver.cancel()
+            eventObserver.cancel()
+            liveObserver?.cancel()
+            withContext(Dispatchers.Main) { manager.selectLocalEndpoint() }
+        }
     }
 
     @Test
