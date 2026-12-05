@@ -1,6 +1,18 @@
 # R1.7.3.2 — Mobile APK Delivery (FINAL CANDIDATE)
 
-## Final Ascension IV — 2026-12-04
+## T5-HARDENING-01 — 2026-12-05
+
+- **Candidato:** `fix/r1732-post-merge-final-convergence`, HEAD funcional `e4a13617`; PR #34. CI funcional `47459895725` PASS 9/9 (attempt 1); resultado registrado en el manifiesto.
+- **versionCode:** **933**; `versionName` `0.1.0-alpha` / `0.1.0-alpha-fdroid`.
+- **Firma:** Android Debug v2, SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
+- **Normal:** 259,271,956 B, `48a30c8bd2baca6f94fe41db69f2a220db1214d3c53d2db8a01c5c43be2423ce`.
+- **F-Droid:** 259,271,968 B, `42cede44f29639467719c652339ce0fdb45daf633a3833b9eeadcd5e48dba53e`.
+- **ZimaOS-CA:** 264,112,044 B, `aa97bc88c523d07f7410dca4d39628d027cdbb0d3cb7399ab5faf7d150e12bc1`, CA PEM `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438`.
+- **Frozen-lab CA:** 264,112,044 B, `4d9b8bbd000673ccedb5152cf3bab7febd25a4e111fa83c3abd205db7986165a`, CA PEM `ea36217f4bdc576a3d688f16536475d8fa772ebc6e83d2bcfffa43bd0024f374` (lab `8c115891`).
+- **Install/launch:** PASS en `emulator-5554`, PID 19418.
+- **Histórico:** 868/891/898/905/914/921/926/931 preservados.
+
+## Final Ascension IV — 2026-12-04 (HISTORICAL_ONLY)
 
 - **Candidato:** `fix/r1732-post-merge-final-convergence`, HEAD funcional `43a04f71`, PR #34 DRAFT; CI definitivo 47383671524 9/9 PASS.
 - **versionCode:** **926**; `versionName` `0.1.0-alpha` / `0.1.0-alpha-fdroid`.

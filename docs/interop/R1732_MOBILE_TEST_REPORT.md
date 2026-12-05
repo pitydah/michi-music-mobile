@@ -1,6 +1,13 @@
 # R1.7.3.2 — Mobile Test Report (FINAL CLOSURE)
 
-## Final Ascension IV — 2026-12-04
+## T5-HARDENING-01 — 2026-12-05
+
+> **CURRENT_STATE.** Candidato en `fix/r1732-post-merge-final-convergence`, HEAD funcional `e4a13617`, PR #34. Servidor definitivo `3511ecbdececd58ef68d1035aa75838cf807d1dd`, imagen `michi-micro-server:r1.7.3.2-3511ecbdec`. El parche externo T5 se verificó (SHA-256 `2836fe4c…`) y se aplicó sobre `d37e31d9`; después se corrigieron dos defectos reales: el manager ignoraba `queue_transferred` (el servidor definitivo no emite `queue_changed`) y la cancelación de recuperación persistente debía escribir el tombstone antes de borrar el parcial. Evidencia Gradle/lab: política 13/13, publication fence 8/8, manager 40/40, AirCat unit; Control real **9/9** (run 0042), AirCat real **10/10** (run 0043, incluida f03 de cancelación persistente), Koin graph PASS (run 0044), regresión JVM completa PASS (run 0047, 206 s). CI funcional `47459895725` PASS 9/9 (attempt 1) en `e4a13617`.
+- **versionCode:** **933**; `versionName` `0.1.0-alpha` / `0.1.0-alpha-fdroid`.
+- **APK:** Normal `48a30c8b…`, F-Droid `42cede44…`, ZimaOS-CA `aa97bc88…`, Frozen-lab `4d9b8bbd…`; firmante `ffc9339e…`; install/launch PASS (PID 19418).
+- **Histórico:** **19/20 (95 %)**; H20 físico BLOCKED_HARDWARE; 19/19 realizable sin hardware.
+
+## Final Ascension IV — 2026-12-04 (HISTORICAL_ONLY)
 
 > **CURRENT_STATE.** Candidato de producción en `fix/r1732-post-merge-final-convergence`, HEAD funcional `43a04f71`, PR #34 DRAFT. Servidor definitivo `3511ecbdececd58ef68d1035aa75838cf807d1dd`, imagen `michi-micro-server:r1.7.3.2-3511ecbdec`. P01 corrige el binding Koin real (`AirCatHomeEnrollmentStore` es `HomeEndpointRebinder`; `PlayerModule` usa `get()`); P02 añade reintentos con backoff/cooldown; P04 ordena snapshots y confirma la pista efectivamente reproducida; P05 añade la barrera de epoch tras `transferQueue` para que un handoff superado nunca envíe `play`; P06 clase AirCat completa 7/7; P07 CI definitivo **47383671524 9/9 PASS**. Control real 7/7 (run 0008) y AirCat real 7/7 (run 0010) en lab `19b8f6d5`; descubrimiento→rebind automático por el manager Koin (run 0022); cambio real de IP (run 0019). APK **926** Normal/F-Droid/ZimaOS-CA/Frozen-lab, firmante `ffc9339e…`, install/launch PASS (PID 7994). Histórico **19/20 (95 %)**; físicos BLOCKED_HARDWARE.
 - **versionCode:** **926**; `versionName` `0.1.0-alpha` / `0.1.0-alpha-fdroid`.

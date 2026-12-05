@@ -1,5 +1,9 @@
 # R1.7.3.2 — Mobile Cross-Repo Certification (FINAL CLOSURE)
 
+## T5-HARDENING-01 — 2026-12-05
+
+> **CURRENT_STATE.** Candidato `e4a13617` sobre `d37e31d9`; servidor definitivo `3511ecbd` (imagen `michi-micro-server:r1.7.3.2-3511ecbdec`), Link `c21692c8`. El endurecimiento T5 cierra la publicación de endpoint (selección + CAS local bajo una barrera), la reconciliación de candidatos, la reautenticación de snapshots y la cancelación persistente de AirCat. Defecto real corregido: el manager ignoraba `queue_transferred`, el único evento de cola que emite el servidor definitivo. Evidencia: Control real 9/9 (run 0042), AirCat real 10/10 (run 0043), Koin graph PASS (run 0044), regresión JVM PASS (run 0047), publicación fence 8/8 y política 13/13. CI funcional `47459895725` PASS 9/9 (attempt 1). Histórico **19/20 (95 %)**; H20 físico BLOCKED_HARDWARE.
+
 ## Integrated master — 2026-12-02
 
 > **CURRENT_STATE.** Las secciones siguientes son `HISTORICAL_ONLY`.

@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "series": "r1.7.3.2",
-  "generated_at_utc": "2026-12-05T10:30:00Z",
-  "verdict": "R1732_TERMINAL_CORRECTIVE_CLOSURE_CI_PASS",
+  "generated_at_utc": "2026-12-05T11:05:00Z",
+  "verdict": "R1732_T5_HARDENING_REAL_LAB_PASS_CI_PASS",
   "server_freeze": {
     "status": "MAIN_INTEGRATED_CI_PASS",
     "manifest_found": true,
@@ -163,7 +163,7 @@
     },
     "candidate": {
       "branch": "fix/r1732-post-merge-final-convergence",
-      "head": "55610f9e",
+      "head": "e4a13617",
       "commits": [
         "f92cdbe0",
         "305d2226",
@@ -198,16 +198,17 @@
         "43a04f71",
         "e4a6baf8",
         "682831f3",
-        "55610f9e"
+        "55610f9e",
+        "e4a13617"
       ],
       "ci": {
-        "run_id": "47402270548",
+        "run_id": "47459895725",
         "status": "SUCCESS",
-        "jobs": "9/9 PASS (attempt 2)",
+        "jobs": "9/9 PASS (attempt 1)",
         "event": "workflow_dispatch",
-        "head": "55610f9e",
-        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47402270548",
-        "note": "Attempt 1 failed only Job G on the protected MetadataEditorLibraryReopen Composable timeout; local reproduction PASS 15s, test unchanged; rerun Job G and Quality Gate passed."
+        "head": "e4a13617",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47459895725",
+        "note": "Final T5-hardening functional CI completed SUCCESS 9/9 on e4a13617."
       },
       "real_lab": {
         "server_image": "michi-micro-server:r1.7.3.2-3511ecbdec",
@@ -249,10 +250,11 @@
       },
       "aircat": {
         "local_revocation_precedence": "PASS (run 0094)",
-        "cancelled_checkpoint_tombstone": "PASS (run 0100 and A02 run 0105)"
+        "cancelled_checkpoint_tombstone": "PASS (run 0100 and A02 run 0105)",
+        "t5_full_class_run_0043": "PASS 10/10 on lab 9acb248c (includes f03 explicit recovery cancellation and persistent tombstone)"
       },
       "full_normal_units": {
-        "run": "0108",
+        "run": "0047",
         "status": "PASS",
         "modules": [
           "core",
@@ -262,38 +264,38 @@
           "aircat-transfer",
           "app normal"
         ],
-        "elapsed_seconds": 217
+        "elapsed_seconds": 206
       },
       "apk": {
-        "version_code": 931,
+        "version_code": 933,
         "version_name": "0.1.0-alpha",
-        "source_head": "55610f9e",
+        "source_head": "e4a13617",
         "package_debug": "org.michimusic.mobile.debug",
         "signer_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
         "normal": {
-          "path": "build/verification/r1732-final/app-normal-debug-931.apk",
-          "bytes": 264079214,
-          "sha256": "0305b46b515e35b51b4459bb94b7519c45609b26cde9f1f6ce9a0ed95cebde1b"
+          "path": "build/verification/r1732-final/app-normal-debug-933.apk",
+          "bytes": 259271956,
+          "sha256": "48a30c8bd2baca6f94fe41db69f2a220db1214d3c53d2db8a01c5c43be2423ce"
         },
         "fdroid": {
-          "path": "build/verification/r1732-final/app-fdroid-debug-931.apk",
-          "bytes": 259239200,
-          "sha256": "4018f4d80ebdb4952fb849ded57750ca9a7ab5d280be9f14d195682a6fe2bce2",
+          "path": "build/verification/r1732-final/app-fdroid-debug-933.apk",
+          "bytes": 259271968,
+          "sha256": "42cede44f29639467719c652339ce0fdb45daf633a3833b9eeadcd5e48dba53e",
           "version_name": "0.1.0-alpha-fdroid"
         },
         "zimaos": {
-          "path": "build/verification/r1732-final/app-normal-debug-zimaos-ca-931.apk",
-          "bytes": 264079284,
-          "sha256": "27ac265b9d393e49eaf0a17ba1419382ea972d3eeed45e35fe6e47d5c04ae760",
+          "path": "build/verification/r1732-final/app-normal-debug-zimaos-ca-933.apk",
+          "bytes": 264112044,
+          "sha256": "aa97bc88c523d07f7410dca4d39628d027cdbb0d3cb7399ab5faf7d150e12bc1",
           "ca_pem_sha256": "43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438"
         },
         "frozen_lab": {
-          "path": "build/verification/r1732-final/app-normal-debug-frozen-lab-ca-931.apk",
-          "bytes": 264079284,
-          "sha256": "5da90bd55879fdec5b43def8a794f0e387eae179f3d3b5534b372c8ab49da552",
-          "ca_pem_sha256": "57274feca21307448f38659b8c4668ef9eba971cf7504561fff1bc3f38e8535b"
+          "path": "build/verification/r1732-final/app-normal-debug-frozen-lab-ca-933.apk",
+          "bytes": 264112044,
+          "sha256": "4d9b8bbd000673ccedb5152cf3bab7febd25a4e111fa83c3abd205db7986165a",
+          "ca_pem_sha256": "ea36217f4bdc576a3d688f16536475d8fa772ebc6e83d2bcfffa43bd0024f374"
         },
-        "install_launch": "PASS on emulator-5554 (PID 13985)",
+        "install_launch": "PASS on emulator-5554 (PID 19418)",
         "historical_version_code_preserved": 868,
         "preserved_previous_candidate_version_codes": [
           891,
@@ -301,7 +303,8 @@
           905,
           914,
           921,
-          926
+          926,
+          931
         ]
       },
       "control_handoff_sse": {
@@ -314,11 +317,13 @@
         "a04_handoff_to_mobile": "PASS (run 0136)",
         "z01_authoritative_control": "PASS (run 0130)",
         "full_class": "PASS 5/5 (run 0137)",
-        "a05_server_restart": "PASS (run 0153; lease reauthentication and authoritative read)"
+        "a05_server_restart": "PASS (run 0153; lease reauthentication and authoritative read)",
+        "t5_full_class_run_0042": "PASS 9/9 on lab 79e6e3ef"
       },
       "limitations": {
         "f05_endpoint_change": "The candidate origin is re-pinned only after the pinned TLS SPKI, michi_id and home_id are proven through server/info, and the store applies the update with an exact-anchor compare-and-swap. Run 0019 certifies a real host IP change (192.168.31.224 -> 10.0.2.2, same SPKI/home/michi id) and rejects an origin without the pinned identity. Run 0022 exercises the automatic discovery trigger through the Koin-built PlaybackSessionManager and the production rebinder; a physical LAN multicast capture remains part of the hardware validation.",
-        "physical": "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE."
+        "physical": "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE.",
+        "t05_cancelled_recovery_boundary": "f03 seeds a valid on-disk PAUSED checkpoint for a deterministic cancellation boundary; it does not claim a mid-stream 206 Range. a03 covers real TCP cut/resume and a02 covers real cancellation."
       },
       "certification": {
         "f01_consecutive_aircat": "PASS_REAL_LAB",
@@ -326,9 +331,14 @@
         "f03_server_restart_recovery": "PASS_REAL_LAB",
         "f04_mobile_to_server_handoff": "PASS_REAL_LAB",
         "f04_server_to_mobile_handoff": "PASS_REAL_LAB (run 0136)",
-        "f05_endpoint_change": "PASS_REAL_LAB_IDENTITY_PROVEN"
+        "f05_endpoint_change": "PASS_REAL_LAB_IDENTITY_PROVEN",
+        "t5_endpoint_publication_fence": "PASS_UNIT (HomeEndpointPublicationFenceTest 8/8) + REAL_LAB (a07 discovery rebind, a08 manager SSE)",
+        "t5_candidate_reconciliation": "PASS_REAL_LAB (Control a07/a08, run 0042 9/9)",
+        "t5_manager_owned_sse": "PASS_REAL_LAB (real queue_transferred after reconnect; run 0042)",
+        "t5_cancelled_recovery": "PASS_REAL_LAB (f03 persistent tombstone + Room reopen; AirCat run 0043 10/10)",
+        "t5_reauthentication_snapshot_fence": "PASS_UNIT (PlaybackReauthTest)"
       },
-      "functional_head": "55610f9e",
+      "functional_head": "e4a13617",
       "docs_head": "d57bb1ef50569519fd39377cb5b3f11af029d72a",
       "docs_ci": {
         "run_id": "47387696883",
@@ -414,38 +424,38 @@
       "zimaos_emulator_tls": "PASS",
       "frozen_lab_emulator_tls": "PASS",
       "integrated_micro_e2e": "PASS definitive Micro 3511ecbd; R01-R05 real-lab evidence runs 0026/0027/0028",
-      "exact_apk_launch": "PASS versionCode 931 (PID 13985)"
+      "exact_apk_launch": "PASS versionCode 933 (PID 19418)"
     },
     "candidate": {
-      "version_code": 931,
+      "version_code": 933,
       "version_name": "0.1.0-alpha",
-      "source_head": "55610f9e",
+      "source_head": "e4a13617",
       "package_debug": "org.michimusic.mobile.debug",
       "signer_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
       "normal": {
-        "path": "build/verification/r1732-final/app-normal-debug-931.apk",
-        "bytes": 264079214,
-        "sha256": "0305b46b515e35b51b4459bb94b7519c45609b26cde9f1f6ce9a0ed95cebde1b"
+        "path": "build/verification/r1732-final/app-normal-debug-933.apk",
+        "bytes": 259271956,
+        "sha256": "48a30c8bd2baca6f94fe41db69f2a220db1214d3c53d2db8a01c5c43be2423ce"
       },
       "fdroid": {
-        "path": "build/verification/r1732-final/app-fdroid-debug-931.apk",
-        "bytes": 259239200,
-        "sha256": "4018f4d80ebdb4952fb849ded57750ca9a7ab5d280be9f14d195682a6fe2bce2",
+        "path": "build/verification/r1732-final/app-fdroid-debug-933.apk",
+        "bytes": 259271968,
+        "sha256": "42cede44f29639467719c652339ce0fdb45daf633a3833b9eeadcd5e48dba53e",
         "version_name": "0.1.0-alpha-fdroid"
       },
       "zimaos": {
-        "path": "build/verification/r1732-final/app-normal-debug-zimaos-ca-931.apk",
-        "bytes": 264079284,
-        "sha256": "27ac265b9d393e49eaf0a17ba1419382ea972d3eeed45e35fe6e47d5c04ae760",
+        "path": "build/verification/r1732-final/app-normal-debug-zimaos-ca-933.apk",
+        "bytes": 264112044,
+        "sha256": "aa97bc88c523d07f7410dca4d39628d027cdbb0d3cb7399ab5faf7d150e12bc1",
         "ca_pem_sha256": "43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438"
       },
       "frozen_lab": {
-        "path": "build/verification/r1732-final/app-normal-debug-frozen-lab-ca-931.apk",
-        "bytes": 264079284,
-        "sha256": "5da90bd55879fdec5b43def8a794f0e387eae179f3d3b5534b372c8ab49da552",
-        "ca_pem_sha256": "57274feca21307448f38659b8c4668ef9eba971cf7504561fff1bc3f38e8535b"
+        "path": "build/verification/r1732-final/app-normal-debug-frozen-lab-ca-933.apk",
+        "bytes": 264112044,
+        "sha256": "4d9b8bbd000673ccedb5152cf3bab7febd25a4e111fa83c3abd205db7986165a",
+        "ca_pem_sha256": "ea36217f4bdc576a3d688f16536475d8fa772ebc6e83d2bcfffa43bd0024f374"
       },
-      "install_launch": "PASS on emulator-5554 (PID 13985)",
+      "install_launch": "PASS on emulator-5554 (PID 19418)",
       "historical_version_code_preserved": 868,
       "preserved_previous_candidate_version_codes": [
         891,
@@ -453,7 +463,8 @@
         905,
         914,
         921,
-        926
+        926,
+        931
       ]
     }
   },
@@ -477,7 +488,7 @@
     "sse_event_revoke": "PASS",
     "sse_reconnect": "PASS_MOBILE_REAL_LAB (a02 run 0114, automatic reconnect on the same client)",
     "server_restart": "PASS_MOBILE_REAL_LAB (a05 run 0153: renewed lease generation, authoritative state and queue after a real restart; receiver sink reset excluded)",
-    "emulator_apk_install_launch": "PASS",
+    "emulator_apk_install_launch": "PASS versionCode 933 (PID 19418); historical 868/891/898/905/914/921/926/931 preserved",
     "emulator_server_identity": "PASS",
     "physical": "NOT_RUN",
     "zimaos_ca_tls": "PASS",
@@ -503,7 +514,7 @@
     "aircat_local_revocation_precedence": "PASS",
     "aircat_real_mobile_lab": "PASS_FINAL_HEAD (0101/0103/0105/0106/0107)",
     "aircat_full_class_single_lab": "PASS 7/7 (run 0010, lab 19b8f6d5)",
-    "ci_instrumented_job_g": "PASS attempt 2 of 47402270548 (9/9 jobs)",
+    "ci_instrumented_job_g": "PASS (47459895725, attempt 1, 9/9 jobs)",
     "historical_baseline": "16/20 (80%)",
     "historical_score": "19/20 (95%)",
     "historical_closed": [
