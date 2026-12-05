@@ -883,6 +883,7 @@ fun QrScannerDialog(
     val context = LocalContext.current
     var cameraGranted by remember { mutableStateOf(canUseQrScanner(context)) }
     var cameraActive by remember { mutableStateOf(false) }
+    var cameraError by remember { mutableStateOf<String?>(null) }
     val cameraPermission = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -952,6 +953,7 @@ fun QrScannerDialog(
 
                 TextButton(
                     onClick = {
+                        cameraError = null
                         if (cameraGranted) cameraActive = !cameraActive
                         else cameraPermission.launch(android.Manifest.permission.CAMERA)
                     },
@@ -977,10 +979,23 @@ fun QrScannerDialog(
                                 manualCode = payload
                                 cameraActive = false
                             },
+                            onCameraError = { message ->
+                                cameraError = message
+                                cameraActive = false
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
                     Spacer(modifier = Modifier.height(12.dp))
+                }
+
+                if (cameraError != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = cameraError.orEmpty(),
+                        color = ErrorColor,
+                        fontSize = 12.sp,
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
@@ -1612,6 +1627,41 @@ fun AudioRouteDialog(
             }
         }
     }
+}
+
+/**
+ * Explicit choice for a Micro Server that advertises SERVER_CODE and supports
+ * the canonical public pair/start challenge. Home remains preferred and never
+ * reaches this dialog. PIN is never started until the human chooses it.
+ */
+@Composable
+fun ServerPinChoiceDialog(
+    deviceName: String,
+    onUsePin: () -> Unit,
+    onUseLegacyQr: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Vincular $deviceName") },
+        text = {
+            Text(
+                "Este servidor admite una sesión PIN. Si elegís PIN, el servidor " +
+                    "mostrará un código que deberás introducir acá. También podés " +
+                    "usar el QR legacy generado por su administrador.",
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onUsePin) {
+                Text("Usar PIN")
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onUseLegacyQr) {
+                Text("Escanear QR legacy")
+            }
+        },
+    )
 }
 
 @Composable

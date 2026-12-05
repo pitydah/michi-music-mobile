@@ -493,7 +493,7 @@ class SyncViewModelTest {
                         "/api/v1/server/info" -> {
                             if (infoDelayMs > 0) Thread.sleep(infoDelayMs)
                             200 to
-                            """{"service":"michi-micro-server","name":"$serverName","server_id":"srv-lab","server_boot_id":"boot-lab","michi_id":"rz2gnw8LRcZPMln7OHAknoEL5Dg8TFyJ7utfFKJyPlE","public_key":"F8t5-ytBIPKx7GXkGY1uCLKOgT_rAeSkAIObheGAgM4","identity_scheme":"ed25519-blake3-v1","michi_home_id":"$homeId","tls_ready":$tlsReady,"tls_port":19443,"auth":{"strategy":"$authStrategy","required":true}}"""
+                            """{"service":"michi-micro-server","name":"$serverName","server_id":"srv-lab","server_boot_id":"boot-lab","api_version":"v1","michi_id":"rz2gnw8LRcZPMln7OHAknoEL5Dg8TFyJ7utfFKJyPlE","public_key":"F8t5-ytBIPKx7GXkGY1uCLKOgT_rAeSkAIObheGAgM4","identity_scheme":"ed25519-blake3-v1","michi_home_id":"$homeId","tls_ready":$tlsReady,"tls_port":19443,"auth":{"strategy":"$authStrategy","required":true}}"""
                         }
                         "/api/v1/pair/start" -> {
                             pairStarts.incrementAndGet()
@@ -553,7 +553,7 @@ class SyncViewModelTest {
     }
 
     @Test
-    fun `micro server routes SERVER_CODE to admin QR and never calls pairStart anonymously`() =
+    fun `micro server offers SERVER_PIN without opening a session during preparation`() =
         runTest(testDispatcher) {
             val server = TestHttpServer(homeId = "", playbackStatus = 200)
             try {
@@ -565,8 +565,37 @@ class SyncViewModelTest {
                 var prep: org.michimusic.mobile.sync.PairingPreparation? = null
                 viewModel.preparePairingDetailed(peer) { prep = it }
                 waitForPairing { prep != null }
-                assertEquals(PairingNextAction.LEGACY_ADMIN_QR, prep?.action)
+                assertEquals(PairingNextAction.SERVER_PIN, prep?.action)
+                assertEquals(PairingStrategy.SERVER_CODE, prep?.strategy)
                 assertEquals(0, server.pairStarts.get())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `explicit PIN choice starts one canonical session and confirms it`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "", playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Lab Server", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-lab", authRequired = true,
+                )
+                var ready = false
+                viewModel.beginServerPinPairing(peer) { success, _ -> ready = success }
+                waitForPairing { ready }
+                assertEquals(1, server.pairStarts.get())
+                assertEquals(PairingFlowPhase.WAITING_FOR_PIN, viewModel.pairingFlow.value.phase)
+                assertEquals(PairingNextAction.SERVER_PIN, viewModel.pairingFlow.value.action)
+
+                viewModel.confirmPairing(pin = "1234", peer = peer)
+                waitForPairing { viewModel.pairingFlow.value.phase == PairingFlowPhase.PAIRED }
+                assertEquals(PairingFlowPhase.PAIRED, viewModel.pairingFlow.value.phase)
+                assertEquals(1, server.pairStarts.get())
+                assertEquals(1, server.pairConfirms.get())
+                assertEquals(server.startSessions.toList(), server.confirmSessions.toList())
             } finally {
                 server.close()
             }
@@ -609,7 +638,7 @@ class SyncViewModelTest {
                 viewModel.preparePairingDetailed(peer) { }
                 waitForPairing { viewModel.pairingFlow.value.action != null }
                 assertTrue(viewModel.uiState.value.state != SyncConnectionState.CONNECTED)
-                assertEquals(PairingNextAction.LEGACY_ADMIN_QR, viewModel.pairingFlow.value.action)
+                assertEquals(PairingNextAction.SERVER_PIN, viewModel.pairingFlow.value.action)
             } finally {
                 server.close()
             }
@@ -724,7 +753,7 @@ class SyncViewModelTest {
                     deviceType = "server", deviceId = "srv-lab", authRequired = true,
                 )
                 viewModel.preparePairingDetailed(peer) { }
-                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR }
+                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.SERVER_PIN }
 
                 var success: Boolean? = null
                 var message = ""
@@ -841,7 +870,7 @@ class SyncViewModelTest {
                     deviceType = "server", deviceId = "srv-lab", authRequired = true,
                 )
                 viewModel.preparePairingDetailed(peer) { }
-                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR }
+                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.SERVER_PIN }
                 val payload =
                     """{"michi":"v1","url":"http://127.0.0.1:${server.port}","code":"550e8400-e29b-41d4-a716-446655440099"}"""
                 var success: Boolean? = null
@@ -871,7 +900,7 @@ class SyncViewModelTest {
                     deviceType = "server", deviceId = "srv-lab", authRequired = true,
                 )
                 viewModel.preparePairingDetailed(peer) { }
-                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR }
+                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.SERVER_PIN }
                 val mismatched =
                     """{"michi":"v1","url":"http://127.0.0.1:${server.port + 1}","code":"550e8400-e29b-41d4-a716-446655440099"}"""
                 var success = true
@@ -1075,7 +1104,7 @@ class SyncViewModelTest {
                 Thread.sleep(700)
                 testDispatcher.scheduler.runCurrent()
                 assertEquals("Fast Server", viewModel.pairingFlow.value.serverName)
-                assertEquals(PairingNextAction.LEGACY_ADMIN_QR, viewModel.pairingFlow.value.action)
+                assertEquals(PairingNextAction.SERVER_PIN, viewModel.pairingFlow.value.action)
             } finally {
                 slow.close()
                 fast.close()
