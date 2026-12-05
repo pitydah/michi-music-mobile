@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "series": "r1.7.3.2",
-  "generated_at_utc": "2026-12-05T11:05:00Z",
-  "verdict": "R1732_T5_HARDENING_REAL_LAB_PASS_CI_PASS",
+  "generated_at_utc": "2026-12-05T04:16:19Z",
+  "verdict": "R1732_T5_HARDENING_MERGED_MASTER_CI_PASS",
   "server_freeze": {
     "status": "MAIN_INTEGRATED_CI_PASS",
     "manifest_found": true,
@@ -338,15 +338,41 @@
         "t5_cancelled_recovery": "PASS_REAL_LAB (f03 persistent tombstone + Room reopen; AirCat run 0043 10/10)",
         "t5_reauthentication_snapshot_fence": "PASS_UNIT (PlaybackReauthTest)"
       },
-      "functional_head": "e4a13617",
-      "docs_head": "d57bb1ef50569519fd39377cb5b3f11af029d72a",
+      "functional_head": "e4a13617273baf3c6d36e264dc6a881e2523f8f9",
+      "docs_head": "79aadcd6a07d049ee06058b601dfa827d5218cd3",
       "docs_ci": {
-        "run_id": "47387696883",
+        "run_id": "47461969802",
         "status": "SUCCESS",
         "jobs": "9/9 PASS",
-        "head": "d57bb1ef50569519fd39377cb5b3f11af029d72a",
-        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47387696883",
-        "note": "Attempt 2 after the known Robolectric Maven download failure in attempt 1; all jobs green."
+        "head": "79aadcd6a07d049ee06058b601dfa827d5218cd3",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47461969802",
+        "note": "Documentation-head run; duplicate PR run 47461969538 also green on attempt 2 after a transient Maven Central 429 in Job G."
+      },
+      "merged_sha": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
+      "merged_at": "2026-12-05T03:51:04Z",
+      "merged_head": "79aadcd6a07d049ee06058b601dfa827d5218cd3",
+      "post_merge_ci": {
+        "run_id": "47475497498",
+        "attempt": 2,
+        "status": "SUCCESS",
+        "jobs": "9/9 PASS (attempt 2; Job C rerun after a single-suite order flake)",
+        "head": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47475497498",
+        "note": "Master push CI. Job C's first attempt reported a single order-dependent NPE in MichiIntelligenceSettingsUiTest; the class passes alone on F-Droid and only the failed job was rerun."
+      },
+      "post_merge_local_regression": {
+        "status": "PASS",
+        "elapsed_seconds": 211.5,
+        "tasks": [
+          ":core:testDebugUnitTest",
+          ":data:testDebugUnitTest",
+          ":player:testDebugUnitTest",
+          ":michi-link-client:testDebugUnitTest",
+          ":aircat-transfer:testDebugUnitTest",
+          ":app:testNormalDebugUnitTest"
+        ],
+        "workflow": "009ff6f013986af053997365b631a0a6",
+        "note": "Run on the checked-out master tree fe781c08 with --rerun-tasks; exit 0 and no failed tasks."
       }
     }
   },
@@ -723,7 +749,10 @@
     "r04_manager_owned_sse": "PASS (full Control class 9/9 run 0026, a08 real SSE drop/reconnect)",
     "r05_persistent_aircat": "PASS (full AirCat 9/9 run 0027; file Room reopen/resume and CANCELLED tombstone)",
     "r05_persistent_cancellation_limitation": "Cancellation during a persistent recovery was not reliably reproducible; general cancellation is certified by a02, not claimed as persistent.",
-    "terminal_sprint_score": "100/100 (R01 15, R02 20, R03 20, R04 20, R05 15, R06 10)"
+    "terminal_sprint_score": "100/100 (R01 15, R02 20, R03 20, R04 20, R05 15, R06 10)",
+    "t5_pr_merged": "PASS (PR #34 MERGED as fe781c08; parents 043a5178 + 79aadcd6; tree 2543e097)",
+    "t5_master_ci": "PASS (47475497498 attempt 2, 9/9 PASS (attempt 2; Job C rerun after a single-suite order flake))",
+    "t5_master_local_regression": "PASS (211.5 s, run 0001)"
   },
   "historical_evidence": {
     "micro_64d831a1_lab": "HISTORICAL_ONLY_NOT_FINAL_FREEZE",
@@ -736,21 +765,21 @@
   "blockers": [
     "Physical validation (LAN multicast discovery + ZimaOS/phone) remains BLOCKED_HARDWARE and is scored 0 in the historical matrix."
   ],
-  "version_code": 868,
-  "mobile_build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
-  "mobile_functional_sha": "43a04f71",
+  "version_code": 933,
+  "mobile_build_sha": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
+  "mobile_functional_sha": "e4a13617273baf3c6d36e264dc6a881e2523f8f9",
   "mobile_source_clean_checkout": true,
   "mobile_ci": {
-    "run_id": "46984230388",
+    "run_id": "47475497498",
     "attempt": 2,
     "event": "push",
     "result": "PASS",
-    "jobs_passed": 9,
-    "jobs_total": 9,
-    "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46984230388",
-    "note": "master HEAD 254721fc after docs addendum; merge commit 16f2d63b CI 46975008809 also 9/9"
+    "jobs": "9/9 PASS (attempt 2; Job C rerun after a single-suite order flake)",
+    "head": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
+    "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47475497498",
+    "note": "Post-merge master CI on the ordinary merge commit; Job C was rerun after a single-suite order flake in MichiIntelligenceSettingsUiTest that passes alone on F-Droid."
   },
-  "mobile_docs_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
+  "mobile_docs_sha": "79aadcd6a07d049ee06058b601dfa827d5218cd3",
   "harness_verify": {
     "fixture": "r1.7.3.2-freeze-guard-v2.1",
     "image": "michi-micro-server:r1.7.3.2-d8b9aaafa6",
@@ -763,11 +792,11 @@
       "SSE TCP drop/reconnect + R15-09 rotation + docker restart"
     ]
   },
-  "mobile_head_sha": "43a04f71",
-  "mobile_master_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
-  "mobile_merge_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
-  "mobile_pr_head_sha": "43a04f71",
-  "mobile_old_master_sha": "55ab42bc628d6edd5c71d92caec9fdc6281b0f7e",
+  "mobile_head_sha": "79aadcd6a07d049ee06058b601dfa827d5218cd3",
+  "mobile_master_sha": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
+  "mobile_merge_sha": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
+  "mobile_pr_head_sha": "79aadcd6a07d049ee06058b601dfa827d5218cd3",
+  "mobile_old_master_sha": "043a5178f58c4cd8db5724ccfbc8cb1fed979302",
   "integration_gates": {
     "history_protected": "PASS",
     "full_diff_audit": "PASS",
@@ -995,15 +1024,23 @@
     "iv_p07_ci": "PASS 47383671524 9/9",
     "iv_p08_apk": "PASS versionCode 926"
   },
-  "mobile_master_head_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
+  "mobile_master_head_sha": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
   "pull_request": {
     "number": 34,
-    "state": "DRAFT",
+    "state": "MERGED",
     "base": "master",
     "head": "fix/r1732-post-merge-final-convergence",
     "url": "https://github.com/pitydah/michi-music-mobile/pull/34",
-    "merged": false,
-    "head_sha": "43a04f71"
+    "merged": true,
+    "merged_at": "2026-12-05T03:51:04Z",
+    "merge_commit_sha": "fe781c08a26761f9dbde9ef2d0e2686f8d2146aa",
+    "head_sha": "79aadcd6a07d049ee06058b601dfa827d5218cd3",
+    "merge_parents": [
+      "043a5178f58c4cd8db5724ccfbc8cb1fed979302",
+      "79aadcd6a07d049ee06058b601dfa827d5218cd3"
+    ],
+    "merge_tree": "2543e097bea17b6a4d9884c9d536f3f2b6c94e38",
+    "tree_matches_candidate": true
   },
-  "mobile_candidate_version_code": 926
+  "mobile_candidate_version_code": 933
 }

@@ -2,7 +2,7 @@
 
 ## T5-HARDENING-01 — 2026-12-05
 
-- **Candidato:** `fix/r1732-post-merge-final-convergence`, HEAD funcional `e4a13617`; PR #34. CI funcional `47459895725` PASS 9/9 (attempt 1); resultado registrado en el manifiesto.
+- **Candidato fusionado:** PR #34 MERGED como `fe781c08a26761f9dbde9ef2d0e2686f8d2146aa` (padres `043a5178` + `79aadcd6`; árbol `2543e097`, idéntico al candidato). HEAD funcional `e4a13617`; APK construido desde ese HEAD. CI funcional `47459895725` PASS 9/9 (attempt 1); CI post-merge de `master` `47475497498` PASS 9/9 (attempt 2).
 - **versionCode:** **933**; `versionName` `0.1.0-alpha` / `0.1.0-alpha-fdroid`.
 - **Firma:** Android Debug v2, SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
 - **Normal:** 259,271,956 B, `48a30c8bd2baca6f94fe41db69f2a220db1214d3c53d2db8a01c5c43be2423ce`.
