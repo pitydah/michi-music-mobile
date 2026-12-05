@@ -59,6 +59,12 @@ data class HomeSessionLease(
     val expiresAtMonotonicMs: Long,
     /** Membership certificate serial bound to this token; never reuse across serials. */
     val membershipSerial: Long = 0L,
+    /**
+     * Canonical fingerprint of the exact certificate that authorized this
+     * token. Serial and roles alone are not unique: a reissued certificate can
+     * keep both while changing any signed field.
+     */
+    val membershipFingerprint: String = "",
     val roles: Set<String>,
     /** Trust-anchor epoch; changes on invalidate/revoke even if session generation is reused. */
     val trustGeneration: Long = 0L,
@@ -208,6 +214,7 @@ class HomeSessionAuthority(
                         activeClient?.isHomeSessionValid(wallClock()) == true &&
                         currentMembership &&
                         lease.membershipSerial == membership.serial &&
+                        lease.membershipFingerprint == membershipCertificateFingerprint(membership) &&
                         lease.roles == membership.roles.toSet()
                 }?.let { return@withLock Result.success(it) }
 
@@ -301,13 +308,15 @@ class HomeSessionAuthority(
                         }
                         // A newer enrollment may have replaced the certificate
                         // while /auth/session was in flight. The token was
-                        // issued for the old generation, so it must not be
-                        // published with the new serial or the new role set.
+                        // issued for the old certificate, so it must not be
+                        // published under any successor, even one that keeps
+                        // the same serial and roles.
+                        val certificateFingerprint =
+                            membershipCertificateFingerprint(authenticatedMembership)
                         val refreshedMembership =
                             membershipStore.loadMembership(anchor.homeId)?.membership
                         if (refreshedMembership == null ||
-                            refreshedMembership.serial != authenticatedMembership.serial ||
-                            refreshedMembership.roles.toSet() != authenticatedMembership.roles.toSet()
+                            membershipCertificateFingerprint(refreshedMembership) != certificateFingerprint
                         ) {
                             client.close()
                             return@withLock failGeneration(
@@ -327,37 +336,67 @@ class HomeSessionAuthority(
                             generation = requestGeneration,
                             expiresAtMonotonicMs = expiresAt,
                             membershipSerial = authenticatedMembership.serial,
+                            membershipFingerprint = certificateFingerprint,
                             roles = authenticatedMembership.roles.toSet(),
                             trustGeneration = trustEpoch.get(),
                         )
+                        var rejection: String? = null
                         val published = synchronized(stateLock) {
-                            if (requestGeneration != generation.get() ||
-                                anchor.homeId in revokedHomeIds
-                            ) {
-                                false
-                            } else {
-                                activeAnchor = anchor
-                                activeClient = client
-                                activeLease = lease
-                                failedAttempts = 0
-                                retryAtMonotonicMs = 0L
-                                _state.value = HomeSessionState(
-                                    phase = HomeSessionPhase.AUTHENTICATED,
-                                    homeId = anchor.homeId,
-                                    serverMichiId = anchor.sourceMichiId,
-                                    generation = requestGeneration,
-                                    expiresAtMonotonicMs = expiresAt,
-                                    roles = lease.roles,
-                                )
-                                true
+                            // Re-check the store under the publication lock: an
+                            // enrollment can land between the recheck above and
+                            // this point, and the token must never be published
+                            // under a certificate it did not authenticate.
+                            val stillCurrent = membershipStore.loadMembership(anchor.homeId)
+                                ?.membership
+                                ?.let {
+                                    membershipCertificateFingerprint(it) == certificateFingerprint
+                                } == true
+                            when {
+                                requestGeneration != generation.get() -> {
+                                    rejection = "STALE_SESSION"
+                                    false
+                                }
+                                anchor.homeId in revokedHomeIds -> {
+                                    rejection = "MEMBER_REVOKED"
+                                    false
+                                }
+                                !stillCurrent -> {
+                                    rejection = "MEMBERSHIP_SUPERSEDED"
+                                    false
+                                }
+                                else -> {
+                                    activeAnchor = anchor
+                                    activeClient = client
+                                    activeLease = lease
+                                    failedAttempts = 0
+                                    retryAtMonotonicMs = 0L
+                                    _state.value = HomeSessionState(
+                                        phase = HomeSessionPhase.AUTHENTICATED,
+                                        homeId = anchor.homeId,
+                                        serverMichiId = anchor.sourceMichiId,
+                                        generation = requestGeneration,
+                                        expiresAtMonotonicMs = expiresAt,
+                                        roles = lease.roles,
+                                    )
+                                    true
+                                }
                             }
                         }
                         if (!published) {
                             client.close()
-                            return@withLock failure(
-                                "STALE_SESSION",
-                                "La sesión quedó obsoleta antes de publicarse",
-                            )
+                            return@withLock when (rejection) {
+                                "MEMBERSHIP_SUPERSEDED" -> failGeneration(
+                                    requestGeneration, "MEMBERSHIP_SUPERSEDED",
+                                    "La membresía cambió antes de publicar la sesión; se requiere una sesión nueva",
+                                    HomeSessionPhase.BACKOFF, permanent = false,
+                                )
+                                "MEMBER_REVOKED" -> failure(
+                                    "MEMBER_REVOKED", "La membresía de este Home fue revocada",
+                                )
+                                else -> failure(
+                                    "STALE_SESSION", "La sesión quedó obsoleta antes de publicarse",
+                                )
+                            }
                         }
                         Result.success(lease)
                     }

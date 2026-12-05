@@ -113,6 +113,11 @@ class HomeMembershipStore internal constructor(
         @SerialName("home_id") val homeId: String,
         val status: String,
         @SerialName("stored_at_millis") val storedAtMillis: Long,
+        /**
+         * Request this outcome belongs to. Empty only for legacy rows written
+         * before the field existed; such a row has no provable causation.
+         */
+        @SerialName("request_id") val requestId: String = "",
         val sequence: Long = 0L,
     )
 
@@ -135,6 +140,18 @@ class HomeMembershipStore internal constructor(
             .putString(pendingKey(pending.homeId), json.encodeToString(pending.copy(sequence = sequence)))
             .commit()
     }
+
+    override fun savePendingAndResetOutcome(pending: PendingEnrollment): Boolean =
+        synchronized(mutationLock) {
+            if (pending.requestId.isBlank() || pending.claimToken.isBlank() ||
+                pending.claimToken.length !in 16..512) return@synchronized false
+            val prefs = currentPrefs() ?: return@synchronized false
+            val sequence = nextSequence(prefs) ?: return@synchronized false
+            prefs.edit()
+                .putString(pendingKey(pending.homeId), json.encodeToString(pending.copy(sequence = sequence)))
+                .remove(outcomeKey(pending.homeId))
+                .commit()
+        }
 
     override fun loadPending(homeId: String): PendingEnrollment? = synchronized(mutationLock) {
         read<PendingEnrollment>(pendingKey(homeId))
@@ -169,58 +186,81 @@ class HomeMembershipStore internal constructor(
         expectedRequestId: String,
         record: MembershipRecord,
     ): MembershipWriteResult = synchronized(mutationLock) {
-        if (homeId.isBlank() || expectedRequestId.isBlank() ||
-            record.homeId != homeId || record.membership.homeId != homeId ||
-            (record.enrollmentRequestId.isNotBlank() &&
-                record.enrollmentRequestId != expectedRequestId)
-        ) {
-            return@synchronized MembershipWriteResult.STORAGE_FAILED
-        }
         val prefs = currentPrefs() ?: return@synchronized MembershipWriteResult.STORAGE_FAILED
         val pending = when (val result = readResult<PendingEnrollment>(pendingKey(homeId))) {
-            is ReadResult.Found -> {
-                if (result.value.requestId != expectedRequestId) {
-                    return@synchronized MembershipWriteResult.SUPERSEDED
-                }
-                result.value
-            }
+            is ReadResult.Found -> result.value
             ReadResult.Absent -> null
             ReadResult.Corrupt, ReadResult.Unavailable ->
                 return@synchronized MembershipWriteResult.STORAGE_FAILED
         }
         val current = when (val result = readResult<MembershipRecord>(membershipKey(homeId))) {
-            is ReadResult.Found -> {
-                val value = result.value
-                if (value.homeId != homeId || value.membership.homeId != homeId) {
-                    return@synchronized MembershipWriteResult.STORAGE_FAILED
-                }
-                if (value.enrollmentRequestId.isNotBlank() &&
-                    value.enrollmentRequestId != expectedRequestId
-                ) {
-                    return@synchronized MembershipWriteResult.SUPERSEDED
-                }
-                if (value.membership.serial > record.membership.serial) {
-                    return@synchronized MembershipWriteResult.SUPERSEDED
-                }
-                value
-            }
+            is ReadResult.Found -> result.value
             ReadResult.Absent -> null
             ReadResult.Corrupt, ReadResult.Unavailable ->
                 return@synchronized MembershipWriteResult.STORAGE_FAILED
         }
-        // A late approval without either the matching pending row or the
-        // matching certificate is not allowed to create trust from nothing.
-        if (pending == null && current == null) {
-            return@synchronized MembershipWriteResult.SUPERSEDED
+        val outcome = when (val result = readResult<LastEnrollmentOutcome>(outcomeKey(homeId))) {
+            is ReadResult.Found -> result.value
+            ReadResult.Absent, ReadResult.Corrupt, ReadResult.Unavailable -> null
         }
+        val plan = planMembershipApproval(
+            homeId = homeId,
+            expectedRequestId = expectedRequestId,
+            record = record,
+            pending = pending,
+            current = current,
+            outcome = outcome,
+        )
+        if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
         val next = prefs.getLong(SEQUENCE_KEY, 0L) + 1L
-        val removeOutcome =
-            readResult<LastEnrollmentOutcome>(outcomeKey(homeId)) is ReadResult.Found
         val editor = prefs.edit()
             .putLong(SEQUENCE_KEY, next)
             .putString(membershipKey(homeId), json.encodeToString(record.copy(sequence = next)))
-        if (pending != null) editor.remove(pendingKey(homeId))
-        if (removeOutcome) editor.remove(outcomeKey(homeId))
+        if (plan.clearPending) editor.remove(pendingKey(homeId))
+        if (plan.clearOutcome) editor.remove(outcomeKey(homeId))
+        if (editor.commit()) MembershipWriteResult.SAVED else MembershipWriteResult.STORAGE_FAILED
+    }
+
+    override fun saveTerminalEnrollmentIf(
+        homeId: String,
+        expectedRequestId: String,
+        outcome: LastEnrollmentOutcome,
+    ): MembershipWriteResult = synchronized(mutationLock) {
+        val prefs = currentPrefs() ?: return@synchronized MembershipWriteResult.STORAGE_FAILED
+        val pending = when (val result = readResult<PendingEnrollment>(pendingKey(homeId))) {
+            is ReadResult.Found -> result.value
+            ReadResult.Absent -> null
+            ReadResult.Corrupt, ReadResult.Unavailable ->
+                return@synchronized MembershipWriteResult.STORAGE_FAILED
+        }
+        val current = when (val result = readResult<MembershipRecord>(membershipKey(homeId))) {
+            is ReadResult.Found -> result.value
+            ReadResult.Absent -> null
+            ReadResult.Corrupt, ReadResult.Unavailable ->
+                return@synchronized MembershipWriteResult.STORAGE_FAILED
+        }
+        val existing = when (val result = readResult<LastEnrollmentOutcome>(outcomeKey(homeId))) {
+            is ReadResult.Found -> result.value
+            ReadResult.Absent -> null
+            // A corrupt or indeterminate outcome is never overwritten.
+            ReadResult.Corrupt, ReadResult.Unavailable ->
+                return@synchronized MembershipWriteResult.STORAGE_FAILED
+        }
+        val plan = planTerminalEnrollment(
+            homeId = homeId,
+            expectedRequestId = expectedRequestId,
+            outcome = outcome,
+            pending = pending,
+            current = current,
+            existing = existing,
+        )
+        if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
+        if (!plan.clearPending) return@synchronized MembershipWriteResult.SAVED
+        val next = prefs.getLong(SEQUENCE_KEY, 0L) + 1L
+        val editor = prefs.edit()
+            .putLong(SEQUENCE_KEY, next)
+            .putString(outcomeKey(homeId), json.encodeToString(outcome.copy(sequence = next)))
+            .remove(pendingKey(homeId))
         if (editor.commit()) MembershipWriteResult.SAVED else MembershipWriteResult.STORAGE_FAILED
     }
 

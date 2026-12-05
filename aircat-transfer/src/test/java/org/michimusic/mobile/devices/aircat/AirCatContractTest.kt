@@ -913,7 +913,7 @@ class AirCatContractTest {
 
         val result = client.recoverIncompleteTransfers(revokedDeviceId, pinnedLink(mockClient))
         assertTrue(result.isFailure)
-        assertTrue("expected AirCatException.UnauthorizedPeer but was ${result.exceptionOrNull()}", result.exceptionOrNull() is AirCatException.UnauthorizedPeer)
+        assertTrue("expected AirCatException.RevokedPeer but was ${result.exceptionOrNull()}", result.exceptionOrNull() is AirCatException.RevokedPeer)
     }
 
     @Test

@@ -409,6 +409,126 @@ class HomeSessionAuthorityTest {
         coVerify(exactly = 2) { coordinator.authenticate(anchor, any()) }
     }
 
+    @Test
+    fun `same serial and roles with a different certificate never reuse the lease`() = runTest {
+        val fakeClient = mockk<LinkClient>(relaxed = true)
+        every { fakeClient.isHomeSessionValid(any()) } returns true
+        val coordinator = mockk<HomeEnrollmentCoordinator>()
+        coEvery { coordinator.authenticate(anchor, any()) } returns
+            HomeEnrollmentCoordinator.AuthOutcome.Authenticated(3600)
+        val store = FakePersistence().apply { saveMembership(record()) }
+        val authority = HomeSessionAuthority(
+            coordinator = coordinator,
+            membershipStore = store,
+            identityProvider = { signer },
+            clientFactory = { _, _ -> fakeClient },
+            monotonicClock = { 0L },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        val first = authority.ensureAuthenticated(anchor).getOrThrow()
+        coVerify(exactly = 1) { coordinator.authenticate(anchor, any()) }
+
+        // Same serial and roles, but the Home reissued the certificate with a
+        // different signed issue time: the old token cannot carry its
+        // guarantees even though serial and roles still match.
+        store.saveMembership(
+            record().copy(
+                membership = membership.copy(issuedAt = "2026-11-18T12:00:01Z"),
+                storedAtMillis = 2L,
+                sequence = 2L,
+            ),
+        )
+
+        val second = authority.ensureAuthenticated(anchor).getOrThrow()
+        coVerify(exactly = 2) { coordinator.authenticate(anchor, any()) }
+        assertTrue(second.generation > first.generation)
+        assertEquals(2L, second.membershipSerial)
+        assertEquals(setOf("mobile_player", "remote_controller", "sync_client"), second.roles)
+    }
+
+    @Test
+    fun `certificate replaced while the token is in flight is not published`() = runTest {
+        val fakeClient = mockk<LinkClient>(relaxed = true)
+        every { fakeClient.isHomeSessionValid(any()) } returns true
+        val coordinator = mockk<HomeEnrollmentCoordinator>()
+        val gate = CompletableDeferred<Unit>()
+        coEvery { coordinator.authenticate(anchor, any()) } coAnswers {
+            gate.await()
+            HomeEnrollmentCoordinator.AuthOutcome.Authenticated(3600)
+        }
+        val store = FakePersistence().apply { saveMembership(record()) }
+        val authority = HomeSessionAuthority(
+            coordinator = coordinator,
+            membershipStore = store,
+            identityProvider = { signer },
+            clientFactory = { _, _ -> fakeClient },
+            monotonicClock = { 0L },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        val pending = async { authority.ensureAuthenticated(anchor) }
+        runCurrent()
+        // Same serial and roles; only the signed issue time changed while the
+        // token request was in flight.
+        store.saveMembership(
+            record().copy(
+                membership = membership.copy(issuedAt = "2026-11-18T12:00:01Z"),
+                storedAtMillis = 2L,
+                sequence = 2L,
+            ),
+        )
+        gate.complete(Unit)
+
+        val result = pending.await()
+        assertEquals("MEMBERSHIP_SUPERSEDED", (result.exceptionOrNull() as HomeSessionException).code)
+        assertNull(authority.currentLease())
+        verify(exactly = 1) { fakeClient.close() }
+    }
+
+    @Test
+    fun `certificate replaced before publication is never bound to the token`() = runTest {
+        val fakeClient = mockk<LinkClient>(relaxed = true)
+        every { fakeClient.isHomeSessionValid(any()) } returns true
+        val coordinator = mockk<HomeEnrollmentCoordinator>()
+        coEvery { coordinator.authenticate(anchor, any()) } returns
+            HomeEnrollmentCoordinator.AuthOutcome.Authenticated(3600)
+        val base = FakePersistence().apply { saveMembership(record()) }
+        var loads = 0
+        val store = object : HomeMembershipPersistence by base {
+            override fun loadMembership(homeId: String): HomeMembershipStore.MembershipRecord? {
+                loads++
+                // The post-auth recheck sees the original certificate; the
+                // Home replaces it right before the lease is published.
+                if (loads == 2) {
+                    base.saveMembership(
+                        record().copy(
+                            membership = membership.copy(signature = "swapped-before-publish"),
+                            storedAtMillis = 2L,
+                            sequence = 2L,
+                        ),
+                    )
+                }
+                return base.loadMembership(homeId)
+            }
+        }
+        val authority = HomeSessionAuthority(
+            coordinator = coordinator,
+            membershipStore = store,
+            identityProvider = { signer },
+            clientFactory = { _, _ -> fakeClient },
+            monotonicClock = { 0L },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        val result = authority.ensureAuthenticated(anchor)
+
+        assertEquals("MEMBERSHIP_SUPERSEDED", (result.exceptionOrNull() as HomeSessionException).code)
+        assertNull(authority.currentLease())
+        assertEquals(2, loads)
+        verify(exactly = 1) { fakeClient.close() }
+    }
+
     private fun record() = HomeMembershipStore.MembershipRecord(
         homeId = homeId,
         sourceMichiId = serverMichiId,
@@ -428,6 +548,13 @@ class HomeSessionAuthorityTest {
         override fun savePending(pending: HomeMembershipStore.PendingEnrollment): Boolean {
             pendings[pending.homeId] = pending; return true
         }
+        override fun savePendingAndResetOutcome(
+            pending: HomeMembershipStore.PendingEnrollment,
+        ): Boolean = synchronized(this) {
+            if (!savePending(pending)) return@synchronized false
+            clearLastOutcome(pending.homeId)
+            true
+        }
         override fun loadPending(homeId: String): HomeMembershipStore.PendingEnrollment? = pendings[homeId]
         override fun clearPending(homeId: String): Boolean { pendings.remove(homeId); return true }
         override fun clearPendingIf(homeId: String, expectedRequestId: String): Boolean {
@@ -437,6 +564,37 @@ class HomeSessionAuthorityTest {
         }
         override fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean {
             memberships[record.homeId] = record; return true
+        }
+        override fun saveMembershipIf(
+            homeId: String,
+            expectedRequestId: String,
+            record: HomeMembershipStore.MembershipRecord,
+        ): MembershipWriteResult = synchronized(this) {
+            val plan = planMembershipApproval(
+                homeId, expectedRequestId, record,
+                pendings[homeId], memberships[homeId], outcomes[homeId],
+            )
+            if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
+            memberships[homeId] = record
+            if (plan.clearPending) pendings.remove(homeId)
+            if (plan.clearOutcome) outcomes.remove(homeId)
+            MembershipWriteResult.SAVED
+        }
+        override fun saveTerminalEnrollmentIf(
+            homeId: String,
+            expectedRequestId: String,
+            outcome: HomeMembershipStore.LastEnrollmentOutcome,
+        ): MembershipWriteResult = synchronized(this) {
+            val plan = planTerminalEnrollment(
+                homeId, expectedRequestId, outcome,
+                pendings[homeId], memberships[homeId], outcomes[homeId],
+            )
+            if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
+            if (plan.clearPending) {
+                pendings.remove(homeId)
+                outcomes[homeId] = outcome
+            }
+            MembershipWriteResult.SAVED
         }
         override fun loadMembership(homeId: String): HomeMembershipStore.MembershipRecord? = memberships[homeId]
         override fun clearMembership(homeId: String): Boolean {

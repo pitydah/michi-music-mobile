@@ -79,9 +79,18 @@ class PlaybackReauthTest {
         )
         val freshLease = oldLease.copy(client = fresh, generation = 2)
         val homeSession = mockk<HomeSessionAuthority>(relaxed = true)
-        every { homeSession.currentLease(any()) } returns oldLease
-        coEvery { homeSession.ensureAuthenticated(anchor) } returnsMany
-            listOf(Result.success(oldLease), Result.success(freshLease))
+        var currentLease = oldLease
+        var authentications = 0
+        every { homeSession.currentLease(any()) } answers { currentLease }
+        coEvery { homeSession.ensureAuthenticated(anchor) } answers {
+            authentications += 1
+            if (authentications == 1) {
+                Result.success(oldLease)
+            } else {
+                currentLease = freshLease
+                Result.success(freshLease)
+            }
+        }
         val registry = mockk<PairedDeviceRegistry>(relaxed = true)
         every { registry.getAllDevices() } returns emptyList()
         every { registry.getDevice("remote_1") } returns PairedDevice(

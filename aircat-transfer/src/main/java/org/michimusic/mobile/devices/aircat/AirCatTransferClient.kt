@@ -1,6 +1,7 @@
 package org.michimusic.mobile.devices.aircat
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -152,12 +153,43 @@ class DefaultAirCatTransferClient(
     private val clientScope = kotlinx.coroutines.CoroutineScope(Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
     private val resumeScheduler = AirCatResumeScheduler(clientScope, resumeLease)
 
+    /**
+     * A Home-bound lease never stores its bearer in the legacy `deviceToken`
+     * field: `michi_home_` tokens live only in the verified Home session. For
+     * that path the caller has already verified the signed grant, the enrolled
+     * TLS pin and the source anchor; a valid Home session for the same server
+     * authorizes the peer without a legacy registry token.
+     */
+    private fun homeSessionAuthorizes(remoteId: String, linkClient: LinkClient): Boolean =
+        linkClient.isHomeSessionValid() && linkClient.homeSessionServer == remoteId
+
+    /**
+     * A local revocation is authoritative: a still-valid Home session or a
+     * legacy token must never re-grant a peer the registry has revoked.
+     */
+    private fun peerRevoked(remoteId: String): Boolean =
+        peerTrust.status(remoteId) == PeerPairingStatus.REVOKED
+
+    private fun peerAuthorized(remoteId: String, linkClient: LinkClient): Boolean =
+        !peerRevoked(remoteId) &&
+            (homeSessionAuthorizes(remoteId, linkClient) ||
+                peerTrust.matchesSessionToken(remoteId, linkClient.deviceToken))
+
+    private fun peerStatus(remoteId: String, linkClient: LinkClient): PeerPairingStatus =
+        if (peerRevoked(remoteId)) {
+            PeerPairingStatus.REVOKED
+        } else if (homeSessionAuthorizes(remoteId, linkClient)) {
+            PeerPairingStatus.PAIRED_UNVERIFIED
+        } else {
+            peerTrust.status(remoteId)
+        }
+
     /** A23: recheck local pairing and expiry at meaningful file/commit boundaries.
      * This is NOT TLS/Ed25519 proof, nor a background revocation subscription.
      */
     private fun continuityRefusal(
         remoteId: String,
-        token: String,
+        linkClient: LinkClient,
         transferId: String,
         expiresAt: Long = 0L,
         sourceBaseUrl: String? = null,
@@ -170,8 +202,8 @@ class DefaultAirCatTransferClient(
         }
         val now = clock()
         val refusal = AirCatRuntimeGuardPolicy.refuse(
-            pairing = peerTrust.status(remoteId),
-            sessionTokenMatches = peerTrust.matchesSessionToken(remoteId, token),
+            pairing = peerStatus(remoteId, linkClient),
+            sessionTokenMatches = peerAuthorized(remoteId, linkClient),
             nowMillis = now,
             expiresAtMillis = expiresAt,
             cancelled = cancelledTransferIds.contains(transferId),
@@ -186,6 +218,35 @@ class DefaultAirCatTransferClient(
             AirCatRuntimeGuardPolicy.Refusal.REVOKED -> AirCatException.RevokedPeer(remoteId)
             AirCatRuntimeGuardPolicy.Refusal.UNAUTHORIZED -> AirCatException.UnauthorizedPeer(remoteId)
             null -> null
+        }
+    }
+
+    /**
+     * A user cancellation is a terminal decision, unlike a recoverable network
+     * failure: the partial bytes and their checkpoint are discarded so the
+     * cancelled transfer can never be resumed or mistaken for recoverable state.
+     */
+    private suspend fun discardCancelledPartial(temp: File, checkpointKey: String) {
+        // The caller is usually already cancelled. A plain suspend delete would
+        // throw at its first suspension and leave a falsely recoverable row.
+        withContext(NonCancellable) {
+            val repo = checkpointRepository
+            // Persist the terminal decision before touching bytes. A failed
+            // unlink must never turn cancellation back into a resumable partial.
+            runCatching {
+                if (repo?.getCheckpoint(checkpointKey) != null) {
+                    repo.updateProgress(
+                        checkpointKey,
+                        0L,
+                        0L,
+                        org.michimusic.core.models.TransferStatus.CANCELLED,
+                    )
+                }
+            }
+            runCatching { if (temp.exists()) temp.delete() }
+            // Cleanup is best-effort; the tombstone written above stays if the
+            // final delete fails, so recovery and resume can never adopt it.
+            runCatching { repo?.deleteCheckpoint(checkpointKey) }
         }
     }
 
@@ -420,7 +481,7 @@ class DefaultAirCatTransferClient(
         // A22: directly-invoked AirCat clients must not bypass the session/registry
         // binding already checked by the Devices coordinator. This is local token
         // consistency, not proof of an authenticated TLS or Ed25519 remote peer.
-        if (!peerTrust.matchesSessionToken(intent.sourceMichiId, linkClient.deviceToken)) {
+        if (!peerAuthorized(intent.sourceMichiId, linkClient)) {
             val err = AirCatException.UnauthorizedPeer(intent.sourceMichiId)
             emitEvent(intent.transferId, 0, manifest.totalTracks, 0L, manifest.totalBytes,
                 AirCatTransferState.FAILED, error = err.message, onProgress = onProgress)
@@ -456,7 +517,7 @@ class DefaultAirCatTransferClient(
             progressLedger.authorizeRestart(intent.transferId) // explicit accepted new attempt
             emitEvent(intent.transferId, 0, manifest.totalTracks, 0L, manifest.totalBytes, AirCatTransferState.TRANSFERRING, onProgress = onProgress)
             for ((index, item) in manifest.items.withIndex()) {
-                continuityRefusal(intent.sourceMichiId, linkClient.deviceToken,
+                continuityRefusal(intent.sourceMichiId, linkClient,
                     intent.transferId, minOf(intent.expiresAt, verifiedGrant.expiresAtMillis),
                     sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                     return@withContext rejectedAtBoundary(
@@ -519,6 +580,17 @@ class DefaultAirCatTransferClient(
                 // final location and checkpoint counters must all corroborate.
                 val existingCp = checkpointRepository?.getCheckpoint(effectiveKey)
                     ?: checkpointRepository?.getCheckpoint(legacyKey)
+                if (existingCp?.transferState == org.michimusic.core.models.TransferStatus.CANCELLED &&
+                    existingCp.transferId == intent.transferId
+                ) {
+                    // A persisted cancellation is terminal even after a new
+                    // client/process: do not replace its tombstone with DOWNLOADING.
+                    val refusal = AirCatException.ProtocolError("AIRC_CANCELLED_TRANSFER_REQUIRES_NEW_INTENT")
+                    emitEvent(intent.transferId, index, manifest.totalTracks, transferredBytesAcc,
+                        manifest.totalBytes, AirCatTransferState.CANCELLED,
+                        error = refusal.message, onProgress = onProgress)
+                    return@withContext Result.failure(refusal)
+                }
                 val existingLocationProven = libraryRepository?.getLocationsForTrack(item.logicalTrackId)?.any { location ->
                     location.uri == finalCandidate.absolutePath &&
                         location.type == TrackLocationType.SYNCED_MANAGED &&
@@ -629,18 +701,33 @@ class DefaultAirCatTransferClient(
                     isCancelled = { cancelledTransferIds.contains(intent.transferId) },
                     isPaused = { pausedTransferIds.contains(intent.transferId) },
                     verifyTrust = {
-                        continuityRefusal(intent.sourceMichiId, linkClient.deviceToken,
+                        continuityRefusal(intent.sourceMichiId, linkClient,
                             intent.transferId, minOf(intent.expiresAt, verifiedGrant.expiresAtMillis),
                             sourceBaseUrl = linkClient.baseUrl)
                     },
                 )
-                val downloadResult = linkClient.pinnedOriginalFileSource(
-                    verifiedGrant.tlsPin, grantHeader,
-                ).use { source ->
-                    transferManager.downloadTrack(source, downloadItem,
-                        beforeWrite = continuity::beforeWrite, beforeCommit = continuity::beforeCommit)
+                val downloadResult = try {
+                    linkClient.pinnedOriginalFileSource(
+                        verifiedGrant.tlsPin, grantHeader,
+                    ).use { source ->
+                        transferManager.downloadTrack(source, downloadItem,
+                            beforeWrite = continuity::beforeWrite,
+                            beforeCommit = continuity::beforeCommit)
+                    }
+                } catch (cancelled: CancellationException) {
+                    // A cancelled job unwinds at its next suspension and never
+                    // reaches the failure branches below. Discard the partial and
+                    // its checkpoint here so a user cancel cannot leave a phantom resume.
+                    if (cancelledTransferIds.contains(intent.transferId)) {
+                        discardCancelledPartial(tempCandidate, effectiveKey)
+                    }
+                    throw cancelled
                 }
                 if (cancelledTransferIds.contains(intent.transferId)) {
+                    // A user cancellation is terminal, not a resumable network
+                    // failure: the preserved partial and its checkpoint must not
+                    // survive as a phantom resume.
+                    discardCancelledPartial(tempCandidate, effectiveKey)
                     emitEvent(intent.transferId, index, manifest.totalTracks, transferredBytesAcc, manifest.totalBytes, AirCatTransferState.CANCELLED, onProgress = onProgress)
                     return@withContext Result.failure(AirCatException.ProtocolError("Transferencia cancelada por el usuario"))
                 }
@@ -651,6 +738,7 @@ class DefaultAirCatTransferClient(
                 if (downloadResult.isFailure) {
                     val ex = downloadResult.exceptionOrNull() ?: Exception("Error descargando pista ${item.logicalTrackId}")
                     if (ex is CancellationException || cancelledTransferIds.contains(intent.transferId)) {
+                        discardCancelledPartial(tempCandidate, effectiveKey)
                         emitEvent(intent.transferId, index, manifest.totalTracks, transferredBytesAcc, manifest.totalBytes, AirCatTransferState.CANCELLED, onProgress = onProgress)
                         return@withContext Result.failure(AirCatException.ProtocolError("Transferencia cancelada por el usuario"))
                     }
@@ -672,7 +760,7 @@ class DefaultAirCatTransferClient(
                 val finalFile = downloadResult.getOrThrow()
                 // A23: a peer revoked during streaming must not be registered
                 // into Room or declared committed merely because SHA passed.
-                continuityRefusal(intent.sourceMichiId, linkClient.deviceToken,
+                continuityRefusal(intent.sourceMichiId, linkClient,
                     intent.transferId, minOf(intent.expiresAt, verifiedGrant.expiresAtMillis),
                     sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                     return@withContext rejectedAtBoundary(
@@ -776,7 +864,7 @@ class DefaultAirCatTransferClient(
                         manifest.totalBytes, AirCatTransferState.FAILED, error = err.message, onProgress = onProgress)
                     return@withContext Result.failure(err)
                 }
-                continuityRefusal(intent.sourceMichiId, linkClient.deviceToken,
+                continuityRefusal(intent.sourceMichiId, linkClient,
                     intent.transferId, minOf(intent.expiresAt, verifiedGrant.expiresAtMillis),
                     sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                     return@withContext rejectedAtBoundary(
@@ -978,9 +1066,14 @@ class DefaultAirCatTransferClient(
         if (!signedGrantSecurity.enrolledSourceReady(remoteDeviceId, linkClient.baseUrl)) {
             return@withContext Result.failure(AirCatException.RevokedPeer(remoteDeviceId))
         }
+        // A local registry revocation is authoritative even while a Home session
+        // is still valid: a session cannot resurrect revoked peer privileges.
+        if (peerStatus(remoteDeviceId, linkClient) == PeerPairingStatus.REVOKED) {
+            return@withContext Result.failure(AirCatException.RevokedPeer(remoteDeviceId))
+        }
         // AM2: use the registry adapter; never expose the stored token to AirCat.
-        if (peerTrust.status(remoteDeviceId) != PeerPairingStatus.PAIRED_UNVERIFIED ||
-            !peerTrust.matchesSessionToken(remoteDeviceId, linkClient.deviceToken)) {
+        if (peerStatus(remoteDeviceId, linkClient) != PeerPairingStatus.PAIRED_UNVERIFIED ||
+            !peerAuthorized(remoteDeviceId, linkClient)) {
             return@withContext Result.failure(AirCatException.UnauthorizedPeer(remoteDeviceId))
         }
 
@@ -988,8 +1081,9 @@ class DefaultAirCatTransferClient(
         // A24: the explicit user's allowed subset applies to ALL repair types,
         // including COMPLETED and COMMITTING journal cleanup (not only downloads).
         val selected = allCheckpoints.filter { cp ->
-            AirCatRecoveryAuthorizationPolicy.permits(
-                cp, remoteDeviceId, authorizedTrackIds, authorizedCriteria)
+            cp.transferState != org.michimusic.core.models.TransferStatus.CANCELLED &&
+                AirCatRecoveryAuthorizationPolicy.permits(
+                    cp, remoteDeviceId, authorizedTrackIds, authorizedCriteria)
         }
         // A33: validate the ENTIRE explicit repair selection before writing
         // Room/journals, not just its byte total. Reject duplicate destinations,
@@ -1013,7 +1107,7 @@ class DefaultAirCatTransferClient(
                 return@withContext Result.failure(AirCatException.ProtocolError(
                     "AirCat: checkpoint FAILED posee journal; requiere inspección manual"))
             }
-            continuityRefusal(remoteDeviceId, linkClient.deviceToken, cp.transferId,
+            continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
                 sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                 return@withContext rejectedAtBoundary(
                     cp.transferId, 0, selected.size, 0L, 0L, refusal, onProgress)
@@ -1058,7 +1152,7 @@ class DefaultAirCatTransferClient(
             }
             // Re-check revocation and the presented Link token AFTER all journal
             // hashing and Room reads, immediately before releasing the backup.
-            continuityRefusal(remoteDeviceId, linkClient.deviceToken, cp.transferId,
+            continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
                 sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                 return@withContext rejectedAtBoundary(
                     cp.transferId, 0, selected.size, 0L, 0L, refusal, onProgress)
@@ -1136,6 +1230,56 @@ class DefaultAirCatTransferClient(
         var allItemsChecksumVerified = true
         val allItemsLibraryCommitted = true
 
+        // The authorized recovery selection already passed full path preflight.
+        // Persist cancellation BEFORE attempting byte cleanup. A failed unlink
+        // must never turn a terminal decision into a resumable partial. Leave
+        // promoted journals/rollback sidecars intact for explicit repair.
+        suspend fun terminalizeCancelledRecovery(transferId: String): Result<Unit> =
+            withContext(NonCancellable) {
+                runCatching {
+                    pendingCheckpoints.filter { it.transferId == transferId }.forEach { planned ->
+                        val current = repo.getCheckpoint(planned.transferKey) ?: return@forEach
+                        check(current.transferId == planned.transferId &&
+                            current.remoteDeviceId == planned.remoteDeviceId &&
+                            current.sourceLibraryId == planned.sourceLibraryId &&
+                            current.destinationLibraryId == planned.destinationLibraryId &&
+                            current.trackId == planned.trackId && current.remoteTrackId == planned.remoteTrackId &&
+                            current.tempFilePath == planned.tempFilePath && current.finalFilePath == planned.finalFilePath &&
+                            current.expectedSize == planned.expectedSize &&
+                            current.expectedSha256.equals(planned.expectedSha256, ignoreCase = true)) {
+                            "AIRC_CANCEL_CHECKPOINT_CHANGED"
+                        }
+                        // A track already durably published before cancellation
+                        // keeps its valid receipt. Never undo an existing commit.
+                        if (current.transferState == org.michimusic.core.models.TransferStatus.COMPLETED) return@forEach
+                        repo.updateProgress(planned.transferKey, 0L, 0L,
+                            org.michimusic.core.models.TransferStatus.CANCELLED)
+                        check(repo.getCheckpoint(planned.transferKey)?.transferState ==
+                            org.michimusic.core.models.TransferStatus.CANCELLED) {
+                            "AIRC_CANCEL_TOMBSTONE_NOT_DURABLE"
+                        }
+                        if (!transferManager.hasPendingRecovery(File(planned.finalFilePath))) {
+                            runCatching {
+                                val partial = File(planned.tempFilePath)
+                                if (partial.exists()) partial.delete()
+                            }
+                        }
+                    }
+                }
+            }
+
+        suspend fun cancelledRecovery(transferId: String, index: Int): Result<List<File>> {
+            val durable = terminalizeCancelledRecovery(transferId)
+            if (durable.isFailure) {
+                val refusal = AirCatException.ProtocolError("AIRC_CANCEL_TOMBSTONE_NOT_DURABLE")
+                emitEvent(transferId, index, pendingCheckpoints.size, bytesAccumulated, totalExpectedBytes,
+                    AirCatTransferState.FAILED, error = refusal.message, onProgress = onProgress)
+                return Result.failure(refusal)
+            }
+            return rejectedAtBoundary(transferId, index, pendingCheckpoints.size, bytesAccumulated,
+                totalExpectedBytes, AirCatException.ProtocolError("Transferencia cancelada por el usuario"), onProgress)
+        }
+
         pendingCheckpoints.forEachIndexed { index, cp ->
             val strictRefusal = AirCatStrictFilePolicy.refusal(
                 cp.remoteTrackId, cp.expectedSize, cp.expectedSha256)
@@ -1148,8 +1292,11 @@ class DefaultAirCatTransferClient(
                 return@withContext Result.failure(AirCatException.InvalidManifestStructure(
                     "Checkpoint de recuperación incompleto o de otro dispositivo"))
             }
+            if (cancelledTransferIds.contains(cp.transferId)) {
+                return@withContext cancelledRecovery(cp.transferId, index)
+            }
             // Revocation or token change since recovery start blocks this item.
-            continuityRefusal(remoteDeviceId, linkClient.deviceToken, cp.transferId,
+            continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
                 minOf(resumeIntent.expiresAt, verifiedResume.expiresAtMillis),
                 sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                 return@withContext rejectedAtBoundary(
@@ -1193,21 +1340,44 @@ class DefaultAirCatTransferClient(
                 isCancelled = { cancelledTransferIds.contains(cp.transferId) },
                 isPaused = { pausedTransferIds.contains(cp.transferId) },
                 verifyTrust = {
-                    continuityRefusal(remoteDeviceId, linkClient.deviceToken, cp.transferId,
+                    continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
                         minOf(resumeIntent.expiresAt, verifiedResume.expiresAtMillis),
                         sourceBaseUrl = linkClient.baseUrl)
                 },
             )
-            val downloadResult = linkClient.pinnedOriginalFileSource(
-                verifiedResume.tlsPin, resumeGrantHeader,
-            ).use { source ->
-                transferManager.downloadTrack(source, downloadItem,
-                    beforeWrite = continuity::beforeWrite, beforeCommit = continuity::beforeCommit)
+            // The progress callback may itself be the user-cancellation boundary.
+            if (cancelledTransferIds.contains(cp.transferId)) {
+                return@withContext cancelledRecovery(cp.transferId, index)
+            }
+            val downloadResult = try {
+                linkClient.pinnedOriginalFileSource(
+                    verifiedResume.tlsPin, resumeGrantHeader,
+                ).use { source ->
+                    transferManager.downloadTrack(source, downloadItem,
+                        beforeWrite = continuity::beforeWrite, beforeCommit = continuity::beforeCommit)
+                }
+            } catch (cancelled: CancellationException) {
+                // Lifecycle cancellation is not a user decision: preserve its
+                // checkpoint. Only explicit cancellation terminalizes the plan.
+                if (cancelledTransferIds.contains(cp.transferId)) {
+                    terminalizeCancelledRecovery(cp.transferId).exceptionOrNull()?.let { cancelled.addSuppressed(it) }
+                }
+                throw cancelled
+            }
+            if (cancelledTransferIds.contains(cp.transferId)) {
+                return@withContext cancelledRecovery(cp.transferId, index)
             }
             if (downloadResult.isFailure) {
                 val ex = downloadResult.exceptionOrNull() ?: Exception("Error reanudando ${cp.trackId}")
+                if (ex is CancellationException) throw ex
                 val tempCandidate = File(cp.tempFilePath)
                 val preservedBytes = if (tempCandidate.exists()) tempCandidate.length() else 0L
+                if (pausedTransferIds.contains(cp.transferId)) {
+                    repo.updateProgress(cp.transferKey, preservedBytes,
+                        minOf(cp.verifiedBytes, preservedBytes), org.michimusic.core.models.TransferStatus.PAUSED)
+                    return@withContext rejectedAtBoundary(cp.transferId, index, pendingCheckpoints.size,
+                        bytesAccumulated, totalExpectedBytes, AirCatException.ProtocolError("Transferencia pausada"), onProgress)
+                }
                 repo.updateProgress(
                     transferKey = cp.transferKey,
                     receivedBytes = preservedBytes,
@@ -1229,7 +1399,7 @@ class DefaultAirCatTransferClient(
 
             val finalFile = downloadResult.getOrThrow()
             // A23: never import a file after revocation during its network stream.
-            continuityRefusal(remoteDeviceId, linkClient.deviceToken, cp.transferId,
+            continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
                 minOf(resumeIntent.expiresAt, verifiedResume.expiresAtMillis),
                 sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                 return@withContext rejectedAtBoundary(
@@ -1275,6 +1445,11 @@ class DefaultAirCatTransferClient(
                     remoteTrackId = cp.remoteTrackId,
                     availability = LocationAvailability.AVAILABLE,
                 )
+                // Recheck the user decision after metadata reads, immediately
+                // before Room publication. An already committed item is not undone.
+                if (cancelledTransferIds.contains(cp.transferId)) {
+                    return@withContext cancelledRecovery(cp.transferId, index)
+                }
                 try {
                     library.registerTrackWithLocation(
                         identity = trackIdentity,
@@ -1317,7 +1492,7 @@ class DefaultAirCatTransferClient(
                 return@withContext Result.failure(AirCatException.ProtocolError(
                     "Checkpoint de recuperación inconsistente: no se declara completado"))
             }
-            continuityRefusal(remoteDeviceId, linkClient.deviceToken, cp.transferId,
+            continuityRefusal(remoteDeviceId, linkClient, cp.transferId,
                 minOf(resumeIntent.expiresAt, verifiedResume.expiresAtMillis),
                 sourceBaseUrl = linkClient.baseUrl)?.let { refusal ->
                 return@withContext rejectedAtBoundary(

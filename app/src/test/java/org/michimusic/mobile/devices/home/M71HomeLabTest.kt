@@ -472,6 +472,9 @@ class M71HomeLabTest {
             this.pending[pending.homeId] = pending
             return true
         }
+        override fun savePendingAndResetOutcome(
+            pending: HomeMembershipStore.PendingEnrollment,
+        ): Boolean = savePending(pending)
         override fun loadPending(homeId: String) = pending[homeId]
         override fun clearPending(homeId: String): Boolean {
             pending.remove(homeId)
@@ -486,6 +489,33 @@ class M71HomeLabTest {
         override fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean {
             memberships[record.homeId] = record
             return true
+        }
+        override fun saveMembershipIf(
+            homeId: String,
+            expectedRequestId: String,
+            record: HomeMembershipStore.MembershipRecord,
+        ): MembershipWriteResult = synchronized(this) {
+            val plan = planMembershipApproval(
+                homeId, expectedRequestId, record,
+                pending[homeId], memberships[homeId], null,
+            )
+            if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
+            memberships[homeId] = record
+            if (plan.clearPending) pending.remove(homeId)
+            MembershipWriteResult.SAVED
+        }
+        override fun saveTerminalEnrollmentIf(
+            homeId: String,
+            expectedRequestId: String,
+            outcome: HomeMembershipStore.LastEnrollmentOutcome,
+        ): MembershipWriteResult = synchronized(this) {
+            val plan = planTerminalEnrollment(
+                homeId, expectedRequestId, outcome,
+                pending[homeId], memberships[homeId], null,
+            )
+            if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
+            if (plan.clearPending) pending.remove(homeId)
+            MembershipWriteResult.SAVED
         }
         override fun loadMembership(homeId: String) = memberships[homeId]
         override fun readMembershipState(homeId: String): MembershipRead =

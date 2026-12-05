@@ -42,8 +42,9 @@ val playerModule = module {
             connectionManager = get(),
             linkDiscovery = get(),
             registry = get(),
-            homeTrust = getOrNull(),
-            homeSession = getOrNull(),
+            homeTrust = get(),
+            homeSession = get(),
+            homeEndpointRebinder = get(),
         ).also { it.startDeviceObservation() }
     }
 }

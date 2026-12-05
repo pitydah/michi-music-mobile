@@ -1,8 +1,24 @@
 # R1.7.3.2 — Mobile Test Report (FINAL CLOSURE)
 
-## Integrated master — 2026-12-02
+## T5-HARDENING-01 — 2026-12-05
 
-> **CURRENT_STATE.** Las secciones siguientes son `HISTORICAL_ONLY`.
+> **CURRENT_STATE.** Candidato en `fix/r1732-post-merge-final-convergence`, HEAD funcional `e4a13617`, PR #34. Servidor definitivo `3511ecbdececd58ef68d1035aa75838cf807d1dd`, imagen `michi-micro-server:r1.7.3.2-3511ecbdec`. El parche externo T5 se verificó (SHA-256 `2836fe4c…`) y se aplicó sobre `d37e31d9`; después se corrigieron dos defectos reales: el manager ignoraba `queue_transferred` (el servidor definitivo no emite `queue_changed`) y la cancelación de recuperación persistente debía escribir el tombstone antes de borrar el parcial. Evidencia Gradle/lab: política 13/13, publication fence 8/8, manager 40/40, AirCat unit; Control real **9/9** (run 0042), AirCat real **10/10** (run 0043, incluida f03 de cancelación persistente), Koin graph PASS (run 0044), regresión JVM completa PASS (run 0047, 206 s). CI funcional `47459895725` PASS 9/9 (attempt 1) en `e4a13617`.
+- **versionCode:** **933**; `versionName` `0.1.0-alpha` / `0.1.0-alpha-fdroid`.
+- **APK:** Normal `48a30c8b…`, F-Droid `42cede44…`, ZimaOS-CA `aa97bc88…`, Frozen-lab `4d9b8bbd…`; firmante `ffc9339e…`; install/launch PASS (PID 19418).
+- **Histórico:** **19/20 (95 %)**; H20 físico BLOCKED_HARDWARE; 19/19 realizable sin hardware.
+
+## Final Ascension IV — 2026-12-04 (HISTORICAL_ONLY)
+
+> **CURRENT_STATE.** Candidato de producción en `fix/r1732-post-merge-final-convergence`, HEAD funcional `43a04f71`, PR #34 DRAFT. Servidor definitivo `3511ecbdececd58ef68d1035aa75838cf807d1dd`, imagen `michi-micro-server:r1.7.3.2-3511ecbdec`. P01 corrige el binding Koin real (`AirCatHomeEnrollmentStore` es `HomeEndpointRebinder`; `PlayerModule` usa `get()`); P02 añade reintentos con backoff/cooldown; P04 ordena snapshots y confirma la pista efectivamente reproducida; P05 añade la barrera de epoch tras `transferQueue` para que un handoff superado nunca envíe `play`; P06 clase AirCat completa 7/7; P07 CI definitivo **47383671524 9/9 PASS**. Control real 7/7 (run 0008) y AirCat real 7/7 (run 0010) en lab `19b8f6d5`; descubrimiento→rebind automático por el manager Koin (run 0022); cambio real de IP (run 0019). APK **926** Normal/F-Droid/ZimaOS-CA/Frozen-lab, firmante `ffc9339e…`, install/launch PASS (PID 7994). Histórico **19/20 (95 %)**; físicos BLOCKED_HARDWARE.
+- **versionCode:** **926**; `versionName` `0.1.0-alpha` / `0.1.0-alpha-fdroid`.
+
+## Final Ascension III — 2026-12-04 (HISTORICAL_ONLY)
+
+> **CURRENT_STATE.** Candidato final en `fix/r1732-post-merge-final-convergence`, HEAD funcional `aac187ba` (docs `d3d6a1ff`), PR #34 DRAFT. Servidor definitivo `3511ecbdececd58ef68d1035aa75838cf807d1dd`, imagen `michi-micro-server:r1.7.3.2-3511ecbdec`, CI Micro `47003289233` 23/23 PASS. AirCat real 0101/0103/0105/0106/0107 y F01 0166/0168; Control/SSE/handoff/restart/endpoint real 0188 7/7. Regresión JVM 0189 PASS (214 s). APK 914 Normal/F-Droid/ZimaOS-CA/Frozen-lab, firmante `ffc9339e…`, install/launch PASS (PID 5621). Histórico actual **19/20 (95 %)**; físicos siguen BLOCKED_HARDWARE. CI final pendiente en el cierre de este informe.
+
+## Integrated master — 2026-12-02 (HISTORICAL_ONLY)
+
+> **HISTORICAL_ONLY.** Las secciones siguientes describen el cierre de `16f2d63b` y no el candidato final.
 
 - **master:** `16f2d63b7a48b1b1d8d5d92e51560c3160439f8a`; merge commit de PR #33 con padres `55ab42bc` + `18da49e3`.
 - **PR #33:** MERGED el `2026-12-02T21:30:06Z`; 45 commits, 96 files.

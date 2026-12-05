@@ -8,6 +8,7 @@ import org.michimusic.mobile.devices.aircat.AirCatTransferClient
 import org.michimusic.mobile.devices.aircat.DefaultAirCatTransferClient
 import org.michimusic.mobile.devices.aircat.AirCatHomeAuthorityProvider
 import org.michimusic.mobile.devices.aircat.AirCatSignedGrantSecurity
+import org.michimusic.mobile.devices.aircat.HomeEndpointRebinder
 
 val syncModule = module {
     // The file executor is owned by :aircat-transfer, not by :michi-link-client.
@@ -35,6 +36,11 @@ val syncModule = module {
         )
     }
     single<AirCatHomeAuthorityProvider> {
+        get<org.michimusic.mobile.devices.aircat.AirCatHomeEnrollmentStore>()
+    }
+    // The endpoint rebinder must be the same enrolled store: a second instance would
+    // carry different trust state and could repin an anchor the app never enrolled.
+    single<HomeEndpointRebinder> {
         get<org.michimusic.mobile.devices.aircat.AirCatHomeEnrollmentStore>()
     }
     single { AirCatSignedGrantSecurity(get()) }

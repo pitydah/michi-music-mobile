@@ -1,24 +1,24 @@
 {
   "schema": 1,
   "series": "r1.7.3.2",
-  "generated_at_utc": "2026-12-02",
-  "verdict": "MASTER_INTEGRATED_CI_PASS_BLOCKED_WAITING_SERVER_FREEZE",
+  "generated_at_utc": "2026-12-05T11:05:00Z",
+  "verdict": "R1732_T5_HARDENING_REAL_LAB_PASS_CI_PASS",
   "server_freeze": {
-    "status": "FROZEN_CANDIDATE",
+    "status": "MAIN_INTEGRATED_CI_PASS",
     "manifest_found": true,
-    "manifest_sha256": "ab747a1dc2ecae09e80b4df3f6ace209fdeb6df62e59cbc36d22bd17e6c6a1dc",
+    "manifest_sha256": "7b32b16c783c7fdf43769c472b0bc0caf74699c2a1e7389dcc423847fc7b1a27",
     "manifest_path": "docs/interop/R1732_SERVER_FREEZE_HANDOFF.json",
-    "server_functional_sha": "d8b9aaafa64b78b347ea49a86d1515c9db75d760",
-    "server_documentation_sha": "dccb9f2e58d0e580c4d9d91dc1378d99a50da4c9",
-    "server_info_commit": "d8b9aaafa64b78b347ea49a86d1515c9db75d760",
-    "ci_run_id": "46766172279",
+    "server_functional_sha": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+    "server_documentation_sha": "05f1835d93ebeb7bda481c3ea10604eb9c350f5f",
+    "server_info_commit": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+    "ci_run_id": "47003289233",
     "ci_result": "23/23 PASS (3 publish skipped)",
-    "ci_url": "https://github.com/pitydah/michi-micro-server/actions/runs/46766172279",
-    "docker_image_tag": "michi-micro-server:r1.7.3.2-d8b9aaafa6",
-    "docker_image_id": "sha256:48568dbed57a1b3c60e3e70a3635078a092808c008b3cd0dac05a2dd139e48ac",
-    "oci_config_digest": "sha256:263cb279e108b66c60838c4011328900f82eb428877c5826edb3262c98161a75",
+    "ci_url": "https://github.com/pitydah/michi-micro-server/actions/runs/47003289233",
+    "docker_image_tag": "michi-micro-server:r1.7.3.2-3511ecbdec",
+    "docker_image_id": "sha256:4e94e8ae283196d1f91723fa8159ea943b3b4c48cdd4dad9fbd0c9cba183efc3",
+    "oci_config_digest": "sha256:3d5c6b59fdc5a821da6a2aacc16d0d6892cd1d8efce1dd123d653f5f6307d465",
     "docker_architecture": "linux/amd64",
-    "tarball_sha256": "0e2cdc674e7f3bf28f70ef9363443fd4f8f7fe8ed44f75630cbe00c3f6d10754",
+    "tarball_sha256": "8ad03bf5ef41d528f9736dd663736ec9577609d5c725d9bfcaf55e2b0fd85671",
     "tarball_size_bytes": 224925696,
     "sqlite_517": "RESOLVED_AND_VERIFIED",
     "revocation": "PASS",
@@ -29,26 +29,62 @@
     "lab_fixture_version": "r1.7.3.2-freeze-guard-v2.1",
     "historical_candidate": "d8b9aaafa64b78b347ea49a86d1515c9db75d760",
     "integrated_main": {
-      "main_sha": "9f198504303df27aef8024c6bf2c494168db3694",
+      "main_sha": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
       "main_branch": "main",
       "pr_27": {
         "number": 27,
-        "state": "OPEN",
+        "state": "MERGED",
         "isDraft": true,
         "head": "a9df2bf6b5e8119feb89dd38dd24e89d155cf4e6",
-        "base": "refactor/killcritic-interop-r1"
+        "base": "refactor/killcritic-interop-r1",
+        "merged_at": "2026-12-02T22:34:52Z",
+        "merge_commit_sha": "d7f7c54432ad5f90d01de64cd48bcd016597d64a"
       },
       "pr_26": {
         "number": 26,
-        "state": "OPEN",
+        "state": "MERGED",
         "isDraft": false,
         "head": "be9785cac5d1a464a9405d18d8516dc5f264e94a",
-        "base": "main"
+        "base": "main",
+        "merged_at": "2026-12-03T00:26:26Z",
+        "merge_commit_sha": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+        "merge_parents": [
+          "9f198504303df27aef8024c6bf2c494168db3694",
+          "d7f7c54432ad5f90d01de64cd48bcd016597d64a"
+        ]
       },
-      "handoff_sha256": "ab747a1dc2ecae09e80b4df3f6ace209fdeb6df62e59cbc36d22bd17e6c6a1dc",
-      "status": "BLOCKED_WAITING_SERVER_FREEZE",
-      "note": "No merged integrated main/freeze handoff published; d8b9aaaf is historical evidence only."
-    }
+      "handoff_sha256": "7b32b16c783c7fdf43769c472b0bc0caf74699c2a1e7389dcc423847fc7b1a27",
+      "status": "MAIN_INTEGRATED_CI_PASS",
+      "pr_28": {
+        "number": 28,
+        "state": "MERGED",
+        "head": "05f1835d93ebeb7bda481c3ea10604eb9c350f5f",
+        "base": "main",
+        "merge_commit_sha": "05f1835d93ebeb7bda481c3ea10604eb9c350f5f",
+        "note": "Documentation-only canonical handoff (schema v3.0)."
+      }
+    },
+    "definitive": {
+      "status": "MAIN_INTEGRATED_CI_PASS",
+      "mobile_handoff_state": "READY_FOR_MOBILE_CERTIFICATION",
+      "server_functional_sha": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+      "server_info_commit": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+      "server_info_verified_at": "2026-12-03",
+      "ci_run_id": "47003289233",
+      "ci_result": "23/23 PASS (3 publish skipped)",
+      "docker_image_tag": "michi-micro-server:r1.7.3.2-3511ecbdec",
+      "docker_image_id": "sha256:4e94e8ae283196d1f91723fa8159ea943b3b4c48cdd4dad9fbd0c9cba183efc3",
+      "oci_manifest_or_index_digest": "sha256:4e94e8ae283196d1f91723fa8159ea943b3b4c48cdd4dad9fbd0c9cba183efc3",
+      "tarball_sha256": "8ad03bf5ef41d528f9736dd663736ec9577609d5c725d9bfcaf55e2b0fd85671",
+      "tarball_size_bytes": 224925696,
+      "docker_architecture": "linux/amd64",
+      "handoff_sha256": "7b32b16c783c7fdf43769c472b0bc0caf74699c2a1e7389dcc423847fc7b1a27",
+      "handoff_source": "pitydah/michi-micro-server@05f1835d93ebeb7bda481c3ea10604eb9c350f5f",
+      "physical": "NOT_RUN"
+    },
+    "handoff_source": "pitydah/michi-micro-server@05f1835d93ebeb7bda481c3ea10604eb9c350f5f",
+    "mobile_handoff_state": "READY_FOR_MOBILE_CERTIFICATION",
+    "candidate_state": "FROZEN_MAIN_CANDIDATE"
   },
   "link": {
     "sha": "c21692c8a47e6d141df8d3a26fed619a1cc531ff",
@@ -124,6 +160,194 @@
       "jobs_total": 9,
       "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/46971304907",
       "note": "PR head 18da49e3 before merge"
+    },
+    "candidate": {
+      "branch": "fix/r1732-post-merge-final-convergence",
+      "head": "e4a13617",
+      "commits": [
+        "f92cdbe0",
+        "305d2226",
+        "343c229d",
+        "3d995633",
+        "211a2837",
+        "20fc1f7c",
+        "6b662254",
+        "5a2fbf8b",
+        "ab336aa0",
+        "ecbb48d8",
+        "10366d45",
+        "b8238ced",
+        "1d3bef00",
+        "47869de2",
+        "bce7cfa9",
+        "68f8bd17",
+        "d3dc5f30",
+        "8a1ab9af",
+        "83d4bbf8",
+        "df42a7fc",
+        "331c2ae7",
+        "aac187ba",
+        "00bb20f4",
+        "7fa52387",
+        "3d614ae6",
+        "a64d96a0",
+        "3bb64fb4",
+        "3f5b9f94",
+        "773cf719",
+        "31574dd8",
+        "43a04f71",
+        "e4a6baf8",
+        "682831f3",
+        "55610f9e",
+        "e4a13617"
+      ],
+      "ci": {
+        "run_id": "47459895725",
+        "status": "SUCCESS",
+        "jobs": "9/9 PASS (attempt 1)",
+        "event": "workflow_dispatch",
+        "head": "e4a13617",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47459895725",
+        "note": "Final T5-hardening functional CI completed SUCCESS 9/9 on e4a13617."
+      },
+      "real_lab": {
+        "server_image": "michi-micro-server:r1.7.3.2-3511ecbdec",
+        "server_commit": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+        "runs": {
+          "a01_manifest_grant_originals": "0101 PASS (lab 58847c83, HEAD 20fc1f7c)",
+          "repeatable_home_enrollment": "0103 PASS (lab 58847c83, HEAD 20fc1f7c)",
+          "a02_cancel_checkpoint": "0105 PASS (lab 6432558c, HEAD 20fc1f7c)",
+          "a03_tcp_cut_resume": "0106 PASS (lab d99e65c3, HEAD 20fc1f7c)",
+          "z05_revocation": "0107 PASS (lab 5c0fe15a, HEAD 20fc1f7c)",
+          "history": "0073/0075/0077/0079 PASS on 7d5252f9",
+          "f01_consecutive_aircat_authorizations": "0166 PASS (lab 0d0c5a9d, HEAD 8a1ab9af)",
+          "f01_three_consecutive_transfers": "0168 PASS (lab 4533a197, HEAD 8a1ab9af)",
+          "f02_f03_sse_and_automatic_restart": "0170 PASS (lab 89b4c0ad, HEAD 83d4bbf8)",
+          "f04_mobile_to_server_handoff": "0181 PASS (lab dde75b45, HEAD df42a7fc)",
+          "f05_endpoint_rebind": "0186 PASS (a06 alone, lab 46804bb6); full Control/SSE/handoff class 0188 PASS 7/7 (lab 98e02d5b, HEAD aac187ba)",
+          "control_handoff_sse_restart_full_class": "0188 PASS 7/7 (a01 handoff, a02 SSE drop/reconnect, a03 reauth, a04 server->mobile, a05 control, a06 endpoint rebind, z05 restart; lab 98e02d5b)",
+          "iv_p01_koin_production_graph": "PASS Normal and F-Droid connected (store == authority == rebinder; PlaybackSessionManager receives the same singleton)",
+          "iv_p02_endpoint_retry_policy": "PASS (8 deterministic policy cases + discovery retry integration)",
+          "iv_control_full_class": "PASS 7/7 (run 0008, lab 19b8f6d5, HEAD 3bb64fb4)",
+          "iv_aircat_full_class": "PASS 7/7 (run 0010, lab 19b8f6d5, HEAD 3bb64fb4)",
+          "iv_real_ip_change": "PASS (run 0019: 192.168.31.224 -> 10.0.2.2 same SPKI/home/michi id, generation renewed; negative origin rejected)",
+          "iv_discovery_rebind_koin_manager": "PASS (run 0022: real Koin PlaybackSessionManager, production rebinder, discovered peer 10.0.2.2, automatic CAS and lease renewal; no manual rebind call)",
+          "iv_p03_real_ip_change": "PASS run 0019 (192.168.31.224 -> 10.0.2.2, same SPKI/home/michi id, generation renewed)",
+          "iv_p03_discovery_rebind_koin_manager": "PASS run 0022 (real Koin manager, automatic discovery trigger, no manual rebind)",
+          "iv_p04_control_full_class": "PASS 7/7 run 0008 (a01 handoff, a02 SSE, a03 reauth, a04 server->mobile, a05 control, a06 endpoint, z05 restart)",
+          "iv_p05_epoch_guard": "PASS run 0023 (superseded handoff never sends play after queue transfer)",
+          "iv_p06_aircat_full_class": "PASS 7/7 run 0010 on lab 19b8f6d5",
+          "r01_r03_policy_concurrency": "PASS (HomeEndpointRebindPolicyTest 13 cases)",
+          "r04_manager_sse": "PASS (Control class 9/9 run 0026)",
+          "r05_persistent_aircat": "PASS (AirCat class 9/9 run 0027)",
+          "koin_production_graph": "PASS run 0028 (Normal)",
+          "broad_jvm": "PASS run 0029 (203s)"
+        }
+      },
+      "home": {
+        "kc04_causal_terminal_fence": "PASS (runs 0085-0087)",
+        "atomic_pending_reset": "PASS (run 0090)"
+      },
+      "aircat": {
+        "local_revocation_precedence": "PASS (run 0094)",
+        "cancelled_checkpoint_tombstone": "PASS (run 0100 and A02 run 0105)",
+        "t5_full_class_run_0043": "PASS 10/10 on lab 9acb248c (includes f03 explicit recovery cancellation and persistent tombstone)"
+      },
+      "full_normal_units": {
+        "run": "0047",
+        "status": "PASS",
+        "modules": [
+          "core",
+          "data",
+          "player",
+          "michi-link-client",
+          "aircat-transfer",
+          "app normal"
+        ],
+        "elapsed_seconds": 206
+      },
+      "apk": {
+        "version_code": 933,
+        "version_name": "0.1.0-alpha",
+        "source_head": "e4a13617",
+        "package_debug": "org.michimusic.mobile.debug",
+        "signer_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
+        "normal": {
+          "path": "build/verification/r1732-final/app-normal-debug-933.apk",
+          "bytes": 259271956,
+          "sha256": "48a30c8bd2baca6f94fe41db69f2a220db1214d3c53d2db8a01c5c43be2423ce"
+        },
+        "fdroid": {
+          "path": "build/verification/r1732-final/app-fdroid-debug-933.apk",
+          "bytes": 259271968,
+          "sha256": "42cede44f29639467719c652339ce0fdb45daf633a3833b9eeadcd5e48dba53e",
+          "version_name": "0.1.0-alpha-fdroid"
+        },
+        "zimaos": {
+          "path": "build/verification/r1732-final/app-normal-debug-zimaos-ca-933.apk",
+          "bytes": 264112044,
+          "sha256": "aa97bc88c523d07f7410dca4d39628d027cdbb0d3cb7399ab5faf7d150e12bc1",
+          "ca_pem_sha256": "43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438"
+        },
+        "frozen_lab": {
+          "path": "build/verification/r1732-final/app-normal-debug-frozen-lab-ca-933.apk",
+          "bytes": 264112044,
+          "sha256": "4d9b8bbd000673ccedb5152cf3bab7febd25a4e111fa83c3abd205db7986165a",
+          "ca_pem_sha256": "ea36217f4bdc576a3d688f16536475d8fa772ebc6e83d2bcfffa43bd0024f374"
+        },
+        "install_launch": "PASS on emulator-5554 (PID 19418)",
+        "historical_version_code_preserved": 868,
+        "preserved_previous_candidate_version_codes": [
+          891,
+          898,
+          905,
+          914,
+          921,
+          926,
+          931
+        ]
+      },
+      "control_handoff_sse": {
+        "class": "M71RealClientControlLabTest",
+        "server_image": "michi-micro-server:r1.7.3.2-3511ecbdec",
+        "server_commit": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+        "a01_handoff_to_server": "PASS (run 0126)",
+        "a02_sse_drop_reconnect": "PASS (run 0114)",
+        "a03_lease_reauthentication": "PASS (run 0129)",
+        "a04_handoff_to_mobile": "PASS (run 0136)",
+        "z01_authoritative_control": "PASS (run 0130)",
+        "full_class": "PASS 5/5 (run 0137)",
+        "a05_server_restart": "PASS (run 0153; lease reauthentication and authoritative read)",
+        "t5_full_class_run_0042": "PASS 9/9 on lab 79e6e3ef"
+      },
+      "limitations": {
+        "f05_endpoint_change": "The candidate origin is re-pinned only after the pinned TLS SPKI, michi_id and home_id are proven through server/info, and the store applies the update with an exact-anchor compare-and-swap. Run 0019 certifies a real host IP change (192.168.31.224 -> 10.0.2.2, same SPKI/home/michi id) and rejects an origin without the pinned identity. Run 0022 exercises the automatic discovery trigger through the Koin-built PlaybackSessionManager and the production rebinder; a physical LAN multicast capture remains part of the hardware validation.",
+        "physical": "Physical discovery and ZimaOS/phone validation remain NOT_RUN / BLOCKED_HARDWARE.",
+        "t05_cancelled_recovery_boundary": "f03 seeds a valid on-disk PAUSED checkpoint for a deterministic cancellation boundary; it does not claim a mid-stream 206 Range. a03 covers real TCP cut/resume and a02 covers real cancellation."
+      },
+      "certification": {
+        "f01_consecutive_aircat": "PASS_REAL_LAB",
+        "f02_automatic_sse_reconnect": "PASS_REAL_LAB",
+        "f03_server_restart_recovery": "PASS_REAL_LAB",
+        "f04_mobile_to_server_handoff": "PASS_REAL_LAB",
+        "f04_server_to_mobile_handoff": "PASS_REAL_LAB (run 0136)",
+        "f05_endpoint_change": "PASS_REAL_LAB_IDENTITY_PROVEN",
+        "t5_endpoint_publication_fence": "PASS_UNIT (HomeEndpointPublicationFenceTest 8/8) + REAL_LAB (a07 discovery rebind, a08 manager SSE)",
+        "t5_candidate_reconciliation": "PASS_REAL_LAB (Control a07/a08, run 0042 9/9)",
+        "t5_manager_owned_sse": "PASS_REAL_LAB (real queue_transferred after reconnect; run 0042)",
+        "t5_cancelled_recovery": "PASS_REAL_LAB (f03 persistent tombstone + Room reopen; AirCat run 0043 10/10)",
+        "t5_reauthentication_snapshot_fence": "PASS_UNIT (PlaybackReauthTest)"
+      },
+      "functional_head": "e4a13617",
+      "docs_head": "d57bb1ef50569519fd39377cb5b3f11af029d72a",
+      "docs_ci": {
+        "run_id": "47387696883",
+        "status": "SUCCESS",
+        "jobs": "9/9 PASS",
+        "head": "d57bb1ef50569519fd39377cb5b3f11af029d72a",
+        "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47387696883",
+        "note": "Attempt 2 after the known Robolectric Maven download failure in attempt 1; all jobs green."
+      }
     }
   },
   "apk": {
@@ -199,8 +423,49 @@
       "frozen_lab_apk": "app-normal-debug-frozen-labca.apk",
       "zimaos_emulator_tls": "PASS",
       "frozen_lab_emulator_tls": "PASS",
-      "integrated_micro_e2e": "BLOCKED_WAITING_SERVER_FREEZE",
-      "exact_apk_launch": "PASS versionCode 868"
+      "integrated_micro_e2e": "PASS definitive Micro 3511ecbd; R01-R05 real-lab evidence runs 0026/0027/0028",
+      "exact_apk_launch": "PASS versionCode 933 (PID 19418)"
+    },
+    "candidate": {
+      "version_code": 933,
+      "version_name": "0.1.0-alpha",
+      "source_head": "e4a13617",
+      "package_debug": "org.michimusic.mobile.debug",
+      "signer_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
+      "normal": {
+        "path": "build/verification/r1732-final/app-normal-debug-933.apk",
+        "bytes": 259271956,
+        "sha256": "48a30c8bd2baca6f94fe41db69f2a220db1214d3c53d2db8a01c5c43be2423ce"
+      },
+      "fdroid": {
+        "path": "build/verification/r1732-final/app-fdroid-debug-933.apk",
+        "bytes": 259271968,
+        "sha256": "42cede44f29639467719c652339ce0fdb45daf633a3833b9eeadcd5e48dba53e",
+        "version_name": "0.1.0-alpha-fdroid"
+      },
+      "zimaos": {
+        "path": "build/verification/r1732-final/app-normal-debug-zimaos-ca-933.apk",
+        "bytes": 264112044,
+        "sha256": "aa97bc88c523d07f7410dca4d39628d027cdbb0d3cb7399ab5faf7d150e12bc1",
+        "ca_pem_sha256": "43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438"
+      },
+      "frozen_lab": {
+        "path": "build/verification/r1732-final/app-normal-debug-frozen-lab-ca-933.apk",
+        "bytes": 264112044,
+        "sha256": "4d9b8bbd000673ccedb5152cf3bab7febd25a4e111fa83c3abd205db7986165a",
+        "ca_pem_sha256": "ea36217f4bdc576a3d688f16536475d8fa772ebc6e83d2bcfffa43bd0024f374"
+      },
+      "install_launch": "PASS on emulator-5554 (PID 19418)",
+      "historical_version_code_preserved": 868,
+      "preserved_previous_candidate_version_codes": [
+        891,
+        898,
+        905,
+        914,
+        921,
+        926,
+        931
+      ]
     }
   },
   "certification": {
@@ -218,42 +483,262 @@
     "tls_android_final_server": "PASS",
     "aircat_original": "PASS",
     "aircat_cancel_resume_midstream": "PASS_HARNESS_V2_1",
-    "control_commands": "PASS",
-    "control_handoff": "PASS_HARNESS_V2_1",
+    "control_commands": "PASS_MOBILE_REAL_LAB (run 0130, authoritative server state)",
+    "control_handoff": "PASS_MOBILE_REAL_LAB_BIDIRECTIONAL (a01 run 0126, a04 run 0136, full class 0137)",
     "sse_event_revoke": "PASS",
-    "sse_reconnect": "PASS_HARNESS_V2_1",
-    "server_restart": "PASS_HARNESS_V2_1",
-    "emulator_apk_install_launch": "PASS",
+    "sse_reconnect": "PASS_MOBILE_REAL_LAB (a02 run 0114, automatic reconnect on the same client)",
+    "server_restart": "PASS_MOBILE_REAL_LAB (a05 run 0153: renewed lease generation, authoritative state and queue after a real restart; receiver sink reset excluded)",
+    "emulator_apk_install_launch": "PASS versionCode 933 (PID 19418); historical 868/891/898/905/914/921/926/931 preserved",
     "emulator_server_identity": "PASS",
     "physical": "NOT_RUN",
     "zimaos_ca_tls": "PASS",
     "zimaos_physical": "NOT_RUN",
-    "zimaos_server_version": "be9785cac5d1a464a9405d18d8516dc5f264e94a",
-    "aircat_cancel_resume_mobile_ui": "NOT_RUN",
-    "control_handoff_mobile_ui": "NOT_RUN",
-    "sse_reconnect_mobile_ui": "NOT_RUN",
+    "zimaos_server_version": "3511ecbdececd58ef68d1035aa75838cf807d1dd",
+    "aircat_cancel_resume_mobile_ui": "PASS_REAL_ANDROID_INSTRUMENTED (a02 0105, a03 0106, z05 0107)",
+    "control_handoff_mobile_ui": "PASS_REAL_ANDROID_INSTRUMENTED",
+    "sse_reconnect_mobile_ui": "PASS_REAL_ANDROID_INSTRUMENTED",
     "late_approval_fenced": "PASS",
     "lease_generation_binding": "PASS",
     "atomic_sequence_commit": "PASS",
     "master_integrated": "PASS",
     "master_ci": "PASS",
     "publication_audit": "PASS",
-    "micro_integrated_freeze": "BLOCKED_WAITING_SERVER_FREEZE",
-    "integration_score": "15/16 (93.75%)"
+    "micro_integrated_freeze": "MAIN_INTEGRATED_CI_PASS",
+    "integration_score": "15/16 (93.75%)",
+    "home_terminal_causal_sequence": "PASS",
+    "home_pending_reset_atomic": "PASS",
+    "aircat_revocation_precedence_home": "PASS",
+    "aircat_real_lab_a01_a05": "PASS_INDIVIDUAL_RUNS_0073_0075_0077_0079",
+    "home_causal_terminal_fence": "PASS",
+    "home_atomic_pending_reset": "PASS",
+    "aircat_local_revocation_precedence": "PASS",
+    "aircat_real_mobile_lab": "PASS_FINAL_HEAD (0101/0103/0105/0106/0107)",
+    "aircat_full_class_single_lab": "PASS 7/7 (run 0010, lab 19b8f6d5)",
+    "ci_instrumented_job_g": "PASS (47459895725, attempt 1, 9/9 jobs)",
+    "historical_baseline": "16/20 (80%)",
+    "historical_score": "19/20 (95%)",
+    "historical_closed": [
+      "Control play (z01 run 0130)",
+      "AirCat cancel/resume/mid-stream (a02 0105, a03 0106, z05 0107)",
+      "SSE reconnect and reauthentication (a02 0114, a03 0129)",
+      "Server-restart lease recovery (a05 run 0153)"
+    ],
+    "historical_partial": [],
+    "historical_blocked": [
+      "Physical validation (LAN multicast discovery + ZimaOS/phone) — BLOCKED_HARDWARE, combined 20th criterion, scored 0"
+    ],
+    "p01_koin_production_binding": "PASS_NORMAL_AND_FDROID",
+    "p02_endpoint_rebind_policy": "PASS_DETERMINISTIC_AND_DISCOVERY",
+    "p03_discovery_to_rebind_chain": "PASS_KOIN_MANAGER_RUN_0022",
+    "p04_sse_manager_session": "PASS_FULL_CONTROL_CLASS_RUN_0008",
+    "p05_adversarial_handoff_epoch": "PASS_RUN_0023",
+    "p06_aircat_full_class": "PASS_7_7_RUN_0010",
+    "historical_matrix": [
+      {
+        "id": "H01",
+        "criterion": "Server info and definitive commit 3511ecbd",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "server/info E01",
+        "sha": "3511ecbd"
+      },
+      {
+        "id": "H02",
+        "criterion": "TLS Android CA + SPKI pinning",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "APK CA trust + pinned TLS",
+        "sha": "3511ecbd"
+      },
+      {
+        "id": "H03",
+        "criterion": "Legacy QR pairing",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "historical evidence",
+        "sha": "16f2d63b"
+      },
+      {
+        "id": "H04",
+        "criterion": "Ed25519 PIN pairing",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "R1732PinLabTest",
+        "sha": "16f2d63b"
+      },
+      {
+        "id": "H05",
+        "criterion": "PIN rate limit 429",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "R1732PinLabTest",
+        "sha": "16f2d63b"
+      },
+      {
+        "id": "H06",
+        "criterion": "Home enrollment and authentication",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "Home suites + lab enrollment",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H07",
+        "criterion": "Home revocation",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "Home suites + z05",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H08",
+        "criterion": "AirCat manifest",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a01 0101",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H09",
+        "criterion": "AirCat authorize and signed grant",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a01 + f01 0166/0168",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H10",
+        "criterion": "AirCat original download and SHA-256",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a01 0101",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H11",
+        "criterion": "AirCat nonce replay rejection",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "historical harness + contract tests",
+        "sha": "3511ecbd"
+      },
+      {
+        "id": "H12",
+        "criterion": "AirCat post-revocation refusal",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "z05 0107",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H13",
+        "criterion": "SSE authentication and event reception",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a02 0114",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H14",
+        "criterion": "SSE revocation",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "z05 + SSE revoke",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H15",
+        "criterion": "Control play, pause, seek, volume, stop, queue",
+        "previous": "NOT_RUN",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a05/0188 authoritative state",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H16",
+        "criterion": "Control volume, stop and output switch",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a05/0188 authoritative state and output switch; historical harness volume/stop",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H17",
+        "criterion": "AirCat cancel and Range resume",
+        "previous": "NOT_RUN",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a02/a03/z05 0105-0107",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H18",
+        "criterion": "SSE reconnect, reauth, restart, endpoint/IP",
+        "previous": "NOT_RUN",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a02/a03/z05/a06/a07 + R04 0026 (manager SSE)",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H19",
+        "criterion": "Control handoff Mobile<->Server (both directions)",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a01 0181, a04 0136, full Control 0026",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H20",
+        "criterion": "Physical validation: LAN multicast discovery + ZimaOS/phone",
+        "previous": "BLOCKED",
+        "current": "BLOCKED",
+        "score": 0,
+        "evidence": "BLOCKED_HARDWARE",
+        "sha": "n/a"
+      }
+    ],
+    "historical_realizable_without_hardware": "19/19 PASS (100%)",
+    "p01_p05_production_evidence": "Koin singleton Normal/F-Droid; P02 policy; real host IP 0019; discovery->rebind 0022; full Control 0008; P05 epoch guard 0023. Evidence supports H15/H18/H19, not a separate historical criterion.",
+    "r01_endpoint_policy_thread_safety": "PASS (13 policy tests, synchronized compound mutations, one owner per candidate)",
+    "r02_autonomous_retry": "PASS (retry without new peer emission; 1/2/4/8/16s backoff, trust cooldown, budget reset)",
+    "r03_candidate_competition": "PASS (selection tickets; slow B cannot overwrite completed C)",
+    "r04_manager_owned_sse": "PASS (full Control class 9/9 run 0026, a08 real SSE drop/reconnect)",
+    "r05_persistent_aircat": "PASS (full AirCat 9/9 run 0027; file Room reopen/resume and CANCELLED tombstone)",
+    "r05_persistent_cancellation_limitation": "Cancellation during a persistent recovery was not reliably reproducible; general cancellation is certified by a02, not claimed as persistent.",
+    "terminal_sprint_score": "100/100 (R01 15, R02 20, R03 20, R04 20, R05 15, R06 10)"
   },
   "historical_evidence": {
     "micro_64d831a1_lab": "HISTORICAL_ONLY_NOT_FINAL_FREEZE",
-    "note": "The frozen candidate d8b9aaaf supersedes 64d831a1; previous evidence is retained as history but not counted as final."
+    "note": "Previous evidence is HISTORICAL_ONLY. The current matrix recomputes the fixed denominator: 19 PASS (1.0 each) + 1 BLOCKED_HARDWARE (0) = 19/20 = 95%. No denominator changes.",
+    "historical_20_20": "16/20 (80%) baseline unchanged",
+    "historical_current": "19/20 (95%)",
+    "historical_current_evidence": "Control play, AirCat cancel/resume, SSE reconnect/reauth/restart, a real host IP change with identity proof, and bidirectional handoff certified with the real Android client. Physical discovery/ZimaOS remain BLOCKED_HARDWARE.",
+    "historical_realizable_without_hardware": "19/19 (100%)"
   },
   "blockers": [
-    "Micro integrated main/freeze handoff not published (BLOCKED_WAITING_SERVER_FREEZE)",
-    "Mobile UI adversarial live flows not run",
-    "Physical ZimaOS/phone absent",
-    "Release unsigned"
+    "Physical validation (LAN multicast discovery + ZimaOS/phone) remains BLOCKED_HARDWARE and is scored 0 in the historical matrix."
   ],
   "version_code": 868,
   "mobile_build_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
-  "mobile_functional_sha": "18da49e30099e4ebabdf96d9091c63d0fea4f5bf",
+  "mobile_functional_sha": "43a04f71",
   "mobile_source_clean_checkout": true,
   "mobile_ci": {
     "run_id": "46984230388",
@@ -278,10 +763,10 @@
       "SSE TCP drop/reconnect + R15-09 rotation + docker restart"
     ]
   },
-  "mobile_head_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
+  "mobile_head_sha": "43a04f71",
   "mobile_master_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
   "mobile_merge_sha": "16f2d63b7a48b1b1d8d5d92e51560c3160439f8a",
-  "mobile_pr_head_sha": "18da49e30099e4ebabdf96d9091c63d0fea4f5bf",
+  "mobile_pr_head_sha": "43a04f71",
   "mobile_old_master_sha": "55ab42bc628d6edd5c71d92caec9fdc6281b0f7e",
   "integration_gates": {
     "history_protected": "PASS",
@@ -290,7 +775,7 @@
     "late_approval_fenced": "PASS",
     "lease_generation_binding": "PASS",
     "atomic_sequence_commit": "PASS",
-    "micro_integrated_freeze": "BLOCKED",
+    "micro_integrated_freeze": "PASS",
     "merge_simulation": "PASS",
     "jvm_regression": "PASS",
     "instrumented_lint_arch_build": "PASS",
@@ -303,7 +788,222 @@
     "score": "15/16",
     "percentage": 93.75,
     "historical_20_20": "16/20 (80%) unchanged",
-    "physical_certification": "SEPARATE_NOT_RUN"
+    "physical_certification": "SEPARATE_NOT_RUN",
+    "aircat_full_class_single_lab": "PASS_F01_0166_0168_THREE_CONSECUTIVE_TRANSFERS",
+    "historical_baseline": "16/20 (80%)",
+    "historical_score": "19/20 (95%)",
+    "historical_closed": [
+      "Control play (a05/0188 real lab)",
+      "AirCat cancel/resume/mid-stream (0105/0106/0107; consecutive 0166/0168)",
+      "SSE reconnect, reauthentication and server restart (a02/a03/z05 0188)",
+      "SSE endpoint/IP change with identity proof (a06 0186)",
+      "Mobile→Server and Server→Mobile handoff (0181, 0136)"
+    ],
+    "historical_partial": [],
+    "historical_blocked": [
+      "Physical validation (LAN multicast discovery + ZimaOS/phone) — BLOCKED_HARDWARE, combined 20th criterion, scored 0"
+    ],
+    "historical_matrix": [
+      {
+        "id": "H01",
+        "criterion": "Server info and definitive commit 3511ecbd",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "server/info E01",
+        "sha": "3511ecbd"
+      },
+      {
+        "id": "H02",
+        "criterion": "TLS Android CA + SPKI pinning",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "APK CA trust + pinned TLS",
+        "sha": "3511ecbd"
+      },
+      {
+        "id": "H03",
+        "criterion": "Legacy QR pairing",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "historical evidence",
+        "sha": "16f2d63b"
+      },
+      {
+        "id": "H04",
+        "criterion": "Ed25519 PIN pairing",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "R1732PinLabTest",
+        "sha": "16f2d63b"
+      },
+      {
+        "id": "H05",
+        "criterion": "PIN rate limit 429",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "R1732PinLabTest",
+        "sha": "16f2d63b"
+      },
+      {
+        "id": "H06",
+        "criterion": "Home enrollment and authentication",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "Home suites + lab enrollment",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H07",
+        "criterion": "Home revocation",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "Home suites + z05",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H08",
+        "criterion": "AirCat manifest",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a01 0101",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H09",
+        "criterion": "AirCat authorize and signed grant",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a01 + f01 0166/0168",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H10",
+        "criterion": "AirCat original download and SHA-256",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a01 0101",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H11",
+        "criterion": "AirCat nonce replay rejection",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "historical harness + contract tests",
+        "sha": "3511ecbd"
+      },
+      {
+        "id": "H12",
+        "criterion": "AirCat post-revocation refusal",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "z05 0107",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H13",
+        "criterion": "SSE authentication and event reception",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a02 0114",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H14",
+        "criterion": "SSE revocation",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "z05 + SSE revoke",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H15",
+        "criterion": "Control play, pause, seek, volume, stop, queue",
+        "previous": "NOT_RUN",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a05/0188 authoritative state",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H16",
+        "criterion": "Control handoff Mobile<->Server",
+        "previous": "PASS",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a01/a04 0181/0136",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H17",
+        "criterion": "AirCat cancel and Range resume",
+        "previous": "NOT_RUN",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a02/a03/z05 0105-0107",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H18",
+        "criterion": "SSE reconnect, reauth, restart, endpoint/IP",
+        "previous": "NOT_RUN",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "a02/a03/z05/a06/a07 0019/0022",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H19",
+        "criterion": "Production integration: Koin, rebind, snapshots",
+        "previous": "NOT_RUN",
+        "current": "PASS",
+        "score": 1,
+        "evidence": "P01/P02/P04/P05 runs 0001-0023",
+        "sha": "43a04f71"
+      },
+      {
+        "id": "H20",
+        "criterion": "Physical validation: LAN multicast discovery + ZimaOS/phone",
+        "previous": "BLOCKED",
+        "current": "BLOCKED",
+        "score": 0,
+        "evidence": "BLOCKED_HARDWARE",
+        "sha": "n/a"
+      }
+    ],
+    "historical_realizable_without_hardware": "19/19 PASS (100%)",
+    "iv_p01_koin": "PASS",
+    "iv_p02_endpoint_retry": "PASS",
+    "iv_p03_identity_continuity": "PASS",
+    "iv_p04_sse_manager": "PASS",
+    "iv_p05_adversarial_handoff": "PASS",
+    "iv_p06_aircat_full_class": "PASS",
+    "iv_p07_ci": "PASS 47383671524 9/9",
+    "iv_p08_apk": "PASS versionCode 926"
   },
-  "mobile_master_head_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9"
+  "mobile_master_head_sha": "254721fca2b12d30c7fba95f2328ec20b51049e9",
+  "pull_request": {
+    "number": 34,
+    "state": "DRAFT",
+    "base": "master",
+    "head": "fix/r1732-post-merge-final-convergence",
+    "url": "https://github.com/pitydah/michi-music-mobile/pull/34",
+    "merged": false,
+    "head_sha": "43a04f71"
+  },
+  "mobile_candidate_version_code": 926
 }

@@ -123,10 +123,15 @@ object TransferFileIdentity {
             "Path traversal detectado en archivo temporal: ${tempFile.absolutePath}"
         }
 
-        // Rechazo estricto de enlaces simbólicos (symlinks) en toda la jerarquía de ruta
-        assertNoSymbolicLinks(finalPath)
-        assertNoSymbolicLinks(tempPath)
-        assertNoSymbolicLinks(basePath)
+        // Los ancestros de plataforma sobre musicDir (por ejemplo /data/user/0
+        // en Android) pertenecen al sandbox del sistema y no al contenido que
+        // gestionamos. La raíz gestionada y todo lo que cuelga de ella sí se
+        // validan: un symlink dentro de synced_music sigue siendo un rechazo.
+        assertNoSymbolicLinksWithin(finalPath, basePath)
+        assertNoSymbolicLinksWithin(tempPath, basePath)
+        if (java.nio.file.Files.isSymbolicLink(basePath)) {
+            throw SecurityException("Acceso no autorizado: componente de ruta es un enlace simbólico ($basePath)")
+        }
 
         return Pair(finalFile, tempFile)
     }
@@ -135,12 +140,28 @@ object TransferFileIdentity {
      * Comprueba recursivamente que ningún componente del path sea un enlace simbólico.
      */
     fun assertNoSymbolicLinks(path: java.nio.file.Path) {
+        assertNoSymbolicLinksWithin(path, stopAt = null)
+    }
+
+    /**
+     * Valida la jerarquía desde [path] hasta [stopAt] inclusive. Con [stopAt]
+     * nulo recorre hasta la raíz del sistema; con una raíz gestionada deja
+     * fuera los ancestros de plataforma que el sistema operativo controla.
+     */
+    private fun assertNoSymbolicLinksWithin(
+        path: java.nio.file.Path,
+        stopAt: java.nio.file.Path?,
+    ) {
         var current: java.nio.file.Path? = path
         while (current != null) {
             if (java.nio.file.Files.isSymbolicLink(current)) {
                 throw SecurityException("Acceso no autorizado: componente de ruta es un enlace simbólico ($current)")
             }
+            if (stopAt != null && current == stopAt) return
             current = current.parent
+        }
+        if (stopAt != null) {
+            throw SecurityException("Acceso no autorizado: ruta fuera del directorio gestionado ($path)")
         }
     }
 }

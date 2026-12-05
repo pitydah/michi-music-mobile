@@ -301,6 +301,28 @@ class LinkClientTest {
     }
 
     @Test
+    fun invalidTokenEnvelopeMapsToUnauthorized() = runBlocking {
+        val engine = MockEngine {
+            respond(
+                content = """{"error":{"code":"INVALID_TOKEN","message":"invalid or expired Home session"}}""",
+                status = HttpStatusCode.Unauthorized,
+                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        }
+        val client = LinkClient.createForTest(
+            baseUrl = "http://127.0.0.1:53318",
+            deviceToken = "device-token",
+            clientDeviceId = "phone-1",
+            httpClient = jsonClient(engine),
+        )
+
+        val result = client.fetchSyncManifestDelta("phone-1", "m1")
+
+        assertTrue(result.isFailure)
+        assertEquals(LinkException.Unauthorized, result.exceptionOrNull())
+    }
+
+    @Test
     fun refreshToken_mapsDesktopNotImplemented() = runBlocking {
         val engine = MockEngine {
             respond(

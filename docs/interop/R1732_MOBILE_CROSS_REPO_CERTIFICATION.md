@@ -1,5 +1,9 @@
 # R1.7.3.2 — Mobile Cross-Repo Certification (FINAL CLOSURE)
 
+## T5-HARDENING-01 — 2026-12-05
+
+> **CURRENT_STATE.** Candidato `e4a13617` sobre `d37e31d9`; servidor definitivo `3511ecbd` (imagen `michi-micro-server:r1.7.3.2-3511ecbdec`), Link `c21692c8`. El endurecimiento T5 cierra la publicación de endpoint (selección + CAS local bajo una barrera), la reconciliación de candidatos, la reautenticación de snapshots y la cancelación persistente de AirCat. Defecto real corregido: el manager ignoraba `queue_transferred`, el único evento de cola que emite el servidor definitivo. Evidencia: Control real 9/9 (run 0042), AirCat real 10/10 (run 0043), Koin graph PASS (run 0044), regresión JVM PASS (run 0047), publicación fence 8/8 y política 13/13. CI funcional `47459895725` PASS 9/9 (attempt 1). Histórico **19/20 (95 %)**; H20 físico BLOCKED_HARDWARE.
+
 ## Integrated master — 2026-12-02
 
 > **CURRENT_STATE.** Las secciones siguientes son `HISTORICAL_ONLY`.
@@ -41,33 +45,38 @@
 
 ## 2. Resultados reales
 
+> Actualización 2026-12-04: resultados definitivos contra `michi-micro-server:r1.7.3.2-3511ecbdec` (commit `3511ecbdececd58ef68d1035aa75838cf807d1dd`) y el cliente Android real (`M71RealClientAirCatLabTest`, `M71RealClientControlLabTest`). Las filas históricas de `64d831a1` se conservan como evidencia previa; esta tabla refleja el candidato final.
+
 | Prueba | Resultado | Evidencia |
 |---|---|---|
-| `/server/info` commit `64d831a1` | PASS | commit exacto en vivo |
+| `/server/info` commit `3511ecbd` | PASS | commit exacto en vivo (`michi-micro-server:r1.7.3.2-3511ecbdec`) |
 | TLS Android CA debug + SPKI | PASS | `M71LabTlsInstrumentedTest` 1/1, `10.0.2.2:19443` |
 | QR legacy `michi/v1` + claim + protected read | PASS | `M71LabMicroTest`, QR fresco |
 | PIN Ed25519, PIN incorrecto, misma sesión, replay | PASS | `R1732PinLabTest` |
 | PIN 429 + `Retry-After: 60` | PASS | `R1732PinLabTest`, gate por IP |
-| Home enrollment → aprobación → auth → protected read | PASS | `M71HomeLabTest` |
+| Home enrollment → aprobación → auth → protected read | PASS | `M71HomeLabTest` + `M71RealClientControlLabTest` |
 | Home revocación | PASS | AirCat y SSE denegados después |
 | AirCat manifest de 2 pistas | PASS | `fetchAirCatManifest` |
-| AirCat authorize + grant Ed25519 | PASS | grant verificado contra Home root |
+| AirCat authorize + grant Ed25519 | PASS | grant verificado contra Home root; 0166/0168 consecutivos |
 | AirCat download original + SHA-256 | PASS | MP3 + FLAC, bytes idénticos |
-| AirCat nonce replay | PASS | segundo authorize rechazado |
+| AirCat nonce replay | PASS | segundo authorize rechazado; F01 corrigió la serialización de `expiresAt` |
 | AirCat post-revocación | PASS | descarga falla |
-| SSE autenticado + evento real | PASS | evento `scan_start`/`scan_done` |
+| SSE autenticado + evento real | PASS | evento real; drop TCP y reconexión automática 0114/0188 |
 | SSE cierre por revocación | PASS | estado `ERROR`/`DISCONNECTED` |
-| Control play | **NOT_RUN** | `409 NO_OUTPUT_SELECTED` (sin receptor/output) |
-| Control volume/stop | PASS | `set_volume=35`, `stop` aceptados |
-| WSS Mobile | **NOT_RUN** | Mobile usa SSE |
-| AirCat cancel/resume/interrupción/mid-stream | **NOT_RUN** | tests JVM, no lab real |
-| SSE reconnect/reauth/IP/restart | **NOT_RUN** | tests JVM, no lab real |
+| Control play | PASS | `M71RealClientControlLabTest` a05/0188, estado autoritativo del servidor |
+| Control volume/stop | PASS | `setRemoteVolume` + `stop` reales, 0188 |
+| WSS Mobile | **NOT_APPLICABLE** | Mobile usa SSE por contrato |
+| AirCat cancel/resume/interrupción/mid-stream | PASS | 0105 cancelación, 0106 TCP cut + Range 206 resume, 0107 revocación |
+| SSE reconnect/reauth/IP/restart | PASS | a02 reconexión, a03 reauth, z05 restart, a06 endpoint identity proof, 0188 7/7 |
+| Handoff Mobile → Server | PASS | a01 0181, pista y posición exactas, `play` confirmado |
+| Handoff Server → Mobile | PASS | a04 0136, cola autoritativa y reproducción local |
+| Endpoint/IP change | PASS | a06 0186 (endpoint) + run 0019: cambio real de host `192.168.31.224 → 10.0.2.2` con SPKI + michi_id + home_id probados antes del re-pin; origen sin identidad rechazado |
 | Discovery multicast físico | **NOT_RUN** | emulador no certifica LAN |
 | ZimaOS/teléfono físico | **NOT_RUN / BLOCKED_HARDWARE** | sin hardware |
 
 ## 3. Matriz de certificación
 
-| Capacidad | Mobile | Micro `64d831a1` | Link | Certificación |
+| Capacidad | Mobile | Micro `3511ecbd` | Link | Certificación |
 |---|---|---|---|---|
 | Home priority | PASS | PASS | — | Lab PASS |
 | QR legacy | PASS | PASS | delimitado | Lab PASS |

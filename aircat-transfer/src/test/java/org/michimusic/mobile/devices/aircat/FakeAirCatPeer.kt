@@ -12,6 +12,11 @@ class FakeAirCatPeer(
     val capabilities: AirCatCapabilities = AirCatCapabilities(),
     val mockClient: LinkClient = mockk(),
 ) {
+    init {
+        // Legacy contract peers are registry-token peers, never Home sessions.
+        every { mockClient.isHomeSessionValid(any()) } returns false
+    }
+
     fun setupTrackStreaming(trackId: String, content: ByteArray, etag: String = "test-etag") {
         every {
             runBlocking {

@@ -295,6 +295,33 @@ class HomeEnrollmentCoordinatorTest {
     }
 
     @Test
+    fun `missing enrollment status is recorded as an expired terminal`() = runTest {
+        val store = fake()
+        store.savePending(
+            HomeMembershipStore.PendingEnrollment(
+                challengeId, "claim-token-0123456789abcdef", homeId, serverMichiId,
+                "Pixel", listOf("mobile_player"), "", 1L,
+            ),
+        )
+        val engine = MockEngine {
+            respond(
+                """{"error":{"code":"ENROLLMENT_NOT_FOUND","message":"gone","details":{}}}""",
+                HttpStatusCode.NotFound, headers(),
+            )
+        }
+        val coordinator = HomeEnrollmentCoordinator({ signer }, store, { 0L }) { _, _, _ ->
+            client(engine)
+        }
+
+        val outcome = coordinator.refreshEnrollment(anchor)
+
+        assertEquals("expired", (outcome as HomeEnrollmentCoordinator.Outcome.Rejected).status)
+        assertNull(store.pending[homeId])
+        assertEquals("expired", store.outcomes[homeId]?.status)
+        assertEquals(challengeId, store.outcomes[homeId]?.requestId)
+    }
+
+    @Test
     fun `a rejected request is persisted after the pending row is cleared`() = runTest {
         val store = fake()
         store.savePending(
@@ -450,6 +477,54 @@ class HomeEnrollmentCoordinatorTest {
         assertEquals("approved", store.outcomes[homeId]?.status)
     }
 
+    @Test
+    fun `late rejection of P1 never overwrites the newer P2 pending or outcome`() = runTest {
+        val store = fake()
+        val newerRequestId = "550e8400-e29b-41d4-a716-446655440222"
+        store.savePending(
+            HomeMembershipStore.PendingEnrollment(
+                challengeId, "claim-token-0123456789abcdef", homeId, serverMichiId,
+                "Pixel", listOf("mobile_player"), "", 1L,
+            ),
+        )
+        val newerPending = HomeMembershipStore.PendingEnrollment(
+            newerRequestId, "claim-token-0123456789abcdef", homeId, serverMichiId,
+            "Pixel", listOf("mobile_player"), "2026-11-18T12:20:00Z", 2L,
+        )
+        val newerOutcome = HomeMembershipStore.LastEnrollmentOutcome(
+            homeId = homeId,
+            status = "approved",
+            storedAtMillis = 5L,
+            requestId = newerRequestId,
+            sequence = 9L,
+        )
+        val engine = MockEngine {
+            // P2 is created and resolved while P1's status response is in flight.
+            store.savePending(newerPending)
+            store.outcomes[homeId] = newerOutcome
+            respond(
+                """{"request_id":"$challengeId","status":"rejected","home_id":"$homeId"}""",
+                HttpStatusCode.OK, headers(),
+            )
+        }
+        val coordinator = HomeEnrollmentCoordinator({ signer }, store, { 0L }) { _, _, _ ->
+            client(engine)
+        }
+
+        val outcome = coordinator.refreshEnrollment(anchor)
+
+        assertEquals(newerRequestId, store.pending[homeId]?.requestId)
+        assertEquals(newerOutcome, store.outcomes[homeId])
+        assertTrue(store.memberships.isEmpty())
+        when (outcome) {
+            is HomeEnrollmentCoordinator.Outcome.Pending ->
+                assertEquals(newerRequestId, outcome.requestId)
+            is HomeEnrollmentCoordinator.Outcome.Failure ->
+                assertEquals("ENROLLMENT_SUPERSEDED", outcome.code)
+            else -> throw AssertionError("stale terminal result published: $outcome")
+        }
+    }
+
     private class FakePersistence : HomeMembershipPersistence {
         val pending = mutableMapOf<String, HomeMembershipStore.PendingEnrollment>()
         val memberships = mutableMapOf<String, HomeMembershipStore.MembershipRecord>()
@@ -459,6 +534,13 @@ class HomeEnrollmentCoordinatorTest {
         override fun savePending(pending: HomeMembershipStore.PendingEnrollment): Boolean {
             if (failPendingWrites) return false
             this.pending[pending.homeId] = pending; return true
+        }
+        override fun savePendingAndResetOutcome(
+            pending: HomeMembershipStore.PendingEnrollment,
+        ): Boolean = synchronized(this) {
+            if (!savePending(pending)) return@synchronized false
+            clearLastOutcome(pending.homeId)
+            true
         }
         override fun loadPending(homeId: String) = pending[homeId]
         override fun clearPending(homeId: String): Boolean { pending.remove(homeId); return true }
@@ -470,6 +552,39 @@ class HomeEnrollmentCoordinatorTest {
         override fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean {
             if (failMembershipWrites) return false
             memberships[record.homeId] = record; return true
+        }
+        override fun saveMembershipIf(
+            homeId: String,
+            expectedRequestId: String,
+            record: HomeMembershipStore.MembershipRecord,
+        ): MembershipWriteResult = synchronized(this) {
+            val plan = planMembershipApproval(
+                homeId, expectedRequestId, record,
+                pending[homeId], memberships[homeId], outcomes[homeId],
+            )
+            if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
+            if (failMembershipWrites) return@synchronized MembershipWriteResult.STORAGE_FAILED
+            memberships[homeId] = record
+            if (plan.clearPending) pending.remove(homeId)
+            if (plan.clearOutcome) outcomes.remove(homeId)
+            MembershipWriteResult.SAVED
+        }
+        override fun saveTerminalEnrollmentIf(
+            homeId: String,
+            expectedRequestId: String,
+            outcome: HomeMembershipStore.LastEnrollmentOutcome,
+        ): MembershipWriteResult = synchronized(this) {
+            val plan = planTerminalEnrollment(
+                homeId, expectedRequestId, outcome,
+                pending[homeId], memberships[homeId], outcomes[homeId],
+            )
+            if (plan.result != MembershipWriteResult.SAVED) return@synchronized plan.result
+            if (failMembershipWrites) return@synchronized MembershipWriteResult.STORAGE_FAILED
+            if (plan.clearPending) {
+                pending.remove(homeId)
+                outcomes[homeId] = outcome
+            }
+            MembershipWriteResult.SAVED
         }
         override fun loadMembership(homeId: String) = memberships[homeId]
         override fun readMembershipState(homeId: String): MembershipRead =

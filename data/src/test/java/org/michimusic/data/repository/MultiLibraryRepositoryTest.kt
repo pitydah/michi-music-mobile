@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -19,7 +20,10 @@ import org.michimusic.core.models.TrackIdentity
 import org.michimusic.core.models.TrackLocation
 import org.michimusic.core.models.TrackLocationType
 import org.michimusic.data.cache.LibraryEntity
+import org.michimusic.data.cache.LibraryTrackCrossRef
 import org.michimusic.data.cache.MichiDatabase
+import org.michimusic.data.cache.TrackIdentityEntity
+import org.michimusic.data.cache.TrackLocationEntity
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
@@ -70,6 +74,40 @@ class MultiLibraryRepositoryTest {
 
         val libs = repository.observeLibraries().first()
         assertTrue(libs.any { it.id == lib.id })
+    }
+
+    @Test
+    fun `registerTrackWithLocation materializes a missing synced library in the same transaction`() = runTest {
+        val libraryId = "lib_synced_remote_phone"
+        val identity = TrackIdentity(
+            id = "track_aircat_missing_library",
+            title = "Fresh AirCat Import",
+            artist = "Michi Ensemble",
+            album = "Lab",
+            durationMs = 1_000L,
+        )
+        val location = TrackLocation(
+            id = "loc_aircat_missing_library",
+            trackId = identity.id,
+            type = TrackLocationType.SYNCED_MANAGED,
+            uri = "file:///data/user/0/org.michimusic.mobile/files/synced_music/fresh.flac",
+            availability = LocationAvailability.AVAILABLE,
+        )
+
+        val result = repository.registerTrackWithLocation(
+            identity = identity,
+            location = location,
+            libraryId = libraryId,
+            origin = "AIRCAT",
+        )
+
+        assertTrue(result.isSuccess)
+        val library = repository.observeLibraries().first().firstOrNull { it.id == libraryId }
+        assertNotNull("The destination library must exist after the atomic import", library)
+        assertEquals(LibraryType.SYNCED, library!!.type)
+        assertFalse(library.isWritable)
+        val published = repository.observeTracks(LibraryScope.All).first()
+        assertTrue(published.any { it.identity.id == identity.id })
     }
 
     @Test
@@ -250,39 +288,64 @@ class MultiLibraryRepositoryTest {
     }
 
     @Test
-    fun `registerTrackWithLocation atomic rollback leaves no orphan records on constraint failure`() = runTest {
+    fun `atomic registration rolls back library identity and location when membership fails`() = runTest {
         val trackId = "track_rollback_fail"
-        val identity = TrackIdentity(
-            id = trackId,
+        val libraryId = "lib_rollback_fail"
+        val library = LibraryEntity(
+            libraryId = libraryId,
+            name = "Rollback",
+            type = "SYNCED",
+            isWritable = false,
+        )
+        val identity = TrackIdentityEntity(
+            trackId = trackId,
             title = "Rollback Song",
             artist = "Rollback Artist",
             album = "Rollback Album",
             durationMs = 180000L,
         )
-        val location = TrackLocation(
-            id = "loc_rollback_fail",
+        val location = TrackLocationEntity(
+            locationId = "loc_rollback_fail",
             trackId = trackId,
-            type = TrackLocationType.SAF,
+            kind = "SAF",
             uri = "/storage/emulated/0/Music/rollback.mp3",
-            availability = LocationAvailability.AVAILABLE,
+        )
+        // The membership points at an identity that was never inserted, so the
+        // FK fails after library, identity and location were written. The whole
+        // transaction must roll back instead of leaving orphans behind.
+        val badRef = LibraryTrackCrossRef(
+            libraryId = libraryId,
+            trackId = "missing_track_identity",
+            addedAt = 0L,
+            origin = "LOCAL",
         )
 
-        // Attempt to register with a non-existent foreign library ID (violating foreign key constraint on library_tracks)
-        val invalidLibraryId = "non_existent_library_999"
-        val result = repository.registerTrackWithLocation(identity, location, libraryId = invalidLibraryId)
+        val result = runCatching {
+            db.libraryMembershipDao().registerTrackWithLocationAtomic(
+                db.libraryDao(),
+                db.trackIdentityDao(),
+                db.trackLocationDao(),
+                library,
+                identity,
+                location,
+                badRef,
+            )
+        }
 
-        // Must fail with constraint exception
         assertTrue(result.isFailure)
-
-        // Verify full transactional rollback: no identity or location record persisted
-        val retrievedIdentity = db.trackIdentityDao().getTrackIdentity(trackId)
-        assertNull("TrackIdentity must be rolled back on atomic failure", retrievedIdentity)
-
-        val retrievedLocations = db.trackLocationDao().getLocationsForTrack(trackId)
-        assertTrue("TrackLocation must be rolled back on atomic failure", retrievedLocations.isEmpty())
-
-        val retrievedLibs = db.libraryMembershipDao().getLibrariesForTrack(trackId)
-        assertTrue("Library membership must be empty", retrievedLibs.isEmpty())
+        assertNull("Library must be rolled back on atomic failure", db.libraryDao().getLibraryById(libraryId))
+        assertNull(
+            "TrackIdentity must be rolled back on atomic failure",
+            db.trackIdentityDao().getTrackIdentity(trackId),
+        )
+        assertTrue(
+            "TrackLocation must be rolled back on atomic failure",
+            db.trackLocationDao().getLocationsForTrack(trackId).isEmpty(),
+        )
+        assertTrue(
+            "Library membership must be empty",
+            db.libraryMembershipDao().getLibrariesForTrack(trackId).isEmpty(),
+        )
     }
 
     @Test

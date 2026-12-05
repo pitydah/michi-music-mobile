@@ -144,10 +144,9 @@ class HomeEnrollmentCoordinator(
                 expiresAt = response.expiresAt,
                 createdAtMillis = clock(),
             )
-            if (!membershipStore.savePending(pending)) {
+            if (!membershipStore.savePendingAndResetOutcome(pending)) {
                 return Outcome.Failure("PENDING_PERSISTENCE_FAILED", "No se pudo guardar la solicitud pendiente")
             }
-            membershipStore.clearLastOutcome(anchor.homeId)
             Outcome.Pending(response.requestId, response.expiresAt)
         } finally {
             client.close()
@@ -190,27 +189,60 @@ class HomeEnrollmentCoordinator(
                 .getOrElse { error ->
                     if (error is LinkException.ServerError &&
                         (error.code == "ENROLLMENT_NOT_FOUND" || error.code == "NOT_FOUND")) {
-                        membershipStore.clearPendingIf(anchor.homeId, pending.requestId)
-                        return Outcome.Rejected("expired")
+                        return recordTerminal(anchor, pending, "expired")
                     }
                     return failure(error)
                 }
             when (status.status) {
                 "pending" -> Outcome.Pending(status.requestId, pending.expiresAt)
-                "rejected", "expired" -> {
-                    membershipStore.clearPendingIf(anchor.homeId, pending.requestId)
-                    membershipStore.saveLastOutcome(
-                        HomeMembershipStore.LastEnrollmentOutcome(
-                            anchor.homeId, status.status, clock(),
-                        ),
-                    )
-                    Outcome.Rejected(status.status)
-                }
+                "rejected", "expired" -> recordTerminal(anchor, pending, status.status)
                 "approved" -> verifyAndStore(anchor, identity, status)
                 else -> Outcome.Failure("UNKNOWN_ENROLLMENT_STATUS", "Estado de enrollment no reconocido")
             }
         } finally {
             client.close()
+        }
+    }
+
+    /**
+     * One atomic terminal write. The store fences the expected request against
+     * the live pending row, membership and outcome; a stale P1 terminal must
+     * never publish rejected state over a newer P2.
+     */
+    private fun recordTerminal(
+        anchor: AirCatHomeAnchor,
+        pending: HomeMembershipStore.PendingEnrollment,
+        status: String,
+    ): Outcome {
+        val stored = membershipStore.saveTerminalEnrollmentIf(
+            homeId = anchor.homeId,
+            expectedRequestId = pending.requestId,
+            outcome = HomeMembershipStore.LastEnrollmentOutcome(
+                homeId = anchor.homeId,
+                status = status,
+                storedAtMillis = clock(),
+                requestId = pending.requestId,
+            ),
+        )
+        return when (stored) {
+            MembershipWriteResult.SAVED -> Outcome.Rejected(status)
+            MembershipWriteResult.STORAGE_FAILED -> Outcome.Failure(
+                "MEMBERSHIP_PERSISTENCE_FAILED",
+                "No se pudo persistir el resultado del enrollment",
+            )
+            MembershipWriteResult.SUPERSEDED -> {
+                // A later request/certificate already won: surface only the
+                // live newer pending row, never the request we just lost.
+                val newer = pendingRequest(anchor)?.takeIf { it.requestId != pending.requestId }
+                if (newer != null) {
+                    Outcome.Pending(newer.requestId, newer.expiresAt)
+                } else {
+                    Outcome.Failure(
+                        "ENROLLMENT_SUPERSEDED",
+                        "La respuesta terminal pertenece a una solicitud anterior",
+                    )
+                }
+            }
         }
     }
 

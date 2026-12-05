@@ -6,6 +6,8 @@ import androidx.security.crypto.MasterKey
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.michimusic.link.AirCatTlsPinPolicy
+import java.net.URI
 import java.security.MessageDigest
 
 /**
@@ -32,7 +34,7 @@ data class AirCatEnrolledHomeAuthority(
     val sourceCount: Int get() = sourceMichiIds.size
 }
 
-class AirCatHomeEnrollmentStore(context: Context) : AirCatHomeTrustAdmin {
+class AirCatHomeEnrollmentStore(context: Context) : AirCatHomeTrustAdmin, HomeEndpointRebinder {
     // A58: @Synchronized alone protects only one instance. Koin and Compose may
     // create different store instances that access the same preferences file.
     // All local trust mutations and administrative snapshots share one lock.
@@ -221,6 +223,42 @@ class AirCatHomeEnrollmentStore(context: Context) : AirCatHomeTrustAdmin {
         if (!sourceMichiId.matches(Regex("[A-Za-z0-9_-]{43}")) ||
             anchorForSource(sourceMichiId) == null) return false
         return prefs.edit().remove("source:" + sourceMichiId).commit()
+    }
+
+    /**
+     * Endpoint-only update for an already enrolled source. The caller has already
+     * proven the new origin presents the same TLS SPKI and reports the same
+     * `michi_id`/`home_id` through `server/info`. This method re-checks the stored
+     * snapshot under the mutation lock and never changes Home authority material.
+     */
+    override fun rebindEndpointIfUnchanged(
+        expected: AirCatHomeAnchor,
+        newPinnedBaseUrl: String,
+    ): Boolean = synchronized(mutationLock) {
+        if (prefs.getBoolean("revoked-home:" + expected.homeId, false)) return false
+        val current = anchorForSource(expected.sourceMichiId) ?: return false
+        if (current != expected) return false
+        val canonical = canonicalPinnedHttpsOrigin(newPinnedBaseUrl) ?: return false
+        if (AirCatTlsPinPolicy.refusal(canonical, current.tlsSpkiSha256) != null) return false
+        if (canonical == current.pinnedBaseUrl) return true
+        val updated = current.copy(pinnedBaseUrl = canonical)
+        // Only the source binding names an endpoint; the shared Home root keeps
+        // its authority key and is not rewritten by a discovery-driven update.
+        prefs.edit()
+            .putString("source:" + updated.sourceMichiId, json.encodeToString(updated.toRecord()))
+            .commit()
+    }
+
+    private fun canonicalPinnedHttpsOrigin(value: String): String? {
+        val uri = runCatching { URI(value) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("https", ignoreCase = true)) return null
+        val host = uri.host?.takeIf { it.isNotBlank() } ?: return null
+        if (uri.userInfo != null || uri.query != null || uri.fragment != null) return null
+        val path = uri.path.orEmpty()
+        if (path.isNotEmpty() && path != "/") return null
+        return URI("https", null, host, uri.port, null, null, null)
+            .toString()
+            .trimEnd('/')
     }
 
     override fun anchorFor(homeId: String): AirCatHomeAnchor? =
