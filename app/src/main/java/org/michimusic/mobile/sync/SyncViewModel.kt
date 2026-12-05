@@ -628,8 +628,10 @@ class SyncViewModel(
 
     /**
      * MIM07/M1: verify the public identity and classify the only viable flow
-     * before any surface opens a PIN dialog. In R1.7.2 `/pair/start` is
-     * administrator-only; Mobile must never attempt it anonymously.
+     * before any surface opens a PIN dialog. R1.7.3.2 exposes a public
+     * `POST /api/v1/pair/start`; Home remains preferred, and a compatible
+     * SERVER_CODE Micro Server is offered an explicit PIN choice. Preparation
+     * never starts that session by itself.
      */
     fun preparePairingDetailed(
         peer: DiscoveredPeer,
