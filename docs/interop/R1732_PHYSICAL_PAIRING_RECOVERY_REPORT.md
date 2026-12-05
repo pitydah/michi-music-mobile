@@ -101,6 +101,7 @@ Home physical retest: **NOT RUN** — same device availability blocker.
 | Full JVM regression core/data/player/link/AirCat/app Normal | PASS, 227 s |
 | Normal androidTest source compilation | PASS |
 | APK 938 four variants | BUILT, signer `ffc9339e…b1fcf` |
+| CI integral on `5efb312e` | PASS 9/9 — run `47538405438` |
 | Physical install and CameraX/Home/PIN scenarios | NOT RUN — phone disconnected from ADB |
 
 ## H20 status

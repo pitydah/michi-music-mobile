@@ -64,5 +64,5 @@ BLOCKED_DEVICE = the phone is absent from ADB.
 | PH10 | Four versionCode 938 APKs built and hashed | PASS |
 | PH11 | Physical update install preserving data | BLOCKED_DEVICE |
 | PH09 | Full JVM regression + androidTest compile | PASS |
-| PH09-CI | Remote 9/9 CI | PENDING until branch push |
+| PH09-CI | Remote 9/9 CI | PASS — run `47538405438` on `5efb312e` |
 | H20 | Complete physical validation | NOT_PROMOTED |
