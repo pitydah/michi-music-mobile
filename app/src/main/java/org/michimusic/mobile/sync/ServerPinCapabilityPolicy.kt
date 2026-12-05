@@ -3,23 +3,58 @@ package org.michimusic.mobile.sync
 import org.michimusic.link.dto.PairingStrategy
 
 /**
- * Decides whether a non-Home Micro Server may attempt the canonical R1.7.3
- * `POST /api/v1/pair/start` flow.
+ * Explicit capability state for the canonical R1.7.3 `POST /api/v1/pair/start`
+ * flow.
  *
- * The definitive R1.7.3.2 server exposes this route publicly, but its
- * `/server/info` payload has no dedicated `pair_start` capability flag. The
- * frozen contract evidence is: `service=michi-micro-server`, `api_version=v1`
- * and `auth.strategy=SERVER_CODE`. A server that does not implement the route
- * fails at runtime and the UI keeps the legacy admin QR available; this policy
- * never starts a session by itself.
+ * The frozen R1.7.3.2 server exposes the route publicly, but `/server/info`
+ * does not advertise a dedicated pairing-start capability. The service,
+ * API version and auth strategy identify a possible candidate only. They are
+ * therefore reported as [UNKNOWN], never as a confirmed capability, and the UI
+ * may use that uncertainty only for a deliberate, user-selected attempt.
+ *
+ * [SUPPORTED] and [UNSUPPORTED] are reserved for a future agreed capability
+ * flag. This policy never starts a session and never probes the server.
  */
+enum class ServerPinCapability {
+    SUPPORTED,
+    UNKNOWN,
+    UNSUPPORTED,
+    CONTRACT_MISMATCH;
+
+    /** UNKNOWN may open an explicit attempt; it is not a confirmed capability. */
+    val isAttemptable: Boolean
+        get() = this == SUPPORTED || this == UNKNOWN
+}
+
 internal object ServerPinCapabilityPolicy {
+    fun evaluate(
+        service: String,
+        strategy: PairingStrategy,
+        apiVersion: String,
+        explicitCapability: Boolean? = null,
+    ): ServerPinCapability {
+        if (!service.equals("michi-micro-server", ignoreCase = true)) {
+            return ServerPinCapability.UNSUPPORTED
+        }
+        if (strategy != PairingStrategy.SERVER_CODE) {
+            return ServerPinCapability.UNSUPPORTED
+        }
+        if (explicitCapability == false) {
+            return ServerPinCapability.UNSUPPORTED
+        }
+        if (!apiVersion.equals("v1", ignoreCase = true)) {
+            return ServerPinCapability.CONTRACT_MISMATCH
+        }
+        return if (explicitCapability == true) {
+            ServerPinCapability.SUPPORTED
+        } else {
+            ServerPinCapability.UNKNOWN
+        }
+    }
+
     fun canAttemptCanonicalStart(
         service: String,
         strategy: PairingStrategy,
         apiVersion: String,
-    ): Boolean =
-        service.equals("michi-micro-server", ignoreCase = true) &&
-            strategy == PairingStrategy.SERVER_CODE &&
-            apiVersion.equals("v1", ignoreCase = true)
+    ): Boolean = evaluate(service, strategy, apiVersion).isAttemptable
 }

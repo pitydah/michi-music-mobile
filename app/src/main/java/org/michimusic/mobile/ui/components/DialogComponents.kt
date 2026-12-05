@@ -1640,25 +1640,45 @@ fun ServerPinChoiceDialog(
     onUsePin: () -> Unit,
     onUseLegacyQr: () -> Unit,
     onDismiss: () -> Unit,
+    onUseHome: (() -> Unit)? = null,
+    capabilityMessage: String? = null,
 ) {
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Vincular $deviceName") },
         text = {
             Text(
-                "Este servidor admite una sesión PIN. Si elegís PIN, el servidor " +
-                    "mostrará un código que deberás introducir acá. También podés " +
-                    "usar el QR legacy generado por su administrador.",
+                capabilityMessage ?: if (onUseHome != null) {
+                    "Home es la modalidad recomendada. También podés iniciar una sesión PIN " +
+                        "convencional; el servidor mostrará un código y el alcance de esa sesión " +
+                        "no equivale a Home."
+                } else {
+                    "Este servidor admite una sesión PIN. Si elegís PIN, el servidor " +
+                        "mostrará un código que deberás introducir acá. También podés " +
+                        "usar el QR legacy generado por su administrador."
+                },
             )
         },
         confirmButton = {
-            androidx.compose.material3.TextButton(onClick = onUsePin) {
-                Text("Usar PIN")
+            if (onUseHome != null) {
+                androidx.compose.material3.TextButton(onClick = onUseHome) {
+                    Text("Usar Home")
+                }
+            } else {
+                androidx.compose.material3.TextButton(onClick = onUsePin) {
+                    Text("Usar PIN")
+                }
             }
         },
         dismissButton = {
-            androidx.compose.material3.TextButton(onClick = onUseLegacyQr) {
-                Text("Escanear QR legacy")
+            if (onUseHome != null) {
+                androidx.compose.material3.TextButton(onClick = onUsePin) {
+                    Text("Usar PIN")
+                }
+            } else {
+                androidx.compose.material3.TextButton(onClick = onUseLegacyQr) {
+                    Text("Escanear QR legacy")
+                }
             }
         },
     )

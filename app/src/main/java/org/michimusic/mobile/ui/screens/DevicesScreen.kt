@@ -388,6 +388,14 @@ fun DevicesScreen(
                                                 },
                                             )
                                         }
+                                        PairingNextAction.HOME_ENROLLMENT_QR -> {
+                                            if (viewModel.pairingFlow.value.pinAlternative) {
+                                                pendingPeerForPinChoice = peer to serverName
+                                            } else {
+                                                homeAdminQrMode = true
+                                                showQrDialog = true
+                                            }
+                                        }
                                         else -> {
                                             homeAdminQrMode = true
                                             showQrDialog = true
@@ -938,6 +946,17 @@ fun DevicesScreen(
                     showQrDialog = true
                 },
                 onDismiss = { pendingPeerForPinChoice = null },
+                onUseHome = if (viewModel.pairingFlow.value.pinAlternative) {
+                    {
+                        pendingPeerForPinChoice = null
+                        homeAdminQrMode = true
+                        showQrDialog = true
+                    }
+                } else {
+                    null
+                },
+                capabilityMessage = viewModel.pairingFlow.value.message
+                    .takeIf { viewModel.pairingFlow.value.pinAlternative },
             )
         }
 

@@ -603,6 +603,16 @@ fun SyncScreen(
                     showQrDialog = true
                 },
                 onDismiss = { pendingPeerForPinChoice = null },
+                onUseHome = if (viewModel.pairingFlow.value.pinAlternative) {
+                    {
+                        pendingPeerForPinChoice = null
+                        showHomeMembershipNotice = true
+                    }
+                } else {
+                    null
+                },
+                capabilityMessage = viewModel.pairingFlow.value.message
+                    .takeIf { viewModel.pairingFlow.value.pinAlternative },
             )
         }
 
