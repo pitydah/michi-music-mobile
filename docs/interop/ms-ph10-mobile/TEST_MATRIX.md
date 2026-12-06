@@ -8,7 +8,7 @@ BLOCKED_SERVER / BLOCKED_CONTRACT / NOT_APPLICABLE.
 | Area | Test | Status | Evidence |
 |---|---|---|---|
 | PIN production path | `R1732PairingViewModelLabTest` 6/6 | PASS (2026-12-06) | 676.6 s; real SyncViewModel + real LinkClient vs frozen `3511ecb`; XML under `app/build/test-results/testNormalDebugUnitTest/` |
-| PIN unit/state | `SyncViewModelTest` 43/43 | PASS (2026-12-06) | includes `MM05` cancelled-session terminal case |
+| PIN unit/state | `SyncViewModelTest` 45/45 | PASS (2026-12-06) | includes `MM05` cancelled-session terminal, `MM10` persistence failure visible, `MM11` second-server active transport; workflow `af2a78a753b1f166a4dfa2bcecabdd7c` run 0011 |
 | PIN transport | `R1732PinLabTest` | PASS_HISTORICAL | LinkClient-level lab evidence, pre-ViewModel suite |
 | PIN capability policy | `ServerPinCapabilityPolicyTest` | PASS | SUPPORTED/UNKNOWN/UNSUPPORTED/CONTRACT_MISMATCH |
 | Home trust restoration | `MichiLinkTrustControllerTest` 18/18 | PASS (2026-12-06) | workflow `af2a78a753b1f166a4dfa2bcecabdd7c`; four new D-008 tests |

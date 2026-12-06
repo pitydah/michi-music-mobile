@@ -1,23 +1,23 @@
 # MS-PH10 Mobile — Execution State
 
-Updated: 2026-12-06 (D-008 committed, APK 947, CI rerun pending)
+Updated: 2026-12-06 (D-009/D-010 green, uncommitted; CI rerun pending)
 
 ## Active phase
 
 MP00 complete. MP01 audit active, MP06 physical Home/membership investigation
-active in parallel because it is the operator-reported divergence. D-008 is
-committed and pushed; exact-head CI is rerun-pending after an infrastructure
-429 failure.
+active in parallel because it is the operator-reported divergence. D-008 and
+the Home membership lab proof are pushed at `481ffb2e`; D-009/D-010 are
+implemented and green but uncommitted while the pushed-head CI runs.
 
 ## Git
 
 - Branch: `fix/r1732-physical-pairing-recovery`
-- Local HEAD: `2e6e7872694bc3492e3d69f1a887d9e07904d629`
-- Remote HEAD: `2e6e7872`
+- Local HEAD: `481ffb2e` (Home membership lab test)
+- Remote HEAD: `481ffb2e`
 - Base master: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
 - Last functional commit: `2e6e7872` (`fix(home): restore per-source enrollment truth on the trust screen`)
 - PR #36: OPEN, draft, MERGEABLE, not merged
-- Working tree: docs ledger edits in progress
+- Working tree: D-009/D-010 source+tests and ledger edits in progress
 
 ## Completed this sprint
 
@@ -32,28 +32,38 @@ committed and pushed; exact-head CI is rerun-pending after an infrastructure
   versionCode 947 (four variants, 945 preserved).
 - MP06 automated proof added: `R1732HomeMembershipLabTest` 2/2 against the
   frozen lab, covering approval→membership→authenticated protected read and
-  administrative rejection. Uncommitted at the time of this ledger update.
+  administrative rejection. Committed and pushed at `481ffb2e`.
+- D-009 fixed and green: persistence failure after a server-confirmed pairing
+  now publishes ERROR with an actionable message instead of staying in
+  CONFIRMING_PAIRING; WorkManager scheduling failure no longer fails a stored
+  pairing (`SyncViewModelTest.MM10`).
+- D-010 fixed and green: `installClient` installs the client being paired and
+  closes the replaced one; second-server pairing no longer leaves sync pointed
+  at the old endpoint (`SyncViewModelTest.MM11`).
 - CI run `47683167848` on `2e6e7872`: Job B failed before tests because Maven
   Central returned HTTP 429 for BouncyCastle; infrastructure, not code. Rerun
-  pending workflow completion.
+  pending workflow completion. Run `47684103577` on `481ffb2e` still in
+  progress.
 
 ## Next executable task
 
-1. When run `47683167848` completes, rerun failed jobs and verify 9/9 on
-   `2e6e7872`; record the exact-head result.
-2. Commit the ledger updates for D-008/APK 947, push, and verify docs CI.
-3. Continue MP01 audit of `SyncViewModel`, `LinkClient`, discovery and trust
-   persistence for confirmed findings.
-4. Reproduce the physical Home membership request path when the device is
-   attached; until then use component and unit evidence.
+1. Wait for the in-flight runs to complete; verify `481ffb2e` exact-head 9/9,
+   rerunning only infrastructure-failed jobs if needed.
+2. Commit D-009/D-010 with tests and ledger (Conventional, explicit paths),
+   push, and verify the new exact-head 9/9.
+3. Build APK 948 from that functional commit (four variants, natural
+   versionCode 948; preserve 945/947).
+4. Continue MP01 audit of discovery, persistence and trust paths for confirmed
+   findings; physical membership remains BLOCKED_DEVICE.
 
 ## Tests
 
-- Executed and green at baseline: `SyncViewModelTest` 43/43,
-  `R1732PairingViewModelLabTest` 6/6 (676.6 s), broad JVM regression from TH01.
+- Executed and green at baseline: `R1732PairingViewModelLabTest` 6/6
+  (676.6 s), broad JVM regression from TH01; `SyncViewModelTest` now 45/45.
 - Executed this sprint: `MichiLinkTrustControllerTest` 18/18 and
   `devices.aircat.experience.*` 70/70 (D-008); `R1732HomeMembershipLabTest`
-  2/2 against the frozen lab (MP06 membership lifecycle).
+  2/2 against the frozen lab (MP06 membership lifecycle); `SyncViewModelTest`
+  45/45 including `MM10` (D-009) and `MM11` (D-010).
 - Executed physical (2026-12-06): Home QR enrollment, Home anchor persistence,
   pinned TLS/SPKI against ZimaOS `9e9ca6a`; membership not requested by the
   tester; server-side membership state not exercised.

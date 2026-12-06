@@ -537,10 +537,10 @@ class SyncViewModel(
 
 
         stopDiscovery()
-        currentClient = LinkClient(
+        installClient(LinkClient(
             baseUrl = "http://${peer.ip}:${peer.port}",
             clientDeviceId = clientId,
-        )
+        ))
 
 
         viewModelScope.launch {
@@ -592,7 +592,7 @@ class SyncViewModel(
         _connectionState.value = SyncConnectionState.CONNECTING
         val baseUrl = "http://${peer.ip}:${peer.port}"
         val client = LinkClient(baseUrl = baseUrl, clientDeviceId = clientId)
-        currentClient = client
+        installClient(client)
 
 
         viewModelScope.launch {
@@ -671,7 +671,7 @@ class SyncViewModel(
                 baseUrl = "$scheme://${formatPairingHost(peer.ip)}:${peer.port}",
                 clientDeviceId = identity.michiId,
             )
-            currentClient = client
+            installClient(client)
             val infoResult = client.getServerInfo()
             val serverInfo = infoResult.getOrNull()
             if (serverInfo == null) {
@@ -1075,6 +1075,17 @@ class SyncViewModel(
     private fun formatPairingHost(host: String): String =
         if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
 
+    /**
+     * Adopts [client] as the active transport and closes the previous one.
+     * Switching the pairing target invalidates the old endpoint: keeping it
+     * open leaked a client and let later operations read a stale base URL.
+     */
+    private fun installClient(client: LinkClient) {
+        val previous = currentClient
+        currentClient = client
+        if (previous != null && previous !== client) previous.close()
+    }
+
     fun startPairing(peer: DiscoveredPeer? = _connectedPeer.value, username: String = "", password: String = "", pin: String = "") {
         confirmPairing(pin = pin, username = username, password = password, peer = peer)
     }
@@ -1295,8 +1306,8 @@ class SyncViewModel(
         val reused = currentClient?.takeIf {
             it.baseUrl.trimEnd('/').equals(expectedBaseUrl.trimEnd('/'), ignoreCase = true)
         }
-        val client = reused ?: pairingClientFactory(expectedBaseUrl, clientId)
-        if (currentClient == null || reused != null) currentClient = client
+        val client = reused ?: pairingClientFactory(expectedBaseUrl, clientId).also(::installClient)
+        if (reused != null) currentClient = reused
         requestCanonicalPairStart(
             client = client,
             strategy = strategy,
@@ -1475,14 +1486,33 @@ class SyncViewModel(
                     if (canonicalPairSession?.sessionId == session.sessionId) {
                         canonicalPairSession = null
                     }
-                    val device = persistCanonicalPairing(
-                        client = session.client,
-                        peer = session.peer,
-                        strategy = session.strategy,
-                        serverMichiId = session.serverMichiId,
-                        serverPublicKey = session.serverPublicKey,
-                        confirmResp = confirmResp,
-                    )
+                    val device = try {
+                        persistCanonicalPairing(
+                            client = session.client,
+                            peer = session.peer,
+                            strategy = session.strategy,
+                            serverMichiId = session.serverMichiId,
+                            serverPublicKey = session.serverPublicKey,
+                            confirmResp = confirmResp,
+                        )
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // The server already issued the credential, but the local
+                        // encrypted store refused it. Never leave the UI stuck in
+                        // CONFIRMING_PAIRING and never claim PAIRED without a
+                        // durable local device record.
+                        val message = "El servidor confirmó la vinculación, pero no se pudo " +
+                            "guardar la credencial en este dispositivo. Reintentá la vinculación."
+                        _pairingFlow.value = _pairingFlow.value.copy(
+                            phase = PairingFlowPhase.ERROR,
+                            message = message,
+                        )
+                        _error.value = message
+                        _connectionState.value = SyncConnectionState.ERROR
+                        onResult(false, message)
+                        return@onSuccess
+                    }
                     _pairingFlow.value = _pairingFlow.value.copy(
                         phase = PairingFlowPhase.PAIRED,
                         strategy = session.strategy,
@@ -1586,7 +1616,9 @@ class SyncViewModel(
             pairedClientDeviceId = assignedClientId,
         )
         registry.saveDevice(device)
-        schedulePeriodicSyncIfEnabled()
+        // Scheduling is best-effort: a WorkManager failure must not turn a
+        // durably stored pairing into a failed confirmation.
+        runCatching { schedulePeriodicSyncIfEnabled() }
         client.deviceToken = effectiveToken
         client.clientDeviceId = assignedClientId
         client.pairedClientDeviceId = assignedClientId

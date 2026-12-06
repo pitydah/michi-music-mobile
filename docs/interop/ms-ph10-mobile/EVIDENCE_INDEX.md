@@ -10,6 +10,8 @@ All paths are repository-relative unless absolute. Never store secrets.
 | Functional baseline | `7993ad5d4a8a52e912aa6024445c4d2aad518cba` |
 | D-008 functional HEAD | `2e6e7872694bc3492e3d69f1a887d9e07904d629` |
 | D-008 CI | run `47683167848` on `2e6e7872`; Job B failed before tests on Maven Central HTTP 429; rerun pending |
+| Home lab CI | run `47684103577` on `481ffb2e` (Home membership lab); exact-head result pending |
+| D-009/D-010 local | workflow `af2a78a753b1f166a4dfa2bcecabdd7c` run 0011; `SyncViewModelTest` 45/45 |
 | Functional CI (945) | run `47600298452`, 9/9 PASS on `7993ad5d` |
 | Docs CI (945) | run `47601776353`, 9/9 PASS on `cef2f985` |
 | PR #36 | OPEN, draft, MERGEABLE, base master, not merged |
@@ -19,7 +21,7 @@ All paths are repository-relative unless absolute. Never store secrets.
 | Evidence | Path / value |
 |---|---|
 | Production ViewModel lab | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.sync.R1732PairingViewModelLabTest.xml` (6 tests, 0 failures, 676.6 s) |
-| ViewModel unit suite | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.sync.SyncViewModelTest.xml` (43 tests) |
+| ViewModel unit suite | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.sync.SyncViewModelTest.xml` (45 tests; `MM10`/`MM11` added by D-009/D-010) |
 | Home trust controller suite | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.devices.aircat.experience.MichiLinkTrustControllerTest.xml` (18 tests, workflow `af2a78a753b1f166a4dfa2bcecabdd7c`) |
 | Home membership lab | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.devices.home.R1732HomeMembershipLabTest.xml` (2 tests, 0 failures, 2.2 s, same workflow) |
 | Lab properties | `/tmp/opencode/michi071/lab.properties` (contains secret admin token; never commit) |

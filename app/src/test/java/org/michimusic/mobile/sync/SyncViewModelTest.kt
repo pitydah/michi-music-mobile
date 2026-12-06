@@ -978,6 +978,75 @@ class SyncViewModelTest {
         }
 
     @Test
+    fun `MM10 a confirmed credential that cannot be stored is a visible error not a stuck confirmation`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "", playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                every { registry.saveDevice(any()) } throws
+                    IllegalStateException("encrypted preferences unavailable")
+                val peer = DiscoveredPeer(
+                    alias = "Lab Server", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-lab", authRequired = true,
+                )
+                var ready = false
+                viewModel.beginServerPinPairing(peer) { success, _ -> ready = success }
+                waitForPairing { ready }
+                var confirmed: Boolean? = null
+                var message = ""
+                viewModel.confirmReceiverPairing("1234") { success, detail ->
+                    confirmed = success
+                    message = detail
+                }
+                waitForPairing { confirmed != null }
+                assertEquals(false, confirmed)
+                assertEquals(PairingFlowPhase.ERROR, viewModel.pairingFlow.value.phase)
+                assertTrue(message.contains("no se pudo guardar"))
+                assertTrue(viewModel.pairingFlow.value.message.contains("no se pudo guardar"))
+                assertEquals(1, server.pairConfirms.get())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `MM11 pairing a second server installs that client as the active transport`() =
+        runTest(testDispatcher) {
+            val serverA = TestHttpServer(homeId = "", playbackStatus = 200)
+            val serverB = TestHttpServer(homeId = "", playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peerA = DiscoveredPeer(
+                    alias = "Server A", ip = "127.0.0.1", port = serverA.port,
+                    deviceType = "server", deviceId = "srv-a", authRequired = true,
+                )
+                var readyA = false
+                viewModel.beginServerPinPairing(peerA) { success, _ -> readyA = success }
+                waitForPairing { readyA }
+                var pairedA = false
+                viewModel.confirmReceiverPairing("1234") { success, _ -> pairedA = success }
+                waitForPairing { pairedA }
+                assertEquals(PairingFlowPhase.PAIRED, viewModel.pairingFlow.value.phase)
+
+                val peerB = DiscoveredPeer(
+                    alias = "Server B", ip = "127.0.0.1", port = serverB.port,
+                    deviceType = "server", deviceId = "srv-b", authRequired = true,
+                )
+                var readyB = false
+                viewModel.beginServerPinPairing(peerB) { success, _ -> readyB = success }
+                waitForPairing { readyB }
+
+                val field = SyncViewModel::class.java.getDeclaredField("currentClient")
+                field.isAccessible = true
+                val active = field.get(viewModel) as org.michimusic.link.LinkClient
+                assertEquals("http://127.0.0.1:${serverB.port}", active.baseUrl)
+            } finally {
+                serverA.close()
+                serverB.close()
+            }
+        }
+
+    @Test
     fun `MM09 an untrusted TLS endpoint is reported explicitly and never downgraded`() =
         runTest(testDispatcher) {
             // A plain HTTP listener on the HTTPS port produces a real TLS

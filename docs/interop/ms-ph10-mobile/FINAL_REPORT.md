@@ -20,11 +20,12 @@ control paths. Findings and fixes are appended as they are verified.
 - Phases: 21 (MP00–MP20). Completed: MP00 baseline, MP01 in progress.
 - Obligations: enumerated in `MASTER_PLAN.md`; denominator will be frozen after
   the MP01 inventory.
-- Defects: 1 verified/fixed (D-001), 1 fixed pending release CI (D-008), 5 open
-  hypotheses, 0 open confirmed.
+- Defects: 1 verified/fixed (D-001), 3 fixed pending release CI (D-008, D-009,
+  D-010), 5 open hypotheses, 0 open confirmed.
 - Tests executed this sprint: baseline suites re-used; D-008
   `MichiLinkTrustControllerTest` 18/18, `devices.aircat.experience.*` 70/70,
-  and MP06 `R1732HomeMembershipLabTest` 2/2 against the frozen lab.
+  MP06 `R1732HomeMembershipLabTest` 2/2 against the frozen lab, and
+  `SyncViewModelTest` 45/45 after D-009/D-010.
   New runs recorded in `TEST_MATRIX.md`.
 - PASS / FAIL / NOT_RUN / BLOCKED are reported from executed evidence only.
 
@@ -34,18 +35,21 @@ control paths. Findings and fixes are appended as they are verified.
 |---|---|---|---|---|---|
 | D-001 | `PAIRING_NOT_FOUND` not in terminal set | `SyncViewModel.canonicalPairingFailure` | add code to EXPIRED set, clear session | `MM05`, lab `test02` | `7993ad5d` |
 | D-008 | Trust screen rebuilt enrollment from defaults, single slot, first-source fallback | `MichiLinkTrustController.load` / models / content | hydrate durable pending/membership per source, source-scoped intents | `MichiLinkTrustControllerTest` 18/18 | `2e6e7872` |
+| D-009 | Confirmed credential whose persistence throws left the UI stuck in CONFIRMING_PAIRING | `SyncViewModel.confirmCanonicalSession` / `persistCanonicalPairing` | catch persistence failure, publish ERROR and callback; scheduling cannot fail the pairing | `SyncViewModelTest.MM10` | pending commit |
+| D-010 | Pairing a second server did not install its client; old transport stayed active and clients leaked | `SyncViewModel.installClient` used by pairing/connect paths | atomically install the new client and close the previous one | `SyncViewModelTest.MM11` | pending commit |
 
 ## D. Git state
 
 - Branch `fix/r1732-physical-pairing-recovery`, base `983a28c5`.
-- Functional HEAD `2e6e7872` (D-008); previous functional `7993ad5d`; docs
-  HEAD `cef2f985` plus this ledger commit.
+- Functional HEAD `2e6e7872` (D-008); pushed test HEAD `481ffb2e` (Home
+  membership lab); D-009/D-010 commit pending; previous functional `7993ad5d`.
 - PR #36 OPEN, draft, not merged. No master change. No force-push.
 
 ## E. APK delivery
 
 Candidate 947 (four variants, versionCode 947) built from `2e6e7872`; 945, 943
-and 941 preserved. Hashes and install procedure in `APK_DELIVERY.md`.
+and 941 preserved. D-009/D-010 will produce APK 948 with the natural version
+code. Hashes and install procedure in `APK_DELIVERY.md`.
 
 ## F. Inter-repository handoff
 
