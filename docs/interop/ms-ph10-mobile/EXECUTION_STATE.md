@@ -1,23 +1,23 @@
 # MS-PH10 Mobile — Execution State
 
-Updated: 2026-12-06 (D-009/D-010 green, uncommitted; CI rerun pending)
+Updated: 2026-12-06 (D-009/D-010 committed, APK 950, push/CI pending)
 
 ## Active phase
 
 MP00 complete. MP01 audit active, MP06 physical Home/membership investigation
 active in parallel because it is the operator-reported divergence. D-008 and
 the Home membership lab proof are pushed at `481ffb2e`; D-009/D-010 are
-implemented and green but uncommitted while the pushed-head CI runs.
+committed at `fe6a09fb`, with APK 950 built, pending push and exact-head CI.
 
 ## Git
 
 - Branch: `fix/r1732-physical-pairing-recovery`
-- Local HEAD: `481ffb2e` (Home membership lab test)
+- Local HEAD: `fe6a09fb` (D-009/D-010)
 - Remote HEAD: `481ffb2e`
 - Base master: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
-- Last functional commit: `2e6e7872` (`fix(home): restore per-source enrollment truth on the trust screen`)
+- Last functional commit: `fe6a09fb` (`fix(sync): fail closed on credential persistence and install the paired client`)
 - PR #36: OPEN, draft, MERGEABLE, not merged
-- Working tree: D-009/D-010 source+tests and ledger edits in progress
+- Working tree: ledger updates for APK 950 in progress
 
 ## Completed this sprint
 
@@ -40,20 +40,18 @@ implemented and green but uncommitted while the pushed-head CI runs.
 - D-010 fixed and green: `installClient` installs the client being paired and
   closes the replaced one; second-server pairing no longer leaves sync pointed
   at the old endpoint (`SyncViewModelTest.MM11`).
-- CI run `47683167848` on `2e6e7872`: Job B failed before tests because Maven
-  Central returned HTTP 429 for BouncyCastle; infrastructure, not code. Rerun
-  pending workflow completion. Run `47684103577` on `481ffb2e` still in
-  progress.
+- D-009/D-010 committed as `fe6a09fb`; APK 950 built (four variants, versionCode
+  950, 945/947 preserved).
+- CI run `47683167848` on `2e6e7872` is cancelled/superseded; Job B had failed
+  before tests on Maven Central HTTP 429 (infrastructure). Run `47684103577`
+  on `481ffb2e` remains in progress.
 
 ## Next executable task
 
-1. Wait for the in-flight runs to complete; verify `481ffb2e` exact-head 9/9,
-   rerunning only infrastructure-failed jobs if needed.
-2. Commit D-009/D-010 with tests and ledger (Conventional, explicit paths),
-   push, and verify the new exact-head 9/9.
-3. Build APK 948 from that functional commit (four variants, natural
-   versionCode 948; preserve 945/947).
-4. Continue MP01 audit of discovery, persistence and trust paths for confirmed
+1. Wait for `47684103577` to finish; record its result. Push `fe6a09fb` and
+   verify the new exact-head 9/9; rerun only infrastructure-failed jobs.
+2. Commit the APK 950 ledger updates, push, and verify docs-head CI.
+3. Continue MP01 audit of discovery, persistence and trust paths for confirmed
    findings; physical membership remains BLOCKED_DEVICE.
 
 ## Tests

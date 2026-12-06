@@ -28,7 +28,23 @@ All paths are repository-relative unless absolute. Never store secrets.
 | Lab CA | `/tmp/r1732-lab-20261205T154051Z-dc39fc46-23c1r6ge/ca.crt` |
 | Frozen lab container | `michi-r1732-lab-20261205T154051Z-dc39fc46`, image `michi-micro-server:r1.7.3.2-3511ecbdec` |
 
-## APK 947
+## APK 950
+
+Directory `build/verification/r1732-physical-pairing-terminal/`.
+
+| Variant | File | Bytes | SHA-256 |
+|---|---|---|---|
+| Normal | `app-normal-debug-950.apk` | 260,158,022 | `12f8bc1dd6a666c0cdf96822f480784ad9d0622face494db0d9afca35bd56bf7` |
+| F-Droid | `app-fdroid-debug-950.apk` | 259,321,120 | `782788454c81899319d9d06663b33b09e8a8f42c1b87d3b8e9dfb37e7de24b7d` |
+| Normal + ZimaOS CA | `app-normal-debug-zimaos-ca-950.apk` | 260,158,276 | `a0d62399eec84286f5e9e54f23dda2256f321e30feb3e5d272ff8d02f23c2270` |
+| Normal + frozen-lab CA | `app-normal-debug-frozen-lab-ca-950.apk` | 260,158,276 | `8eafbe5f3ab068ea94499d69565599cd116f6126e43ba1f98b2ebe3992899ee1` |
+
+Signer SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
+Embedded CA PEM: ZimaOS `43f51795…`, frozen lab `71cb5fef…`.
+Build: gradle workflow `af2a78a753b1f166a4dfa2bcecabdd7c` runs 0012–0017.
+No standard variant contains a CA PEM.
+
+## APK 947 (historical)
 
 Directory `build/verification/r1732-physical-pairing-terminal/`.
 

@@ -35,21 +35,20 @@ control paths. Findings and fixes are appended as they are verified.
 |---|---|---|---|---|---|
 | D-001 | `PAIRING_NOT_FOUND` not in terminal set | `SyncViewModel.canonicalPairingFailure` | add code to EXPIRED set, clear session | `MM05`, lab `test02` | `7993ad5d` |
 | D-008 | Trust screen rebuilt enrollment from defaults, single slot, first-source fallback | `MichiLinkTrustController.load` / models / content | hydrate durable pending/membership per source, source-scoped intents | `MichiLinkTrustControllerTest` 18/18 | `2e6e7872` |
-| D-009 | Confirmed credential whose persistence throws left the UI stuck in CONFIRMING_PAIRING | `SyncViewModel.confirmCanonicalSession` / `persistCanonicalPairing` | catch persistence failure, publish ERROR and callback; scheduling cannot fail the pairing | `SyncViewModelTest.MM10` | pending commit |
-| D-010 | Pairing a second server did not install its client; old transport stayed active and clients leaked | `SyncViewModel.installClient` used by pairing/connect paths | atomically install the new client and close the previous one | `SyncViewModelTest.MM11` | pending commit |
+| D-009 | Confirmed credential whose persistence throws left the UI stuck in CONFIRMING_PAIRING | `SyncViewModel.confirmCanonicalSession` / `persistCanonicalPairing` | catch persistence failure, publish ERROR and callback; scheduling cannot fail the pairing | `SyncViewModelTest.MM10` | `fe6a09fb` |
+| D-010 | Pairing a second server did not install its client; old transport stayed active and clients leaked | `SyncViewModel.installClient` used by pairing/connect paths | atomically install the new client and close the previous one | `SyncViewModelTest.MM11` | `fe6a09fb` |
 
 ## D. Git state
 
 - Branch `fix/r1732-physical-pairing-recovery`, base `983a28c5`.
-- Functional HEAD `2e6e7872` (D-008); pushed test HEAD `481ffb2e` (Home
-  membership lab); D-009/D-010 commit pending; previous functional `7993ad5d`.
+- Functional HEAD `fe6a09fb` (D-009/D-010); pushed test HEAD `481ffb2e`
+  (Home membership lab); previous functional `2e6e7872` (D-008).
 - PR #36 OPEN, draft, not merged. No master change. No force-push.
 
 ## E. APK delivery
 
-Candidate 947 (four variants, versionCode 947) built from `2e6e7872`; 945, 943
-and 941 preserved. D-009/D-010 will produce APK 948 with the natural version
-code. Hashes and install procedure in `APK_DELIVERY.md`.
+Candidate 950 (four variants, versionCode 950) built from `fe6a09fb`; 947, 945,
+943 and 941 preserved. Hashes and install procedure in `APK_DELIVERY.md`.
 
 ## F. Inter-repository handoff
 
