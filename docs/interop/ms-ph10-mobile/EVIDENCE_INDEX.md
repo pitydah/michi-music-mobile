@@ -8,8 +8,10 @@ All paths are repository-relative unless absolute. Never store secrets.
 |---|---|
 | Sprint baseline HEAD | `cef2f985f9c66062122bc6d8f1538c1b7bb5dc7c` |
 | Functional baseline | `7993ad5d4a8a52e912aa6024445c4d2aad518cba` |
-| Functional CI | run `47600298452`, 9/9 PASS on `7993ad5d` |
-| Docs CI | run `47601776353`, 9/9 PASS on `cef2f985` |
+| D-008 functional HEAD | `2e6e7872694bc3492e3d69f1a887d9e07904d629` |
+| D-008 CI | run `47683167848` on `2e6e7872`; Job B failed before tests on Maven Central HTTP 429; rerun pending |
+| Functional CI (945) | run `47600298452`, 9/9 PASS on `7993ad5d` |
+| Docs CI (945) | run `47601776353`, 9/9 PASS on `cef2f985` |
 | PR #36 | OPEN, draft, MERGEABLE, base master, not merged |
 
 ## Tests
@@ -23,7 +25,22 @@ All paths are repository-relative unless absolute. Never store secrets.
 | Lab CA | `/tmp/r1732-lab-20261205T154051Z-dc39fc46-23c1r6ge/ca.crt` |
 | Frozen lab container | `michi-r1732-lab-20261205T154051Z-dc39fc46`, image `michi-micro-server:r1.7.3.2-3511ecbdec` |
 
-## APK 945
+## APK 947
+
+Directory `build/verification/r1732-physical-pairing-terminal/`.
+
+| Variant | File | Bytes | SHA-256 |
+|---|---|---|---|
+| Normal | `app-normal-debug-947.apk` | 259,321,108 | `76bc4200962955ad5ee775b625e9c41cb02bef29f9a22579a9ca3775d7775c80` |
+| F-Droid | `app-fdroid-debug-947.apk` | 259,321,120 | `33e164bb0081267fbce897a9840dfd934b98777b904d7f47c4c1fc08710941f7` |
+| Normal + ZimaOS CA | `app-normal-debug-zimaos-ca-947.apk` | 260,158,276 | `66d7b9c349308619b630763e239788075a29c85af127b66e7b1624faad86b4a4` |
+| Normal + frozen-lab CA | `app-normal-debug-frozen-lab-ca-947.apk` | 260,158,276 | `7f7db85e6f715f76ff9a82862529ae2a4fe6f4d63f0f217c93bb5266ddaabee7` |
+
+Signer SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
+Embedded CA PEM: ZimaOS `43f51795…`, frozen lab `71cb5fef…`.
+Build: gradle workflow `af2a78a753b1f166a4dfa2bcecabdd7c` runs 0004–0007.
+
+## APK 945 (historical)
 
 Directory `build/verification/r1732-physical-pairing-terminal/`.
 

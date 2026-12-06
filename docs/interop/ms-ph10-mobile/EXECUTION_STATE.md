@@ -1,22 +1,23 @@
 # MS-PH10 Mobile — Execution State
 
-Updated: 2026-12-06 (D-008 implementation)
+Updated: 2026-12-06 (D-008 committed, APK 947, CI rerun pending)
 
 ## Active phase
 
 MP00 complete. MP01 audit active, MP06 physical Home/membership investigation
 active in parallel because it is the operator-reported divergence. D-008 is
-implemented and green, pending commit and exact-head CI.
+committed and pushed; exact-head CI is rerun-pending after an infrastructure
+429 failure.
 
 ## Git
 
 - Branch: `fix/r1732-physical-pairing-recovery`
-- Local HEAD: `cef2f985f9c66062122bc6d8f1538c1b7bb5dc7c`
-- Remote HEAD: `cef2f985` (before this sprint's commits)
+- Local HEAD: `2e6e7872694bc3492e3d69f1a887d9e07904d629`
+- Remote HEAD: `2e6e7872`
 - Base master: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
-- Last functional commit: `7993ad5d` (`fix(pairing): terminalize administratively cancelled PIN sessions`)
+- Last functional commit: `2e6e7872` (`fix(home): restore per-source enrollment truth on the trust screen`)
 - PR #36: OPEN, draft, MERGEABLE, not merged
-- Working tree at preflight: clean
+- Working tree: docs ledger edits in progress
 
 ## Completed this sprint
 
@@ -27,12 +28,17 @@ implemented and green, pending commit and exact-head CI.
   store, source-scoped follow-up intents, no first-source fallback.
 - Regressions green: `MichiLinkTrustControllerTest` 18/18 and the whole
   `devices.aircat.experience.*` package 70/70.
+- D-008 committed as `2e6e7872` and pushed; APK 947 built with natural
+  versionCode 947 (four variants, 945 preserved).
+- CI run `47683167848` on `2e6e7872`: Job B failed before tests because Maven
+  Central returned HTTP 429 for BouncyCastle; infrastructure, not code. Rerun
+  pending workflow completion.
 
 ## Next executable task
 
-1. Commit D-008 (functional + ledger), push, and verify exact-head 9/9 CI.
-2. Build APK 946 from the functional commit with the project's natural
-   versionCode; preserve 945.
+1. When run `47683167848` completes, rerun failed jobs and verify 9/9 on
+   `2e6e7872`; record the exact-head result.
+2. Commit the ledger updates for D-008/APK 947, push, and verify docs CI.
 3. Continue MP01 audit of `SyncViewModel`, `LinkClient`, discovery and trust
    persistence for confirmed findings.
 4. Reproduce the physical Home membership request path when the device is
@@ -64,10 +70,6 @@ implemented and green, pending commit and exact-head CI.
   cannot be modified; differential certification depends on its behavior.
 - `BLOCKED_CONTRACT`: `pair_start_v1` capability not yet published by Michi
   Link / Micro Server (SB-01).
-
-## Files modified this sprint
-
-- `docs/interop/ms-ph10-mobile/*` (new ledger).
 
 ## Architectural decisions
 
