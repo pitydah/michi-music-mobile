@@ -60,3 +60,15 @@ documented per-identity/per-source caps.
 
 `MOBILE_MS_PH10_DEVELOPMENT_IN_PROGRESS`. H20 NO-GO. Do not read automated
 evidence as physical certification.
+
+### D-011 closure
+
+| Field | Value |
+|---|---|
+| ID | D-011 (P1) |
+| Root cause | `features.pair_start_v1` was never read; true/false/absent all yielded UNKNOWN. `parseBool` treated non-empty strings and non-primitives as true. |
+| Fix | `ServerInfoDto.featureDeclaration` tri-state, strict `parseBool`, policy mapping, both `SyncViewModel` call sites. |
+| Tests | `ServerPinCapabilityPolicyTest` 7/7; `ServerFeatureTruthTest` 6/6. |
+| Commit | `7208745f068d7c4776c453f4b8a02e830aeb752a` |
+| CI | run `47686776718`, 9/9 PASS. |
+| APK | 952, four variants, natural versionCode. |

@@ -109,3 +109,10 @@ committed at `fe6a09fb`, with APK 950 built, pending push and exact-head CI.
 
 NO-GO. No physical certification in this sprint yet. Lab and automated evidence
 cannot promote H20.
+
+## D-011 closure (2026-12-06)
+
+- D-011 fixed and exact-head certified: `7208745f`, CI `47686776718` 9/9.
+- APK 952 built (four variants, versionCode 952); 950/947/945 preserved.
+- Next: docs commit/push and final docs-head CI; continue MP01 audit and the
+  physical matrix when ADB returns.

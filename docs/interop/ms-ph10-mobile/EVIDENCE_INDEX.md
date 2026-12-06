@@ -44,7 +44,23 @@ Embedded CA PEM: ZimaOS `43f51795…`, frozen lab `71cb5fef…`.
 Build: gradle workflow `af2a78a753b1f166a4dfa2bcecabdd7c` runs 0012–0017.
 No standard variant contains a CA PEM.
 
-## APK 947 (historical)
+## APK 952
+
+Directory `build/verification/r1732-physical-pairing-terminal/`.
+Functional commit `7208745f068d7c4776c453f4b8a02e830aeb752a`, natural versionCode 952.
+
+| Variant | File | Bytes | SHA-256 |
+|---|---|---|---|
+| Normal | `app-normal-debug-952.apk` | 260,174,406 | `25cdc6af519678a78d3b60b8ab6189f57871aee61c25c87207d546b9535e2751` |
+| F-Droid | `app-fdroid-debug-952.apk` | 259,321,120 | `b2a75501fb2b1f69a3963176731ff774779c8e99822424154c8106e267919359` |
+| Normal + ZimaOS CA | `app-normal-debug-zimaos-ca-952.apk` | 260,174,660 | `bd0957777c55de3b9b42d6165e1b2f3498c716649336a49701a704696d499d55` |
+| Normal + frozen-lab CA | `app-normal-debug-frozen-lab-ca-952.apk` | 260,174,660 | `c9aae6b86ea9a9c61ec7d05aaa6fcd9444817ff95b8d5c99ddf6dee71785264e` |
+
+Signer SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
+Embedded CA PEM: ZimaOS `43f51795…1438`, frozen lab `71cb5fef…1164`.
+Build runs 0026–0029, workflow `af2a78a753b1f166a4dfa2bcecabdd7c`.
+
+## APK 947 (historical) (historical)
 
 Directory `build/verification/r1732-physical-pairing-terminal/`.
 
@@ -100,3 +116,12 @@ Embedded CA PEM: ZimaOS `43f51795…`, frozen lab `71cb5fef…`.
 |---|---|
 | Policy suite | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.sync.ServerPinCapabilityPolicyTest.xml` (7 tests, 0 failures; workflow `af2a78a753b1f166a4dfa2bcecabdd7c` run 0020) |
 | Feature truth suite | `michi-link-client/build/test-results/testDebugUnitTest/TEST-org.michimusic.link.ServerFeatureTruthTest.xml` (6 tests, 0 failures; run 0022) |
+
+## D-011 capability certification
+
+| Evidence | Value |
+|---|---|
+| D-011 functional commit | `7208745f068d7c4776c453f4b8a02e830aeb752a` |
+| D-011 exact-head CI | run `47686776718`, 9/9 PASS (Jobs A–H + Quality Gate) |
+| APK 952 | four variants built from `7208745f`, versionCode 952 |
+| APK 952 build runs | workflow `af2a78a753b1f166a4dfa2bcecabdd7c` runs 0026–0029 |
