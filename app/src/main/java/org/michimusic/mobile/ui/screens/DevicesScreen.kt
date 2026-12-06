@@ -946,7 +946,7 @@ fun DevicesScreen(
                     showQrDialog = true
                 },
                 onDismiss = { pendingPeerForPinChoice = null },
-                onUseHome = if (viewModel.pairingFlow.value.pinAlternative) {
+                onUseHome = if (pairingFlow.pinAlternative) {
                     {
                         pendingPeerForPinChoice = null
                         homeAdminQrMode = true
@@ -955,8 +955,8 @@ fun DevicesScreen(
                 } else {
                     null
                 },
-                capabilityMessage = viewModel.pairingFlow.value.message
-                    .takeIf { viewModel.pairingFlow.value.pinAlternative },
+                capabilityMessage = pairingFlow.message
+                    .takeIf { pairingFlow.pinAlternative },
             )
         }
 

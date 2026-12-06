@@ -111,6 +111,7 @@ fun SyncScreen(
     modifier: Modifier = Modifier,
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val pairingFlow by viewModel.pairingFlow.collectAsStateWithLifecycle()
     val isSearching = uiState.state == SyncConnectionState.DISCOVERING
 
     var showQrDialog by remember { mutableStateOf(false) }
@@ -603,7 +604,7 @@ fun SyncScreen(
                     showQrDialog = true
                 },
                 onDismiss = { pendingPeerForPinChoice = null },
-                onUseHome = if (viewModel.pairingFlow.value.pinAlternative) {
+                onUseHome = if (pairingFlow.pinAlternative) {
                     {
                         pendingPeerForPinChoice = null
                         showHomeMembershipNotice = true
@@ -611,8 +612,8 @@ fun SyncScreen(
                 } else {
                     null
                 },
-                capabilityMessage = viewModel.pairingFlow.value.message
-                    .takeIf { viewModel.pairingFlow.value.pinAlternative },
+                capabilityMessage = pairingFlow.message
+                    .takeIf { pairingFlow.pinAlternative },
             )
         }
 
