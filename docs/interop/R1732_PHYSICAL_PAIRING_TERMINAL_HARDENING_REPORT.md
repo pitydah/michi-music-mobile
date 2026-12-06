@@ -2,14 +2,16 @@
 
 ## Status
 
-- Verdict: `R1732_PAIRING_TH01_CI_PASS_PENDING_PHYSICAL_RETEST`
+- Verdict: `R1732_PAIRING_TH01_HARDWARE_INDEPENDENT_CLOSED_PHYSICAL_RETEST_BLOCKED`
 - Branch: `fix/r1732-physical-pairing-recovery`
-- Final HEAD: `b8f51d9a` — UI lint fix on the terminal candidate
-- Functional commit: `af706be8` — `feat(pairing): expose PIN as an explicit Home-safe alternative`
+- Certified functional HEAD: `7993ad5d` — cancelled-session terminal mapping and
+  production-path lab suite
+- Previous terminal candidate: `b8f51d9a`, preserved as APK 943
 - Base: `6f420628` (CameraX/PIN recovery), master `983a28c5`
-- Final CI: run `47586830998` on `b8f51d9a` — **9/9 PASS**
+- Final CI: run `47600298452` on `7993ad5d` — **9/9 PASS**
 - PR: #36, draft, not merged
 - Physical device: **BLOCKED_DEVICE** — `26dfb91d` absent from ADB
+- APK: **945** (natural versionCode at `7993ad5d`), four variants
 
 ## TH02 — Home and PIN convergence
 
@@ -48,11 +50,25 @@ alone.
 ## TH05 — Real PIN certification
 
 - `R1732PinLabTest` PASS against
-  `michi-micro-server:r1.7.3.2-3511ecbdec`: real `pair/start`, admin PIN read,
-  wrong PIN rejected, correct PIN confirmed once, replay rejected, typed 429.
-- Production-path lab test: **NOT_RUN** in this increment. The added
-  `pairingClientFactory` seam enables it, but no new ViewModel lab execution was
-  completed. This limitation is explicit and is not counted as PASS.
+  `michi-micro-server:r1.7.3.2-3511ecbdec` (historical evidence, preserved):
+  real `pair/start`, admin PIN read, wrong PIN rejected, correct PIN confirmed
+  once, replay rejected, typed 429.
+- `R1732PairingViewModelLabTest` **6/6 PASS** against the same frozen image.
+  It drives the production `SyncViewModel` canonical PIN path through the real
+  `LinkClient.createForTest` transport (private CA + SPKI pin), a real Ed25519
+  identity and a real admin PIN read. This closes production-path TH05 and
+  PIN-07/08/09/10/11/13/14 at the hardware-independent level:
+  - wrong PIN produces `REJECTED`; the correct PIN produces `PAIRED`; the saved
+    device carries the server `michiId`, public key, `SERVER_CODE`, token and
+    paired client id; a protected read succeeds; admin revocation is respected.
+  - an expired session and an administratively cancelled session both become
+    terminal `EXPIRED`; two identities stay isolated; the exact nonce replay is
+    rejected; the start limiter admits ten operations and types the eleventh.
+- Defect fixed in `7993ad5d`: the server reports an administratively cancelled
+  session as `404 PAIRING_NOT_FOUND`. The ViewModel previously mapped it to a
+  generic `ERROR` and kept the dead session. It now maps it to terminal
+  `EXPIRED`, clears the session and requires a new pairing start.
+  `SyncViewModelTest` covers the mapping (43/43 PASS).
 
 ## TH06 — CameraX audit
 
@@ -70,37 +86,45 @@ Committed in `2a5f11e3`:
 ## TH08 — Tests, APK and security
 
 - Targeted pairing/QR suites: **PASS**, run 0007, 11.8 s.
-- Broad JVM regression core/data/player/Link/AirCat/app Normal: **PASS**, 89.2 s.
-- All four APKs versionCode **943**, package `org.michimusic.mobile.debug`,
+- `SyncViewModelTest`: **43/43 PASS**, including the cancelled-session mapping.
+- `R1732PairingViewModelLabTest`: **6/6 PASS**, run 0006, 676.6 s, against the
+  frozen lab. The suite skips when the lab properties are absent, so CI does not
+  depend on the lab.
+- Broad JVM regression core/data/player/Link/AirCat/app Normal: **PASS**,
+  89.2 s (historical, preserved).
+- All four APKs versionCode **945**, package `org.michimusic.mobile.debug`,
   signer `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
-- The 943 artifacts were rebuilt from final HEAD `b8f51d9a`, after the UI lint
-  fix. APK 941 is preserved as the pre-lint-fix historical artifact and is not
-  the final candidate.
+- The 945 artifacts were built from `7993ad5d`. APK 943 (previous terminal
+  candidate) and APK 941 (pre-lint-fix) are preserved.
 - Normal and F-Droid contain no embedded CA.
 - ZimaOS embeds physical CA `43f51795…`; frozen-lab embeds `71cb5fef…`.
 - No trust-all, hostname bypass or SPKI disable was introduced.
 
-### APK 943
+### APK 945
 
 Directory: `build/verification/r1732-physical-pairing-terminal/`
 
 | Variant | Size (bytes) | SHA-256 |
 |---|---:|---|
-| Normal | 259,321,108 | `065c1ed73759ce5f0b828595c5c2afe52963142112425c91005caca0c6476406` |
-| F-Droid | 259,321,120 | `5806af43a07d896bf313269327a4be550a6f7dae9356c2e7b69fd7f4c604cb68` |
-| ZimaOS-CA | 260,158,276 | `32f17a95a0bb78955792cb34d8dd8e50698b83bdca852c25e1cacb0b95a9abcf` |
-| Frozen-lab CA | 260,158,276 | `16209dcb9e4bbd2f2fe12209f4c4b1598f2167f9e7c77223df79ac765e812069` |
+| Normal | 259,321,108 | `345b4c90504e7f8796ef72ab28b7a4d72317dd9992822f19dc4dbaecfdf13ff8` |
+| F-Droid | 259,321,120 | `1ae008863d3a579be25e7fcee48934d8083448b464b28a98bdbd0f9fb5458f48` |
+| ZimaOS-CA | 260,158,276 | `5f7ef40a38a2f02df494414824262ff52887618828edf5ed59c2d87be41883ba` |
+| Frozen-lab CA | 260,158,276 | `22dfb1b485b6e7b98abeb571c08f32ec2361f65186b06adb2c5c3eb0fbbc780c` |
+
+APK 943 remains available with the hashes recorded in
+`R1732_PHYSICAL_PAIRING_APK_DELIVERY.md`.
 
 ## TH09 — Documentation and history
 
 - This report is the terminal hardening record.
-- Final CI run `47586830998` on `b8f51d9a` passed all nine jobs (A–H and
-  Quality Gate). The previous run `47584697089` failed Job A lint and is not
-  counted as PASS.
+- Final functional CI run `47600298452` on `7993ad5d` passed all nine jobs
+  (A–H and Quality Gate).
+- The previous functional CI run `47586830998` on `b8f51d9a` passed 9/9 for the
+  prior candidate; run `47584697089` failed Job A lint and is not counted as
+  PASS.
 - PR #36 is draft, MERGEABLE, and not merged.
-- APK 941 is the preserved pre-lint-fix artifact; APK 943 is the final
-  candidate for this HEAD. APK 938, 933 and all earlier artifacts remain
-  preserved.
+- APK 945 is the candidate for this HEAD; APK 943, 941, 938, 933 and all earlier
+  artifacts remain preserved.
 - H20 remains `PHYSICAL_VALIDATION_FAILED — PAIRING_DEFECTS_FOUND`.
 - Add `PHYSICAL_RETEST_BLOCKED_DEVICE` for this increment.
 - No H20 promotion from CameraX or JVM/lab evidence.
@@ -110,7 +134,7 @@ Directory: `build/verification/r1732-physical-pairing-terminal/`
 When `26dfb91d` is available, update-install preserving data:
 
 ```bash
-adb -s 26dfb91d install -r build/verification/r1732-physical-pairing-terminal/app-normal-debug-zimaos-ca-943.apk
+adb -s 26dfb91d install -r build/verification/r1732-physical-pairing-terminal/app-normal-debug-zimaos-ca-945.apk
 ```
 
 Then execute: three successful scans, three cancellations, three reopenings,
@@ -120,9 +144,12 @@ grant Home/AirCat. Do not uninstall or clear app data.
 
 ## Remaining limitations
 
-1. Production ViewModel real-lab test not executed.
-2. PIN-07/08/09/10/11/13/14 physical/lab edge coverage remains partial; only the
-   LinkClient real lab cases above are counted as new PASS.
-3. Home physical matrix remains blocked by device absence.
-4. Final CI is recorded above as an executed run on the exact HEAD; no
-   unexecuted CI is claimed.
+1. Physical install, scans, cancellations/reopenings and the PIN confirmation on
+   the real phone are still **BLOCKED_DEVICE**: `26dfb91d` is absent from ADB.
+   PIN-08 is proven at the production-flow level (admin cancellation), not as a
+   physical UI cancellation.
+2. The Home physical matrix remains blocked by device absence.
+3. H20 is not promoted; no physical validation is claimed.
+4. The lab suites require the frozen lab properties and are skipped otherwise.
+   No unexecuted CI is claimed: the recorded runs are the completed exact-HEAD
+   runs above.

@@ -49,5 +49,27 @@ No server file was modified. Findings are separated by confidence.
 - The PIN was not present in the start response.
 - The PIN was readable only through the authorized HTTPS admin session list.
 - Confirm, wrong PIN, replay rejection and rate limiting behaved as tested by
-  `R1732PinLabTest`.
+  `R1732PinLabTest` and the production-path `R1732PairingViewModelLabTest`.
 - No server change is requested for this path.
+
+## SB-04 — Per-identity/per-source PIN session caps surface as a generic 429
+
+- Type: observed behavior / documentation gap (not a confirmed defect)
+- Severity: low
+- Examined commit: `3511ecbdececd58ef68d1035aa75838cf807d1dd`
+- Observed: `POST /api/v1/pair/start` also enforces
+  `MAX_SESSIONS_PER_IDENTITY = 4` and `MAX_SESSIONS_PER_SOURCE = 8` in the
+  vendored pairing registry. Reaching either cap returns the same
+  `429 RateLimited` and `Retry-After: 60` as the per-IP route limiter, with the
+  message `Too many pairing requests. Please wait.` (the route limiter uses a
+  different message).
+- Impact: a client that starts several sessions without confirming or cancelling
+  them can be throttled even below the documented 10 starts/min. This is safe
+  server behavior; it complicated the start-limiter lab test until each
+  successful session was administratively cancelled.
+- Proposed correction (optional): document the caps in the pairing contract or
+  expose a distinct error code/message for capacity versus rate limiting.
+- Acceptance: a client can distinguish capacity saturation from a per-IP rate
+  limit and act accordingly.
+- Mobile handling now: no change. The production flow starts one session at a
+  time and the lab test cancels each created session.

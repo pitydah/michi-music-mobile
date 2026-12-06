@@ -2,7 +2,8 @@
 
 Legend: PASS = executed and verified; PASS_HISTORICAL = previously certified
 and preserved, not re-executed in this increment; NOT_RUN = not executed;
-BLOCKED_DEVICE = the phone is absent from ADB.
+BLOCKED_DEVICE = the phone is absent from ADB. A qualifier in parentheses
+narrows the scope of a PASS; it does not substitute for a physical PASS.
 
 ## Scanner and lifecycle
 
@@ -30,14 +31,14 @@ BLOCKED_DEVICE = the phone is absent from ADB.
 | PIN-04 | Admin sees session and PIN | PASS | `R1732PinLabTest` HTTPS admin session read |
 | PIN-05 | Correct PIN confirms once | PASS | `R1732PinLabTest` |
 | PIN-06 | Wrong PIN rejected, session retained | PASS | `R1732PinLabTest`, receiver retry tests |
-| PIN-07 | Expiration | NOT_RUN | not executed this increment |
-| PIN-08 | Cancellation | NOT_RUN | UI cancel not executed physically |
-| PIN-09 | Simultaneous sessions isolated | NOT_RUN | not executed this increment |
-| PIN-10 | Rate limiting | PARTIAL | confirm rate limit PASS; start rate limit not executed |
-| PIN-11 | Nonce replay | NOT_RUN | server tests only; Mobile replay not executed |
+| PIN-07 | Expiration | PASS (production flow) | `R1732PairingViewModelLabTest` real expiry → `EXPIRED`, session cleared |
+| PIN-08 | Cancellation | PASS (production flow) | admin cancel → terminal `EXPIRED`, no save; physical UI cancel BLOCKED_DEVICE |
+| PIN-09 | Simultaneous sessions isolated | PASS | `R1732PairingViewModelLabTest` two identities, cross-confirm rejected |
+| PIN-10 | Rate limiting | PASS | start limiter 10 admitted/11th typed 429; confirm limiter `R1732PinLabTest` |
+| PIN-11 | Nonce replay | PASS | `R1732PairingViewModelLabTest` exact replay → 400 `INVALID_REQUEST` |
 | PIN-12 | PIN not exposed by pair/start | PASS | frozen DTO contract and real response |
-| PIN-13 | PIN cannot create Home membership | PASS | Home route precedes PIN; `SyncViewModelTest` |
-| PIN-14 | Revocation respected | NOT_RUN | PIN-specific revocation not executed |
+| PIN-13 | PIN cannot create Home membership | PASS | production flow `SERVER_CODE`, no Home session; Home route precedes PIN |
+| PIN-14 | Revocation respected | PASS | `R1732PairingViewModelLabTest` admin revoke → protected read 401, no re-pair |
 
 ## Home
 
@@ -61,8 +62,8 @@ BLOCKED_DEVICE = the phone is absent from ADB.
 
 | ID | Case | Status |
 |---|---|---|
-| PH10 | Four versionCode 943 APKs built and hashed from `b8f51d9a` | PASS |
+| PH10 | Four versionCode 945 APKs built and hashed from `7993ad5d` | PASS |
 | PH11 | Physical update install preserving data | BLOCKED_DEVICE |
 | PH09 | Full JVM regression + androidTest compile | PASS |
-| PH09-CI | Remote 9/9 CI on final HEAD | PASS — run `47586830998` on `b8f51d9a` |
+| PH09-CI | Remote 9/9 CI on the certified HEAD | PASS — run `47600298452` on `7993ad5d` |
 | H20 | Complete physical validation | NOT_PROMOTED |

@@ -2,29 +2,41 @@
 
 ## Final candidate
 
-- versionCode: **943** (natural project count at final HEAD)
+- versionCode: **945** (natural project count at certified HEAD `7993ad5d`)
 - versionName: `0.1.0-alpha` / F-Droid `0.1.0-alpha-fdroid`
 - Package: `org.michimusic.mobile.debug`
-- Functional source commit: `af706be8`
-- Final HEAD: `b8f51d9a` (includes the UI lint fix)
-- Final CI: run `47586830998` — **9/9 PASS**
+- Functional source commit: `7993ad5d`
+- Certified HEAD: `7993ad5d` (cancelled-session terminal mapping and
+  production-path lab suite)
+- CI: run `47600298452` — **9/9 PASS**
 - Signer SHA-256: `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`
 - Directory: `build/verification/r1732-physical-pairing-terminal/`
 
 | Variant | Size (bytes) | SHA-256 | Embedded CA |
 |---|---:|---|---|
-| Normal | 259,321,108 | `065c1ed73759ce5f0b828595c5c2afe52963142112425c91005caca0c6476406` | none |
-| F-Droid | 259,321,120 | `5806af43a07d896bf313269327a4be550a6f7dae9356c2e7b69fd7f4c604cb68` | none |
-| ZimaOS-CA | 260,158,276 | `32f17a95a0bb78955792cb34d8dd8e50698b83bdca852c25e1cacb0b95a9abcf` | `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438` |
-| Frozen-lab CA | 260,158,276 | `16209dcb9e4bbd2f2fe12209f4c4b1598f2167f9e7c77223df79ac765e812069` | `71cb5fefef9a469f08b8b2a9ea2ee81294e9ffe23365c6aa5b9526c3cd721164` |
+| Normal | 259,321,108 | `345b4c90504e7f8796ef72ab28b7a4d72317dd9992822f19dc4dbaecfdf13ff8` | none |
+| F-Droid | 259,321,120 | `1ae008863d3a579be25e7fcee48934d8083448b464b28a98bdbd0f9fb5458f48` | none |
+| ZimaOS-CA | 260,158,276 | `5f7ef40a38a2f02df494414824262ff52887618828edf5ed59c2d87be41883ba` | `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438` |
+| Frozen-lab CA | 260,158,276 | `22dfb1b485b6e7b98abeb571c08f32ec2361f65186b06adb2c5c3eb0fbbc780c` | `71cb5fefef9a469f08b8b2a9ea2ee81294e9ffe23365c6aa5b9526c3cd721164` |
 
-All four parse as `versionCode=943`; all four have the original debug signer.
+All four parse as `versionCode=945`; all four have the original debug signer.
 The plain and F-Droid APKs contain no `res/raw/michi_lab_ca.pem`. The ZimaOS
-variant embeds the authorized physical CA (`PEM 43f51795…`, `DER 3d595303…`).
+variant embeds the authorized physical CA; the frozen-lab variant embeds the
+ephemeral lab CA.
 
-APK 943 was rebuilt from `b8f51d9a`, after the UI lint fix. APK 941 was built
-from `af706be8` before that fix and is preserved as a historical artifact, not
-as the final candidate.
+## Historical APK 943
+
+Built from the previous certified HEAD `b8f51d9a` (UI lint fix), preserved as a
+historical candidate and not replaced by 945:
+
+| Variant | Size (bytes) | SHA-256 |
+|---|---:|---|
+| Normal | 259,321,108 | `065c1ed73759ce5f0b828595c5c2afe52963142112425c91005caca0c6476406` |
+| F-Droid | 259,321,120 | `5806af43a07d896bf313269327a4be550a6f7dae9356c2e7b69fd7f4c604cb68` |
+| ZimaOS-CA | 260,158,276 | `32f17a95a0bb78955792cb34d8dd8e50698b83bdca852c25e1cacb0b95a9abcf` |
+| Frozen-lab CA | 260,158,276 | `16209dcb9e4bbd2f2fe12209f4c4b1598f2167f9e7c77223df79ac765e812069` |
+
+APK 943 passed CI `47586830998` (9/9) on `b8f51d9a`.
 
 ## Historical APK 941
 
@@ -46,11 +58,11 @@ was built. No uninstall, `pm clear` or data deletion was attempted.
 Recommended retest installation, preserving data:
 
 ```bash
-adb -s 26dfb91d install -r build/verification/r1732-physical-pairing-terminal/app-normal-debug-zimaos-ca-943.apk
+adb -s 26dfb91d install -r build/verification/r1732-physical-pairing-terminal/app-normal-debug-zimaos-ca-945.apk
 ```
 
 ## Preservation
 
-Historical APKs 868, 898, 905, 914, 921, 926, 931, 933, 938 and 941 remain
-untouched. APK 891 was already absent before this increment. No release or
-publication was created.
+Historical APKs 868, 898, 905, 914, 921, 926, 931, 933, 938, 941 and 943
+remain untouched. APK 891 was already absent before this increment. No release
+or publication was created.
