@@ -14,6 +14,7 @@ import org.michimusic.mobile.devices.aircat.AirCatEnrolledHomeAuthority
 import org.michimusic.mobile.devices.aircat.AirCatEnrolledHomeSource
 import org.michimusic.mobile.devices.aircat.AirCatHomeAnchor
 import org.michimusic.link.home.HomeEnrollmentPhase
+import org.michimusic.link.home.HomeMembershipDto
 import org.michimusic.mobile.devices.aircat.AirCatHomeTrustAdmin
 import org.michimusic.mobile.devices.home.HomeEnrollmentCoordinator
 import org.michimusic.mobile.devices.home.HomeEnrollmentService
@@ -136,16 +137,22 @@ class MichiLinkTrustControllerTest {
     ) : HomeEnrollmentService {
         var requests = 0
         var refreshes = 0
+        var memberships: Map<String, HomeMembershipDto> = emptyMap()
+        var pendings: Map<String, HomeMembershipStore.PendingEnrollment> = emptyMap()
+        var lastRefreshAnchor: AirCatHomeAnchor? = null
+        var lastRequestAnchor: AirCatHomeAnchor? = null
         override suspend fun requestEnrollment(
             anchor: AirCatHomeAnchor,
             deviceName: String,
             requestedRoles: List<String>,
         ): HomeEnrollmentCoordinator.Outcome {
             requests += 1
+            lastRequestAnchor = anchor
             return requestOutcome
         }
         override suspend fun refreshEnrollment(anchor: AirCatHomeAnchor): HomeEnrollmentCoordinator.Outcome {
             refreshes += 1
+            lastRefreshAnchor = anchor
             return refreshOutcome
         }
         override suspend fun awaitApproval(
@@ -153,8 +160,10 @@ class MichiLinkTrustControllerTest {
             maxAttempts: Int,
             intervalMillis: Long,
         ): HomeEnrollmentCoordinator.Outcome = refreshOutcome
-        override fun storedMembership(anchor: AirCatHomeAnchor) = null
-        override fun pendingRequest(anchor: AirCatHomeAnchor): HomeMembershipStore.PendingEnrollment? = null
+        override fun storedMembership(anchor: AirCatHomeAnchor): HomeMembershipDto? =
+            memberships[anchor.sourceMichiId]
+        override fun pendingRequest(anchor: AirCatHomeAnchor): HomeMembershipStore.PendingEnrollment? =
+            pendings[anchor.sourceMichiId]
     }
 
     private fun TestScope.enrollmentControllerFor(
@@ -209,12 +218,108 @@ class MichiLinkTrustControllerTest {
         load(controller)
         controller.dispatch(MichiLinkTrustIntent.RequestEnrollment(store.sources.single()))
         advanceUntilIdle()
-        controller.dispatch(MichiLinkTrustIntent.RefreshEnrollment)
+        controller.dispatch(MichiLinkTrustIntent.RefreshEnrollment(SOURCE_A))
         advanceUntilIdle()
 
         assertEquals(1, enrollment.refreshes)
         assertEquals(HomeEnrollmentPhase.ENROLLED_OFFLINE, controller.state.value.enrollment.phase)
         assertEquals(false, controller.state.value.enrollment.isAuthenticated)
+    }
+
+    @Test
+    fun aPendingEnrollmentIsRestoredFromTheDurableStoreOnLoad() = runTest {
+        val store = FakeStore(sources = listOf(sourceOf(SOURCE_A)))
+        val enrollment = FakeEnrollment().apply {
+            pendings = mapOf(
+                SOURCE_A to HomeMembershipStore.PendingEnrollment(
+                    requestId = "request-restored",
+                    claimToken = "claim-token-1234567890",
+                    homeId = HOME_A,
+                    sourceMichiId = SOURCE_A,
+                    deviceName = "Michi Music Mobile",
+                    requestedRoles = listOf("mobile_player"),
+                    expiresAt = "2026-12-06T21:00:00Z",
+                    createdAtMillis = 1_000L,
+                ),
+            )
+        }
+        val controller = enrollmentControllerFor(store, enrollment)
+
+        load(controller)
+
+        val restored = controller.state.value.enrollmentFor(SOURCE_A)
+        assertEquals(HomeEnrollmentPhase.ENROLLMENT_PENDING, restored?.phase)
+        assertEquals("request-restored", restored?.requestId)
+        assertEquals(SOURCE_A, controller.state.value.enrollment.sourceMichiId)
+    }
+
+    @Test
+    fun anApprovedMembershipIsRestoredFromTheDurableStoreOnLoad() = runTest {
+        val store = FakeStore(sources = listOf(sourceOf(SOURCE_A)))
+        val enrollment = FakeEnrollment().apply {
+            memberships = mapOf(
+                SOURCE_A to HomeMembershipDto(
+                    homeId = HOME_A,
+                    deviceMichiId = "device-a",
+                    devicePublicKey = "key-a",
+                    deviceType = "mobile",
+                    roles = listOf("mobile_player"),
+                    issuedAt = "2026-11-27T21:00:00Z",
+                    serial = 1,
+                    signature = "signature",
+                ),
+            )
+        }
+        val controller = enrollmentControllerFor(store, enrollment)
+
+        load(controller)
+
+        val restored = controller.state.value.enrollmentFor(SOURCE_A)
+        assertEquals(HomeEnrollmentPhase.ENROLLED_OFFLINE, restored?.phase)
+        assertEquals(false, restored?.isAuthenticated)
+    }
+
+    @Test
+    fun followUpActionsTargetTheRequestedSourceNotTheFirstOne() = runTest {
+        val store = FakeStore(sources = listOf(sourceOf(SOURCE_A), sourceOf(SOURCE_B)))
+        val enrollment = FakeEnrollment()
+        val controller = enrollmentControllerFor(store, enrollment)
+        load(controller)
+
+        controller.dispatch(MichiLinkTrustIntent.RefreshEnrollment(SOURCE_B))
+        advanceUntilIdle()
+
+        assertEquals(1, enrollment.refreshes)
+        assertEquals(SOURCE_B, enrollment.lastRefreshAnchor?.sourceMichiId)
+    }
+
+    @Test
+    fun requestingASecondSourceKeepsTheFirstSourceState() = runTest {
+        val store = FakeStore(sources = listOf(sourceOf(SOURCE_A), sourceOf(SOURCE_B)))
+        val enrollment = FakeEnrollment().apply {
+            pendings = mapOf(
+                SOURCE_B to HomeMembershipStore.PendingEnrollment(
+                    requestId = "request-b",
+                    claimToken = "claim-token-b-1234567890",
+                    homeId = HOME_A,
+                    sourceMichiId = SOURCE_B,
+                    deviceName = "Michi Music Mobile",
+                    requestedRoles = listOf("mobile_player"),
+                    expiresAt = "2026-12-06T21:00:00Z",
+                    createdAtMillis = 1_000L,
+                ),
+            )
+        }
+        val controller = enrollmentControllerFor(store, enrollment)
+        load(controller)
+
+        controller.dispatch(MichiLinkTrustIntent.RequestEnrollment(store.sources.first { it.sourceMichiId == SOURCE_A }))
+        advanceUntilIdle()
+
+        assertEquals(HomeEnrollmentPhase.ENROLLMENT_PENDING, controller.state.value.enrollmentFor(SOURCE_A)?.phase)
+        assertEquals("request-1", controller.state.value.enrollmentFor(SOURCE_A)?.requestId)
+        assertEquals(HomeEnrollmentPhase.ENROLLMENT_PENDING, controller.state.value.enrollmentFor(SOURCE_B)?.phase)
+        assertEquals("request-b", controller.state.value.enrollmentFor(SOURCE_B)?.requestId)
     }
 
     @Test

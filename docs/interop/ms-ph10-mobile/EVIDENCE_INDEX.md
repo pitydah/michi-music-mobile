@@ -1,0 +1,59 @@
+# MS-PH10 Mobile — Evidence Index
+
+All paths are repository-relative unless absolute. Never store secrets.
+
+## Git / CI
+
+| Evidence | Value |
+|---|---|
+| Sprint baseline HEAD | `cef2f985f9c66062122bc6d8f1538c1b7bb5dc7c` |
+| Functional baseline | `7993ad5d4a8a52e912aa6024445c4d2aad518cba` |
+| Functional CI | run `47600298452`, 9/9 PASS on `7993ad5d` |
+| Docs CI | run `47601776353`, 9/9 PASS on `cef2f985` |
+| PR #36 | OPEN, draft, MERGEABLE, base master, not merged |
+
+## Tests
+
+| Evidence | Path / value |
+|---|---|
+| Production ViewModel lab | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.sync.R1732PairingViewModelLabTest.xml` (6 tests, 0 failures, 676.6 s) |
+| ViewModel unit suite | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.sync.SyncViewModelTest.xml` (43 tests) |
+| Home trust controller suite | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.devices.aircat.experience.MichiLinkTrustControllerTest.xml` (18 tests, workflow `af2a78a753b1f166a4dfa2bcecabdd7c`) |
+| Lab properties | `/tmp/opencode/michi071/lab.properties` (contains secret admin token; never commit) |
+| Lab CA | `/tmp/r1732-lab-20261205T154051Z-dc39fc46-23c1r6ge/ca.crt` |
+| Frozen lab container | `michi-r1732-lab-20261205T154051Z-dc39fc46`, image `michi-micro-server:r1.7.3.2-3511ecbdec` |
+
+## APK 945
+
+Directory `build/verification/r1732-physical-pairing-terminal/`.
+
+| Variant | File | Bytes | SHA-256 |
+|---|---|---|---|
+| Normal | `app-normal-debug-945.apk` | 259,321,108 | `345b4c90504e7f8796ef72ab28b7a4d72317dd9992822f19dc4dbaecfdf13ff8` |
+| F-Droid | `app-fdroid-debug-945.apk` | 259,321,120 | `1ae008863d3a579be25e7fcee48934d8083448b464b28a98bdbd0f9fb5458f48` |
+| Normal + ZimaOS CA | `app-normal-debug-zimaos-ca-945.apk` | 260,158,276 | `5f7ef40a38a2f02df494414824262ff52887618828edf5ed59c2d87be41883ba` |
+| Normal + frozen-lab CA | `app-normal-debug-frozen-lab-ca-945.apk` | 260,158,276 | `22dfb1b485b6e7b98abeb571c08f32ec2361f65186b06adb2c5c3eb0fbbc780c` |
+
+Signer SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
+Embedded CA PEM: ZimaOS `43f51795…`, frozen lab `71cb5fef…`.
+
+## Physical (2026-12-06)
+
+| Evidence | Value |
+|---|---|
+| Device | `26dfb91d`, Xiaomi 25010PN30G (`xuanyuan_global`) |
+| Installed APK | ZimaOS-CA 945, `Success`, versionCode 945 |
+| Installed base.apk SHA-256 | `5f7ef40a…` (byte-equal to repo variant) |
+| Home anchor | `shared_prefs/michi_aircat_home_anchors_secure.xml` (2504 bytes) |
+| Registry untouched | `michi_link_registry_secure.xml` mtime 2026-11-15 |
+| Server identity | `9e9ca6a`, `u-dgNXvsXBBf…`, `re2mWIDTQeIc…` |
+| SPKI | `0PuN3hPVTvr+mG0DQPHYna+lhNJJLjoYSRKc0m0dnXs=` |
+| App logcat | `/tmp/opencode/michi-app-uid.log` (uid 10491) |
+| Screenshot | `/tmp/opencode/michi-pairing-screen.png` |
+| Operator report | `/home/cristian/Escritorio/intento vinculacion.md` |
+
+## Sprint ledger
+
+- `docs/interop/ms-ph10-mobile/EXECUTION_STATE.md`
+- `docs/interop/ms-ph10-mobile/DEFECT_REGISTER.md`
+- `docs/interop/ms-ph10-mobile/TEST_MATRIX.md`

@@ -1,0 +1,80 @@
+# MS-PH10 Mobile — Master Plan
+
+Status: ACTIVE
+Owner: OpenCode persistent executor
+Branch: `fix/r1732-physical-pairing-recovery` (PR #36, do not merge)
+Baseline master: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
+Sprint baseline HEAD: `cef2f985f9c66062122bc6d8f1538c1b7bb5dc7c`
+Functional baseline: `7993ad5d4a8a52e912aa6024445c4d2aad518cba`
+APK baseline: versionCode 945 (four variants, preserved)
+
+## Mission
+
+Recover, audit, correct and harden Michi Music Mobile interoperability with
+Michi Micro Server through the Michi Link contract. Implementation authority is
+limited to this repository. Micro Server and Michi Link are read-only
+references. H20 remains NO-GO until physical certification.
+
+## Rules of evidence
+
+- Only an executed run on the exact cited revision counts as PASS.
+- Historical results stay labelled `PASS_HISTORICAL`.
+- Not executed is `NOT_RUN`; hardware unavailable is `BLOCKED_DEVICE`;
+  external server/contract dependency is `BLOCKED_SERVER` / `BLOCKED_CONTRACT`.
+- A local unit or Robolectric result never equals physical certification.
+- No secret, PIN, token, cookie, private key or enrollment QR is committed.
+- Every functional fix needs a regression test that fails before and passes
+  after, or a documented reason why a retrospective reproduction is impossible.
+
+## Phase backlog (MP00–MP20)
+
+| Phase | Scope | Status |
+|---|---|---|
+| MP00 | Preflight, baseline, persistent ledger | DONE |
+| MP01 | Killcritic audit of the pairing/interop chain | IN_PROGRESS |
+| MP02 | Discovery and server selection | TODO |
+| MP03 | SB-01 capability convergence (`pair_start_v1`) | TODO |
+| MP04 | Trust/pairing state machine hardening | TODO |
+| MP05 | Canonical PIN pairing end to end | TODO (mostly certified in TH01) |
+| MP06 | Home QR, membership request, approval, session | IN_PROGRESS (physical incident) |
+| MP07 | CameraX and QR lifecycle | TODO |
+| MP08 | Transport, TLS, SPKI, revocation security | TODO |
+| MP09 | Persistence, identity, crash recovery | TODO |
+| MP10 | SSE, reconciliation, continuous connectivity | TODO |
+| MP11 | Michi Control, remote playback, AirCat authorization | TODO |
+| MP12 | Functional pairing UX | TODO |
+| MP13 | Correlated, secret-free observability | TODO |
+| MP14 | Multi-version differential matrix | TODO |
+| MP15 | Exhaustive regressions | TODO |
+| MP16 | Micro Server / Michi Link handoffs | TODO |
+| MP17 | Adversarial second audit | TODO |
+| MP18 | Local gates and exact-HEAD CI | TODO |
+| MP19 | APK candidate generation | TODO |
+| MP20 | Physical certification / H20 | BLOCKED_DEVICE until phone present |
+
+Execution order is risk-first, not strictly numeric: MP06 and MP04 take
+precedence because the operator observed a physical divergence. All phases stay
+tracked.
+
+## Known external references
+
+- Michi Link frozen revision: `c21692c8a47e6d141df8d3a26fed619a1cc531ff`
+- Contract label: `v1+r1.7.2+ml006-locked`
+- Frozen Micro Server: `3511ecbdececd58ef68d1035aa75838cf807d1dd`
+  (`michi-micro-server:r1.7.3.2-3511ecbdec`, lab container healthy)
+- Physical Micro Server observed: `9e9ca6a15579634e9a01871d080a6f9d7e6d3fd6`
+  (ZimaOS, HTTPS 192.168.31.69:19443)
+- Incident report `MS-PH10_PHYSICAL_PAIRING_INCIDENT_REPORT_R2.md` is not
+  present in the workspace. The limitation is recorded; work proceeds from the
+  operator report and observable evidence.
+
+## Definitions of done
+
+- Audit: finding has ID, severity, file/symbol, evidence, reproduction,
+  root-cause status and acceptance test.
+- Fix: regression test green, affected suites green, no security invariant
+  weakened, committed on the authorized branch.
+- Certification: evidence tied to the exact APK/commit and, where required, to
+  the physical device and server.
+- Sprint: all hardware-independent obligations closed; external blockers
+  enumerated with the exact missing artifact or authorization.

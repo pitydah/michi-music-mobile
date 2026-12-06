@@ -932,7 +932,7 @@ internal fun MichiLinkTrustContent(
                         TrustSourceCard(
                             source = source,
                             enabled = state.canRequest,
-                            enrollment = state.enrollment.takeIf { it.sourceMichiId == source.sourceMichiId },
+                            enrollment = state.enrollmentFor(source.sourceMichiId),
                             canEnroll = state.canEnroll,
                             onIntent = onIntent,
                         )
@@ -1088,19 +1088,19 @@ private fun TrustSourceCard(
                 }
                 if (enrollment?.phase == org.michimusic.link.home.HomeEnrollmentPhase.ENROLLMENT_PENDING) {
                     TextButton(
-                        onClick = { onIntent(MichiLinkTrustIntent.RefreshEnrollment) },
+                        onClick = { onIntent(MichiLinkTrustIntent.RefreshEnrollment(source.sourceMichiId)) },
                         enabled = canEnroll && !enrollment.busy,
                         modifier = Modifier.heightIn(min = MichiSpacing.minTouchTarget)
                             .testTag("michi_link_trust_enroll_refresh_${source.sourceMichiId}"),
                     ) { Text("Actualizar estado") }
                     TextButton(
-                        onClick = { onIntent(MichiLinkTrustIntent.PollEnrollment) },
+                        onClick = { onIntent(MichiLinkTrustIntent.PollEnrollment(source.sourceMichiId)) },
                         enabled = canEnroll && !enrollment.busy,
                         modifier = Modifier.heightIn(min = MichiSpacing.minTouchTarget)
                             .testTag("michi_link_trust_enroll_poll_${source.sourceMichiId}"),
                     ) { Text("Esperar aprobación") }
                     TextButton(
-                        onClick = { onIntent(MichiLinkTrustIntent.CancelEnrollment) },
+                        onClick = { onIntent(MichiLinkTrustIntent.CancelEnrollment(source.sourceMichiId)) },
                         enabled = enrollment.busy,
                         modifier = Modifier.heightIn(min = MichiSpacing.minTouchTarget)
                             .testTag("michi_link_trust_enroll_cancel_${source.sourceMichiId}"),
@@ -1108,7 +1108,7 @@ private fun TrustSourceCard(
                 }
                 if (enrollment?.phase == org.michimusic.link.home.HomeEnrollmentPhase.ENROLLED_OFFLINE) {
                     TextButton(
-                        onClick = { onIntent(MichiLinkTrustIntent.AuthenticateEnrollment) },
+                        onClick = { onIntent(MichiLinkTrustIntent.AuthenticateEnrollment(source.sourceMichiId)) },
                         enabled = canEnroll && !enrollment.busy,
                         modifier = Modifier.heightIn(min = MichiSpacing.minTouchTarget)
                             .testTag("michi_link_trust_enroll_auth_${source.sourceMichiId}"),
