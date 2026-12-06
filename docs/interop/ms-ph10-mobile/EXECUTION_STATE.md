@@ -30,6 +30,9 @@ committed and pushed; exact-head CI is rerun-pending after an infrastructure
   `devices.aircat.experience.*` package 70/70.
 - D-008 committed as `2e6e7872` and pushed; APK 947 built with natural
   versionCode 947 (four variants, 945 preserved).
+- MP06 automated proof added: `R1732HomeMembershipLabTest` 2/2 against the
+  frozen lab, covering approval→membership→authenticated protected read and
+  administrative rejection. Uncommitted at the time of this ledger update.
 - CI run `47683167848` on `2e6e7872`: Job B failed before tests because Maven
   Central returned HTTP 429 for BouncyCastle; infrastructure, not code. Rerun
   pending workflow completion.
@@ -49,12 +52,14 @@ committed and pushed; exact-head CI is rerun-pending after an infrastructure
 - Executed and green at baseline: `SyncViewModelTest` 43/43,
   `R1732PairingViewModelLabTest` 6/6 (676.6 s), broad JVM regression from TH01.
 - Executed this sprint: `MichiLinkTrustControllerTest` 18/18 and
-  `devices.aircat.experience.*` 70/70 (D-008).
+  `devices.aircat.experience.*` 70/70 (D-008); `R1732HomeMembershipLabTest`
+  2/2 against the frozen lab (MP06 membership lifecycle).
 - Executed physical (2026-12-06): Home QR enrollment, Home anchor persistence,
   pinned TLS/SPKI against ZimaOS `9e9ca6a`; membership not requested by the
   tester; server-side membership state not exercised.
-- Failed: none outstanding from baseline.
-- Not executed: MP06 membership request/approval, MP20 physical matrix.
+- Failed: none outstanding from the new suites; CI Job B failure was a Maven
+  Central HTTP 429 before test execution.
+- Not executed: physical membership request/approval, MP20 physical matrix.
 
 ## Files modified this sprint
 

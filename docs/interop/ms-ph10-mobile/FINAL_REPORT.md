@@ -23,7 +23,8 @@ control paths. Findings and fixes are appended as they are verified.
 - Defects: 1 verified/fixed (D-001), 1 fixed pending release CI (D-008), 5 open
   hypotheses, 0 open confirmed.
 - Tests executed this sprint: baseline suites re-used; D-008
-  `MichiLinkTrustControllerTest` 18/18 and `devices.aircat.experience.*` 70/70.
+  `MichiLinkTrustControllerTest` 18/18, `devices.aircat.experience.*` 70/70,
+  and MP06 `R1732HomeMembershipLabTest` 2/2 against the frozen lab.
   New runs recorded in `TEST_MATRIX.md`.
 - PASS / FAIL / NOT_RUN / BLOCKED are reported from executed evidence only.
 

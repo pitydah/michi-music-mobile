@@ -21,6 +21,7 @@ All paths are repository-relative unless absolute. Never store secrets.
 | Production ViewModel lab | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.sync.R1732PairingViewModelLabTest.xml` (6 tests, 0 failures, 676.6 s) |
 | ViewModel unit suite | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.sync.SyncViewModelTest.xml` (43 tests) |
 | Home trust controller suite | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.devices.aircat.experience.MichiLinkTrustControllerTest.xml` (18 tests, workflow `af2a78a753b1f166a4dfa2bcecabdd7c`) |
+| Home membership lab | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.devices.home.R1732HomeMembershipLabTest.xml` (2 tests, 0 failures, 2.2 s, same workflow) |
 | Lab properties | `/tmp/opencode/michi071/lab.properties` (contains secret admin token; never commit) |
 | Lab CA | `/tmp/r1732-lab-20261205T154051Z-dc39fc46-23c1r6ge/ca.crt` |
 | Frozen lab container | `michi-r1732-lab-20261205T154051Z-dc39fc46`, image `michi-micro-server:r1.7.3.2-3511ecbdec` |

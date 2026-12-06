@@ -12,6 +12,7 @@ BLOCKED_SERVER / BLOCKED_CONTRACT / NOT_APPLICABLE.
 | PIN transport | `R1732PinLabTest` | PASS_HISTORICAL | LinkClient-level lab evidence, pre-ViewModel suite |
 | PIN capability policy | `ServerPinCapabilityPolicyTest` | PASS | SUPPORTED/UNKNOWN/UNSUPPORTED/CONTRACT_MISMATCH |
 | Home trust restoration | `MichiLinkTrustControllerTest` 18/18 | PASS (2026-12-06) | workflow `af2a78a753b1f166a4dfa2bcecabdd7c`; four new D-008 tests |
+| Home membership lifecycle | `R1732HomeMembershipLabTest` 2/2 | PASS (2026-12-06) | production coordinator vs frozen `3511ecb`; request→admin approve→refresh→authenticated protected read; admin reject terminal; workflow `af2a78a753b1f166a4dfa2bcecabdd7c` |
 | Home experience package | `devices.aircat.experience.*` 70/70 | PASS (2026-12-06) | same workflow; no failures/errors |
 | QR delivery | `QrScannerDeliveryTest` 6/6 | PASS | CameraX main-thread delivery and late-frame rejection |
 | Broad JVM regression | all modules JVM | PASS_HISTORICAL | TH01 certified run |
