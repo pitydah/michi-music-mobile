@@ -72,6 +72,86 @@ class HomeEnrollmentCoordinator(
     override fun pendingRequest(anchor: AirCatHomeAnchor): HomeMembershipStore.PendingEnrollment? =
         membershipStore.loadPending(anchor.homeId)?.takeIf { it.sourceMichiId == anchor.sourceMichiId }
 
+    /**
+     * C06/KR-05: never collapse a storage failure into "no membership". The
+     * trust screen uses this to show corrupt/unavailable/identity-mismatch
+     * states without deleting the durable rows or recommending a re-link.
+     */
+    override suspend fun recoveryState(anchor: AirCatHomeAnchor): HomeEnrollmentRecovery {
+        val identity = try {
+            identityProvider()
+        } catch (error: Exception) {
+            null
+        } ?: return HomeEnrollmentRecovery.IdentityUnavailable(
+            "La identidad local no está disponible para verificar la membresía",
+        )
+        val membershipRead = try {
+            membershipStore.readMembershipState(anchor.homeId)
+        } catch (error: Exception) {
+            return HomeEnrollmentRecovery.StorageUnavailable(
+                error.message ?: error.javaClass.simpleName,
+            )
+        }
+        when (membershipRead) {
+            is MembershipRead.StorageUnavailable -> return HomeEnrollmentRecovery.StorageUnavailable(
+                "El almacenamiento seguro de membresías no está disponible",
+            )
+            MembershipRead.Corrupt -> return HomeEnrollmentRecovery.Corrupt(
+                "El registro de membresía está dañado",
+            )
+            is MembershipRead.Found -> {
+                val record = membershipRead.record
+                if (record.sourceMichiId != anchor.sourceMichiId ||
+                    record.membership.deviceMichiId != identity.michiId
+                ) {
+                    return HomeEnrollmentRecovery.IdentityMismatch(
+                        "La membresía guardada pertenece a otra identidad de dispositivo",
+                    )
+                }
+                val verified = try {
+                    storedMembership(anchor)
+                } catch (error: Exception) {
+                    return HomeEnrollmentRecovery.StorageUnavailable(
+                        error.message ?: error.javaClass.simpleName,
+                    )
+                }
+                return if (verified != null) {
+                    HomeEnrollmentRecovery.Valid(verified)
+                } else {
+                    HomeEnrollmentRecovery.Corrupt(
+                        "La membresía guardada no verifica contra el ancla Home actual",
+                    )
+                }
+            }
+            MembershipRead.Absent -> Unit
+        }
+        val pendingRead = try {
+            membershipStore.readPendingState(anchor.homeId)
+        } catch (error: Exception) {
+            return HomeEnrollmentRecovery.StorageUnavailable(
+                error.message ?: error.javaClass.simpleName,
+            )
+        }
+        return when (pendingRead) {
+            is PendingRead.Found -> {
+                if (pendingRead.pending.sourceMichiId != anchor.sourceMichiId) {
+                    HomeEnrollmentRecovery.IdentityMismatch(
+                        "La solicitud pendiente pertenece a otra identidad de dispositivo",
+                    )
+                } else {
+                    HomeEnrollmentRecovery.Pending(pendingRead.pending.requestId)
+                }
+            }
+            PendingRead.StorageUnavailable -> HomeEnrollmentRecovery.StorageUnavailable(
+                "El almacenamiento seguro de la solicitud pendiente no está disponible",
+            )
+            PendingRead.Corrupt -> HomeEnrollmentRecovery.Corrupt(
+                "El registro de la solicitud pendiente está dañado",
+            )
+            PendingRead.Absent -> HomeEnrollmentRecovery.Absent
+        }
+    }
+
     /** A pending row with a malformed expiry is never treated as reusable. */
     private fun pendingStillValid(pending: HomeMembershipStore.PendingEnrollment): Boolean =
         runCatching { Instant.parse(pending.expiresAt).toEpochMilli() > clock() }.getOrDefault(false)

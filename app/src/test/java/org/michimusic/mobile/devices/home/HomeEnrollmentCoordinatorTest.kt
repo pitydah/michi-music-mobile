@@ -573,7 +573,67 @@ class HomeEnrollmentCoordinatorTest {
         assertEquals(challengeId, store.pending[homeId]?.requestId)
     }
 
+    @Test
+    fun `recovery keeps a corrupt certificate distinct from an absent one`() = runTest {
+        val store = fake()
+        store.membershipReadOverride = MembershipRead.Corrupt
+
+        val recovery = HomeEnrollmentCoordinator({ signer }, store).recoveryState(anchor)
+
+        assertTrue("unexpected $recovery", recovery is HomeEnrollmentRecovery.Corrupt)
+        assertTrue(store.memberships.isEmpty())
+        assertTrue(store.pending.isEmpty())
+    }
+
+    @Test
+    fun `recovery reports unavailable storage instead of recommending a re-link`() = runTest {
+        val store = fake()
+        store.membershipReadOverride = MembershipRead.StorageUnavailable
+
+        val recovery = HomeEnrollmentCoordinator({ signer }, store).recoveryState(anchor)
+
+        assertTrue("unexpected $recovery", recovery is HomeEnrollmentRecovery.StorageUnavailable)
+        assertTrue(store.memberships.isEmpty())
+        assertTrue(store.pending.isEmpty())
+    }
+
+    @Test
+    fun `recovery rejects a certificate issued to another device identity`() = runTest {
+        val store = fake()
+        val stored = HomeMembershipStore.MembershipRecord(
+            homeId = homeId,
+            sourceMichiId = serverMichiId,
+            membership = Json.decodeFromString<org.michimusic.link.home.HomeMembershipDto>(membership)
+                .copy(deviceMichiId = "Z".repeat(43)),
+            storedAtMillis = 1L,
+            enrollmentRequestId = challengeId,
+            sequence = 1L,
+        )
+        store.memberships[homeId] = stored
+
+        val recovery = HomeEnrollmentCoordinator({ signer }, store).recoveryState(anchor)
+
+        assertTrue("unexpected $recovery", recovery is HomeEnrollmentRecovery.IdentityMismatch)
+        assertEquals(stored, store.memberships[homeId])
+    }
+
+    @Test
+    fun `recovery reports a live pending request by id`() = runTest {
+        val store = fake()
+        store.pending[homeId] = HomeMembershipStore.PendingEnrollment(
+            challengeId, "claim-token-0123456789abcdef", homeId, serverMichiId,
+            "Pixel", listOf("mobile_player"), "2026-11-18T12:10:00Z", 1L,
+        )
+
+        val recovery = HomeEnrollmentCoordinator({ signer }, store, { 1_000L })
+            .recoveryState(anchor)
+
+        assertEquals(HomeEnrollmentRecovery.Pending(challengeId), recovery)
+    }
+
     private class FakePersistence : HomeMembershipPersistence {
+        var membershipReadOverride: MembershipRead? = null
+        var pendingReadOverride: PendingRead? = null
         val pending = mutableMapOf<String, HomeMembershipStore.PendingEnrollment>()
         val memberships = mutableMapOf<String, HomeMembershipStore.MembershipRecord>()
         val outcomes = mutableMapOf<String, HomeMembershipStore.LastEnrollmentOutcome>()
@@ -591,6 +651,9 @@ class HomeEnrollmentCoordinatorTest {
             true
         }
         override fun loadPending(homeId: String) = pending[homeId]
+        override fun readPendingState(homeId: String): PendingRead =
+            pendingReadOverride ?: pending[homeId]?.let { PendingRead.Found(it) }
+            ?: PendingRead.Absent
         override fun clearPending(homeId: String): Boolean { pending.remove(homeId); return true }
         override fun clearPendingIf(homeId: String, expectedRequestId: String): Boolean {
             val current = pending[homeId] ?: return false
@@ -636,7 +699,8 @@ class HomeEnrollmentCoordinatorTest {
         }
         override fun loadMembership(homeId: String) = memberships[homeId]
         override fun readMembershipState(homeId: String): MembershipRead =
-            memberships[homeId]?.let { MembershipRead.Found(it) } ?: MembershipRead.Absent
+            membershipReadOverride ?: memberships[homeId]?.let { MembershipRead.Found(it) }
+            ?: MembershipRead.Absent
         override fun saveLastOutcome(outcome: HomeMembershipStore.LastEnrollmentOutcome): Boolean {
             outcomes[outcome.homeId] = outcome; return true
         }

@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import org.michimusic.link.home.HomeEnrollmentPhase
 import org.michimusic.mobile.devices.aircat.AirCatHomeTrustAdmin
 import org.michimusic.mobile.devices.home.HomeEnrollmentCoordinator
+import org.michimusic.mobile.devices.home.HomeEnrollmentRecovery
 import org.michimusic.mobile.devices.home.HomeEnrollmentService
 import org.michimusic.mobile.devices.home.HomeSessionAuthenticator
 import org.michimusic.mobile.devices.home.HomeSessionException
@@ -378,34 +379,70 @@ internal class MichiLinkTrustController(
      * Without this, navigating away or restarting the process forgets a pending
      * request or an approved membership and invites a duplicate request.
      */
-    private fun hydratedEnrollments(
+    private suspend fun hydratedEnrollments(
         sources: List<org.michimusic.mobile.devices.aircat.AirCatEnrolledHomeSource>,
     ): Map<String, HomeEnrollmentUiState> {
         val service = enrollment ?: return emptyMap()
         val trust = homeTrust ?: return emptyMap()
         return buildMap {
             for (source in sources) {
-                val anchor = runCatching { trust.anchorForSource(source.sourceMichiId) }.getOrNull()
-                    ?: continue
-                val membership = runCatching { service.storedMembership(anchor) }.getOrNull()
-                val pending = if (membership == null) {
-                    runCatching { service.pendingRequest(anchor) }.getOrNull()
-                } else {
+                val anchor = try {
+                    trust.anchorForSource(source.sourceMichiId)
+                } catch (error: Exception) {
                     null
                 }
-                val restored = when {
-                    membership != null -> HomeEnrollmentUiState(
+                if (anchor == null) {
+                    put(
+                        source.sourceMichiId,
+                        HomeEnrollmentUiState(
+                            sourceMichiId = source.sourceMichiId,
+                            phase = HomeEnrollmentPhase.ERROR,
+                            message = "No se pudo leer el ancla Home local. " +
+                                "No se modificó ningún dato guardado.",
+                        ),
+                    )
+                    continue
+                }
+                val recovery = try {
+                    service.recoveryState(anchor)
+                } catch (error: Exception) {
+                    HomeEnrollmentRecovery.StorageUnavailable(
+                        error.message ?: error.javaClass.simpleName,
+                    )
+                }
+                val restored = when (recovery) {
+                    is HomeEnrollmentRecovery.Valid -> HomeEnrollmentUiState(
                         sourceMichiId = source.sourceMichiId,
                         phase = HomeEnrollmentPhase.ENROLLED_OFFLINE,
                         message = "Membresía verificada y guardada; falta autenticar la sesión",
                     )
-                    pending != null -> HomeEnrollmentUiState(
+                    is HomeEnrollmentRecovery.Pending -> HomeEnrollmentUiState(
                         sourceMichiId = source.sourceMichiId,
                         phase = HomeEnrollmentPhase.ENROLLMENT_PENDING,
-                        requestId = pending.requestId,
+                        requestId = recovery.requestId,
                         message = "Solicitud pendiente de aprobación. Aprobala desde la WebUI del Home.",
                     )
-                    else -> null
+                    is HomeEnrollmentRecovery.Corrupt -> HomeEnrollmentUiState(
+                        sourceMichiId = source.sourceMichiId,
+                        phase = HomeEnrollmentPhase.ERROR,
+                        message = "${recovery.detail}. No se borraron credenciales.",
+                    )
+                    is HomeEnrollmentRecovery.StorageUnavailable -> HomeEnrollmentUiState(
+                        sourceMichiId = source.sourceMichiId,
+                        phase = HomeEnrollmentPhase.ERROR,
+                        message = "${recovery.detail}. No se borraron credenciales.",
+                    )
+                    is HomeEnrollmentRecovery.IdentityMismatch -> HomeEnrollmentUiState(
+                        sourceMichiId = source.sourceMichiId,
+                        phase = HomeEnrollmentPhase.ERROR,
+                        message = "${recovery.detail}. No se reenlazó automáticamente.",
+                    )
+                    is HomeEnrollmentRecovery.IdentityUnavailable -> HomeEnrollmentUiState(
+                        sourceMichiId = source.sourceMichiId,
+                        phase = HomeEnrollmentPhase.ERROR,
+                        message = "${recovery.detail}. No se modificó ningún dato guardado.",
+                    )
+                    HomeEnrollmentRecovery.Absent -> null
                 }
                 if (restored != null) put(source.sourceMichiId, restored)
             }

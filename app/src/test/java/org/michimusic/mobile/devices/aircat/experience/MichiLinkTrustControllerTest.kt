@@ -21,6 +21,7 @@ import org.michimusic.link.home.HomeEnrollmentPhase
 import org.michimusic.link.home.HomeMembershipDto
 import org.michimusic.mobile.devices.aircat.AirCatHomeTrustAdmin
 import org.michimusic.mobile.devices.home.HomeEnrollmentCoordinator
+import org.michimusic.mobile.devices.home.HomeEnrollmentRecovery
 import org.michimusic.mobile.devices.home.HomeEnrollmentService
 import org.michimusic.mobile.devices.home.HomeMembershipStore
 import org.michimusic.mobile.devices.home.HomeSessionAuthenticator
@@ -150,6 +151,7 @@ class MichiLinkTrustControllerTest {
         var approvalThrows: Exception? = null
         var memberships: Map<String, HomeMembershipDto> = emptyMap()
         var pendings: Map<String, HomeMembershipStore.PendingEnrollment> = emptyMap()
+        var recoveryOverride: HomeEnrollmentRecovery? = null
         var lastRefreshAnchor: AirCatHomeAnchor? = null
         var lastRequestAnchor: AirCatHomeAnchor? = null
         val requestStarted = mutableMapOf<String, CompletableDeferred<Unit>>()
@@ -200,6 +202,8 @@ class MichiLinkTrustControllerTest {
             memberships[anchor.sourceMichiId]
         override fun pendingRequest(anchor: AirCatHomeAnchor): HomeMembershipStore.PendingEnrollment? =
             pendings[anchor.sourceMichiId]
+        override suspend fun recoveryState(anchor: AirCatHomeAnchor): HomeEnrollmentRecovery =
+            recoveryOverride ?: super.recoveryState(anchor)
     }
 
     private class FakeAuthority(
@@ -884,5 +888,38 @@ class MichiLinkTrustControllerTest {
         controller.dispatch(MichiLinkTrustIntent.ConfirmRevocation)
         advanceUntilIdle()
         assertEquals(1, store.sourceRevocations)
+    }
+
+    @Test
+    fun ambiguousRecoveryStatesSurfaceAsExplicitErrors() = runTest {
+        val cases = listOf(
+            HomeEnrollmentRecovery.StorageUnavailable(
+                "El almacenamiento seguro no está disponible",
+            ) to "No se borraron credenciales",
+            HomeEnrollmentRecovery.Corrupt(
+                "El registro de membresía está dañado",
+            ) to "No se borraron credenciales",
+            HomeEnrollmentRecovery.IdentityMismatch(
+                "La membresía pertenece a otra identidad",
+            ) to "No se reenlazó automáticamente",
+            HomeEnrollmentRecovery.IdentityUnavailable(
+                "La identidad local no está disponible",
+            ) to "No se modificó ningún dato guardado",
+        )
+        for ((recovery, expected) in cases) {
+            val store = FakeStore()
+            val enrollment = FakeEnrollment().apply { recoveryOverride = recovery }
+            val controller = enrollmentControllerFor(store, enrollment)
+            load(controller)
+
+            val row = controller.state.value.enrollmentFor(SOURCE_A)
+                ?: throw AssertionError("missing recovery row for $recovery")
+            assertEquals(HomeEnrollmentPhase.ERROR, row.phase)
+            assertTrue(
+                "message was ${row.message}",
+                row.message.orEmpty().contains(expected),
+            )
+            assertTrue(enrollment.pendings.isEmpty())
+        }
     }
 }

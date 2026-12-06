@@ -157,6 +157,22 @@ class HomeMembershipStore internal constructor(
         read<PendingEnrollment>(pendingKey(homeId))
     }
 
+    override fun readPendingState(homeId: String): PendingRead = synchronized(mutationLock) {
+        when (val result = readResult<PendingEnrollment>(pendingKey(homeId))) {
+            is ReadResult.Found -> {
+                val pending = result.value
+                if (pending.homeId == homeId && pending.sourceMichiId.isNotBlank()) {
+                    PendingRead.Found(pending)
+                } else {
+                    PendingRead.Corrupt
+                }
+            }
+            ReadResult.Absent -> PendingRead.Absent
+            ReadResult.Corrupt -> PendingRead.Corrupt
+            ReadResult.Unavailable -> PendingRead.StorageUnavailable
+        }
+    }
+
     override fun clearPending(homeId: String): Boolean = synchronized(mutationLock) {
         val prefs = currentPrefs() ?: return false
         prefs.edit().remove(pendingKey(homeId)).commit()
