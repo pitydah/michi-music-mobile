@@ -1373,6 +1373,79 @@
     "mobile_head_sha": "Last observed and fully CI-verified master HEAD, not a self-referential prediction.",
     "mobile_master_head_sha": "Last observed and fully CI-verified master HEAD. This documentation commit and subsequent live HEAD must be resolved from Git; no CI is attributed to a future commit."
   },
+  "physical_pairing_terminal_hardening": {
+  "scope": "Terminal Hardening 01 — physical pairing recovery; separate draft branch, not merged to master",
+  "branch": "fix/r1732-physical-pairing-recovery",
+  "pr": 36,
+  "pr_state": "OPEN_DRAFT",
+  "pr_url": "https://github.com/pitydah/michi-music-mobile/pull/36",
+  "master_base": "983a28c5b446bf9eb68f965bb25f5499e6114d9a",
+  "base_commit": "6f4206284ea71b80e2a2f69b755a32b2d8bdcd17",
+  "functional_commit": "af706be8",
+  "final_head": "b8f51d9a6c449dcea8eedd3261514d3bffc96175",
+  "commit_count": 6,
+  "files_changed": 16,
+  "insertions": 1292,
+  "deletions": 112,
+  "ci": {
+    "run_id": "47586830998",
+    "attempt": 1,
+    "result": "PASS",
+    "jobs_passed": 9,
+    "jobs_total": 9,
+    "jobs": "A Lint, B Normal, C F-Droid, D Room, E Build Normal, F Build F-Droid, G Instrumented API 36, H UI7, Quality Gate",
+    "head": "b8f51d9a6c449dcea8eedd3261514d3bffc96175",
+    "url": "https://github.com/pitydah/michi-music-mobile/actions/runs/47586830998"
+  },
+  "previous_failed_ci": {
+    "run_id": "47584697089",
+    "result": "FAIL_JOB_A_LINT",
+    "counted_as_pass": false,
+    "note": "StateFlow.value reads in DevicesScreen.kt and SyncScreen.kt; fixed by b8f51d9a."
+  },
+  "th02_home_pin_convergence": "PASS — Home remains recommended; PIN is an explicit Home-enrollment alternative and preparation starts no session.",
+  "th03_capability_negotiation": "PASS — SUPPORTED/UNKNOWN/UNSUPPORTED/CONTRACT_MISMATCH; definitive server is UNKNOWN and attemptable only after explicit choice; backlog SB-01.",
+  "th04_pin_session_fencing": "PASS — endpoint, pairing epoch, expected remote michiId, canonical session and one confirm are bound; stale/other-server responses cannot publish.",
+  "th05_linkclient_real_lab": "PASS — real pair/start, admin PIN, wrong PIN, correct confirm once, replay rejected, typed 429 against michi-micro-server:r1.7.3.2-3511ecbdec.",
+  "th05_production_viewmodel_e2e": "NOT_RUN — factory seam added, but no production ViewModel lab execution is claimed as PASS.",
+  "th06_camerax": "PASS committed 2a5f11e3 — main-thread bind/clear/unbind, own use cases, late callbacks rejected, ImageProxy closed, visible error/manual entry.",
+  "apk": {
+    "version_code": 943,
+    "version_name_normal": "0.1.0-alpha",
+    "version_name_fdroid": "0.1.0-alpha-fdroid",
+    "package": "org.michimusic.mobile.debug",
+    "source_head": "b8f51d9a6c449dcea8eedd3261514d3bffc96175",
+    "signer_sha256": "ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf",
+    "directory": "build/verification/r1732-physical-pairing-terminal/",
+    "normal": {
+      "size": 259321108,
+      "sha256": "065c1ed73759ce5f0b828595c5c2afe52963142112425c91005caca0c6476406",
+      "embedded_ca": null
+    },
+    "fdroid": {
+      "size": 259321120,
+      "sha256": "5806af43a07d896bf313269327a4be550a6f7dae9356c2e7b69fd7f4c604cb68",
+      "embedded_ca": null
+    },
+    "zimaos_ca": {
+      "size": 260158276,
+      "sha256": "32f17a95a0bb78955792cb34d8dd8e50698b83bdca852c25e1cacb0b95a9abcf",
+      "embedded_ca": "43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438"
+    },
+    "frozen_lab_ca": {
+      "size": 260158276,
+      "sha256": "16209dcb9e4bbd2f2fe12209f4c4b1598f2167f9e7c77223df79ac765e812069",
+      "embedded_ca": "71cb5fefef9a469f08b8b2a9ea2ee81294e9ffe23365c6aa5b9526c3cd721164"
+    }
+  },
+  "historical_apks": {
+    "941": "built from af706be8 before the UI lint fix; preserved, not the final candidate",
+    "938": "PH00 pairing recovery candidate; preserved"
+  },
+  "h20": "PHYSICAL_VALIDATION_FAILED — PAIRING_DEFECTS_FOUND; PHYSICAL_RETEST_BLOCKED_DEVICE",
+  "verdict": "R1732_PAIRING_TH01_CI_PASS_PENDING_PHYSICAL_RETEST",
+  "merge_authorized": false
+},
   "current_certification": {
     "scope": "R1.7.3.2 + T5; documentation reconciliation only",
     "pr": 34,

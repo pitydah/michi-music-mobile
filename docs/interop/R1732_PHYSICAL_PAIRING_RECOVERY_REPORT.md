@@ -2,6 +2,10 @@
 
 Status: `MOBILE_RECOVERY_CI_PASS_PENDING_PHYSICAL_RETEST`
 
+> Terminal Hardening 01 supersedes this milestone. Final candidate: APK 943 from
+> HEAD `b8f51d9a`, CI run `47586830998` 9/9 PASS. See
+> `R1732_PHYSICAL_PAIRING_TERMINAL_HARDENING_REPORT.md`.
+
 ## Baseline
 
 - Repository: `/home/cristian/michi-music-mobile`
