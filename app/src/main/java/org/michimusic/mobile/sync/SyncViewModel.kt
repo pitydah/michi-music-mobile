@@ -1533,7 +1533,12 @@ class SyncViewModel(
                 PairingFlowPhase.REJECTED to
                     "Demasiados intentos. Esperá unos minutos y volvé a iniciar la vinculación."
             error is LinkException.PairingRequired ||
-                code in setOf("PAIRING_EXPIRED", "QR_EXPIRED", "SESSION_EXPIRED") ||
+                code in setOf(
+                    "PAIRING_EXPIRED",
+                    "PAIRING_NOT_FOUND",
+                    "QR_EXPIRED",
+                    "SESSION_EXPIRED",
+                ) ||
                 raw.contains("410") || raw.contains("404") ->
                 PairingFlowPhase.EXPIRED to
                     "La sesión de vinculación expiró o ya fue usada. Iniciá el pairing de nuevo."

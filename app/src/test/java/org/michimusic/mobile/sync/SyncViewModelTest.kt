@@ -417,6 +417,8 @@ class SyncViewModelTest {
         private val homeId: String,
         private val playbackStatus: Int,
         @Volatile var confirmStatus: Int = 200,
+        private val confirmErrorCode: String = "INVALID_PIN",
+        private val confirmErrorMessage: String = "bad pin",
         private val authStrategy: String = "SERVER_CODE",
         private val rejectTls: Boolean = false,
         private val tlsReady: Boolean = true,
@@ -516,7 +518,7 @@ class SyncViewModelTest {
                                     """{"error":{"code":"PAIRING_EXPIRED","message":"expired","details":{}}}"""
                             } else {
                                 confirmStatus to
-                                    """{"error":{"code":"INVALID_PIN","message":"bad pin","details":{}}}"""
+                                    """{"error":{"code":"$confirmErrorCode","message":"$confirmErrorMessage","details":{}}}"""
                             }
                         }
                         "/api/v1/playback/state" -> if (playbackStatus == 200) {
@@ -929,6 +931,47 @@ class SyncViewModelTest {
                 var retried: Boolean? = null
                 viewModel.confirmReceiverPairing("1234") { success, _ -> retried = success }
                 assertEquals(false, retried)
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `MM05 an administratively cancelled PIN session is terminal and cannot be retried`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(
+                homeId = "", playbackStatus = 200, confirmStatus = 404,
+                confirmErrorCode = "PAIRING_NOT_FOUND",
+                confirmErrorMessage = "pairing session was cancelled by administrator",
+            )
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Lab Server", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-lab", authRequired = true,
+                )
+                var ready = false
+                viewModel.beginServerPinPairing(peer) { success, _ -> ready = success }
+                waitForPairing { ready }
+                var confirmed: Boolean? = null
+                viewModel.confirmReceiverPairing("1234") { success, _ -> confirmed = success }
+                waitForPairing { confirmed != null }
+                assertEquals(false, confirmed)
+                assertEquals(PairingFlowPhase.EXPIRED, viewModel.pairingFlow.value.phase)
+                assertTrue(viewModel.pairingFlow.value.message.contains("expiró"))
+                io.mockk.verify(exactly = 0) { registry.saveDevice(any()) }
+
+                // The cancelled session is dropped instead of offering the
+                // remaining attempts of a session the server already closed.
+                var retried: Boolean? = null
+                var retryMessage = ""
+                viewModel.confirmReceiverPairing("1234") { success, message ->
+                    retried = success
+                    retryMessage = message
+                }
+                assertEquals(false, retried)
+                assertTrue(retryMessage.contains("No hay una sesión"))
+                assertEquals(1, server.pairConfirms.get())
             } finally {
                 server.close()
             }
