@@ -36,3 +36,14 @@ independently rechecked), NOT_A_DEFECT (closed with rationale).
 MP01 continues across SyncViewModel, LinkClient, persistence, QR scanner, SSE,
 and Compose state. New findings are appended; no hypothesis is promoted without
 reproduction evidence.
+
+## C01 / KR-01 — Home enrollment cancellation isolation (P1)
+
+Status: FIXED (tests green, pending exact-head CI). Root cause: every
+enrollment operation used one global `enrollmentJob`; `CancelEnrollment` from
+any source cancelled whatever operation owned it and cleared the primary
+enrollment's busy flag. A cancelled coroutine could also publish a late outcome
+over a newer source. Fix: an operation epoch plus `activeEnrollmentSource`
+fences results; cancellation is a no-op unless the requested source owns the
+active operation, and only that source's busy state is cleared. Evidence:
+`MichiLinkTrustControllerTest` 21/21 (workflow run 0032).

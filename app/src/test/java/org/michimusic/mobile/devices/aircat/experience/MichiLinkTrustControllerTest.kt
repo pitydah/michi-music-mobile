@@ -1,8 +1,12 @@
 package org.michimusic.mobile.devices.aircat.experience
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -141,6 +145,9 @@ class MichiLinkTrustControllerTest {
         var pendings: Map<String, HomeMembershipStore.PendingEnrollment> = emptyMap()
         var lastRefreshAnchor: AirCatHomeAnchor? = null
         var lastRequestAnchor: AirCatHomeAnchor? = null
+        val requestStarted = mutableMapOf<String, CompletableDeferred<Unit>>()
+        val requestGates = mutableMapOf<String, CompletableDeferred<Unit>>()
+
         override suspend fun requestEnrollment(
             anchor: AirCatHomeAnchor,
             deviceName: String,
@@ -148,6 +155,10 @@ class MichiLinkTrustControllerTest {
         ): HomeEnrollmentCoordinator.Outcome {
             requests += 1
             lastRequestAnchor = anchor
+            requestStarted.getOrPut(anchor.sourceMichiId) { CompletableDeferred() }.complete(Unit)
+            requestGates[anchor.sourceMichiId]?.let { gate ->
+                withContext(NonCancellable) { gate.await() }
+            }
             return requestOutcome
         }
         override suspend fun refreshEnrollment(anchor: AirCatHomeAnchor): HomeEnrollmentCoordinator.Outcome {
@@ -534,5 +545,78 @@ class MichiLinkTrustControllerTest {
 
         assertNull(controller.state.value.pending)
         assertEquals(0, store.sourceRevocations)
+    }
+
+    @Test
+    fun cancellingAnotherSourceDoesNotCancelTheActiveRequest() = runTest {
+        val store = FakeStore(sources = listOf(sourceOf(SOURCE_A), sourceOf(SOURCE_B)))
+        val enrollment = FakeEnrollment().apply { requestGates[SOURCE_A] = CompletableDeferred() }
+        val controller = enrollmentControllerFor(store, enrollment)
+        load(controller)
+        controller.dispatch(
+            MichiLinkTrustIntent.RequestEnrollment(store.sources.first { it.sourceMichiId == SOURCE_A }),
+        )
+        runCurrent()
+        assertTrue(enrollment.requestStarted.containsKey(SOURCE_A))
+        controller.dispatch(MichiLinkTrustIntent.CancelEnrollment(SOURCE_B))
+        runCurrent()
+        assertEquals(true, controller.state.value.enrollmentFor(SOURCE_A)?.busy)
+        assertTrue(controller.state.value.busy)
+        enrollment.requestGates.getValue(SOURCE_A).complete(Unit)
+        advanceUntilIdle()
+        assertEquals(
+            HomeEnrollmentPhase.ENROLLMENT_PENDING,
+            controller.state.value.enrollmentFor(SOURCE_A)?.phase,
+        )
+        assertEquals(false, controller.state.value.enrollmentFor(SOURCE_A)?.busy)
+    }
+
+    @Test
+    fun cancellingTheActiveSourceClearsOnlyItsBusyState() = runTest {
+        val store = FakeStore(sources = listOf(sourceOf(SOURCE_A), sourceOf(SOURCE_B)))
+        val enrollment = FakeEnrollment().apply { requestGates[SOURCE_A] = CompletableDeferred() }
+        val controller = enrollmentControllerFor(store, enrollment)
+        load(controller)
+        controller.dispatch(
+            MichiLinkTrustIntent.RequestEnrollment(store.sources.first { it.sourceMichiId == SOURCE_A }),
+        )
+        runCurrent()
+        controller.dispatch(MichiLinkTrustIntent.CancelEnrollment(SOURCE_A))
+        runCurrent()
+        assertEquals(false, controller.state.value.enrollmentFor(SOURCE_A)?.busy)
+        assertEquals(false, controller.state.value.busy)
+        enrollment.requestGates.getValue(SOURCE_A).complete(Unit)
+        advanceUntilIdle()
+        assertEquals(false, controller.state.value.enrollmentFor(SOURCE_A)?.busy)
+    }
+
+    @Test
+    fun lateResultFromACancelledSourceCannotOverwriteTheActiveSource() = runTest {
+        val store = FakeStore(sources = listOf(sourceOf(SOURCE_A), sourceOf(SOURCE_B)))
+        val enrollment = FakeEnrollment().apply {
+            requestGates[SOURCE_A] = CompletableDeferred()
+            requestGates[SOURCE_B] = CompletableDeferred()
+            requestOutcome = HomeEnrollmentCoordinator.Outcome.Pending("late-a", "2026-11-27T21:00:00Z")
+        }
+        val controller = enrollmentControllerFor(store, enrollment)
+        load(controller)
+        controller.dispatch(
+            MichiLinkTrustIntent.RequestEnrollment(store.sources.first { it.sourceMichiId == SOURCE_A }),
+        )
+        runCurrent()
+        controller.dispatch(MichiLinkTrustIntent.CancelEnrollment(SOURCE_A))
+        runCurrent()
+        controller.dispatch(
+            MichiLinkTrustIntent.RequestEnrollment(store.sources.first { it.sourceMichiId == SOURCE_B }),
+        )
+        runCurrent()
+        enrollment.requestOutcome = HomeEnrollmentCoordinator.Outcome.Pending("request-b", "2026-11-27T21:00:00Z")
+        enrollment.requestGates.getValue(SOURCE_A).complete(Unit)
+        advanceUntilIdle()
+        assertNull(controller.state.value.enrollmentFor(SOURCE_A)?.requestId)
+        assertEquals(true, controller.state.value.enrollmentFor(SOURCE_B)?.busy)
+        enrollment.requestGates.getValue(SOURCE_B).complete(Unit)
+        advanceUntilIdle()
+        assertEquals("request-b", controller.state.value.enrollmentFor(SOURCE_B)?.requestId)
     }
 }

@@ -39,6 +39,22 @@ internal class MichiLinkTrustController(
     private var loadJob: Job? = null
     private var enrollmentJob: Job? = null
     private var loadToken = 0
+    private var activeEnrollmentSource: String? = null
+    private var enrollmentEpoch = 0L
+
+    private fun beginEnrollment(sourceMichiId: String): Long {
+        enrollmentEpoch += 1
+        activeEnrollmentSource = sourceMichiId
+        enrollmentJob?.cancel()
+        return enrollmentEpoch
+    }
+
+    private fun enrollmentIsCurrent(epoch: Long, sourceMichiId: String): Boolean =
+        epoch == enrollmentEpoch && activeEnrollmentSource == sourceMichiId
+
+    private fun finishEnrollment(epoch: Long) {
+        if (epoch == enrollmentEpoch) activeEnrollmentSource = null
+    }
 
     fun dispatch(intent: MichiLinkTrustIntent) {
         when (intent) {
@@ -69,11 +85,23 @@ internal class MichiLinkTrustController(
             is MichiLinkTrustIntent.PollEnrollment -> pollEnrollment(intent.sourceMichiId)
             is MichiLinkTrustIntent.AuthenticateEnrollment -> authenticate(intent.sourceMichiId)
             is MichiLinkTrustIntent.CancelEnrollment -> {
+                val sourceId = intent.sourceMichiId
+                if (activeEnrollmentSource != sourceId) return
+                enrollmentEpoch += 1
+                activeEnrollmentSource = null
                 enrollmentJob?.cancel()
+                enrollmentJob = null
+                val current = _state.value
+                val enrollment = current.enrollmentFor(sourceId)?.copy(busy = false)
+                val updatedEnrollments = if (enrollment != null) {
+                    current.enrollments + (sourceId to enrollment)
+                } else {
+                    current.enrollments
+                }
                 publish(
-                    _state.value.copy(
-                        busy = false,
-                        enrollment = _state.value.enrollment.copy(busy = false),
+                    current.copy(
+                        busy = updatedEnrollments.values.any { it.busy },
+                        enrollment = enrollment ?: current.enrollment,
                     ),
                 )
             }
@@ -110,7 +138,7 @@ internal class MichiLinkTrustController(
             )
             return
         }
-        enrollmentJob?.cancel()
+        val epoch = beginEnrollment(source.sourceMichiId)
         publish(
             _state.value.copy(
                 busy = true,
@@ -124,19 +152,21 @@ internal class MichiLinkTrustController(
         )
         enrollmentJob = scope.launch {
             val outcome = enrollment!!.requestEnrollment(anchor, "Michi Music Mobile")
+            if (!enrollmentIsCurrent(epoch, source.sourceMichiId)) return@launch
             publish(
                 _state.value.copy(
                     busy = false,
                     enrollment = outcome.toUi(source.sourceMichiId),
                 ),
             )
+            finishEnrollment(epoch)
         }
     }
 
     private fun refreshEnrollment(sourceMichiId: String) {
         if (!_state.value.canEnroll || _state.value.busy) return
         val anchor = anchorFor(sourceMichiId) ?: return
-        enrollmentJob?.cancel()
+        val epoch = beginEnrollment(sourceMichiId)
         publish(
             _state.value.copy(
                 busy = true,
@@ -152,6 +182,8 @@ internal class MichiLinkTrustController(
         )
         enrollmentJob = scope.launch {
             val outcome = enrollment!!.refreshEnrollment(anchor)
+            if (!enrollmentIsCurrent(epoch, sourceMichiId)) return@launch
+            finishEnrollment(epoch)
             if (outcome is HomeEnrollmentCoordinator.Outcome.EnrolledOffline) {
                 sessionAuthority?.clearRevocation(anchor.homeId)
             }
@@ -167,7 +199,7 @@ internal class MichiLinkTrustController(
     private fun pollEnrollment(sourceMichiId: String) {
         if (!_state.value.canEnroll || _state.value.busy) return
         val anchor = anchorFor(sourceMichiId) ?: return
-        enrollmentJob?.cancel()
+        val epoch = beginEnrollment(sourceMichiId)
         publish(
             _state.value.copy(
                 busy = true,
@@ -187,6 +219,7 @@ internal class MichiLinkTrustController(
         )
         enrollmentJob = scope.launch {
             val outcome = enrollment!!.awaitApproval(anchor, maxAttempts = 15, intervalMillis = 2_000)
+            if (!enrollmentIsCurrent(epoch, sourceMichiId)) return@launch
             if (outcome is HomeEnrollmentCoordinator.Outcome.EnrolledOffline) {
                 sessionAuthority?.clearRevocation(anchor.homeId)
             }
@@ -196,6 +229,7 @@ internal class MichiLinkTrustController(
                     enrollment = outcome.toUi(sourceMichiId),
                 ),
             )
+            finishEnrollment(epoch)
         }
     }
 
@@ -203,7 +237,7 @@ internal class MichiLinkTrustController(
         if (!_state.value.canEnroll || _state.value.busy) return
         val anchor = anchorFor(sourceMichiId) ?: return
         val authority = sessionAuthority ?: return
-        enrollmentJob?.cancel()
+        val epoch = beginEnrollment(sourceMichiId)
         publish(
             _state.value.copy(
                 busy = true,
@@ -223,6 +257,7 @@ internal class MichiLinkTrustController(
         )
         enrollmentJob = scope.launch {
             val result = authority.ensureAuthenticated(anchor)
+            if (!enrollmentIsCurrent(epoch, sourceMichiId)) return@launch
             val error = result.exceptionOrNull()
             publish(
                 _state.value.copy(
@@ -251,6 +286,7 @@ internal class MichiLinkTrustController(
                     },
                 ),
             )
+            finishEnrollment(epoch)
         }
     }
 

@@ -116,3 +116,10 @@ cannot promote H20.
 - APK 952 built (four variants, versionCode 952); 950/947/945 preserved.
 - Next: docs commit/push and final docs-head CI; continue MP01 audit and the
   physical matrix when ADB returns.
+
+## C01 closure (2026-12-06)
+
+- C01/KR-01 fixed and green: per-source operation epoch, owner-checked cancel,
+  per-source busy truth, late results rejected. `MichiLinkTrustControllerTest`
+  21/21.
+- Next: commit/push, verify exact-head CI, then C02/KR-02.

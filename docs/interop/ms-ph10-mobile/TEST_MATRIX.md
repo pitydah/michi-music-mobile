@@ -62,3 +62,11 @@ NO-GO. No physical certification; automated evidence cannot promote it.
 | service/strategy gates win over declaration | PASS | same suite |
 | feature truth rejects `"false"`, `"yes"`, numbers, objects, arrays | PASS | `ServerFeatureTruthTest` 6/6 |
 | `effectiveTokenRefresh` accepts only boolean/string true | PASS | same suite |
+
+## C01 / KR-01 — enrollment cancellation isolation
+
+| Case | Result | Evidence |
+|---|---|---|
+| Wrong-source cancel does not cancel the active request | PASS | `MichiLinkTrustControllerTest` 21/21 |
+| Active-source cancel clears only that source and global busy | PASS | same |
+| Late result from a cancelled source cannot overwrite a newer source | PASS | same |

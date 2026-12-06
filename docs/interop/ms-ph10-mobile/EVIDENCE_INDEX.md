@@ -125,3 +125,10 @@ Embedded CA PEM: ZimaOS `43f51795…`, frozen lab `71cb5fef…`.
 | D-011 exact-head CI | run `47686776718`, 9/9 PASS (Jobs A–H + Quality Gate) |
 | APK 952 | four variants built from `7208745f`, versionCode 952 |
 | APK 952 build runs | workflow `af2a78a753b1f166a4dfa2bcecabdd7c` runs 0026–0029 |
+
+## C01 / KR-01
+
+| Evidence | Value |
+|---|---|
+| Test XML | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.devices.aircat.experience.MichiLinkTrustControllerTest.xml` (21 tests, 0 failures) |
+| Gradle workflow | `af2a78a753b1f166a4dfa2bcecabdd7c` run 0032 |
