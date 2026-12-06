@@ -417,6 +417,8 @@ class SyncViewModelTest {
         private val homeId: String,
         private val playbackStatus: Int,
         @Volatile var confirmStatus: Int = 200,
+        private val confirmErrorCode: String = "INVALID_PIN",
+        private val confirmErrorMessage: String = "bad pin",
         private val authStrategy: String = "SERVER_CODE",
         private val rejectTls: Boolean = false,
         private val tlsReady: Boolean = true,
@@ -493,7 +495,7 @@ class SyncViewModelTest {
                         "/api/v1/server/info" -> {
                             if (infoDelayMs > 0) Thread.sleep(infoDelayMs)
                             200 to
-                            """{"service":"michi-micro-server","name":"$serverName","server_id":"srv-lab","server_boot_id":"boot-lab","michi_id":"rz2gnw8LRcZPMln7OHAknoEL5Dg8TFyJ7utfFKJyPlE","public_key":"F8t5-ytBIPKx7GXkGY1uCLKOgT_rAeSkAIObheGAgM4","identity_scheme":"ed25519-blake3-v1","michi_home_id":"$homeId","tls_ready":$tlsReady,"tls_port":19443,"auth":{"strategy":"$authStrategy","required":true}}"""
+                            """{"service":"michi-micro-server","name":"$serverName","server_id":"srv-lab","server_boot_id":"boot-lab","api_version":"v1","michi_id":"rz2gnw8LRcZPMln7OHAknoEL5Dg8TFyJ7utfFKJyPlE","public_key":"F8t5-ytBIPKx7GXkGY1uCLKOgT_rAeSkAIObheGAgM4","identity_scheme":"ed25519-blake3-v1","michi_home_id":"$homeId","tls_ready":$tlsReady,"tls_port":19443,"auth":{"strategy":"$authStrategy","required":true}}"""
                         }
                         "/api/v1/pair/start" -> {
                             pairStarts.incrementAndGet()
@@ -516,7 +518,7 @@ class SyncViewModelTest {
                                     """{"error":{"code":"PAIRING_EXPIRED","message":"expired","details":{}}}"""
                             } else {
                                 confirmStatus to
-                                    """{"error":{"code":"INVALID_PIN","message":"bad pin","details":{}}}"""
+                                    """{"error":{"code":"$confirmErrorCode","message":"$confirmErrorMessage","details":{}}}"""
                             }
                         }
                         "/api/v1/playback/state" -> if (playbackStatus == 200) {
@@ -553,7 +555,7 @@ class SyncViewModelTest {
     }
 
     @Test
-    fun `micro server routes SERVER_CODE to admin QR and never calls pairStart anonymously`() =
+    fun `micro server offers SERVER_PIN without opening a session during preparation`() =
         runTest(testDispatcher) {
             val server = TestHttpServer(homeId = "", playbackStatus = 200)
             try {
@@ -565,8 +567,37 @@ class SyncViewModelTest {
                 var prep: org.michimusic.mobile.sync.PairingPreparation? = null
                 viewModel.preparePairingDetailed(peer) { prep = it }
                 waitForPairing { prep != null }
-                assertEquals(PairingNextAction.LEGACY_ADMIN_QR, prep?.action)
+                assertEquals(PairingNextAction.SERVER_PIN, prep?.action)
+                assertEquals(PairingStrategy.SERVER_CODE, prep?.strategy)
                 assertEquals(0, server.pairStarts.get())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `explicit PIN choice starts one canonical session and confirms it`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "", playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Lab Server", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-lab", authRequired = true,
+                )
+                var ready = false
+                viewModel.beginServerPinPairing(peer) { success, _ -> ready = success }
+                waitForPairing { ready }
+                assertEquals(1, server.pairStarts.get())
+                assertEquals(PairingFlowPhase.WAITING_FOR_PIN, viewModel.pairingFlow.value.phase)
+                assertEquals(PairingNextAction.SERVER_PIN, viewModel.pairingFlow.value.action)
+
+                viewModel.confirmPairing(pin = "1234", peer = peer)
+                waitForPairing { viewModel.pairingFlow.value.phase == PairingFlowPhase.PAIRED }
+                assertEquals(PairingFlowPhase.PAIRED, viewModel.pairingFlow.value.phase)
+                assertEquals(1, server.pairStarts.get())
+                assertEquals(1, server.pairConfirms.get())
+                assertEquals(server.startSessions.toList(), server.confirmSessions.toList())
             } finally {
                 server.close()
             }
@@ -586,11 +617,109 @@ class SyncViewModelTest {
             waitForPairing { prep != null }
             assertEquals(PairingNextAction.HOME_ENROLLMENT_QR, prep?.action)
             assertEquals(PairingStrategy.HOME_MEMBERSHIP, prep?.strategy)
+            assertEquals(ServerPinCapability.UNKNOWN, prep?.pinCapability)
+            assertTrue(prep?.pinAlternative == true)
             assertEquals(0, server.pairStarts.get())
         } finally {
             server.close()
         }
     }
+
+    @Test
+    fun `a home-capable micro exposes an explicit PIN alternative and starts it only when chosen`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "H".repeat(43), playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Home Server", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-home", authRequired = true,
+                )
+                var prep: org.michimusic.mobile.sync.PairingPreparation? = null
+                viewModel.preparePairingDetailed(peer) { prep = it }
+                waitForPairing { prep != null }
+                assertEquals(PairingNextAction.HOME_ENROLLMENT_QR, prep?.action)
+                assertEquals(ServerPinCapability.UNKNOWN, prep?.pinCapability)
+                assertTrue(prep?.pinAlternative == true)
+                assertEquals(0, server.pairStarts.get())
+
+                var ready = false
+                viewModel.beginServerPinPairing(peer) { success, _ -> ready = success }
+                waitForPairing { ready }
+                assertEquals(1, server.pairStarts.get())
+                assertEquals(PairingFlowPhase.WAITING_FOR_PIN, viewModel.pairingFlow.value.phase)
+
+                viewModel.confirmPairing(pin = "1234", peer = peer)
+                waitForPairing { viewModel.pairingFlow.value.phase == PairingFlowPhase.PAIRED }
+                assertEquals(1, server.pairConfirms.get())
+                assertEquals(server.startSessions.toList(), server.confirmSessions.toList())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `a PIN session never reuses a client prepared for another endpoint`() =
+        runTest(testDispatcher) {
+            val first = TestHttpServer(homeId = "", playbackStatus = 200)
+            val second = TestHttpServer(homeId = "", playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val firstPeer = DiscoveredPeer(
+                    alias = "First Server", ip = "127.0.0.1", port = first.port,
+                    deviceType = "server", deviceId = "srv-first", authRequired = true,
+                )
+                val secondPeer = DiscoveredPeer(
+                    alias = "Second Server", ip = "127.0.0.1", port = second.port,
+                    deviceType = "server", deviceId = "srv-second", authRequired = true,
+                )
+                var prep: org.michimusic.mobile.sync.PairingPreparation? = null
+                viewModel.preparePairingDetailed(firstPeer) { prep = it }
+                waitForPairing { prep != null }
+                var firstReady = false
+                viewModel.beginServerPinPairing(firstPeer) { success, _ -> firstReady = success }
+                waitForPairing { firstReady }
+                viewModel.confirmPairing(pin = "1234", peer = firstPeer)
+                waitForPairing { viewModel.pairingFlow.value.phase == PairingFlowPhase.PAIRED }
+
+                var secondReady = false
+                viewModel.beginServerPinPairing(secondPeer) { success, _ -> secondReady = success }
+                waitForPairing { secondReady }
+
+                assertEquals(1, second.pairStarts.get())
+                assertEquals(1, first.pairStarts.get())
+            } finally {
+                first.close()
+                second.close()
+            }
+        }
+
+    @Test
+    fun `a PIN session response from a different server identity is refused`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "", playbackStatus = 200)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Other Server", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-other", authRequired = true,
+                    michiId = "X".repeat(43),
+                )
+                var ready = false
+                viewModel.beginServerPinPairing(peer) { success, _ -> ready = success }
+                waitForPairing { viewModel.pairingFlow.value.phase == PairingFlowPhase.REJECTED }
+
+                assertTrue(!ready)
+                assertEquals(1, server.pairStarts.get())
+                assertEquals(0, server.pairConfirms.get())
+                assertTrue(
+                    viewModel.pairingFlow.value.message,
+                    viewModel.pairingFlow.value.message.contains("no corresponde"),
+                )
+            } finally {
+                server.close()
+            }
+        }
 
     @Test
     fun `a stored token plus public server info is not CONNECTED without a protected operation`() =
@@ -609,7 +738,7 @@ class SyncViewModelTest {
                 viewModel.preparePairingDetailed(peer) { }
                 waitForPairing { viewModel.pairingFlow.value.action != null }
                 assertTrue(viewModel.uiState.value.state != SyncConnectionState.CONNECTED)
-                assertEquals(PairingNextAction.LEGACY_ADMIN_QR, viewModel.pairingFlow.value.action)
+                assertEquals(PairingNextAction.SERVER_PIN, viewModel.pairingFlow.value.action)
             } finally {
                 server.close()
             }
@@ -724,7 +853,7 @@ class SyncViewModelTest {
                     deviceType = "server", deviceId = "srv-lab", authRequired = true,
                 )
                 viewModel.preparePairingDetailed(peer) { }
-                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR }
+                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.SERVER_PIN }
 
                 var success: Boolean? = null
                 var message = ""
@@ -808,6 +937,47 @@ class SyncViewModelTest {
         }
 
     @Test
+    fun `MM05 an administratively cancelled PIN session is terminal and cannot be retried`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(
+                homeId = "", playbackStatus = 200, confirmStatus = 404,
+                confirmErrorCode = "PAIRING_NOT_FOUND",
+                confirmErrorMessage = "pairing session was cancelled by administrator",
+            )
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Lab Server", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-lab", authRequired = true,
+                )
+                var ready = false
+                viewModel.beginServerPinPairing(peer) { success, _ -> ready = success }
+                waitForPairing { ready }
+                var confirmed: Boolean? = null
+                viewModel.confirmReceiverPairing("1234") { success, _ -> confirmed = success }
+                waitForPairing { confirmed != null }
+                assertEquals(false, confirmed)
+                assertEquals(PairingFlowPhase.EXPIRED, viewModel.pairingFlow.value.phase)
+                assertTrue(viewModel.pairingFlow.value.message.contains("expiró"))
+                io.mockk.verify(exactly = 0) { registry.saveDevice(any()) }
+
+                // The cancelled session is dropped instead of offering the
+                // remaining attempts of a session the server already closed.
+                var retried: Boolean? = null
+                var retryMessage = ""
+                viewModel.confirmReceiverPairing("1234") { success, message ->
+                    retried = success
+                    retryMessage = message
+                }
+                assertEquals(false, retried)
+                assertTrue(retryMessage.contains("No hay una sesión"))
+                assertEquals(1, server.pairConfirms.get())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
     fun `MM09 an untrusted TLS endpoint is reported explicitly and never downgraded`() =
         runTest(testDispatcher) {
             // A plain HTTP listener on the HTTPS port produces a real TLS
@@ -841,7 +1011,7 @@ class SyncViewModelTest {
                     deviceType = "server", deviceId = "srv-lab", authRequired = true,
                 )
                 viewModel.preparePairingDetailed(peer) { }
-                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR }
+                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.SERVER_PIN }
                 val payload =
                     """{"michi":"v1","url":"http://127.0.0.1:${server.port}","code":"550e8400-e29b-41d4-a716-446655440099"}"""
                 var success: Boolean? = null
@@ -871,7 +1041,7 @@ class SyncViewModelTest {
                     deviceType = "server", deviceId = "srv-lab", authRequired = true,
                 )
                 viewModel.preparePairingDetailed(peer) { }
-                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR }
+                waitForPairing { viewModel.pairingFlow.value.action == PairingNextAction.SERVER_PIN }
                 val mismatched =
                     """{"michi":"v1","url":"http://127.0.0.1:${server.port + 1}","code":"550e8400-e29b-41d4-a716-446655440099"}"""
                 var success = true
@@ -1075,7 +1245,7 @@ class SyncViewModelTest {
                 Thread.sleep(700)
                 testDispatcher.scheduler.runCurrent()
                 assertEquals("Fast Server", viewModel.pairingFlow.value.serverName)
-                assertEquals(PairingNextAction.LEGACY_ADMIN_QR, viewModel.pairingFlow.value.action)
+                assertEquals(PairingNextAction.SERVER_PIN, viewModel.pairingFlow.value.action)
             } finally {
                 slow.close()
                 fast.close()

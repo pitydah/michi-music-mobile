@@ -117,6 +117,9 @@ class SyncViewModel(
     private val airCatHomeTrust: org.michimusic.mobile.devices.aircat.AirCatHomeAuthorityProvider? = null,
     private val homeSessionAuthority: org.michimusic.mobile.devices.home.HomeSessionAuthority? = null,
     private val nsdDiscovery: MichiNsdDiscovery? = null,
+    /** Testable transport seam; production always uses the pinned real client. */
+    private val pairingClientFactory: (baseUrl: String, clientDeviceId: String) -> LinkClient =
+        { baseUrl, clientDeviceId -> LinkClient(baseUrl, clientDeviceId) },
     // A68-08: releasing the multicast socket must survive this ViewModel's death,
     // so the coordinator tears down on its own scope. Production uses IO; a test
     // that drives discovery deterministically passes its own scheduler.
@@ -628,8 +631,10 @@ class SyncViewModel(
 
     /**
      * MIM07/M1: verify the public identity and classify the only viable flow
-     * before any surface opens a PIN dialog. In R1.7.2 `/pair/start` is
-     * administrator-only; Mobile must never attempt it anonymously.
+     * before any surface opens a PIN dialog. R1.7.3.2 exposes a public
+     * `POST /api/v1/pair/start`; Home remains preferred, and a compatible
+     * SERVER_CODE Micro Server is offered an explicit PIN choice. Preparation
+     * never starts that session by itself.
      */
     fun preparePairingDetailed(
         peer: DiscoveredPeer,
@@ -762,7 +767,7 @@ class SyncViewModel(
                         if (currentClient === client) currentClient = null
                         return@launch
                     }
-                    val action = when (route) {
+                    val homeAction = when (route) {
                         org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE ->
                             PairingNextAction.CONNECTED
                         org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY ->
@@ -772,25 +777,43 @@ class SyncViewModel(
                         org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR ->
                             PairingNextAction.HOME_ENROLLMENT_QR
                     }
+                    val pinCapability = if (
+                        route == org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR
+                    ) {
+                        ServerPinCapabilityPolicy.evaluate(
+                            service = serverInfo.service,
+                            strategy = serverInfo.effectiveAuthStrategy,
+                            apiVersion = serverInfo.apiVersion,
+                        )
+                    } else {
+                        null
+                    }
+                    val pinAlternative = pinCapability?.isAttemptable == true
                     if (route == org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE) {
                         _connectionState.value = SyncConnectionState.CONNECTED
                     }
                     PairingPreparation(
                         PairingStrategy.HOME_MEMBERSHIP, serverInfo.effectiveName,
-                        action,
+                        homeAction,
                         serverMichiId = remoteMichiId,
                         homeId = serverInfo.michiHomeId,
                         tlsReady = serverInfo.tlsReady,
-                        message = when (route) {
-                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE ->
+                        message = when {
+                            pinAlternative ->
+                                "Home es la modalidad recomendada y sigue disponible. " +
+                                    "También podés iniciar una sesión PIN convencional; " +
+                                    "la capacidad PIN no está anunciada de forma explícita."
+                            route == org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE ->
                                 "Membresía y sesión Home verificadas; no hace falta un QR nuevo."
-                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY ->
+                            route == org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY ->
                                 "Ya existe una membresía Home. No se pide otro QR; reintentá la sesión Home desde el detalle del dispositivo."
-                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_MEMBERSHIP_REVOKED ->
+                            route == org.michimusic.mobile.devices.home.HomePairingRoute.HOME_MEMBERSHIP_REVOKED ->
                                 "La membresía Home fue revocada; necesitás un QR administrativo nuevo."
-                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR ->
+                            else ->
                                 "Este servidor requiere Home. Escaneá el QR administrativo Home; no se usa PIN legacy."
                         },
+                        pinCapability = pinCapability,
+                        pinAlternative = pinAlternative,
                     )
                 }
                 client.close()
@@ -855,12 +878,25 @@ class SyncViewModel(
                 )
                 return@launch
             }
+            val canonicalPinCapability = ServerPinCapabilityPolicy.evaluate(
+                service = serverInfo.service,
+                strategy = strategy,
+                apiVersion = serverInfo.apiVersion,
+            )
+            val canonicalPinAttemptable = canonicalPinCapability.isAttemptable
             val prep = when {
+                strategy == PairingStrategy.SERVER_CODE && canonicalPinAttemptable -> PairingPreparation(
+                    strategy, serverInfo.effectiveName, PairingNextAction.SERVER_PIN,
+                    serverMichiId = remoteMichiId,
+                    tlsReady = serverInfo.tlsReady,
+                    message = "Este servidor admite iniciar una sesión PIN. Elegí PIN para abrirla o escaneá el QR legacy si preferís el flujo administrativo.",
+                    pinCapability = canonicalPinCapability,
+                )
                 strategy == PairingStrategy.SERVER_CODE && microServer -> PairingPreparation(
                     strategy, serverInfo.effectiveName, PairingNextAction.LEGACY_ADMIN_QR,
                     serverMichiId = remoteMichiId,
                     tlsReady = serverInfo.tlsReady,
-                    message = "R1.7.2 exige que el administrador genere el QR legacy. Escanealo desde la WebUI; Mobile no llama /pair/start anónimo.",
+                    message = "Este Micro Server no anuncia el inicio de pairing canónico. Escaneá el QR legacy generado por su administrador.",
                 )
                 strategy == PairingStrategy.SERVER_CODE -> PairingPreparation(
                     strategy, serverInfo.effectiveName, PairingNextAction.LEGACY_ADMIN_QR,
@@ -986,6 +1022,8 @@ class SyncViewModel(
             tlsReady = prep.tlsReady,
             action = prep.action,
             message = prep.message,
+            pinCapability = prep.pinCapability,
+            pinAlternative = prep.pinAlternative,
         )
         if (prep.action == PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED ||
             prep.action == PairingNextAction.BLOCKED_TLS_UNTRUSTED ||
@@ -1067,17 +1105,27 @@ class SyncViewModel(
                 return
             }
             PairingStrategy.SERVER_CODE -> {
-                // R1.7.2 `/pair/start` is admin-only. Mobile has no admin session,
-                // so the only legitimate path is a QR generated by the admin and
-                // claimed through the public endpoint. Never call pairStart here.
-                _error.value = "Este servidor requiere un QR legacy generado por su administrador. No se envía un PIN ni se llama /pair/start sin sesión admin."
-                _pairingFlow.value = _pairingFlow.value.copy(
-                    phase = PairingFlowPhase.WAITING_FOR_LEGACY_QR,
-                    action = PairingNextAction.LEGACY_ADMIN_QR,
-                    message = _error.value.orEmpty(),
-                )
-                _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
-                return
+                // R1.7.3.2 exposes a public pair/start challenge. Never invent a
+                // PIN locally: the server must have opened the session and the
+                // human enters the code it displays.
+                if (pin.isBlank()) {
+                    _error.value = "Ingresá el código PIN que muestra el servidor."
+                    _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
+                    return
+                }
+                if (canonicalPairSession == null) {
+                    _error.value = "No hay una sesión PIN iniciada. Volvé a tocar Vincular y elegí PIN."
+                    _pairingFlow.value = _pairingFlow.value.copy(
+                        phase = PairingFlowPhase.REJECTED,
+                        action = PairingNextAction.SERVER_PIN,
+                        message = _error.value.orEmpty(),
+                    )
+                    _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
+                    return
+                }
+                confirmReceiverPairing(pin) { success, message ->
+                    if (!success) _error.value = message
+                }
             }
             PairingStrategy.RECEIVER_BUTTON -> {
                 if (pin.isBlank()) {
@@ -1219,6 +1267,16 @@ class SyncViewModel(
         onSessionReady: (Boolean, String) -> Unit,
     ) = beginCanonicalPairing(peer, PairingStrategy.ED25519_CHALLENGE, onSessionReady)
 
+    /**
+     * Opens the canonical public `pair/start` session for a SERVER_CODE Micro
+     * Server after the human explicitly chose PIN. The server still owns the
+     * PIN display and the approval; Mobile never fabricates a code.
+     */
+    fun beginServerPinPairing(
+        peer: DiscoveredPeer,
+        onSessionReady: (Boolean, String) -> Unit,
+    ) = beginCanonicalPairing(peer, PairingStrategy.SERVER_CODE, onSessionReady)
+
     private fun beginCanonicalPairing(
         peer: DiscoveredPeer,
         strategy: PairingStrategy,
@@ -1232,13 +1290,20 @@ class SyncViewModel(
             onSessionReady(false, "Ya hay una vinculación en curso para este dispositivo.")
             return
         }
-        val client = currentClient ?: LinkClient(
-            baseUrl = "${if (peer.transport.equals("https", true)) "https" else "http"}://" +
-                "${formatPairingHost(peer.ip)}:${peer.port}",
-            clientDeviceId = clientId,
-        )
-        if (currentClient == null) currentClient = client
-        requestCanonicalPairStart(client, strategy, peer) {
+        val expectedBaseUrl = "${if (peer.transport.equals("https", true)) "https" else "http"}://" +
+            "${formatPairingHost(peer.ip)}:${peer.port}"
+        val reused = currentClient?.takeIf {
+            it.baseUrl.trimEnd('/').equals(expectedBaseUrl.trimEnd('/'), ignoreCase = true)
+        }
+        val client = reused ?: pairingClientFactory(expectedBaseUrl, clientId)
+        if (currentClient == null || reused != null) currentClient = client
+        requestCanonicalPairStart(
+            client = client,
+            strategy = strategy,
+            peer = peer,
+            expectedBaseUrl = expectedBaseUrl,
+            expectedServerMichiId = peer.michiId,
+        ) {
             onSessionReady(true, "")
         }
     }
@@ -1266,17 +1331,21 @@ class SyncViewModel(
         client: LinkClient,
         strategy: PairingStrategy,
         peer: DiscoveredPeer?,
+        expectedBaseUrl: String = client.baseUrl,
+        expectedServerMichiId: String = "",
         onStarted: (CanonicalPairSession) -> Unit,
     ) {
         if (!canonicalStartInFlight.compareAndSet(false, true)) return
+        val startEpoch = pairingEpoch.get()
+        _pairingStrategy.value = strategy
         _pairingFlow.value = _pairingFlow.value.copy(
             phase = PairingFlowPhase.STARTING_PAIRING,
             strategy = strategy,
             serverName = peer?.alias ?: _pairingFlow.value.serverName,
-            action = if (strategy == PairingStrategy.RECEIVER_BUTTON) {
-                PairingNextAction.RECEIVER_BUTTON
-            } else {
-                PairingNextAction.ED25519_CHALLENGE
+            action = when (strategy) {
+                PairingStrategy.RECEIVER_BUTTON -> PairingNextAction.RECEIVER_BUTTON
+                PairingStrategy.SERVER_CODE -> PairingNextAction.SERVER_PIN
+                else -> PairingNextAction.ED25519_CHALLENGE
             },
             message = "Iniciando sesión de vinculación…",
         )
@@ -1308,6 +1377,28 @@ class SyncViewModel(
                     challengeSignature = signature,
                 )
                 client.pairStart(request).onSuccess { startResp ->
+                    if (
+                        startEpoch != pairingEpoch.get() ||
+                        !client.baseUrl.trimEnd('/').equals(
+                            expectedBaseUrl.trimEnd('/'),
+                            ignoreCase = true,
+                        ) ||
+                        (expectedServerMichiId.isNotBlank() &&
+                            startResp.serverMichiId != expectedServerMichiId)
+                    ) {
+                        if (currentClient === client) {
+                            client.close()
+                            currentClient = null
+                        }
+                        _error.value =
+                            "La respuesta de vinculación no corresponde al servidor seleccionado."
+                        _pairingFlow.value = _pairingFlow.value.copy(
+                            phase = PairingFlowPhase.REJECTED,
+                            message = _error.value.orEmpty(),
+                        )
+                        _connectionState.value = SyncConnectionState.ERROR
+                        return@onSuccess
+                    }
                     if (!identity.verifyServerIdentity(
                             startResp.serverMichiId,
                             startResp.serverPublicKey,
@@ -1442,7 +1533,12 @@ class SyncViewModel(
                 PairingFlowPhase.REJECTED to
                     "Demasiados intentos. Esperá unos minutos y volvé a iniciar la vinculación."
             error is LinkException.PairingRequired ||
-                code in setOf("PAIRING_EXPIRED", "QR_EXPIRED", "SESSION_EXPIRED") ||
+                code in setOf(
+                    "PAIRING_EXPIRED",
+                    "PAIRING_NOT_FOUND",
+                    "QR_EXPIRED",
+                    "SESSION_EXPIRED",
+                ) ||
                 raw.contains("410") || raw.contains("404") ->
                 PairingFlowPhase.EXPIRED to
                     "La sesión de vinculación expiró o ya fue usada. Iniciá el pairing de nuevo."
