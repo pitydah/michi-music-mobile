@@ -65,7 +65,25 @@ data class ServerInfoDto(
         get() = features?.filter { parseBool(it.value) }?.keys?.toList()
 
     val effectiveFeatures: List<String> get() = verifiedFeatures.orEmpty()
+
+    /**
+     * MP03: a tri-state reading of one advertised feature. A missing key is not
+     * a `false` declaration, and a malformed value must not be guessed.
+     */
+    fun featureDeclaration(key: String): FeatureDeclaration {
+        val element = features?.get(key) ?: return FeatureDeclaration.ABSENT
+        val primitive = element as? JsonPrimitive ?: return FeatureDeclaration.INVALID
+        val declared = primitive.booleanOrNull ?: when (primitive.contentOrNull?.lowercase()) {
+            "true" -> true
+            "false" -> false
+            else -> null
+        } ?: return FeatureDeclaration.INVALID
+        return if (declared) FeatureDeclaration.ENABLED else FeatureDeclaration.DISABLED
+    }
 }
+
+/** Whether a feature key was absent, explicitly enabled/disabled, or malformed. */
+enum class FeatureDeclaration { ABSENT, ENABLED, DISABLED, INVALID }
 
 @Serializable
 data class ServerDiscoverySummaryDto(
@@ -86,9 +104,12 @@ data class AuthInfoDto(
 )
 
 private fun parseBool(el: JsonElement): Boolean {
-    return when (el) {
-        is JsonPrimitive -> el.booleanOrNull ?: el.contentOrNull?.isNotEmpty() ?: true
-        else -> true
+    val primitive = el as? JsonPrimitive ?: return false
+    primitive.booleanOrNull?.let { return it }
+    return when (primitive.contentOrNull?.lowercase()) {
+        "true" -> true
+        "false" -> false
+        else -> false
     }
 }
 

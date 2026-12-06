@@ -40,6 +40,10 @@ committed at `fe6a09fb`, with APK 950 built, pending push and exact-head CI.
 - D-010 fixed and green: `installClient` installs the client being paired and
   closes the replaced one; second-server pairing no longer leaves sync pointed
   at the old endpoint (`SyncViewModelTest.MM11`).
+- D-011 fixed and green: capability declaration read from
+  `features.pair_start_v1` (true→SUPPORTED, false→UNSUPPORTED, absent→UNKNOWN,
+  invalid→CONTRACT_MISMATCH); strict feature truth; tests 7/7 + 6/6; pending
+  commit/push.
 - D-009/D-010 committed as `fe6a09fb`; APK 950 built (four variants, versionCode
   950, 945/947 preserved).
 - CI run `47683167848` on `2e6e7872` is cancelled/superseded; Job B had failed

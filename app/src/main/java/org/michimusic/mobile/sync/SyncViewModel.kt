@@ -784,6 +784,7 @@ class SyncViewModel(
                             service = serverInfo.service,
                             strategy = serverInfo.effectiveAuthStrategy,
                             apiVersion = serverInfo.apiVersion,
+                            declaration = serverInfo.featureDeclaration("pair_start_v1"),
                         )
                     } else {
                         null
@@ -882,6 +883,7 @@ class SyncViewModel(
                 service = serverInfo.service,
                 strategy = strategy,
                 apiVersion = serverInfo.apiVersion,
+                declaration = serverInfo.featureDeclaration("pair_start_v1"),
             )
             val canonicalPinAttemptable = canonicalPinCapability.isAttemptable
             val prep = when {

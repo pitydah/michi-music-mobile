@@ -50,3 +50,15 @@ BLOCKED_SERVER / BLOCKED_CONTRACT / NOT_APPLICABLE.
 ## H20
 
 NO-GO. No physical certification; automated evidence cannot promote it.
+
+## MP03 capability negotiation (D-011)
+
+| Check | Result | Evidence |
+|---|---|---|
+| `pair_start_v1: true` → SUPPORTED | PASS | `ServerPinCapabilityPolicyTest` 7/7 |
+| `pair_start_v1: false` → UNSUPPORTED, not attemptable | PASS | same suite |
+| capability absent → UNKNOWN, attemptable | PASS | same suite |
+| invalid declaration → CONTRACT_MISMATCH, not attemptable | PASS | same suite |
+| service/strategy gates win over declaration | PASS | same suite |
+| feature truth rejects `"false"`, `"yes"`, numbers, objects, arrays | PASS | `ServerFeatureTruthTest` 6/6 |
+| `effectiveTokenRefresh` accepts only boolean/string true | PASS | same suite |

@@ -93,3 +93,10 @@ Embedded CA PEM: ZimaOS `43f51795…`, frozen lab `71cb5fef…`.
 - `docs/interop/ms-ph10-mobile/EXECUTION_STATE.md`
 - `docs/interop/ms-ph10-mobile/DEFECT_REGISTER.md`
 - `docs/interop/ms-ph10-mobile/TEST_MATRIX.md`
+
+## MP03 capability (D-011)
+
+| Evidence | Path / value |
+|---|---|
+| Policy suite | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.sync.ServerPinCapabilityPolicyTest.xml` (7 tests, 0 failures; workflow `af2a78a753b1f166a4dfa2bcecabdd7c` run 0020) |
+| Feature truth suite | `michi-link-client/build/test-results/testDebugUnitTest/TEST-org.michimusic.link.ServerFeatureTruthTest.xml` (6 tests, 0 failures; run 0022) |

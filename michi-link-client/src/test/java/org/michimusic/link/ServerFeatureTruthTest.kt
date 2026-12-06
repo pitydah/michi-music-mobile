@@ -2,8 +2,11 @@ package org.michimusic.link
 
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.michimusic.link.dto.FeatureDeclaration
 import org.michimusic.link.dto.ServerInfoDto
 
 /** MIM-03: missing, explicit-empty and explicit-false feature maps are distinct. */
@@ -31,5 +34,76 @@ class ServerFeatureTruthTest {
         )
         assertEquals(listOf("aircat_original_v1"), info.verifiedFeatures)
         assertEquals(listOf("aircat_original_v1"), mergeServerFeatures(listOf("legacy"), info))
+    }
+
+    @Test
+    fun `feature declaration distinguishes booleans strings absent and invalid`() {
+        val info = json.decodeFromString<ServerInfoDto>(
+            """
+            {"service":"michi-micro-server","features":{
+              "bool_true":true,
+              "bool_false":false,
+              "string_true":"true",
+              "string_false":"FALSE",
+              "string_yes":"yes",
+              "number":1,
+              "object":{"enabled":true},
+              "array":[true]
+            }}
+            """.trimIndent(),
+        )
+
+        assertEquals(FeatureDeclaration.ENABLED, info.featureDeclaration("bool_true"))
+        assertEquals(FeatureDeclaration.DISABLED, info.featureDeclaration("bool_false"))
+        assertEquals(FeatureDeclaration.ENABLED, info.featureDeclaration("string_true"))
+        assertEquals(FeatureDeclaration.DISABLED, info.featureDeclaration("string_false"))
+        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("string_yes"))
+        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("number"))
+        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("object"))
+        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("array"))
+        assertEquals(FeatureDeclaration.ABSENT, info.featureDeclaration("pair_start_v1"))
+    }
+
+    @Test
+    fun `verified features only accept real booleans and the literal true string`() {
+        val info = json.decodeFromString<ServerInfoDto>(
+            """
+            {"service":"michi-micro-server","features":{
+              "bool_true":true,
+              "string_true":"TRUE",
+              "bool_false":false,
+              "string_false":"false",
+              "yes":"yes",
+              "number":1,
+              "object":{"enabled":true},
+              "array":[true]
+            }}
+            """.trimIndent(),
+        )
+
+        assertEquals(setOf("bool_true", "string_true"), info.verifiedFeatures?.toSet())
+    }
+
+    @Test
+    fun `token refresh requires a strict true value`() {
+        val authTrue = json.decodeFromString<ServerInfoDto>(
+            """{"service":"michi-micro-server","auth":{"token_refresh":true},"features":{"token_refresh":false}}""",
+        )
+        assertTrue(authTrue.effectiveTokenRefresh)
+
+        val featureTrue = json.decodeFromString<ServerInfoDto>(
+            """{"service":"michi-micro-server","features":{"token_refresh":"true"}}""",
+        )
+        assertTrue(featureTrue.effectiveTokenRefresh)
+
+        val stringFalse = json.decodeFromString<ServerInfoDto>(
+            """{"service":"michi-micro-server","features":{"token_refresh":"false"}}""",
+        )
+        assertFalse(stringFalse.effectiveTokenRefresh)
+
+        val invalid = json.decodeFromString<ServerInfoDto>(
+            """{"service":"michi-micro-server","features":{"token_refresh":"yes"}}""",
+        )
+        assertFalse(invalid.effectiveTokenRefresh)
     }
 }

@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.michimusic.link.dto.FeatureDeclaration
 import org.michimusic.link.dto.PairingStrategy
 
 class ServerPinCapabilityPolicyTest {
@@ -80,7 +81,15 @@ class ServerPinCapabilityPolicyTest {
                 service = "michi-micro-server",
                 strategy = PairingStrategy.SERVER_CODE,
                 apiVersion = "v1",
-                explicitCapability = false,
+                declaration = FeatureDeclaration.DISABLED,
+            ),
+        )
+        assertFalse(
+            ServerPinCapabilityPolicy.canAttemptCanonicalStart(
+                service = "michi-micro-server",
+                strategy = PairingStrategy.SERVER_CODE,
+                apiVersion = "v1",
+                declaration = FeatureDeclaration.DISABLED,
             ),
         )
     }
@@ -93,7 +102,28 @@ class ServerPinCapabilityPolicyTest {
                 service = "michi-micro-server",
                 strategy = PairingStrategy.SERVER_CODE,
                 apiVersion = "v1",
-                explicitCapability = true,
+                declaration = FeatureDeclaration.ENABLED,
+            ),
+        )
+    }
+
+    @Test
+    fun `an invalid capability declaration is a contract mismatch`() {
+        assertEquals(
+            ServerPinCapability.CONTRACT_MISMATCH,
+            ServerPinCapabilityPolicy.evaluate(
+                service = "michi-micro-server",
+                strategy = PairingStrategy.SERVER_CODE,
+                apiVersion = "v1",
+                declaration = FeatureDeclaration.INVALID,
+            ),
+        )
+        assertFalse(
+            ServerPinCapabilityPolicy.canAttemptCanonicalStart(
+                service = "michi-micro-server",
+                strategy = PairingStrategy.SERVER_CODE,
+                apiVersion = "v1",
+                declaration = FeatureDeclaration.INVALID,
             ),
         )
     }

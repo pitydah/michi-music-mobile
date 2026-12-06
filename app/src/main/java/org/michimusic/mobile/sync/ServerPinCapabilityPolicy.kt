@@ -1,5 +1,6 @@
 package org.michimusic.mobile.sync
 
+import org.michimusic.link.dto.FeatureDeclaration
 import org.michimusic.link.dto.PairingStrategy
 
 /**
@@ -31,7 +32,7 @@ internal object ServerPinCapabilityPolicy {
         service: String,
         strategy: PairingStrategy,
         apiVersion: String,
-        explicitCapability: Boolean? = null,
+        declaration: FeatureDeclaration = FeatureDeclaration.ABSENT,
     ): ServerPinCapability {
         if (!service.equals("michi-micro-server", ignoreCase = true)) {
             return ServerPinCapability.UNSUPPORTED
@@ -39,13 +40,16 @@ internal object ServerPinCapabilityPolicy {
         if (strategy != PairingStrategy.SERVER_CODE) {
             return ServerPinCapability.UNSUPPORTED
         }
-        if (explicitCapability == false) {
+        if (declaration == FeatureDeclaration.DISABLED) {
             return ServerPinCapability.UNSUPPORTED
+        }
+        if (declaration == FeatureDeclaration.INVALID) {
+            return ServerPinCapability.CONTRACT_MISMATCH
         }
         if (!apiVersion.equals("v1", ignoreCase = true)) {
             return ServerPinCapability.CONTRACT_MISMATCH
         }
-        return if (explicitCapability == true) {
+        return if (declaration == FeatureDeclaration.ENABLED) {
             ServerPinCapability.SUPPORTED
         } else {
             ServerPinCapability.UNKNOWN
@@ -56,5 +60,6 @@ internal object ServerPinCapabilityPolicy {
         service: String,
         strategy: PairingStrategy,
         apiVersion: String,
-    ): Boolean = evaluate(service, strategy, apiVersion).isAttemptable
+        declaration: FeatureDeclaration = FeatureDeclaration.ABSENT,
+    ): Boolean = evaluate(service, strategy, apiVersion, declaration).isAttemptable
 }
