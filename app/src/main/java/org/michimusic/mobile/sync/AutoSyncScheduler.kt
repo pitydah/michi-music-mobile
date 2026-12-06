@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.michimusic.link.PairedDeviceRegistry
 import org.michimusic.link.identity.MichiIdentityAuthority
+import org.michimusic.mobile.diagnostics.PairingDiagnostics
 import java.util.concurrent.TimeUnit
 
 /**
@@ -84,7 +86,26 @@ class AutoSyncScheduler(
      * or a completed pairing cannot cancel it.
      */
     fun requestRefresh() {
-        appScope.launch { refresh() }
+        appScope.launch {
+            try {
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // C07/KR-06: a scheduling failure must not crash the app or
+                // disappear; it is observable without invalidating the link.
+                PairingDiagnostics.emit(
+                    PairingDiagnostics.Event(
+                        operationId = PairingDiagnostics.newOperationId(),
+                        phase = PairingDiagnostics.Phase.PERSISTENCE,
+                        modality = PairingDiagnostics.Modality.SYNC,
+                        result = PairingDiagnostics.Result.FAILED,
+                        contractCode = "SCHEDULING_FAILED",
+                        persistence = PairingDiagnostics.Persistence.FAILED,
+                    ),
+                )
+            }
+        }
     }
 
     private suspend fun refreshBlocking() {

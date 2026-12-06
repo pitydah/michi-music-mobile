@@ -79,6 +79,12 @@ internal data class HomeEnrollmentUiState(
     val requestId: String? = null,
     val message: String? = null,
     val busy: Boolean = false,
+    /**
+     * C01/C06: the local recovery truth is unknown (storage unreadable, corrupt,
+     * or bound to another identity). A new request must not be offered because it
+     * could duplicate a durable request that this device cannot currently read.
+     */
+    val recoveryBlocked: Boolean = false,
 ) {
     val isPending: Boolean get() = phase == HomeEnrollmentPhase.ENROLLMENT_PENDING
     val isEnrolled: Boolean get() = phase == HomeEnrollmentPhase.ENROLLED_OFFLINE

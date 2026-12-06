@@ -1591,12 +1591,16 @@ class SyncViewModel(
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
                     } catch (e: Exception) {
-                        // The server already issued the credential, but the local
-                        // encrypted store refused it. Never leave the UI stuck in
-                        // CONFIRMING_PAIRING and never claim PAIRED without a
-                        // durable local device record.
+                        // C05/KR-03: the server already issued the credential but
+                        // the local encrypted store refused it. There is no official
+                        // remote reconciliation endpoint (BLOCKED_CONTRACT), so the
+                        // app must not blind-retry the non-idempotent confirm nor
+                        // claim PAIRED. It states the possible orphan explicitly.
                         val message = "El servidor confirmó la vinculación, pero no se pudo " +
-                            "guardar la credencial en este dispositivo. Reintentá la vinculación."
+                            "guardar la credencial en este dispositivo. Puede haber quedado " +
+                            "un emparejamiento huérfano en el servidor: revisá sus " +
+                            "dispositivos antes de volver a vincular. No se reintentó " +
+                            "automáticamente."
                         _pairingFlow.value = _pairingFlow.value.copy(
                             phase = PairingFlowPhase.ERROR,
                             message = message,
@@ -1692,8 +1696,15 @@ class SyncViewModel(
                 raw.contains("410") || raw.contains("404") ->
                 PairingFlowPhase.EXPIRED to
                     "La sesión de vinculación expiró o ya fue usada. Iniciá el pairing de nuevo."
-            raw.contains("Connect") || raw.contains("timeout", ignoreCase = true) ->
-                PairingFlowPhase.ERROR to "No se pudo conectar con el dispositivo."
+            error is LinkException.NetworkError ||
+                raw.contains("Connect") || raw.contains("timeout", ignoreCase = true) ->
+                // C05/KR-03: the confirm POST is not idempotent; a lost
+                // response leaves the remote result unknown, so the copy must
+                // not encourage an automatic retry that could duplicate it.
+                PairingFlowPhase.ERROR to
+                    "No se pudo saber si el servidor completó la vinculación. " +
+                    "Revisá los dispositivos del servidor antes de reintentar; " +
+                    "no se reintentó automáticamente."
             else -> PairingFlowPhase.ERROR to
                 "No se pudo completar la vinculación: ${raw.ifBlank { "error desconocido" }}"
         }
@@ -1955,8 +1966,31 @@ class SyncViewModel(
 
 
         val workName = if (safePlan.isNotEmpty()) "michi_sync_plan_$safePlan" else "michi_sync_$safeDev"
-        WorkManager.getInstance(context)
-            .enqueueUniqueWork(workName, ExistingWorkPolicy.REPLACE, workRequest)
+        try {
+            WorkManager.getInstance(context)
+                .enqueueUniqueWork(workName, ExistingWorkPolicy.REPLACE, workRequest)
+        } catch (error: Exception) {
+            // C07/KR-06: never leave a phantom download or an invalidated link
+            // when WorkManager rejects the request.
+            val failure = SyncProgress.Error("No se pudo programar la sincronización")
+            _syncProgress.value = failure
+            _deviceSyncProgress.value =
+                _deviceSyncProgress.value + (remoteDeviceId to failure)
+            if (planId.isNotEmpty()) {
+                _planSyncProgress.value = _planSyncProgress.value + (planId to failure)
+            }
+            PairingDiagnostics.emit(
+                PairingDiagnostics.Event(
+                    operationId = PairingDiagnostics.newOperationId(),
+                    phase = PairingDiagnostics.Phase.PERSISTENCE,
+                    modality = PairingDiagnostics.Modality.SYNC,
+                    result = PairingDiagnostics.Result.FAILED,
+                    contractCode = "SCHEDULING_FAILED",
+                    persistence = PairingDiagnostics.Persistence.FAILED,
+                ),
+            )
+            return
+        }
 
 
         if (planId.isNotEmpty()) {

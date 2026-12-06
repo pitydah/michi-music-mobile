@@ -4,6 +4,7 @@ import org.michimusic.mobile.devices.home.HomeEnrollmentSurfacePhase
 
 import android.app.Application
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -417,6 +418,50 @@ class AirCatExperienceContentTest {
         compose.onNodeWithTag("michi_link_trust_link_home").performClick()
 
         assertTrue(linked)
+    }
+
+    @Test
+    fun anAmbiguousRecoveryDoesNotOfferANewMembershipRequest() {
+        renderTrust(
+            MichiLinkTrustState(
+                loading = false,
+                enrollmentAvailable = true,
+                sources = listOf(enrolledSource(SOURCE_A)),
+                enrollments = mapOf(
+                    SOURCE_A to HomeEnrollmentUiState(
+                        sourceMichiId = SOURCE_A,
+                        phase = org.michimusic.link.home.HomeEnrollmentPhase.ERROR,
+                        message = "No se pudo acceder al almacén de membresía.",
+                        recoveryBlocked = true,
+                    ),
+                ),
+            ),
+        )
+
+        compose.onNodeWithTag("michi_link_trust_enroll_request_$SOURCE_A")
+            .assertIsNotEnabled()
+    }
+
+    @Test
+    fun aRepairableErrorStillOffersANewMembershipRequest() {
+        renderTrust(
+            MichiLinkTrustState(
+                loading = false,
+                enrollmentAvailable = true,
+                sources = listOf(enrolledSource(SOURCE_A)),
+                enrollments = mapOf(
+                    SOURCE_A to HomeEnrollmentUiState(
+                        sourceMichiId = SOURCE_A,
+                        phase = org.michimusic.link.home.HomeEnrollmentPhase.ERROR,
+                        message = "La solicitud anterior falló.",
+                        recoveryBlocked = false,
+                    ),
+                ),
+            ),
+        )
+
+        compose.onNodeWithTag("michi_link_trust_enroll_request_$SOURCE_A")
+            .assertIsEnabled()
     }
 
     private fun renderTrust(

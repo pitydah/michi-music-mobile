@@ -321,6 +321,25 @@ class MichiLinkTrustControllerTest {
     }
 
     @Test
+    fun aFinishedWaitWindowKeepsTheDurableRequestVisible() = runTest {
+        val store = FakeStore(sources = listOf(sourceOf(SOURCE_A)))
+        val enrollment = FakeEnrollment()
+        val controller = enrollmentControllerFor(store, enrollment)
+        load(controller)
+        controller.dispatch(MichiLinkTrustIntent.RequestEnrollment(store.sources.single()))
+        advanceUntilIdle()
+        controller.dispatch(MichiLinkTrustIntent.PollEnrollment(SOURCE_A))
+        advanceUntilIdle()
+
+        assertEquals(1, enrollment.approvals)
+        val state = controller.state.value.enrollmentFor(SOURCE_A)
+        assertEquals(HomeEnrollmentPhase.ENROLLMENT_PENDING, state?.phase)
+        assertEquals("request-1", state?.requestId)
+        assertTrue(state?.message?.contains("La espera terminó") == true)
+        assertEquals(false, controller.state.value.busy)
+    }
+
+    @Test
     fun anApprovedMembershipIsRestoredFromTheDurableStoreOnLoad() = runTest {
         val store = FakeStore(sources = listOf(sourceOf(SOURCE_A)))
         val enrollment = FakeEnrollment().apply {

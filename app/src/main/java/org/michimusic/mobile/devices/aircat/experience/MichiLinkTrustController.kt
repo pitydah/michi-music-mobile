@@ -206,10 +206,19 @@ internal class MichiLinkTrustController(
             PairingDiagnostics.Phase.APPROVAL,
         ) {
             val outcome = enrollment!!.awaitApproval(anchor, maxAttempts = 15, intervalMillis = 2_000)
-            if (outcome is HomeEnrollmentCoordinator.Outcome.EnrolledOffline) {
-                sessionAuthority?.clearRevocation(anchor.homeId)
+            when (outcome) {
+                is HomeEnrollmentCoordinator.Outcome.EnrolledOffline -> {
+                    sessionAuthority?.clearRevocation(anchor.homeId)
+                    outcome.toUi(sourceMichiId)
+                }
+                is HomeEnrollmentCoordinator.Outcome.Pending -> outcome.toUi(sourceMichiId).copy(
+                    // C04/D-006: the bounded wait window ending must not look
+                    // like a fresh submission or erase a durable request.
+                    message = "La espera terminó; la solicitud sigue pendiente y guardada. " +
+                        "Consultá el estado o volvé a esperar.",
+                )
+                else -> outcome.toUi(sourceMichiId)
             }
-            outcome.toUi(sourceMichiId)
         }
     }
 
@@ -249,9 +258,10 @@ internal class MichiLinkTrustController(
                     message = "Sesión Home verificada en memoria",
                 )
             } else {
+                val code = (error as? HomeSessionException)?.code
                 HomeEnrollmentUiState(
                     sourceMichiId = sourceMichiId,
-                    phase = when ((error as? HomeSessionException)?.code) {
+                    phase = when (code) {
                         "MEMBER_REVOKED" -> HomeEnrollmentPhase.REVOKED
                         "MEMBERSHIP_STALE" -> HomeEnrollmentPhase.STALE
                         "MEMBERSHIP_STORE_CORRUPT" -> HomeEnrollmentPhase.STORE_CORRUPT
@@ -261,7 +271,18 @@ internal class MichiLinkTrustController(
                         "MEMBERSHIP_SUPERSEDED" -> HomeEnrollmentPhase.ERROR
                         else -> HomeEnrollmentPhase.ENROLLED_OFFLINE
                     },
-                    message = error?.message ?: "No se pudo autenticar la sesión Home",
+                    message = homeSessionFailureMessage(code, error?.message),
+                    // Requesting membership again cannot repair an unreadable
+                    // store or a TLS/anchor mismatch; the row stays honest and
+                    // the user is directed to the actionable step instead.
+                    recoveryBlocked = code in setOf(
+                        "TLS_REQUIRED",
+                        "TLS_PIN_INVALID",
+                        "TLS_TRUST_FAILED",
+                        "SESSION_STORE_UNAVAILABLE",
+                        "MEMBERSHIP_STORE_UNAVAILABLE",
+                        "MEMBERSHIP_STORE_CORRUPT",
+                    ),
                 )
             }
         }
@@ -407,6 +428,53 @@ internal class MichiLinkTrustController(
         )
     }
 
+    /**
+     * C03/D-005: presents an actionable Home message instead of raw exception
+     * text. Codes come from [HomeSessionException]; unknown codes keep the
+     * sanitized fallback supplied by the authority.
+     */
+    private fun homeSessionFailureMessage(code: String?, fallback: String?): String = when (code) {
+        "NOT_ENROLLED" ->
+            "Este dispositivo no tiene una membresía Home guardada. Solicitá membresía al Home."
+        "MEMBER_REVOKED" ->
+            "El Home revocó la membresía de este dispositivo. Solicitá una nueva membresía."
+        "MEMBERSHIP_STALE" ->
+            "La membresía guardada quedó desactualizada. Solicitá una nueva membresía."
+        "MEMBERSHIP_SUPERSEDED" ->
+            "Otra operación reemplazó esta membresía. Volvé a consultar el estado."
+        "IDENTITY_CHANGED" ->
+            "La identidad del dispositivo cambió y no coincide con la membresía guardada. " +
+                "Solicitá una nueva membresía."
+        "IDENTITY_MISMATCH" ->
+            "La membresía guardada pertenece a otra identidad. No se reenlazó automáticamente."
+        "IDENTITY_UNAVAILABLE" ->
+            "La identidad local no está disponible. Verificá el keystore del dispositivo."
+        "TLS_REQUIRED" ->
+            "El Home exige una conexión TLS verificada. Volvé a escanear el QR del Home."
+        "TLS_PIN_INVALID" ->
+            "El pin TLS del Home no coincide con el ancla guardada. Volvé a escanear el QR del Home."
+        "TLS_TRUST_FAILED" ->
+            "No se pudo verificar la cadena TLS del Home. Revisá el certificado o volvé a escanear el QR."
+        "SESSION_STORE_UNAVAILABLE" ->
+            "No se pudo acceder al almacén seguro de sesión. No se borraron credenciales."
+        "MEMBERSHIP_STORE_UNAVAILABLE" ->
+            "No se pudo acceder al almacén de membresía. No se borraron credenciales."
+        "MEMBERSHIP_STORE_CORRUPT" ->
+            "El almacén de membresía está dañado. No se reenlazó automáticamente."
+        "BACKOFF" ->
+            "El Home pidió esperar antes de reintentar. Reintentá en unos segundos."
+        "RATE_LIMITED" ->
+            "El Home limitó los intentos. Esperá un momento antes de reintentar."
+        "UNAUTHORIZED", "HOME_SESSION_REQUIRED" ->
+            "El Home requiere una sesión autorizada. Autenticá de nuevo la sesión."
+        "SERVER_AUTH_REJECTED", "UNTRUSTED_CHALLENGE" ->
+            "El Home rechazó la autenticación. Verificá el ancla y reintentá."
+        "STALE_SESSION" ->
+            "La sesión anterior ya no es válida. Autenticá de nuevo."
+        else -> fallback?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "No se pudo autenticar la sesión Home. Reintentá la autenticación."
+    }
+
     private fun load() {
         loadJob?.cancel()
         val token = ++loadToken
@@ -472,6 +540,7 @@ internal class MichiLinkTrustController(
                             phase = HomeEnrollmentPhase.ERROR,
                             message = "No se pudo leer el ancla Home local. " +
                                 "No se modificó ningún dato guardado.",
+                            recoveryBlocked = true,
                         ),
                     )
                     continue
@@ -499,21 +568,25 @@ internal class MichiLinkTrustController(
                         sourceMichiId = source.sourceMichiId,
                         phase = HomeEnrollmentPhase.ERROR,
                         message = "${recovery.detail}. No se borraron credenciales.",
+                        recoveryBlocked = true,
                     )
                     is HomeEnrollmentRecovery.StorageUnavailable -> HomeEnrollmentUiState(
                         sourceMichiId = source.sourceMichiId,
                         phase = HomeEnrollmentPhase.ERROR,
                         message = "${recovery.detail}. No se borraron credenciales.",
+                        recoveryBlocked = true,
                     )
                     is HomeEnrollmentRecovery.IdentityMismatch -> HomeEnrollmentUiState(
                         sourceMichiId = source.sourceMichiId,
                         phase = HomeEnrollmentPhase.ERROR,
                         message = "${recovery.detail}. No se reenlazó automáticamente.",
+                        recoveryBlocked = true,
                     )
                     is HomeEnrollmentRecovery.IdentityUnavailable -> HomeEnrollmentUiState(
                         sourceMichiId = source.sourceMichiId,
                         phase = HomeEnrollmentPhase.ERROR,
                         message = "${recovery.detail}. No se modificó ningún dato guardado.",
+                        recoveryBlocked = true,
                     )
                     HomeEnrollmentRecovery.Absent -> null
                 }

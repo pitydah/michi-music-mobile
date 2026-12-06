@@ -1081,7 +1081,8 @@ private fun TrustSourceCard(
                     enrollment.phase == org.michimusic.link.home.HomeEnrollmentPhase.ERROR) {
                     TextButton(
                         onClick = { onIntent(MichiLinkTrustIntent.RequestEnrollment(source)) },
-                        enabled = canEnroll && enrollment?.busy != true,
+                        enabled = canEnroll && enrollment?.busy != true &&
+                            enrollment?.recoveryBlocked != true,
                         modifier = Modifier.heightIn(min = MichiSpacing.minTouchTarget)
                             .testTag("michi_link_trust_enroll_request_${source.sourceMichiId}"),
                     ) { Text("Solicitar membresía") }
