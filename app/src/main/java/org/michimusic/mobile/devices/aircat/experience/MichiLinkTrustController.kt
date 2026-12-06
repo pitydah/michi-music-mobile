@@ -11,7 +11,7 @@ import org.michimusic.link.home.HomeEnrollmentPhase
 import org.michimusic.mobile.devices.aircat.AirCatHomeTrustAdmin
 import org.michimusic.mobile.devices.home.HomeEnrollmentCoordinator
 import org.michimusic.mobile.devices.home.HomeEnrollmentService
-import org.michimusic.mobile.devices.home.HomeSessionAuthority
+import org.michimusic.mobile.devices.home.HomeSessionAuthenticator
 import org.michimusic.mobile.devices.home.HomeSessionException
 
 /**
@@ -28,7 +28,7 @@ internal class MichiLinkTrustController(
     private val admin: MichiLinkTrustAdmin,
     private val homeTrust: AirCatHomeTrustAdmin? = null,
     private val enrollment: HomeEnrollmentService? = null,
-    private val sessionAuthority: HomeSessionAuthority? = null,
+    private val sessionAuthority: HomeSessionAuthenticator? = null,
 ) {
 
     private val _state = MutableStateFlow(
@@ -91,19 +91,7 @@ internal class MichiLinkTrustController(
                 activeEnrollmentSource = null
                 enrollmentJob?.cancel()
                 enrollmentJob = null
-                val current = _state.value
-                val enrollment = current.enrollmentFor(sourceId)?.copy(busy = false)
-                val updatedEnrollments = if (enrollment != null) {
-                    current.enrollments + (sourceId to enrollment)
-                } else {
-                    current.enrollments
-                }
-                publish(
-                    current.copy(
-                        busy = updatedEnrollments.values.any { it.busy },
-                        enrollment = enrollment ?: current.enrollment,
-                    ),
-                )
+                releaseEnrollmentBusy(sourceId)
             }
         }
     }
@@ -150,16 +138,8 @@ internal class MichiLinkTrustController(
                 ),
             ),
         )
-        enrollmentJob = scope.launch {
-            val outcome = enrollment!!.requestEnrollment(anchor, "Michi Music Mobile")
-            if (!enrollmentIsCurrent(epoch, source.sourceMichiId)) return@launch
-            publish(
-                _state.value.copy(
-                    busy = false,
-                    enrollment = outcome.toUi(source.sourceMichiId),
-                ),
-            )
-            finishEnrollment(epoch)
+        enrollmentJob = launchEnrollment(epoch, source.sourceMichiId) {
+            enrollment!!.requestEnrollment(anchor, "Michi Music Mobile").toUi(source.sourceMichiId)
         }
     }
 
@@ -180,19 +160,12 @@ internal class MichiLinkTrustController(
                     ),
             ),
         )
-        enrollmentJob = scope.launch {
+        enrollmentJob = launchEnrollment(epoch, sourceMichiId) {
             val outcome = enrollment!!.refreshEnrollment(anchor)
-            if (!enrollmentIsCurrent(epoch, sourceMichiId)) return@launch
-            finishEnrollment(epoch)
             if (outcome is HomeEnrollmentCoordinator.Outcome.EnrolledOffline) {
                 sessionAuthority?.clearRevocation(anchor.homeId)
             }
-            publish(
-                _state.value.copy(
-                    busy = false,
-                    enrollment = outcome.toUi(sourceMichiId),
-                ),
-            )
+            outcome.toUi(sourceMichiId)
         }
     }
 
@@ -217,19 +190,12 @@ internal class MichiLinkTrustController(
                     ),
             ),
         )
-        enrollmentJob = scope.launch {
+        enrollmentJob = launchEnrollment(epoch, sourceMichiId) {
             val outcome = enrollment!!.awaitApproval(anchor, maxAttempts = 15, intervalMillis = 2_000)
-            if (!enrollmentIsCurrent(epoch, sourceMichiId)) return@launch
             if (outcome is HomeEnrollmentCoordinator.Outcome.EnrolledOffline) {
                 sessionAuthority?.clearRevocation(anchor.homeId)
             }
-            publish(
-                _state.value.copy(
-                    busy = false,
-                    enrollment = outcome.toUi(sourceMichiId),
-                ),
-            )
-            finishEnrollment(epoch)
+            outcome.toUi(sourceMichiId)
         }
     }
 
@@ -255,39 +221,88 @@ internal class MichiLinkTrustController(
                     ),
             ),
         )
-        enrollmentJob = scope.launch {
+        enrollmentJob = launchEnrollment(epoch, sourceMichiId) {
             val result = authority.ensureAuthenticated(anchor)
-            if (!enrollmentIsCurrent(epoch, sourceMichiId)) return@launch
             val error = result.exceptionOrNull()
+            if (result.isSuccess) {
+                HomeEnrollmentUiState(
+                    sourceMichiId = sourceMichiId,
+                    phase = HomeEnrollmentPhase.AUTHENTICATED_ONLINE,
+                    message = "Sesión Home verificada en memoria",
+                )
+            } else {
+                HomeEnrollmentUiState(
+                    sourceMichiId = sourceMichiId,
+                    phase = when ((error as? HomeSessionException)?.code) {
+                        "MEMBER_REVOKED" -> HomeEnrollmentPhase.REVOKED
+                        "MEMBERSHIP_STALE" -> HomeEnrollmentPhase.STALE
+                        "MEMBERSHIP_STORE_CORRUPT" -> HomeEnrollmentPhase.STORE_CORRUPT
+                        "TLS_REQUIRED", "TLS_PIN_INVALID", "TLS_TRUST_FAILED",
+                        "IDENTITY_CHANGED", "IDENTITY_MISMATCH",
+                        "SESSION_STORE_UNAVAILABLE", "MEMBERSHIP_STORE_UNAVAILABLE",
+                        "MEMBERSHIP_SUPERSEDED" -> HomeEnrollmentPhase.ERROR
+                        else -> HomeEnrollmentPhase.ENROLLED_OFFLINE
+                    },
+                    message = error?.message ?: "No se pudo autenticar la sesión Home",
+                )
+            }
+        }
+    }
+
+    /**
+     * A02/KR-09, A05/KR-12: one finalization path for every enrollment
+     * operation. A result is published only while it still owns the source;
+     * cancellation keeps propagating; an unexpected exception becomes a visible
+     * error instead of a permanently busy row; the active slot is released
+     * after publication, never before another operation could observe it.
+     */
+    private fun launchEnrollment(
+        epoch: Long,
+        sourceMichiId: String,
+        block: suspend () -> HomeEnrollmentUiState,
+    ): Job = scope.launch {
+        try {
+            val next = block()
+            if (!enrollmentIsCurrent(epoch, sourceMichiId)) return@launch
+            publish(_state.value.copy(busy = false, enrollment = next))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (!enrollmentIsCurrent(epoch, sourceMichiId)) return@launch
             publish(
                 _state.value.copy(
                     busy = false,
-                    enrollment = if (result.isSuccess) {
-                        HomeEnrollmentUiState(
-                            sourceMichiId = sourceMichiId,
-                            phase = HomeEnrollmentPhase.AUTHENTICATED_ONLINE,
-                            message = "Sesión Home verificada en memoria",
-                        )
-                    } else {
-                        HomeEnrollmentUiState(
-                            sourceMichiId = sourceMichiId,
-                            phase = when ((error as? HomeSessionException)?.code) {
-                                "MEMBER_REVOKED" -> HomeEnrollmentPhase.REVOKED
-                                "MEMBERSHIP_STALE" -> HomeEnrollmentPhase.STALE
-                                "MEMBERSHIP_STORE_CORRUPT" -> HomeEnrollmentPhase.STORE_CORRUPT
-                                "TLS_REQUIRED", "TLS_PIN_INVALID", "TLS_TRUST_FAILED",
-                                "IDENTITY_CHANGED", "IDENTITY_MISMATCH",
-                                "SESSION_STORE_UNAVAILABLE", "MEMBERSHIP_STORE_UNAVAILABLE",
-                                "MEMBERSHIP_SUPERSEDED" -> HomeEnrollmentPhase.ERROR
-                                else -> HomeEnrollmentPhase.ENROLLED_OFFLINE
-                            },
-                            message = error?.message ?: "No se pudo autenticar la sesión Home",
-                        )
-                    },
+                    enrollment = HomeEnrollmentUiState(
+                        sourceMichiId = sourceMichiId,
+                        phase = HomeEnrollmentPhase.ERROR,
+                        message = "No se pudo completar la operación de enrollment " +
+                            "(${error.javaClass.simpleName})",
+                    ),
                 ),
             )
-            finishEnrollment(epoch)
+        } finally {
+            if (enrollmentIsCurrent(epoch, sourceMichiId)) {
+                releaseEnrollmentBusy(sourceMichiId)
+                finishEnrollment(epoch)
+            }
         }
+    }
+
+    /** Clears one source's busy flag without touching another source's row. */
+    private fun releaseEnrollmentBusy(sourceMichiId: String) {
+        val current = _state.value
+        val enrollment = current.enrollmentFor(sourceMichiId)?.copy(busy = false)
+        val updatedEnrollments = if (enrollment != null) {
+            current.enrollments + (sourceMichiId to enrollment)
+        } else {
+            current.enrollments
+        }
+        publish(
+            current.copy(
+                busy = updatedEnrollments.values.any { it.busy },
+                enrollment = enrollment ?: current.enrollment,
+            ),
+        )
     }
 
     private fun HomeEnrollmentCoordinator.Outcome.toUi(sourceId: String): HomeEnrollmentUiState = when (this) {
@@ -323,7 +338,13 @@ internal class MichiLinkTrustController(
         val token = ++loadToken
         _state.value = _state.value.copy(loading = true, loadFailure = null)
         loadJob = scope.launch {
-            val result = admin.load()
+            val result = try {
+                admin.load()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Result.failure(error)
+            }
             if (token != loadToken) return@launch
             _state.value = result.fold(
                 onSuccess = { inventory ->
@@ -403,9 +424,38 @@ internal class MichiLinkTrustController(
         if (_state.value.busy || _state.value.loading) return
         _state.value = _state.value.copy(busy = true)
         scope.launch {
-            val result = when (pending) {
-                is MichiLinkTrustPending.Source -> admin.revokeSource(pending.expected)
-                is MichiLinkTrustPending.Home -> admin.revokeHome(pending.expected)
+            val result = try {
+                when (pending) {
+                    is MichiLinkTrustPending.Source -> admin.revokeSource(pending.expected)
+                    is MichiLinkTrustPending.Home -> admin.revokeHome(pending.expected)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                // The mutation may have committed before the throw. Re-read the
+                // inventory and claim removal only when the exact record is
+                // verifiably gone; otherwise the local outcome stays unknown.
+                val inventory = try {
+                    admin.load().getOrNull()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (readError: Exception) {
+                    null
+                }
+                val confirmedGone = when (pending) {
+                    is MichiLinkTrustPending.Source -> inventory?.sources
+                        ?.none { it.sourceMichiId == pending.expected.sourceMichiId } == true
+                    is MichiLinkTrustPending.Home -> inventory?.homes
+                        ?.none { it.homeId == pending.expected.homeId } == true
+                }
+                MichiLinkTrustAdmin.Revocation(
+                    outcome = if (confirmedGone) {
+                        MichiLinkTrustOutcome.REVOKED
+                    } else {
+                        MichiLinkTrustOutcome.PERSISTENCE_ERROR
+                    },
+                    inventory = inventory,
+                )
             }
             val notice = MichiLinkTrustNotice(
                 outcome = result.outcome,

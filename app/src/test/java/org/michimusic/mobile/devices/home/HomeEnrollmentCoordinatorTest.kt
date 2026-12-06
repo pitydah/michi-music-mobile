@@ -525,6 +525,54 @@ class HomeEnrollmentCoordinatorTest {
         }
     }
 
+    @Test
+    fun `invalid anchor fails security validation before missing pending request`() = runTest {
+        val store = fake()
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.NotFound, headers())
+        }
+        val invalidAnchor = anchor.copy(tlsSpkiSha256 = "sha256/not-a-valid-pin")
+
+        val outcome = HomeEnrollmentCoordinator({ signer }, store) { _, _, _ -> client(engine) }
+            .refreshEnrollment(invalidAnchor)
+
+        assertTrue("unexpected $outcome", outcome is HomeEnrollmentCoordinator.Outcome.Failure)
+        assertEquals(
+            "INVALID_ANCHOR",
+            (outcome as HomeEnrollmentCoordinator.Outcome.Failure).code,
+        )
+        assertEquals(0, calls)
+        assertTrue(store.pending.isEmpty())
+    }
+
+    @Test
+    fun `live pending request is reused without a second network request`() = runTest {
+        val store = fake()
+        val pending = HomeMembershipStore.PendingEnrollment(
+            challengeId, "claim-token-0123456789abcdef", homeId, serverMichiId,
+            "Pixel", listOf("mobile_player", "remote_controller", "sync_client"),
+            "2026-11-18T12:10:00Z", 1L,
+        )
+        store.savePending(pending)
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.InternalServerError, headers())
+        }
+
+        val outcome = HomeEnrollmentCoordinator({ signer }, store, { 1_000L }) { _, _, _ ->
+            client(engine)
+        }.requestEnrollment(anchor, "Pixel")
+
+        assertTrue("unexpected $outcome", outcome is HomeEnrollmentCoordinator.Outcome.Pending)
+        assertEquals(challengeId, (outcome as HomeEnrollmentCoordinator.Outcome.Pending).requestId)
+        assertEquals(0, calls)
+        assertEquals(1, store.pending.size)
+        assertEquals(challengeId, store.pending[homeId]?.requestId)
+    }
+
     private class FakePersistence : HomeMembershipPersistence {
         val pending = mutableMapOf<String, HomeMembershipStore.PendingEnrollment>()
         val memberships = mutableMapOf<String, HomeMembershipStore.MembershipRecord>()

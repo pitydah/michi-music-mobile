@@ -21,6 +21,7 @@ import org.michimusic.link.home.MichiBase64Url
 import org.michimusic.link.home.MichiIdentityHash
 import org.michimusic.link.identity.MichiSigner
 import org.michimusic.mobile.devices.aircat.AirCatHomeAnchor
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -71,6 +72,10 @@ class HomeEnrollmentCoordinator(
     override fun pendingRequest(anchor: AirCatHomeAnchor): HomeMembershipStore.PendingEnrollment? =
         membershipStore.loadPending(anchor.homeId)?.takeIf { it.sourceMichiId == anchor.sourceMichiId }
 
+    /** A pending row with a malformed expiry is never treated as reusable. */
+    private fun pendingStillValid(pending: HomeMembershipStore.PendingEnrollment): Boolean =
+        runCatching { Instant.parse(pending.expiresAt).toEpochMilli() > clock() }.getOrDefault(false)
+
     suspend fun requestEnrollment(
         anchor: AirCatHomeAnchor,
         deviceName: String,
@@ -82,11 +87,24 @@ class HomeEnrollmentCoordinator(
         deviceName: String,
         requestedRoles: List<String>,
     ): Outcome {
-        val identity = identityProvider()
-            ?: return Outcome.Failure("IDENTITY_UNAVAILABLE", "La identidad local no está disponible")
+        // D-003/A04: validation order is deterministic. An invalid anchor is
+        // reported as INVALID_ARGUMENT even when identity is unavailable or a
+        // pending row would otherwise short-circuit the call.
         val invalid = validateAnchor(anchor) ?: validateDeviceName(deviceName)
             ?: validateRoles(requestedRoles)
         if (invalid != null) return Outcome.Failure("INVALID_ARGUMENT", invalid)
+        val identity = identityProvider()
+            ?: return Outcome.Failure("IDENTITY_UNAVAILABLE", "La identidad local no está disponible")
+        // KR-11: a live pending row is already the remote request. Reuse it
+        // instead of creating a duplicate after a local cancellation or a
+        // repeated tap; only an expired or differently-shaped request is replaced.
+        pendingRequest(anchor)
+            ?.takeIf {
+                it.deviceName == deviceName.trim() &&
+                    it.requestedRoles == requestedRoles.distinct() &&
+                    pendingStillValid(it)
+            }
+            ?.let { return Outcome.Pending(it.requestId, it.expiresAt) }
         val client = runCatching { newClient(anchor, identity) }.getOrElse {
             return Outcome.Failure("TLS_PIN_INVALID", it.message ?: "No se pudo crear el transporte Home")
         }
@@ -176,11 +194,13 @@ class HomeEnrollmentCoordinator(
 
     /** One idempotent status read; persists a verified membership on approval. */
     override suspend fun refreshEnrollment(anchor: AirCatHomeAnchor): Outcome {
+        // D-003: security validation precedes the pending-row lookup, so an
+        // invalid or replaced anchor is never reported as NO_PENDING_ENROLLMENT.
+        validateAnchor(anchor)?.let { return Outcome.Failure("INVALID_ANCHOR", it) }
         val identity = identityProvider()
             ?: return Outcome.Failure("IDENTITY_UNAVAILABLE", "La identidad local no está disponible")
         val pending = pendingRequest(anchor)
             ?: return Outcome.Failure("NO_PENDING_ENROLLMENT", "No hay una solicitud pendiente para este Home")
-        validateAnchor(anchor)?.let { return Outcome.Failure("INVALID_ANCHOR", it) }
         val client = runCatching { newClient(anchor, identity) }.getOrElse {
             return Outcome.Failure("TLS_PIN_INVALID", it.message ?: "No se pudo crear el transporte Home")
         }
