@@ -14,6 +14,7 @@ import org.michimusic.mobile.devices.home.HomeEnrollmentRecovery
 import org.michimusic.mobile.devices.home.HomeEnrollmentService
 import org.michimusic.mobile.devices.home.HomeSessionAuthenticator
 import org.michimusic.mobile.devices.home.HomeSessionException
+import org.michimusic.mobile.diagnostics.PairingDiagnostics
 
 /**
  * A71-09: owns every transition of the trust screen.
@@ -139,7 +140,11 @@ internal class MichiLinkTrustController(
                 ),
             ),
         )
-        enrollmentJob = launchEnrollment(epoch, source.sourceMichiId) {
+        enrollmentJob = launchEnrollment(
+            epoch,
+            source.sourceMichiId,
+            PairingDiagnostics.Phase.HOME_REQUEST_STARTED,
+        ) {
             enrollment!!.requestEnrollment(anchor, "Michi Music Mobile").toUi(source.sourceMichiId)
         }
     }
@@ -161,7 +166,11 @@ internal class MichiLinkTrustController(
                     ),
             ),
         )
-        enrollmentJob = launchEnrollment(epoch, sourceMichiId) {
+        enrollmentJob = launchEnrollment(
+            epoch,
+            sourceMichiId,
+            PairingDiagnostics.Phase.RECONCILIATION,
+        ) {
             val outcome = enrollment!!.refreshEnrollment(anchor)
             if (outcome is HomeEnrollmentCoordinator.Outcome.EnrolledOffline) {
                 sessionAuthority?.clearRevocation(anchor.homeId)
@@ -191,7 +200,11 @@ internal class MichiLinkTrustController(
                     ),
             ),
         )
-        enrollmentJob = launchEnrollment(epoch, sourceMichiId) {
+        enrollmentJob = launchEnrollment(
+            epoch,
+            sourceMichiId,
+            PairingDiagnostics.Phase.APPROVAL,
+        ) {
             val outcome = enrollment!!.awaitApproval(anchor, maxAttempts = 15, intervalMillis = 2_000)
             if (outcome is HomeEnrollmentCoordinator.Outcome.EnrolledOffline) {
                 sessionAuthority?.clearRevocation(anchor.homeId)
@@ -222,7 +235,11 @@ internal class MichiLinkTrustController(
                     ),
             ),
         )
-        enrollmentJob = launchEnrollment(epoch, sourceMichiId) {
+        enrollmentJob = launchEnrollment(
+            epoch,
+            sourceMichiId,
+            PairingDiagnostics.Phase.AUTHENTICATION,
+        ) {
             val result = authority.ensureAuthenticated(anchor)
             val error = result.exceptionOrNull()
             if (result.isSuccess) {
@@ -260,13 +277,64 @@ internal class MichiLinkTrustController(
     private fun launchEnrollment(
         epoch: Long,
         sourceMichiId: String,
+        diagnosticPhase: PairingDiagnostics.Phase,
         block: suspend () -> HomeEnrollmentUiState,
     ): Job = scope.launch {
+        val operationId = PairingDiagnostics.newOperationId()
+        val startedAt = System.nanoTime()
+        val origin = PairingDiagnostics.originId(sourceMichiId)
+        fun diagnostic(
+            phase: PairingDiagnostics.Phase,
+            result: PairingDiagnostics.Result,
+            code: String? = null,
+        ) {
+            PairingDiagnostics.emit(
+                PairingDiagnostics.Event(
+                    operationId = operationId,
+                    phase = phase,
+                    modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                    result = result,
+                    origin = origin,
+                    epoch = epoch,
+                    durationMs = (System.nanoTime() - startedAt) / 1_000_000,
+                    contractCode = code,
+                ),
+            )
+        }
+        diagnostic(diagnosticPhase, PairingDiagnostics.Result.STARTED)
         try {
             val next = block()
             if (!enrollmentIsCurrent(epoch, sourceMichiId)) return@launch
             publish(_state.value.copy(busy = false, enrollment = next))
+            diagnostic(
+                if (next.phase in setOf(
+                        HomeEnrollmentPhase.ERROR,
+                        HomeEnrollmentPhase.REJECTED,
+                        HomeEnrollmentPhase.REVOKED,
+                        HomeEnrollmentPhase.STALE,
+                        HomeEnrollmentPhase.STORE_CORRUPT,
+                    )
+                ) {
+                    PairingDiagnostics.Phase.ERROR
+                } else {
+                    diagnosticPhase
+                },
+                if (next.phase == HomeEnrollmentPhase.ERROR ||
+                    next.phase == HomeEnrollmentPhase.REJECTED ||
+                    next.phase == HomeEnrollmentPhase.REVOKED ||
+                    next.phase == HomeEnrollmentPhase.STALE ||
+                    next.phase == HomeEnrollmentPhase.STORE_CORRUPT
+                ) {
+                    PairingDiagnostics.Result.FAILED
+                } else {
+                    PairingDiagnostics.Result.COMPLETED
+                },
+            )
         } catch (cancelled: CancellationException) {
+            diagnostic(
+                PairingDiagnostics.Phase.CANCELLATION,
+                PairingDiagnostics.Result.CANCELLED,
+            )
             throw cancelled
         } catch (error: Exception) {
             if (!enrollmentIsCurrent(epoch, sourceMichiId)) return@launch
@@ -280,6 +348,11 @@ internal class MichiLinkTrustController(
                             "(${error.javaClass.simpleName})",
                     ),
                 ),
+            )
+            diagnostic(
+                PairingDiagnostics.Phase.ERROR,
+                PairingDiagnostics.Result.FAILED,
+                "LOCAL_EXCEPTION",
             )
         } finally {
             if (enrollmentIsCurrent(epoch, sourceMichiId)) {
@@ -461,12 +534,45 @@ internal class MichiLinkTrustController(
         if (_state.value.busy || _state.value.loading) return
         _state.value = _state.value.copy(busy = true)
         scope.launch {
+            val operationId = PairingDiagnostics.newOperationId()
+            val startedAt = System.nanoTime()
+            val origin = PairingDiagnostics.originId(
+                when (pending) {
+                    is MichiLinkTrustPending.Source -> pending.expected.sourceMichiId
+                    is MichiLinkTrustPending.Home -> pending.expected.homeId
+                },
+            )
+            fun revocationDiagnostic(
+                result: PairingDiagnostics.Result,
+                code: String? = null,
+            ) {
+                PairingDiagnostics.emit(
+                    PairingDiagnostics.Event(
+                        operationId = operationId,
+                        phase = if (result == PairingDiagnostics.Result.CANCELLED) {
+                            PairingDiagnostics.Phase.CANCELLATION
+                        } else {
+                            PairingDiagnostics.Phase.REVOCATION
+                        },
+                        modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                        result = result,
+                        origin = origin,
+                        durationMs = (System.nanoTime() - startedAt) / 1_000_000,
+                        contractCode = code,
+                    ),
+                )
+            }
+            revocationDiagnostic(PairingDiagnostics.Result.STARTED)
             val result = try {
                 when (pending) {
                     is MichiLinkTrustPending.Source -> admin.revokeSource(pending.expected)
                     is MichiLinkTrustPending.Home -> admin.revokeHome(pending.expected)
                 }
             } catch (cancelled: CancellationException) {
+                revocationDiagnostic(
+                    PairingDiagnostics.Result.CANCELLED,
+                    "LOCAL_CANCELLATION",
+                )
                 throw cancelled
             } catch (error: Exception) {
                 // The mutation may have committed before the throw. Re-read the
@@ -494,6 +600,14 @@ internal class MichiLinkTrustController(
                     inventory = inventory,
                 )
             }
+            revocationDiagnostic(
+                if (result.outcome == MichiLinkTrustOutcome.REVOKED) {
+                    PairingDiagnostics.Result.COMPLETED
+                } else {
+                    PairingDiagnostics.Result.FAILED
+                },
+                result.outcome.name,
+            )
             val notice = MichiLinkTrustNotice(
                 outcome = result.outcome,
                 subject = when (pending) {

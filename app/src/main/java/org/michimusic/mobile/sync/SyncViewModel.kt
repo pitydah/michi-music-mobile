@@ -40,6 +40,7 @@ import org.michimusic.mobile.devices.home.HomeEnrollmentSurfacePhase
 import org.michimusic.mobile.devices.home.HomeMembershipStore
 import org.michimusic.mobile.devices.home.HomeSessionState
 import org.michimusic.mobile.devices.home.projectHomeEnrollment
+import org.michimusic.mobile.diagnostics.PairingDiagnostics
 
 
 import org.michimusic.link.PairedDeviceRegistry
@@ -1350,6 +1351,33 @@ class SyncViewModel(
     ) {
         if (!canonicalStartInFlight.compareAndSet(false, true)) return
         val startEpoch = pairingEpoch.get()
+        val diagnosticsOperation = PairingDiagnostics.newOperationId()
+        val diagnosticsOrigin = peer?.michiId?.takeIf { it.isNotBlank() }
+            ?.let(PairingDiagnostics::originId)
+        val diagnosticsStartedAt = System.nanoTime()
+        fun diagnostics(
+            phase: PairingDiagnostics.Phase,
+            result: PairingDiagnostics.Result,
+            code: String? = null,
+            crypto: PairingDiagnostics.Crypto? = null,
+        ) {
+            PairingDiagnostics.emit(
+                PairingDiagnostics.Event(
+                    operationId = diagnosticsOperation,
+                    phase = phase,
+                    modality = PairingDiagnostics.Modality.PIN,
+                    result = result,
+                    origin = diagnosticsOrigin,
+                    epoch = startEpoch,
+                    method = PairingDiagnostics.HttpMethod.POST,
+                    path = "/api/v1/pair/start",
+                    contractCode = code,
+                    durationMs = (System.nanoTime() - diagnosticsStartedAt) / 1_000_000,
+                    crypto = crypto,
+                ),
+            )
+        }
+        diagnostics(PairingDiagnostics.Phase.PIN_START, PairingDiagnostics.Result.STARTED)
         _pairingStrategy.value = strategy
         _pairingFlow.value = _pairingFlow.value.copy(
             phase = PairingFlowPhase.STARTING_PAIRING,
@@ -1374,6 +1402,11 @@ class SyncViewModel(
                     _pairingFlow.value = _pairingFlow.value.copy(
                         phase = PairingFlowPhase.REJECTED,
                         message = _error.value.orEmpty(),
+                    )
+                    diagnostics(
+                        PairingDiagnostics.Phase.PIN_START,
+                        PairingDiagnostics.Result.FAILED,
+                        "IDENTITY_UNAVAILABLE",
                     )
                     return@launch
                 }
@@ -1410,6 +1443,11 @@ class SyncViewModel(
                             message = _error.value.orEmpty(),
                         )
                         _connectionState.value = SyncConnectionState.ERROR
+                        diagnostics(
+                            PairingDiagnostics.Phase.PIN_START,
+                            PairingDiagnostics.Result.FAILED,
+                            "SERVER_MISMATCH",
+                        )
                         return@onSuccess
                     }
                     if (!identity.verifyServerIdentity(
@@ -1424,6 +1462,12 @@ class SyncViewModel(
                             message = _error.value.orEmpty(),
                         )
                         _connectionState.value = SyncConnectionState.ERROR
+                        diagnostics(
+                            PairingDiagnostics.Phase.PIN_START,
+                            PairingDiagnostics.Result.FAILED,
+                            "IDENTITY_MISMATCH",
+                            crypto = PairingDiagnostics.Crypto.INVALID,
+                        )
                         return@onSuccess
                     }
                     val session = CanonicalPairSession(
@@ -1442,10 +1486,26 @@ class SyncViewModel(
                         serverMichiId = startResp.serverMichiId,
                         message = "Sesión iniciada. Ingresá el código que muestra el servidor.",
                     )
+                    diagnostics(
+                        PairingDiagnostics.Phase.PIN_START,
+                        PairingDiagnostics.Result.COMPLETED,
+                        crypto = PairingDiagnostics.Crypto.VERIFIED,
+                    )
                     onStarted(session)
                 }.onFailure { e ->
+                    diagnostics(
+                        PairingDiagnostics.Phase.PIN_START,
+                        PairingDiagnostics.Result.FAILED,
+                        pairingFailureCode(e),
+                    )
                     handlePairingFailure(Result.failure<Any>(e))
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                diagnostics(
+                    PairingDiagnostics.Phase.PIN_START,
+                    PairingDiagnostics.Result.CANCELLED,
+                )
+                throw e
             } finally {
                 canonicalStartInFlight.set(false)
             }
@@ -1462,6 +1522,33 @@ class SyncViewModel(
             return
         }
         canonicalConfirmInFlight = true
+        val diagnosticsOperation = PairingDiagnostics.newOperationId()
+        val diagnosticsOrigin = session.serverMichiId.takeIf { it.isNotBlank() }
+            ?.let(PairingDiagnostics::originId)
+        val diagnosticsEpoch = pairingEpoch.get()
+        val diagnosticsStartedAt = System.nanoTime()
+        fun diagnostics(
+            result: PairingDiagnostics.Result,
+            code: String? = null,
+            persistence: PairingDiagnostics.Persistence? = null,
+        ) {
+            PairingDiagnostics.emit(
+                PairingDiagnostics.Event(
+                    operationId = diagnosticsOperation,
+                    phase = PairingDiagnostics.Phase.PIN_CONFIRM,
+                    modality = PairingDiagnostics.Modality.PIN,
+                    result = result,
+                    origin = diagnosticsOrigin,
+                    epoch = diagnosticsEpoch,
+                    method = PairingDiagnostics.HttpMethod.POST,
+                    path = "/api/v1/pair/confirm",
+                    contractCode = code,
+                    durationMs = (System.nanoTime() - diagnosticsStartedAt) / 1_000_000,
+                    persistence = persistence,
+                ),
+            )
+        }
+        diagnostics(PairingDiagnostics.Result.STARTED)
         _pairingFlow.value = _pairingFlow.value.copy(
             phase = PairingFlowPhase.CONFIRMING_PAIRING,
             message = "Confirmando vinculación…",
@@ -1474,6 +1561,10 @@ class SyncViewModel(
                     _pairingFlow.value = _pairingFlow.value.copy(
                         phase = PairingFlowPhase.ERROR,
                         message = _error.value.orEmpty(),
+                    )
+                    diagnostics(
+                        PairingDiagnostics.Result.FAILED,
+                        "IDENTITY_UNAVAILABLE",
                     )
                     onResult(false, _error.value.orEmpty())
                     return@launch
@@ -1512,6 +1603,11 @@ class SyncViewModel(
                         )
                         _error.value = message
                         _connectionState.value = SyncConnectionState.ERROR
+                        diagnostics(
+                            PairingDiagnostics.Result.FAILED,
+                            "LOCAL_PERSISTENCE_FAILED",
+                            PairingDiagnostics.Persistence.FAILED,
+                        )
                         onResult(false, message)
                         return@onSuccess
                     }
@@ -1522,8 +1618,16 @@ class SyncViewModel(
                         serverMichiId = session.serverMichiId,
                         message = "Vinculado; falta una operación protegida",
                     )
+                    diagnostics(
+                        PairingDiagnostics.Result.COMPLETED,
+                        persistence = PairingDiagnostics.Persistence.SAVED,
+                    )
                     onResult(true, "Dispositivo vinculado")
                 }.onFailure { e ->
+                    diagnostics(
+                        PairingDiagnostics.Result.FAILED,
+                        pairingFailureCode(e),
+                    )
                     val (phase, message) = canonicalPairingFailure(e)
                     // A rejected/expired session cannot be retried; a wrong code
                     // keeps it so the human can use the remaining attempts.
@@ -1540,10 +1644,24 @@ class SyncViewModel(
                     }
                     onResult(false, message)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                diagnostics(PairingDiagnostics.Result.CANCELLED)
+                throw e
             } finally {
                 canonicalConfirmInFlight = false
             }
         }
+    }
+
+    private fun pairingFailureCode(error: Throwable): String = when (error) {
+        is LinkException.ServerError -> error.code
+        is LinkException.RateLimited -> "RATE_LIMITED"
+        is LinkException.Unauthorized -> "UNAUTHORIZED"
+        is LinkException.Forbidden -> "FORBIDDEN"
+        is LinkException.InvalidCredentials -> "INVALID_CREDENTIALS"
+        is LinkException.PairingRequired -> "PAIRING_REQUIRED"
+        is LinkException.NetworkError -> "NETWORK_ERROR"
+        else -> "LOCAL_ERROR"
     }
 
     private fun canonicalPairingFailure(error: Throwable): Pair<PairingFlowPhase, String> {

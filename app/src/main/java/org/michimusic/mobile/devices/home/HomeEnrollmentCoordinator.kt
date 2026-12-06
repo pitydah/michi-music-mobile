@@ -21,6 +21,7 @@ import org.michimusic.link.home.MichiBase64Url
 import org.michimusic.link.home.MichiIdentityHash
 import org.michimusic.link.identity.MichiSigner
 import org.michimusic.mobile.devices.aircat.AirCatHomeAnchor
+import org.michimusic.mobile.diagnostics.PairingDiagnostics
 import java.time.Instant
 import java.util.UUID
 
@@ -167,6 +168,58 @@ class HomeEnrollmentCoordinator(
         deviceName: String,
         requestedRoles: List<String>,
     ): Outcome {
+        val operationId = PairingDiagnostics.newOperationId()
+        val startedAt = System.nanoTime()
+        val origin = PairingDiagnostics.originId(anchor.sourceMichiId)
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = PairingDiagnostics.Phase.HOME_REQUEST_STARTED,
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = PairingDiagnostics.Result.STARTED,
+                origin = origin,
+                method = PairingDiagnostics.HttpMethod.POST,
+                path = "/api/v1/home/enrollment/request",
+            ),
+        )
+        val outcome = requestEnrollmentInternal(anchor, deviceName, requestedRoles)
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = when (outcome) {
+                    is Outcome.Pending -> PairingDiagnostics.Phase.HOME_REQUEST_SENT
+                    is Outcome.EnrolledOffline -> PairingDiagnostics.Phase.MEMBERSHIP_VERIFIED
+                    is Outcome.Rejected -> PairingDiagnostics.Phase.APPROVAL
+                    is Outcome.Failure -> PairingDiagnostics.Phase.ERROR
+                },
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = if (outcome is Outcome.Failure || outcome is Outcome.Rejected) {
+                    PairingDiagnostics.Result.FAILED
+                } else {
+                    PairingDiagnostics.Result.COMPLETED
+                },
+                origin = origin,
+                method = PairingDiagnostics.HttpMethod.POST,
+                path = "/api/v1/home/enrollment/request",
+                contractCode = (outcome as? Outcome.Failure)?.code,
+                durationMs = (System.nanoTime() - startedAt) / 1_000_000,
+                persistence = when (outcome) {
+                    is Outcome.Pending, is Outcome.EnrolledOffline ->
+                        PairingDiagnostics.Persistence.SAVED
+                    is Outcome.Failure -> PairingDiagnostics.Persistence.FAILED
+                    is Outcome.Rejected -> null
+                },
+                crypto = if (outcome is Outcome.Pending) PairingDiagnostics.Crypto.SIGNED else null,
+            ),
+        )
+        return outcome
+    }
+
+    private suspend fun requestEnrollmentInternal(
+        anchor: AirCatHomeAnchor,
+        deviceName: String,
+        requestedRoles: List<String>,
+    ): Outcome {
         // D-003/A04: validation order is deterministic. An invalid anchor is
         // reported as INVALID_ARGUMENT even when identity is unavailable or a
         // pending row would otherwise short-circuit the call.
@@ -274,6 +327,66 @@ class HomeEnrollmentCoordinator(
 
     /** One idempotent status read; persists a verified membership on approval. */
     override suspend fun refreshEnrollment(anchor: AirCatHomeAnchor): Outcome {
+        val operationId = PairingDiagnostics.newOperationId()
+        val startedAt = System.nanoTime()
+        val origin = PairingDiagnostics.originId(anchor.sourceMichiId)
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = PairingDiagnostics.Phase.RECONCILIATION,
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = PairingDiagnostics.Result.STARTED,
+                origin = origin,
+                method = PairingDiagnostics.HttpMethod.GET,
+                path = "/api/v1/home/enrollment/{id}/status",
+            ),
+        )
+        val outcome = refreshEnrollmentInternal(anchor)
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = when (outcome) {
+                    is Outcome.Pending -> PairingDiagnostics.Phase.RECONCILIATION
+                    is Outcome.EnrolledOffline -> PairingDiagnostics.Phase.MEMBERSHIP_VERIFIED
+                    is Outcome.Rejected -> PairingDiagnostics.Phase.APPROVAL
+                    is Outcome.Failure -> PairingDiagnostics.Phase.ERROR
+                },
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = when (outcome) {
+                    is Outcome.Pending, is Outcome.EnrolledOffline ->
+                        PairingDiagnostics.Result.COMPLETED
+                    is Outcome.Rejected, is Outcome.Failure -> PairingDiagnostics.Result.FAILED
+                },
+                origin = origin,
+                method = PairingDiagnostics.HttpMethod.GET,
+                path = "/api/v1/home/enrollment/{id}/status",
+                contractCode = when (outcome) {
+                    is Outcome.Failure -> outcome.code
+                    is Outcome.Rejected -> when (outcome.status.lowercase()) {
+                        "rejected" -> "ENROLLMENT_REJECTED"
+                        "expired" -> "ENROLLMENT_EXPIRED"
+                        else -> "ENROLLMENT_TERMINAL"
+                    }
+                    else -> null
+                },
+                durationMs = (System.nanoTime() - startedAt) / 1_000_000,
+                persistence = when (outcome) {
+                    is Outcome.EnrolledOffline, is Outcome.Rejected ->
+                        PairingDiagnostics.Persistence.SAVED
+                    is Outcome.Failure -> PairingDiagnostics.Persistence.FAILED
+                    is Outcome.Pending -> null
+                },
+                crypto = if (outcome is Outcome.EnrolledOffline) {
+                    PairingDiagnostics.Crypto.VERIFIED
+                } else {
+                    null
+                },
+            ),
+        )
+        return outcome
+    }
+
+    private suspend fun refreshEnrollmentInternal(anchor: AirCatHomeAnchor): Outcome {
         // D-003: security validation precedes the pending-row lookup, so an
         // invalid or replaced anchor is never reported as NO_PENDING_ENROLLMENT.
         validateAnchor(anchor)?.let { return Outcome.Failure("INVALID_ANCHOR", it) }
@@ -351,6 +464,53 @@ class HomeEnrollmentCoordinator(
      * the session token; the token is published only after full verification.
      */
     suspend fun authenticate(
+        anchor: AirCatHomeAnchor,
+        client: LinkClient,
+    ): AuthOutcome {
+        val operationId = PairingDiagnostics.newOperationId()
+        val startedAt = System.nanoTime()
+        val origin = PairingDiagnostics.originId(anchor.sourceMichiId)
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = PairingDiagnostics.Phase.AUTHENTICATION,
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = PairingDiagnostics.Result.STARTED,
+                origin = origin,
+                method = PairingDiagnostics.HttpMethod.POST,
+                path = "/api/v1/auth/session",
+            ),
+        )
+        val outcome = authenticateInternal(anchor, client)
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = PairingDiagnostics.Phase.AUTHENTICATION,
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = if (outcome is AuthOutcome.Authenticated) {
+                    PairingDiagnostics.Result.COMPLETED
+                } else {
+                    PairingDiagnostics.Result.FAILED
+                },
+                origin = origin,
+                method = PairingDiagnostics.HttpMethod.POST,
+                path = "/api/v1/auth/session",
+                contractCode = (outcome as? AuthOutcome.Failure)?.code,
+                durationMs = (System.nanoTime() - startedAt) / 1_000_000,
+                crypto = when (outcome) {
+                    is AuthOutcome.Authenticated -> PairingDiagnostics.Crypto.VERIFIED
+                    is AuthOutcome.Failure -> when (outcome.code) {
+                        "SERVER_AUTH_REJECTED", "UNTRUSTED_CHALLENGE" ->
+                            PairingDiagnostics.Crypto.INVALID
+                        else -> null
+                    }
+                },
+            ),
+        )
+        return outcome
+    }
+
+    private suspend fun authenticateInternal(
         anchor: AirCatHomeAnchor,
         client: LinkClient,
     ): AuthOutcome {
