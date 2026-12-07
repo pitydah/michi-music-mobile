@@ -40,7 +40,7 @@ class PairingDiagnosticsTest {
             "/api/v1/devices/{id}/token",
             PairingDiagnostics.sanitizePath("/api/v1/devices/abcdef0123456789abcdef0123456789/token"),
         )
-        assertEquals("/api/v1/{invalid}", PairingDiagnostics.sanitizePath("/api/v1/%41%42"))
+        assertEquals("/{invalid}", PairingDiagnostics.sanitizePath("/api/v1/%41%42"))
         assertEquals("/{invalid}", PairingDiagnostics.sanitizePath("https://evil.example/x"))
         assertEquals("/{invalid}", PairingDiagnostics.sanitizePath("/api/v1/${"a".repeat(201)}"))
     }
@@ -60,7 +60,7 @@ class PairingDiagnosticsTest {
     @Test
     fun `event line is an allowlist and cannot carry secrets`() {
         val line = PairingDiagnostics.Event(
-            operationId = "op1234",
+            operationId = "op_abcdef012345",
             phase = PairingDiagnostics.Phase.HOME_REQUEST_SENT,
             modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
             result = PairingDiagnostics.Result.FAILED,
@@ -84,7 +84,7 @@ class PairingDiagnosticsTest {
             ),
             keys,
         )
-        assertTrue(line.startsWith("op=op1234 phase=HOME_REQUEST_SENT"))
+        assertTrue(line.startsWith("op=op_abcdef012345 phase=HOME_REQUEST_SENT"))
         assertTrue(line.contains("path=/api/v1/home/enrollment/requests "))
         assertTrue(line.contains("code=INVALID_CODE"))
         assertTrue(line.contains("origin=o_"))
@@ -110,11 +110,66 @@ class PairingDiagnosticsTest {
     }
 
     @Test
+    fun `semantic allowlists reject unknown paths codes and operation ids`() {
+        assertTrue(PairingDiagnostics.sanitizePath("/api/v1/pair/1234") == "/{unrecognized}")
+        assertTrue(
+            PairingDiagnostics.sanitizePath("/api/v1/pair/confirm/ABCDEFGHIJKLMNOP") ==
+                "/{unrecognized}",
+        )
+        assertEquals(
+            "/{invalid}",
+            PairingDiagnostics.sanitizePath("/api/v1/pair/confirm\nAuthorization: Bearer token"),
+        )
+        assertTrue(
+            PairingDiagnostics.sanitizePath(
+                "/api/v1/home/enrollment/550e8400-e29b-41d4-a716-446655440000/status",
+            ) == "/api/v1/home/enrollment/{id}/status",
+        )
+        assertEquals("UNRECOGNIZED_CODE", PairingDiagnostics.sanitizeContractCode("ABCDEFGHIJKLMNOP"))
+        assertEquals("PAIRING_EXPIRED", PairingDiagnostics.sanitizeContractCode("PAIRING_EXPIRED"))
+        assertEquals("invalid-op", PairingDiagnostics.sanitizeOperationId("123456789012"))
+        assertEquals("invalid-op", PairingDiagnostics.sanitizeOperationId("op_XYZ"))
+        assertTrue(PairingDiagnostics.newOperationId().matches("^op_[0-9a-f]{12}$".toRegex()))
+    }
+
+    @Test
+    fun `a secret in an unknown path or code never reaches the log line`() {
+        val line = PairingDiagnostics.Event(
+            operationId = "op_0123456789ab",
+            phase = PairingDiagnostics.Phase.PIN_CONFIRM,
+            modality = PairingDiagnostics.Modality.PIN,
+            result = PairingDiagnostics.Result.FAILED,
+            path = "/api/v1/pair/super-secret-token",
+            contractCode = "SUPERSECRETTOKEN",
+        ).toLogLine()
+        assertTrue(line.contains("path=/{unrecognized}"))
+        assertTrue(line.contains("code=UNRECOGNIZED_CODE"))
+        assertFalse(line.contains("super-secret-token"))
+        assertFalse(line.contains("SUPERSECRETTOKEN"))
+    }
+
+    @Test
+    fun `a terminal operation cannot emit later events`() {
+        val id = PairingDiagnostics.newOperationId()
+        fun event(result: PairingDiagnostics.Result) = PairingDiagnostics.Event(
+            operationId = id,
+            phase = PairingDiagnostics.Phase.PIN_CONFIRM,
+            modality = PairingDiagnostics.Modality.PIN,
+            result = result,
+        )
+        assertTrue(PairingDiagnostics.emit(event(PairingDiagnostics.Result.STARTED)))
+        assertTrue(PairingDiagnostics.emit(event(PairingDiagnostics.Result.COMPLETED)))
+        assertFalse(PairingDiagnostics.emit(event(PairingDiagnostics.Result.STARTED)))
+        assertEquals(2, lines.size)
+        assertEquals(2, PairingDiagnostics.snapshot().size)
+    }
+
+    @Test
     fun `ring buffer keeps the most recent bounded events`() {
         repeat(300) { index ->
             PairingDiagnostics.emit(
                 PairingDiagnostics.Event(
-                    operationId = "op$index",
+                    operationId = "op_%012x".format(index),
                     phase = PairingDiagnostics.Phase.DISCOVERY,
                     modality = PairingDiagnostics.Modality.DISCOVERY,
                     result = PairingDiagnostics.Result.STARTED,
@@ -124,8 +179,8 @@ class PairingDiagnosticsTest {
         }
         val snapshot = PairingDiagnostics.snapshot()
         assertEquals(256, snapshot.size)
-        assertTrue(snapshot.first().contains("op=op44 "))
-        assertTrue(snapshot.last().contains("op=op299 "))
+        assertTrue(snapshot.first().contains("op=${"op_%012x".format(44)} "))
+        assertTrue(snapshot.last().contains("op=${"op_%012x".format(299)} "))
         assertEquals(300, lines.size)
     }
 }

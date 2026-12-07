@@ -73,11 +73,11 @@ data class ServerInfoDto(
     fun featureDeclaration(key: String): FeatureDeclaration {
         val element = features?.get(key) ?: return FeatureDeclaration.ABSENT
         val primitive = element as? JsonPrimitive ?: return FeatureDeclaration.INVALID
-        val declared = primitive.booleanOrNull ?: when (primitive.contentOrNull?.lowercase()) {
-            "true" -> true
-            "false" -> false
-            else -> null
-        } ?: return FeatureDeclaration.INVALID
+        // KR-17: the canonical capability contract is a JSON boolean. A string
+        // "true"/"false" is legacy metadata, not a canonical declaration, and
+        // must be a contract mismatch instead of silently enabling a feature.
+        if (primitive.isString) return FeatureDeclaration.INVALID
+        val declared = primitive.booleanOrNull ?: return FeatureDeclaration.INVALID
         return if (declared) FeatureDeclaration.ENABLED else FeatureDeclaration.DISABLED
     }
 }

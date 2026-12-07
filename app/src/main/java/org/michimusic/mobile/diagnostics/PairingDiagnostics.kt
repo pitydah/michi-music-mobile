@@ -26,11 +26,92 @@ object PairingDiagnostics {
     private const val MAX_EVENTS = 256
     private const val MAX_PATH_LENGTH = 200
     private const val ORIGIN_HEX_LENGTH = 12
-    private const val CODE_REGEX = "^[A-Z][A-Z0-9_]{0,63}$"
-    private val OPERATION_REGEX = "^[A-Za-z0-9]{1,48}$".toRegex()
+    private val OPERATION_REGEX = "^op_[0-9a-f]{12}$".toRegex()
     private val UUID_REGEX =
         "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$".toRegex()
     private val PATH_SEGMENT_REGEX = "^[A-Za-z0-9._~-]+$".toRegex()
+
+    /**
+     * KR-23: only contract paths this app actually instruments are loggable.
+     * Dynamic segments are normalised to `{id}` before matching. An unknown
+     * path is replaced wholesale, so a short PIN or token cannot survive just
+     * because its syntax is convenient.
+     */
+    private val KNOWN_PATHS = setOf(
+        "/api/v1/pair/start",
+        "/api/v1/pair/confirm",
+        "/api/v1/pair/status",
+        "/api/v1/pair/cancel",
+        "/api/v1/server/info",
+        "/api/v1/auth/challenge",
+        "/api/v1/auth/session",
+        "/api/v1/home/enrollment/request",
+        "/api/v1/home/enrollment/requests",
+        "/api/v1/home/enrollment/requests/{id}",
+        "/api/v1/home/enrollment/{id}/status",
+        "/api/v1/devices/{id}",
+        "/api/v1/devices/{id}/token",
+        "/api/v1/devices/{id}/revoke",
+        "/api/v1/playback/state",
+    )
+
+    /**
+     * KR-23: known internal and contract codes. Shape alone is not safe:
+     * a server-controlled token such as `ABCDEFGHIJKLMNOP` matches the old
+     * regex. Unknown values are categorised and never copied.
+     */
+    private val KNOWN_CODES = setOf(
+        "INVALID_PIN",
+        "BAD_PIN",
+        "PAIRING_REJECTED",
+        "PAIRING_REQUIRED",
+        "PAIRING_EXPIRED",
+        "PAIRING_NOT_FOUND",
+        "QR_EXPIRED",
+        "SESSION_EXPIRED",
+        "SESSION_CONSUMED",
+        "SESSION_STALE",
+        "RATE_LIMITED",
+        "UNAUTHORIZED",
+        "FORBIDDEN",
+        "INVALID_CREDENTIALS",
+        "NETWORK_ERROR",
+        "ENROLLMENT_NOT_FOUND",
+        "ENROLLMENT_REJECTED",
+        "ENROLLMENT_EXPIRED",
+        "ENROLLMENT_SUPERSEDED",
+        "NO_PENDING_ENROLLMENT",
+        "PENDING_IDENTITY_MISMATCH",
+        "PENDING_PERSISTENCE_FAILED",
+        "MEMBERSHIP_PERSISTENCE_FAILED",
+        "MEMBERSHIP_STORE_CORRUPT",
+        "MEMBERSHIP_STORE_UNAVAILABLE",
+        "MEMBERSHIP_STALE",
+        "MEMBER_REVOKED",
+        "NOT_ENROLLED",
+        "BACKOFF",
+        "STALE_SESSION",
+        "SERVER_AUTH_REJECTED",
+        "UNTRUSTED_CHALLENGE",
+        "TLS_PIN_INVALID",
+        "TLS_REQUIRED",
+        "TLS_TRUST_FAILED",
+        "IDENTITY_CHANGED",
+        "IDENTITY_MISMATCH",
+        "IDENTITY_UNAVAILABLE",
+        "INVALID_ANCHOR",
+        "INVALID_ARGUMENT",
+        "QUEUE_DEGRADED",
+        "SCHEDULING_FAILED",
+        "LOCAL_ERROR",
+        "LOCAL_CANCELLATION",
+        "LOCAL_EXCEPTION",
+        "LOCAL_PERSISTENCE_FAILED",
+        "HTTP_404",
+        "HTTP_410",
+        "INTERNAL_ERROR",
+        "UNRECOGNIZED_CODE",
+    )
 
     enum class Phase {
         DISCOVERY,
@@ -143,6 +224,10 @@ object PairingDiagnostics {
 
     private val lock = Any()
     private val recent = ArrayDeque<String>(MAX_EVENTS)
+    private val terminatedOperations = LinkedHashSet<String>()
+    private val terminatedOrder = ArrayDeque<String>()
+    private val terminalResults = setOf(Result.COMPLETED, Result.FAILED, Result.CANCELLED, Result.SKIPPED)
+    private const val MAX_TERMINATED_OPERATIONS = 512
 
     @Volatile
     private var sink: (String) -> Unit = { line ->
@@ -159,7 +244,7 @@ object PairingDiagnostics {
     }
 
     fun newOperationId(): String =
-        UUID.randomUUID().toString().replace("-", "").take(12)
+        "op_" + UUID.randomUUID().toString().replace("-", "").take(12)
 
     /**
      * Stable, non-reversible pseudonym for a server/source Michi ID. The raw ID
@@ -182,37 +267,61 @@ object PairingDiagnostics {
         if (trimmed.isEmpty() || trimmed.length > MAX_PATH_LENGTH) return "/{invalid}"
         val withoutQuery = trimmed.substringBefore('?').substringBefore('#')
         if (!withoutQuery.startsWith("/")) return "/{invalid}"
-        return withoutQuery.split('/').joinToString("/") { segment ->
+        val normalized = withoutQuery.split('/').joinToString("/") { segment ->
             when {
                 segment.isEmpty() -> segment
+                !PATH_SEGMENT_REGEX.matches(segment) -> "{invalid}"
                 UUID_REGEX.matches(segment) -> "{id}"
                 segment.length > 16 -> "{id}"
-                !PATH_SEGMENT_REGEX.matches(segment) -> "{invalid}"
                 else -> segment
             }
         }
+        if ("{invalid}" in normalized) return "/{invalid}"
+        return if (normalized in KNOWN_PATHS) normalized else "/{unrecognized}"
     }
 
-    fun sanitizeContractCode(code: String): String =
-        if (code.matches(CODE_REGEX.toRegex())) code else "INVALID_CODE"
+    fun sanitizeContractCode(code: String): String = when {
+        code in KNOWN_CODES -> code
+        code.matches("^[A-Z][A-Z0-9_]{0,63}$".toRegex()) -> "UNRECOGNIZED_CODE"
+        else -> "INVALID_CODE"
+    }
 
     fun sanitizeOperationId(operationId: String): String =
         operationId.takeIf { OPERATION_REGEX.matches(it) } ?: "invalid-op"
 
-    fun emit(event: Event) {
+    /**
+     * Emits an event unless its operation already reached a terminal result.
+     * KR-23: this is the last line of defence against a late callback reusing an
+     * operation id after COMPLETED/FAILED/CANCELLED/SKIPPED was reported.
+     * Returns false when the event was suppressed.
+     */
+    fun emit(event: Event): Boolean {
         val line = event.toLogLine()
         synchronized(lock) {
+            if (event.operationId in terminatedOperations) return false
+            if (event.result in terminalResults) {
+                terminatedOperations.add(event.operationId)
+                terminatedOrder.addLast(event.operationId)
+                if (terminatedOrder.size > MAX_TERMINATED_OPERATIONS) {
+                    terminatedOperations.remove(terminatedOrder.removeFirst())
+                }
+            }
             if (recent.size >= MAX_EVENTS) recent.removeFirst()
             recent.addLast(line)
         }
         runCatching { sink(line) }
+        return true
     }
 
     /** Copy of the bounded buffer, oldest first. */
     fun snapshot(): List<String> = synchronized(lock) { recent.toList() }
 
     fun clearForTest() {
-        synchronized(lock) { recent.clear() }
+        synchronized(lock) {
+            recent.clear()
+            terminatedOperations.clear()
+            terminatedOrder.clear()
+        }
     }
 
     private fun sanitizeOrigin(origin: String): String =

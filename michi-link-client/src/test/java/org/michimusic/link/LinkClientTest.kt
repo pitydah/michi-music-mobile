@@ -3,6 +3,7 @@
 package org.michimusic.link
 
 import io.ktor.client.HttpClient
+import io.ktor.client.request.get
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -931,6 +932,42 @@ class LinkClientTest {
             httpClient=jsonClient(engine),assumePinnedAirCatForTest=true)
         assertTrue(client.fetchAirCatManifest().isFailure)
         client.close()
+    }
+
+    @Test
+    fun closeRejectsNewSseTransportsAndKeepsAnInjectedEngineOpen() = runBlocking {
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.OK)
+        }
+        val probe = jsonClient(engine)
+        val client = LinkClient.createForTest(
+            baseUrl = "http://127.0.0.1:53318",
+            deviceToken = "secret",
+            httpClient = jsonClient(engine),
+        )
+        val events = client.createEventClient()
+
+        client.close()
+        client.close()
+        events.disconnect()
+
+        val rejected = runCatching { client.createEventClient() }.exceptionOrNull()
+        assertTrue(rejected is IllegalStateException)
+        val response = probe.get("http://127.0.0.1:53318/probe")
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun anOwnedTransportCannotAllocateSseAfterBeingClosed() {
+        val client = LinkClient("http://127.0.0.1:53318")
+        client.close()
+        client.close()
+
+        val rejected = runCatching { client.createEventClient() }.exceptionOrNull()
+        assertTrue(rejected is IllegalStateException)
     }
 
 }

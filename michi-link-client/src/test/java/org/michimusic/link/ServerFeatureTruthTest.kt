@@ -37,30 +37,38 @@ class ServerFeatureTruthTest {
     }
 
     @Test
-    fun `feature declaration distinguishes booleans strings absent and invalid`() {
+    fun `canonical feature declarations accept only JSON booleans`() {
         val info = json.decodeFromString<ServerInfoDto>(
             """
             {"service":"michi-micro-server","features":{
               "bool_true":true,
               "bool_false":false,
               "string_true":"true",
-              "string_false":"FALSE",
+              "string_false":"false",
+              "string_TRUE":"TRUE",
+              "string_FALSE":"FALSE",
               "string_yes":"yes",
-              "number":1,
+              "number_one":1,
+              "number_zero":0,
               "object":{"enabled":true},
-              "array":[true]
+              "array":[true],
+              "null_value":null
             }}
             """.trimIndent(),
         )
 
         assertEquals(FeatureDeclaration.ENABLED, info.featureDeclaration("bool_true"))
         assertEquals(FeatureDeclaration.DISABLED, info.featureDeclaration("bool_false"))
-        assertEquals(FeatureDeclaration.ENABLED, info.featureDeclaration("string_true"))
-        assertEquals(FeatureDeclaration.DISABLED, info.featureDeclaration("string_false"))
+        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("string_true"))
+        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("string_false"))
+        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("string_TRUE"))
+        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("string_FALSE"))
         assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("string_yes"))
-        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("number"))
+        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("number_one"))
+        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("number_zero"))
         assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("object"))
         assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("array"))
+        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("null_value"))
         assertEquals(FeatureDeclaration.ABSENT, info.featureDeclaration("pair_start_v1"))
     }
 

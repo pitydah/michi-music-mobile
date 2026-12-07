@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -607,10 +608,11 @@ class SyncViewModelTest {
         }
 
     @Test
-    fun `a confirm response that arrives after cancel is persisted without reviving the flow`() =
+    fun `a confirm response that arrives after cancel is persisted without activating the server`() =
         runTest(testDispatcher) {
             val server = TestHttpServer(homeId = "", playbackStatus = 200, infoDelayMs = 500)
             try {
+                backgroundScope.launch { viewModel.uiState.collect { } }
                 every { identity.verifyServerIdentity(any(), any()) } returns true
                 val peer = DiscoveredPeer(
                     alias = "Lab Server", ip = "127.0.0.1", port = server.port,
@@ -631,12 +633,78 @@ class SyncViewModelTest {
                 // confirmed credential is still being persisted.
                 waitForPairing { server.infoRequests.get() >= 1 }
                 viewModel.cancelPairing()
-                waitForPairing { result != null }
+                waitForPairing { runCatching { verify { registry.saveDevice(any()) } }.isSuccess }
 
-                assertEquals(true, result)
-                assertTrue(message.contains("después de cancelar"))
+                // KR-15/KR-16: the durable credential is kept, but the cancelled
+                // operation cannot activate a server, publish PAIRED or call back
+                // into a dialog that now belongs to a newer operation.
+                assertNull(result)
+                assertEquals("", message)
                 assertEquals(PairingFlowPhase.CANCELLED, viewModel.pairingFlow.value.phase)
+                assertEquals(SyncConnectionState.DISCONNECTED, viewModel.uiState.value.state)
+                assertNull(viewModel.uiState.value.connectedPeer)
                 verify { registry.saveDevice(match { it.deviceToken == "dev-token" }) }
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `KR21 a bare 404 with an unrelated code is not treated as an expired session`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(
+                homeId = "", playbackStatus = 200, confirmStatus = 404,
+                confirmErrorCode = "ROUTE_NOT_FOUND",
+                confirmErrorMessage = "endpoint missing; legacy text mentioned 410 and expired",
+            )
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Lab Server", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-lab", authRequired = true,
+                )
+                var ready = false
+                viewModel.beginServerPinPairing(peer) { success, _ -> ready = success }
+                waitForPairing { ready }
+                var confirmed: Boolean? = null
+                var message = ""
+                viewModel.confirmReceiverPairing("1234") { success, text ->
+                    confirmed = success
+                    message = text
+                }
+                waitForPairing { confirmed != null }
+                assertEquals(false, confirmed)
+                assertEquals(PairingFlowPhase.ERROR, viewModel.pairingFlow.value.phase)
+                assertTrue(message.contains("No se pudo completar"))
+                assertTrue(!message.contains("expiró"))
+                io.mockk.verify(exactly = 0) { registry.saveDevice(any()) }
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `KR21 an unrelated server error containing 410 is not treated as an expired session`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(
+                homeId = "", playbackStatus = 200, confirmStatus = 500,
+                confirmErrorCode = "INTERNAL_ERROR",
+                confirmErrorMessage = "backend failed while handling 410 marker",
+            )
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Lab Server", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-lab", authRequired = true,
+                )
+                var ready = false
+                viewModel.beginServerPinPairing(peer) { success, _ -> ready = success }
+                waitForPairing { ready }
+                var confirmed: Boolean? = null
+                viewModel.confirmReceiverPairing("1234") { success, _ -> confirmed = success }
+                waitForPairing { confirmed != null }
+                assertEquals(false, confirmed)
+                assertEquals(PairingFlowPhase.ERROR, viewModel.pairingFlow.value.phase)
             } finally {
                 server.close()
             }

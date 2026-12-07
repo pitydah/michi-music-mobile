@@ -1289,7 +1289,7 @@ class SyncViewModel(
     // M71-07: a late response from a previous preparation must never overwrite a
     // newer pairing attempt for another server.
     private val pairingEpoch = java.util.concurrent.atomic.AtomicLong(0L)
-    @Volatile private var canonicalConfirmInFlight = false
+    @Volatile private var canonicalConfirmEpoch: Long? = null
     @Volatile private var canonicalPairSession: CanonicalPairSession? = null
 
     /**
@@ -1548,16 +1548,17 @@ class SyncViewModel(
         pin: String,
         onResult: (Boolean, String) -> Unit = { _, _ -> },
     ) {
-        if (canonicalConfirmInFlight) {
+        val confirmEpoch = pairingEpoch.get()
+        if (canonicalConfirmEpoch == confirmEpoch) {
             onResult(false, "La confirmación ya está en curso.")
             return
         }
-        canonicalConfirmInFlight = true
-        // D04/KR-10: the confirm response may arrive after the human cancelled
-        // the pairing (or after a newer attempt began). The credential must
-        // still be persisted because the server already confirmed it, but the
-        // UI state may only be published for the attempt that is still current.
-        val confirmEpoch = pairingEpoch.get()
+        // D04/KR-10/KR-15: the confirm response may arrive after the human
+        // cancelled the pairing (or after a newer attempt began). The credential
+        // must still be persisted because the server already confirmed it, but
+        // no global state, transport, callback or scheduled work may be
+        // published for an attempt that no longer owns the epoch.
+        canonicalConfirmEpoch = confirmEpoch
         val diagnosticsOperation = PairingDiagnostics.newOperationId()
         val diagnosticsOrigin = session.serverMichiId.takeIf { it.isNotBlank() }
             ?.let(PairingDiagnostics::originId)
@@ -1594,18 +1595,18 @@ class SyncViewModel(
                 val identity = identityAuthority.await()
                 if (identity == null) {
                     val message = "La identidad del dispositivo no está disponible."
+                    diagnostics(
+                        PairingDiagnostics.Result.FAILED,
+                        "IDENTITY_UNAVAILABLE",
+                    )
                     if (confirmEpoch == pairingEpoch.get()) {
                         _error.value = message
                         _pairingFlow.value = _pairingFlow.value.copy(
                             phase = PairingFlowPhase.ERROR,
                             message = message,
                         )
+                        onResult(false, message)
                     }
-                    diagnostics(
-                        PairingDiagnostics.Result.FAILED,
-                        "IDENTITY_UNAVAILABLE",
-                    )
-                    onResult(false, message)
                     return@launch
                 }
                 val request = org.michimusic.link.dto.PairConfirmRequestDto(
@@ -1640,37 +1641,40 @@ class SyncViewModel(
                             "un emparejamiento huérfano en el servidor: revisá sus " +
                             "dispositivos antes de volver a vincular. No se reintentó " +
                             "automáticamente."
-                        if (confirmEpoch == pairingEpoch.get()) {
-                            _pairingFlow.value = _pairingFlow.value.copy(
-                                phase = PairingFlowPhase.ERROR,
-                                message = message,
-                            )
-                            _connectionState.value = SyncConnectionState.ERROR
-                        }
-                        _error.value = message
                         diagnostics(
                             PairingDiagnostics.Result.FAILED,
                             "LOCAL_PERSISTENCE_FAILED",
                             PairingDiagnostics.Persistence.FAILED,
                         )
-                        onResult(false, message)
+                        if (confirmEpoch == pairingEpoch.get() &&
+                            currentClient === session.client
+                        ) {
+                            _pairingFlow.value = _pairingFlow.value.copy(
+                                phase = PairingFlowPhase.ERROR,
+                                message = message,
+                            )
+                            _connectionState.value = SyncConnectionState.ERROR
+                            _error.value = message
+                            onResult(false, message)
+                        }
                         return@onSuccess
                     }
-                    if (confirmEpoch != pairingEpoch.get()) {
+                    if (confirmEpoch != pairingEpoch.get() ||
+                        currentClient !== session.client
+                    ) {
                         // The server confirmed and the credential is safely
                         // stored, but this attempt was cancelled or superseded.
-                        // Do not overwrite the newer flow state; reconciliation
-                        // is complete and the caller gets the durable truth.
+                        // Activation and every consumer callback belong to the
+                        // current operation only: a stale confirmation must not
+                        // change the active server, the connection state, the
+                        // scheduled sync target or a newer dialog.
                         diagnostics(
                             PairingDiagnostics.Result.COMPLETED,
                             persistence = PairingDiagnostics.Persistence.SAVED,
                         )
-                        onResult(
-                            true,
-                            "Dispositivo vinculado; la confirmación llegó después de cancelar la espera.",
-                        )
                         return@onSuccess
                     }
+                    activateCanonicalPairing(session, device)
                     _pairingFlow.value = _pairingFlow.value.copy(
                         phase = PairingFlowPhase.PAIRED,
                         strategy = session.strategy,
@@ -1688,10 +1692,12 @@ class SyncViewModel(
                         PairingDiagnostics.Result.FAILED,
                         pairingFailureCode(e),
                     )
-                    if (confirmEpoch != pairingEpoch.get()) {
+                    if (confirmEpoch != pairingEpoch.get() ||
+                        currentClient !== session.client
+                    ) {
                         // A late failure from a cancelled/superseded attempt must
-                        // not overwrite the flow of the current one.
-                        onResult(false, canonicalPairingFailure(e).second)
+                        // not overwrite the flow of the current one nor notify a
+                        // consumer that may now belong to a newer operation.
                         return@onFailure
                     }
                     val (phase, message) = canonicalPairingFailure(e)
@@ -1714,7 +1720,7 @@ class SyncViewModel(
                 diagnostics(PairingDiagnostics.Result.CANCELLED)
                 throw e
             } finally {
-                canonicalConfirmInFlight = false
+                if (canonicalConfirmEpoch == confirmEpoch) canonicalConfirmEpoch = null
             }
         }
     }
@@ -1731,7 +1737,6 @@ class SyncViewModel(
     }
 
     private fun canonicalPairingFailure(error: Throwable): Pair<PairingFlowPhase, String> {
-        val raw = error.message.orEmpty()
         val code = (error as? LinkException.ServerError)?.code.orEmpty()
         return when {
             error is LinkException.RateLimited -> {
@@ -1745,21 +1750,26 @@ class SyncViewModel(
                 error is LinkException.InvalidCredentials ||
                 code in setOf("INVALID_PIN", "BAD_PIN", "UNAUTHORIZED", "PAIRING_REJECTED") ->
                 PairingFlowPhase.REJECTED to "El código fue rechazado por el servidor."
-            code == "RATE_LIMITED" || raw.contains("429") ->
+            code == "RATE_LIMITED" ->
                 PairingFlowPhase.REJECTED to
                     "Demasiados intentos. Esperá unos minutos y volvé a iniciar la vinculación."
             error is LinkException.PairingRequired ||
+                error is LinkException.SessionConflict ||
                 code in setOf(
                     "PAIRING_EXPIRED",
                     "PAIRING_NOT_FOUND",
                     "QR_EXPIRED",
                     "SESSION_EXPIRED",
+                    "SESSION_CONSUMED",
+                    "ENROLLMENT_NOT_FOUND",
                 ) ||
-                raw.contains("410") || raw.contains("404") ->
+                // HTTP 410 is a structured terminal status. A bare 404 is not:
+                // it may mean the endpoint is missing, so only the contractual
+                // session codes above may mark the pairing expired.
+                (error is LinkException.ServerError && code == "410") ->
                 PairingFlowPhase.EXPIRED to
                     "La sesión de vinculación expiró o ya fue usada. Iniciá el pairing de nuevo."
-            error is LinkException.NetworkError ||
-                raw.contains("Connect") || raw.contains("timeout", ignoreCase = true) ->
+            error is LinkException.NetworkError ->
                 // C05/KR-03: the confirm POST is not idempotent; a lost
                 // response leaves the remote result unknown, so the copy must
                 // not encourage an automatic retry that could duplicate it.
@@ -1768,7 +1778,7 @@ class SyncViewModel(
                     "Revisá los dispositivos del servidor antes de reintentar; " +
                     "no se reintentó automáticamente."
             else -> PairingFlowPhase.ERROR to
-                "No se pudo completar la vinculación: ${raw.ifBlank { "error desconocido" }}"
+                "No se pudo completar la vinculación. Revisá el estado del servidor e intentá de nuevo."
         }
     }
 
@@ -1811,15 +1821,28 @@ class SyncViewModel(
         check(registry.saveDevice(device)) {
             "El registro seguro no pudo persistir la credencial del dispositivo"
         }
-        // Scheduling is best-effort: a WorkManager failure must not turn a
-        // durably stored pairing into a failed confirmation.
-        runCatching { schedulePeriodicSyncIfEnabled() }
-        client.deviceToken = effectiveToken
-        client.clientDeviceId = assignedClientId
-        client.pairedClientDeviceId = assignedClientId
-        _connectedPeer.value = peer
-        _connectionState.value = SyncConnectionState.PAIRED
         return device
+    }
+
+    /**
+     * KR-15: activation is a separate authority step from durable persistence.
+     * Only the operation that still owns the pairing epoch and the active
+     * transport may adopt the confirmed credential, publish PAIRED, replace the
+     * connected peer or schedule sync for that server.
+     */
+    private fun activateCanonicalPairing(
+        session: CanonicalPairSession,
+        device: org.michimusic.link.PairedDevice,
+    ) {
+        session.client.deviceToken = device.deviceToken
+        session.client.clientDeviceId = device.pairedClientDeviceId
+        session.client.pairedClientDeviceId = device.pairedClientDeviceId
+        _connectedPeer.value = session.peer
+        _connectionState.value = SyncConnectionState.PAIRED
+        // Scheduling is best-effort and only after activation succeeded for the
+        // current authority: a stale confirmation must not enqueue work for a
+        // server that is no longer active.
+        runCatching { schedulePeriodicSyncIfEnabled() }
     }
 
     private fun handlePairingFailure(result: Result<*>) {
@@ -1859,9 +1882,10 @@ class SyncViewModel(
         pairingRequestJob?.cancel()
         pairingRequestJob = null
         canonicalPairSession = null
-        // Keep canonicalConfirmInFlight owned by the running confirm coroutine:
-        // clearing it here would allow a second confirm to run concurrently
-        // while the first request is still in flight.
+        // Keep the running confirm's epoch owned by its coroutine: clearing it
+        // here would allow a duplicate confirm for the same attempt while the
+        // first request is still in flight. A newer attempt has a new epoch and
+        // may proceed; its completion is fenced independently.
         currentClient?.close()
         currentClient = null
         pairingPreparation = null
