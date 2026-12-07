@@ -4,8 +4,28 @@ Legend: PASS / PASS_HISTORICAL / FAIL / NOT_RUN / BLOCKED_DEVICE /
 BLOCKED_SERVER / BLOCKED_CONTRACT / NOT_APPLICABLE / IN_FLIGHT.
 
 All new counts below were executed on the sprint diff; none are inherited from
-the baseline. Gradle runs use the managed wrapper; workflow
-`c784510de5d156567dfb041ecbc0de7d` owns the sequence numbers referenced here.
+the baseline. Gradle runs use the managed wrapper. MS-PH10.3 runs belong to
+workflow `c784510de5d156567dfb041ecbc0de7d`; MS-PH10.4 runs belong to
+workflow `7038d466b88d628faa337bba7dea027b`.
+
+## MS-PH10.4 (KR-15–KR-24)
+
+| Area | Test | Status | Evidence |
+|---|---|---|---|
+| Stale confirmation cannot activate newer server | `SyncViewModelTest` 50/50 | PASS | run 0014; A-after-B and stale-persistence-failure regressions, no callback/global mutation |
+| Structured PIN error classification | `SyncViewModelTest` KR21 cases | PASS | run 0003; bare 404 and 500-with-“410” stay ERROR; typed 410/404+code stay EXPIRED |
+| Canonical boolean negotiation | `ServerFeatureTruthTest` 7/7 | PASS | run 0003; strings/numbers/null/object/array INVALID, only JSON booleans canonical |
+| Transport lifecycle | `LinkClientTest` 46/46 | PASS | run 0003; double close no-op, injected engine stays open, SSE rejected after close, no redirect |
+| Registry atomicity/read truth | `PairedDeviceRegistryTest` 10/10 | PASS | run 0003; concurrent two-instance saves keep both, corrupt blob never becomes empty |
+| Diagnostics allowlists/terminality | `PairingDiagnosticsTest` 8/8 | PASS | runs 0005/0006; semantic paths/codes, injected secrets rejected, terminal event closes operation |
+| K20.1 real PIN | `R1732PinLabTest` 1/1 | PASS | run 0008; Ed25519 start, admin PIN, wrong/correct/replay, typed 429 |
+| K20.2 real PIN | `R1732PinLabTest` 1/1 | PASS | run 0010; same flow, isolated identity and rate-limit state |
+| K20.1 Home membership | `R1732HomeMembershipLabTest` 2/2 | PASS | run 0012; request→approval→membership→authentication→protected read |
+| K20.2 Home membership | `R1732HomeMembershipLabTest` 2/2 | PASS | run 0011; same flow, isolated identity |
+| Broad JVM regression | all modules `./gradlew test` | IN_FLIGHT | sequence on `31d4c5ce`; result pending |
+
+K20.1/K20.2 are disposable isolated containers on ports 19744/19745 with
+distinct identities; frozen `3511ecbd` and physical ZimaOS were not modified.
 
 ## Automated (sprint, executed)
 

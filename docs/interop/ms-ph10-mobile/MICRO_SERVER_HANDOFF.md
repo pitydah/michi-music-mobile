@@ -58,3 +58,26 @@ blame assignment.
   arrived and a request rejected by the server must not be conflated.
 - No server change is requested from this repository. The server remains the
   authority for PIN display, membership approval and revocation.
+
+## 2026-12-07 — MS-PH10.4 multiversion execution
+
+Executed isolated K20.1 (`9e9ca6a15579634e9a01871d080a6f9d7e6d3fd6`) and
+K20.2 (`3ae87ea40e0be2e153d6481e75c66679b0da9367`) containers with separate
+config/cache/music and fresh identities. Both report api v1, 23 features and no
+`pair_start_v1`; Mobile treats the capability as UNKNOWN.
+
+Real PIN flows passed against both: Ed25519 challenge start, admin PIN read,
+wrong PIN rejection, correct confirmation, replay rejection, and typed 429.
+Real Home flows also passed against both: enrollment request, admin approval,
+membership persistence, authentication, and a protected playback read. Mobile
+revision `5d55996b`; evidence in `DIFFERENTIAL_MATRIX.md` and
+`EVIDENCE_INDEX.md`.
+
+The physical Home divergence remains unattributed. The 2026-12-06 incident
+still needs the server-side evidence listed above, especially whether
+`/home/enrollment/request` arrived and which status/code was returned. Mobile now
+persists a server-confirmed PIN credential without activating a cancelled
+server selection; a late confirmation cannot change the active connection.
+
+No server change is requested for this sprint. The next server-side evidence
+requested is a sanitized request-arrival trace for one physical Home attempt.

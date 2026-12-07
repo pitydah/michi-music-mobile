@@ -41,8 +41,8 @@
 |---|---|---|---|
 | boolean `true` | ENABLED | included | SUPPORTED (after service/strategy gates) |
 | boolean `false` | DISABLED | excluded | UNSUPPORTED |
-| string `"true"` | ENABLED (legacy tolerance) | included | SUPPORTED |
-| string `"false"` | DISABLED (legacy tolerance) | excluded | UNSUPPORTED |
+| string `"true"` | INVALID (canonical) | included (legacy cache) | CONTRACT_MISMATCH |
+| string `"false"` | INVALID (canonical) | excluded (legacy cache) | CONTRACT_MISMATCH |
 | absent key | ABSENT | excluded | UNKNOWN, attemptable |
 | explicit JSON `null` | INVALID | excluded | CONTRACT_MISMATCH |
 | number / object / array / other string | INVALID | excluded | CONTRACT_MISMATCH |
@@ -75,6 +75,10 @@ membership or AirCat permission.
   invented for Home enrollment.
 - Pairing failure after sending confirm is ambiguous by contract: Mobile never
   auto-retries and reports that the server may hold an orphan pairing.
+- Pairing errors are classified from typed exceptions and structural fields
+  (`ServerError.code`, `RateLimited`, `SessionConflict`, `InvalidCredentials`,
+  `PairingRequired`), never from substrings of a message. A bare HTTP 404 or a
+  500 containing "410" is not a terminal pairing expiry.
 
 ## Mobile-observed server truth (2026-12-06)
 

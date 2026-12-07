@@ -73,6 +73,17 @@ regardless of test convenience.
     Authorization headers, cookies, passwords, private keys, full QR payloads
     and raw response bodies are never emitted; exception messages are classified,
     not serialized.
+20. Diagnostic paths and contract codes are semantic allowlists, not shape
+    checks. Unknown paths become `/{unrecognized}`, unknown codes
+    `UNRECOGNIZED_CODE`, malformed operation ids `invalid-op`; the rejected
+    value is never logged. A terminal event closes its operation id.
+21. `LinkClient` has one engine owner. Closing a derived transport must not close
+    an injected engine; repeated close is a no-op; no SSE client may be created
+    after close; bearer transports never follow redirects.
+22. Paired-device read-modify-write is serialized process-wide, and a generation
+    counter prevents a stale in-memory snapshot after another instance writes.
+    A corrupt or unavailable registry preserves the last confirmed snapshot and
+    is never reported as empty or overwritten.
 
 ## Verification
 

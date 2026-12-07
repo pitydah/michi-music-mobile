@@ -54,10 +54,16 @@ No contract mutation is performed from this repository.
 |---|---|---|
 | `true` (JSON boolean) | ENABLED | SUPPORTED |
 | `false` (JSON boolean) | DISABLED | UNSUPPORTED |
-| `"true"` / `"false"` (string) | ENABLED / DISABLED | as declared; legacy tolerance, documented |
+| `"true"` / `"false"` / `"TRUE"` / `"FALSE"` (string) | INVALID (canonical) | CONTRACT_MISMATCH, fail closed |
 | absent | ABSENT | UNKNOWN, attemptable only after explicit user choice |
 | `null` | INVALID | CONTRACT_MISMATCH, fail closed |
 | number / object / array / other string | INVALID | CONTRACT_MISMATCH, fail closed |
+
+MS-PH10.4/KR-17: `featureDeclaration` (used for `pair_start_v1`) now accepts
+only JSON booleans. String `"true"`/`"false"` remain tolerated only in the
+legacy `verifiedFeatures` list and `effectiveTokenRefresh` fallback; they never
+enable the canonical PIN capability. A syntactically valid but unknown
+diagnostic path or code is replaced by a placeholder, never logged verbatim.
 
 `verifiedFeatures` only includes strict booleans or the literal string
 `"true"`; an explicit `null` never enables anything. `effectiveTokenRefresh`

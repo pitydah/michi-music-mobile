@@ -220,3 +220,44 @@ F-Droid, Instrumented API 36, UI7 Release Gate, Quality Gate).
 | WBS | `docs/interop/ms-ph10-mobile/WBS.md` (39 obligations, 39.0 denominator, frozen 2026-12-06) |
 | Differential matrix | `docs/interop/ms-ph10-mobile/DIFFERENTIAL_MATRIX.md` |
 | Diagnostics procedure | `docs/interop/ms-ph10-mobile/PHYSICAL_DIAGNOSTICS.md` |
+
+## MS-PH10.4 sprint (2026-12-07)
+
+### Commits
+
+| Commit | Scope |
+|---|---|
+| `5d55996b` | KR-15/16 activation fencing, KR-17 strict canonical booleans, KR-18 transport ownership, KR-19/20 atomic fail-closed registry, KR-21 structured errors, KR-23 semantic diagnostics |
+| `31d4c5ce` | KR-15/16 A-after-B and stale-persistence regressions; K20.1/K20.2 differential evidence; WBS v2 (43.0 denominator) |
+
+Local and remote functional HEAD on this sprint: `31d4c5ce`; MS-PH10.3 delivery HEAD remains `7f98a046`.
+
+### Test runs (workflow `7038d466b88d628faa337bba7dea027b`)
+
+| Run | Scope | Result |
+|---|---|---|
+| 0003 | SyncViewModel 48, LinkClient 46, registry 10, feature truth 7 | exit 0 |
+| 0004/0005/0006 | diagnostics semantic allowlists and terminality | exit 0 after fixes; 8/8 |
+| 0007 | consolidated affected suites: SyncViewModel 48, LinkClient 46, registry 10, feature truth 7, diagnostics 8, controller 33, coordinator 23 | exit 0 |
+| 0008 | K20.1 real PIN (Ed25519, admin PIN, wrong/correct/replay/429) | exit 0, 1/1 |
+| 0010 | K20.2 real PIN | exit 0, 1/1 (forced rerun) |
+| 0011 | K20.2 Home request/approval/auth/protected read | exit 0, 2/2 |
+| 0012 | K20.1 Home request/approval/auth/protected read | exit 0, 2/2 |
+| 0013/0014 | SyncViewModel with late confirmation, A-after-B and stale-persistence-failure | exit 0; 50/50 |
+
+### Multiversion labs
+
+| Lab | Image | Revision | Endpoint | Evidence |
+|---|---|---|---|---|
+| K20.1 | `michi-micro-server:wui-k201-stage-9e9ca6a155` | `9e9ca6a15579634e9a01871d080a6f9d7e6d3fd6` | `https://127.0.0.1:19744` | server info 23 features, no `pair_start_v1`; PIN 1/1; Home 2/2 |
+| K20.2 | `michi-micro-server:wui-k202-stage-3ae87ea40e` | `3ae87ea40e0be2e153d6481e75c66679b0da9367` | `https://127.0.0.1:19745` | server info 23 features, no `pair_start_v1`; PIN 1/1; Home 2/2 |
+
+Both labs run in isolated directories with distinct identities, admin credentials and rate-limit state. The frozen lab and physical ZimaOS were not modified.
+
+### KR mapping
+
+KR-15→D-026/A01+D04, KR-16→D-027/A07, KR-17→D-028/D03, KR-18→D-029/D02+D06, KR-19→D-030/D07, KR-20→D-031/D07+C06, KR-21→D-032/A08, KR-22→D-033/F01+F02+F05, KR-23→D-034/B01+B03+B05, KR-24→D-035/H01.
+
+### Pending at this checkpoint
+
+Broad JVM regression, second adversarial audit, exact-HEAD CI, consolidated APK and the final MS-PH10.4 report remain open.
