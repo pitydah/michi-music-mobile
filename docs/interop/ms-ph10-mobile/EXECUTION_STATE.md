@@ -1,28 +1,27 @@
 # MS-PH10 Mobile — Execution State
 
-Updated: 2026-12-06 (MS-PH10.3 blocks A–F complete; G03 committed including
-consumer typed reads; G02 fresh broad run pending on the final diff)
+Updated: 2026-12-06 (MS-PH10.3 blocks A–H complete for all realizable work;
+final docs commit pending push; exact-HEAD CI `47725625167` is 9/9; APK 967
+verified; physical H03 BLOCKED_DEVICE and H20 NO-GO)
 
 ## Active phase
 
-MS-PH10.3 persistent execution. Blocks A (Home finalization/fencing), B
-(observability), C (UX/recovery/scheduling), D (contract/PIN/discovery/
-persistence), E (SSE/Control/AirCat/operational lab), and F (differential/
-handoffs) are implemented and committed. Block G is in progress: G03 is
-committed; a fresh broad `./gradlew test` on the final diff and G04 exact-HEAD
-CI follow. Block H follows G.
+MS-PH10.3 delivery complete for the realizable denominator: Blocks A–G are
+implemented, tested and committed; H01/H02 documentation and the consolidated
+APK 967 are ready; G04 exact-HEAD CI is 9/9. Only H03 physical certification
+remains blocked by device availability, and H20 retains NO-GO.
 
 ## Git
 
 - Branch: `fix/r1732-physical-pairing-recovery`
-- Local HEAD: `2cc0f07d` (G03 consumer typed reads and authority rechecks)
-- Remote HEAD: `695791ee` (sprint baseline; no sprint commit pushed yet)
+- Local HEAD: `4257549c` (functional head) + final documentation commit pending
+- Remote HEAD: `4257549c` (sprint commits pushed with user approval)
 - Base master: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
-- PR #36: OPEN, draft, MERGEABLE, not merged
-- Working tree: documentation updates for WBS/differential/handoffs only
+- PR #36: OPEN, draft, not merged
+- Working tree: final documentation and APK evidence updates
 - Sprint commits: `0424aee0`, `c25f973a`, `6b3b4e1f`, `11ae8b68`,
   `ca291ac9`, `5fc37afc`, `9a3e1afa`, `051e4586`, `bb03793f`, `6bd54d4c`,
-  `6a586c48`, `2cc0f07d`
+  `6a586c48`, `2cc0f07d`, `4257549c`
 
 ## Completed this sprint
 
@@ -61,13 +60,13 @@ CI follow. Block H follows G.
 
 ## Next executable task
 
-1. Run a fresh broad `./gradlew test` on the final committed diff; the previous
-   broad run exposed only one stale authority test fixture (fixed) and a real-lab
-   429 (environment). Record the result, then complete G02.
-2. Ask for push approval. Push only this branch; verify exact-head CI 9/9
+1. Broad 0023 on final `4257549c` is recorded: normal variant had no failing
+   suite; only `R1732PinLabTest` on F-Droid hit the real lab's `RateLimited(60s)`
+   (environment; isolated retry 0019 passed). G02 is closed with that caveat.
+2. Verify exact-head CI `47725625167` on `4257549c` reaches 9/9 success
    (Lint, Unit Normal, Unit F-Droid, Room, Build Normal, Build F-Droid,
    Instrumented API 36, UI7 Release Gate, Quality Gate). Do not merge PR #36.
-3. Build the consolidated APK (natural versionCode, four variants), verify
+3. Build the consolidated APK (natural versionCode 967, four variants), verify
    SHA-256/signature/CA/upgrade, preserve APK 952 and earlier.
 4. Final docs reconciliation (WBS progress, evidence index, APK delivery,
    final report) with the exact HEAD/CI/APK triple.
@@ -89,8 +88,11 @@ CI follow. Block H follows G.
   `HomeSessionAuthorityTest` fixture (the fake overrode `loadMembership`, now
   replaced by typed reads; fixed) plus `R1732PinLabTest` hitting a real-server
   429. Targeted 0022 then passed SyncViewModel 46, authority 27, decision 7,
-  AirCat UI 18, coordinator 23, controller 33, diagnostics 5. A fresh broad run
-  on the final committed diff is the remaining G02 evidence.
+  AirCat UI 18, coordinator 23, controller 33, diagnostics 5. Broad 0023 on
+  final `4257549c`: the normal variant had no failing suite; the only failing
+  suite was `R1732PinLabTest` on the F-Droid task with the real lab's
+  `RateLimited(60s)` — lab state, not code, and exact-HEAD CI is the
+  authoritative variant gate.
 - Physical: 2026-12-06 Home QR + anchor + TLS/SPKI passed on APK 945; membership
   request/approval/authenticated operation NOT_RUN (operator did not press the
   button in the observed session). ADB empty today.

@@ -44,6 +44,25 @@ Embedded CA PEM: ZimaOS `43f51795…`, frozen lab `71cb5fef…`.
 Build: gradle workflow `af2a78a753b1f166a4dfa2bcecabdd7c` runs 0012–0017.
 No standard variant contains a CA PEM.
 
+## APK 967 (MS-PH10.3)
+
+Directory `build/verification/ms-ph103-967/`.
+Source HEAD `4257549c`, functional code `2cc0f07d`, natural versionCode 967.
+
+| Variant | File | Bytes | SHA-256 |
+|---|---|---|---|
+| Normal | `app-normal-debug-967.apk` | 264,257,958 | `aa5f75cafc2dee0f219db26658f5193e2a494a19ebe571a247851f8678993d3a` |
+| F-Droid | `app-fdroid-debug-967.apk` | 259,419,424 | `9bfbeba3cea53fc2f5d2e07ab2e4b3dc95a13946d5487b633c9a8ca79b345279` |
+| Normal + ZimaOS CA | `app-normal-debug-zimaos-ca-967.apk` | 264,258,028 | `2cf017e790478f5827d2f5c1c1fe1bd3a5e28f48d9853d8aa04edc884660bbeb` |
+| Normal + frozen-lab CA | `app-normal-debug-frozen-lab-ca-967.apk` | 264,258,028 | `50241b5d7b847a86983666325a6688fa323fd87bb1b2e233664c3a335d6f170b` |
+
+Signer SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`
+for all four. Embedded CA PEM: ZimaOS
+`43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438`, frozen lab
+`71cb5fefef9a469f08b8b2a9ea2ee81294e9ffe23365c6aa5b9526c3cd721164`; Normal and
+F-Droid contain no CA PEM. Build runs 0024–0029, workflow
+`c784510de5d156567dfb041ecbc0de7d`.
+
 ## APK 952
 
 Directory `build/verification/r1732-physical-pairing-terminal/`.
@@ -115,7 +134,7 @@ Embedded CA PEM: ZimaOS `43f51795…`, frozen lab `71cb5fef…`.
 | Evidence | Path / value |
 |---|---|
 | Policy suite | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.sync.ServerPinCapabilityPolicyTest.xml` (7 tests, 0 failures; workflow `af2a78a753b1f166a4dfa2bcecabdd7c` run 0020) |
-| Feature truth suite | `michi-link-client/build/test-results/testDebugUnitTest/TEST-org.michimusic.link.ServerFeatureTruthTest.xml` (6 tests, 0 failures; run 0022) |
+| Feature truth suite | `michi-link-client/build/test-results/testDebugUnitTest/TEST-org.michimusic.link.ServerFeatureTruthTest.xml` (7 tests, 0 failures; run 0011) |
 
 ## D-011 capability certification
 
@@ -152,8 +171,12 @@ Embedded CA PEM: ZimaOS `43f51795…`, frozen lab `71cb5fef…`.
 | `6bd54d4c` | G01: terminal diagnostics for thrown/cancelled request/refresh/authenticate |
 | `6a586c48` | G03: fail-closed pending/membership reads; blocked request action after storage failure |
 | `2cc0f07d` | G03 consumer: typed membership reads in route/UI/authority; corrupt storage never becomes an absent membership or a new QR |
+| `4257549c` | Docs: Blocks A–G evidence, WBS, differential matrix, run ledger |
 
-Local HEAD `2cc0f07d`; remote HEAD `695791ee`; PR #36 draft.
+Functional HEAD `4257549c`; the final documentation commit follows it and is
+docs-only. PR #36 draft. Exact-HEAD CI run `47725625167` on `4257549c` is 9/9
+success (Lint, Unit Normal, Unit F-Droid, Room Migrations, Build Normal, Build
+F-Droid, Instrumented API 36, UI7 Release Gate, Quality Gate).
 
 ### Test runs (workflow `c784510de5d156567dfb041ecbc0de7d`)
 
@@ -174,6 +197,7 @@ Local HEAD `2cc0f07d`; remote HEAD `695791ee`; PR #36 draft.
 | 0020 | broad `./gradlew test` on the G03-committed diff (compiled the consumer edits) | exit 1: one stale `HomeSessionAuthorityTest` fixture (overrode `loadMembership`; fixed to typed reads) and `R1732PinLabTest` real-lab 429 |
 | 0021 | G03 consumer suites after the authority fixture fix | exit 1: only `certificate replaced before publication...` still used the old `loadMembership` override |
 | 0022 | SyncViewModel 46, HomeSessionAuthority 27, HomePairingDecision 7, AirCat UI 18, coordinator 23, controller 33, diagnostics 5 | exit 0 |
+| 0023 | broad `./gradlew test` on final committed `4257549c` | exit 1: only `:app:testFdroidDebugUnitTest` failed; the sole failing suite was `R1732PinLabTest` with the real lab's `RateLimited(60s)`. Normal variant had no failing suite. Classified environment, not code; exact-HEAD CI runs the same suites without the local lab. |
 
 ### Frozen lab / environment probes
 

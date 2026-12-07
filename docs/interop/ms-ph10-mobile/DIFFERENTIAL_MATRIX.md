@@ -1,6 +1,6 @@
 # MS-PH10.3 — Multi-Version Differential Matrix
 
-Mobile revision for every row: `6bd54d4c` (plus the cited test commit) on
+Mobile revision for every row: `4257549c` (functional code `2cc0f07d`) on
 `fix/r1732-physical-pairing-recovery`. Contract: `v1+r1.7.2+ml006-locked`.
 Results are environment-specific; none is extrapolated to another server or to
 H20.

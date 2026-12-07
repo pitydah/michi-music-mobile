@@ -31,7 +31,7 @@ references. H20 remains NO-GO until physical certification.
 | Phase | Scope | Status |
 |---|---|---|
 | MP00 | Preflight, baseline, persistent ledger | DONE |
-| MP01 | Killcritic audit of the pairing/interop chain | DONE (G01; G03 pending) |
+| MP01 | Killcritic audit of the pairing/interop chain | DONE (G01 + G03; D-022, D-024, D-025 fixed) |
 | MP02 | Discovery and server selection | DONE |
 | MP03 | SB-01 capability convergence (`pair_start_v1`) | DONE Mobile-side; SB-01 external |
 | MP04 | Trust/pairing state machine hardening | DONE |
@@ -45,12 +45,12 @@ references. H20 remains NO-GO until physical certification.
 | MP12 | Functional pairing UX | DONE |
 | MP13 | Correlated, secret-free observability | DONE |
 | MP14 | Multi-version differential matrix | DONE (bounded) |
-| MP15 | Exhaustive regressions | IN_PROGRESS (broad run) |
+| MP15 | Exhaustive regressions | DONE (broad 0023; real-lab 429 classified environment; CI 9/9) |
 | MP16 | Micro Server / Michi Link handoffs | DONE |
-| MP17 | Adversarial second audit | PENDING |
-| MP18 | Local gates and exact-HEAD CI | PENDING |
-| MP19 | APK candidate generation | PENDING |
-| MP20 | Physical certification / H20 | BLOCKED_DEVICE until phone present |
+| MP17 | Adversarial second audit | DONE (G03; `6a586c48`, `2cc0f07d`) |
+| MP18 | Local gates and exact-HEAD CI | DONE (run `47725625167`, 9/9 on `4257549c`) |
+| MP19 | APK candidate generation | DONE (APK 967, four variants, hashes verified) |
+| MP20 | Physical certification / H20 | BLOCKED_DEVICE until phone present; H20 NO-GO |
 
 The authoritative atomic decomposition and frozen denominator are in
 `WBS.md`; phase status here is a summary, not a second denominator.

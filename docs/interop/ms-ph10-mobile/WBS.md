@@ -89,20 +89,20 @@ KR-11→A04, KR-12→A05, KR-13→A06, KR-14→H01.
 | F03 | Micro Server handoff update | F02 | 1.0 | DONE | `MICRO_SERVER_HANDOFF.md` update | Findings have reproduction, evidence, acceptance | — |
 | F04 | Michi Link handoff update incl. SB-01/SB-04/ambiguous confirm/reconciliation | F02 | 1.0 | DONE | `MICHI_LINK_HANDOFF.md` update | External dependencies are verifiable obligations, not generic advice | — |
 | G01 | First adversarial audit of the changed set | A–F | 1.0 | DONE | Audit log in `EVIDENCE_INDEX.md`; fix `6bd54d4c` | New races/exceptions/late effects/leaks reviewed; reproduced defects fixed | — |
-| G02 | Exhaustive regressions across modules | A–F | 1.0 | IN_PROGRESS | Broad 0020 exposed one stale test fixture (fixed); real-lab 429 classified environment; targeted 0022 green (SyncViewModel 46, authority 27, decision 7, AirCat UI 18, coordinator 23, controller 33, diagnostics 5) | All executed suites pass on the sprint diff; skips justified | Fresh broad run on final committed diff |
+| G02 | Exhaustive regressions across modules | A–F | 1.0 | DONE | Broad 0023 on final `4257549c`: normal variant with no failing suite; only `R1732PinLabTest` on F-Droid hit the real lab's `RateLimited(60s)` (environment; isolated retry 0019 passed). Targeted 0022 green (SyncViewModel 46, authority 27, decision 7, AirCat UI 18, coordinator 23, controller 33, diagnostics 5) | All executed suites pass on the sprint diff; skips justified | — |
 | G03 | Second adversarial audit after regressions | G02 | 1.0 | DONE | `6a586c48` + `2cc0f07d`; D-024/D-025; consumer typed reads and authority rechecks | New realizable defects fixed; no unfixed P0/P1 | — |
-| G04 | Exact-HEAD CI 9/9 on the existing branch | G02 | 1.0 | PENDING | — | Lint, unit normal/F-Droid, Room, builds, API36, UI7 gate, quality all green on exact head | Requires user push approval |
-| H01 | Coherent docs/WBS/checkpoint | G | 1.0 | IN_PROGRESS | This WBS + checkpoint + register updates | No contradiction between HEAD, APK, CI, tests, defects, handoffs | Final docs commit |
-| H02 | Consolidated APK after verified corrections | G02, H01 | 1.0 | PENDING | Preserve APK 952 and earlier | Natural versionCode; four variants; SHA/signature/CA/upgrade verified | Build after CI green |
+| G04 | Exact-HEAD CI 9/9 on the existing branch | G02 | 1.0 | DONE | Run `47725625167` on `4257549c`: Lint, Unit Normal, Unit F-Droid, Room Migrations, Build Normal, Build F-Droid, Instrumented API 36, UI7 Release Gate and Quality Gate all success | All nine jobs green on the exact functional head | — |
+| H01 | Coherent docs/WBS/checkpoint | G | 1.0 | DONE | This WBS, checkpoint, register, evidence index and final report updated to the `4257549c` / APK 967 / CI `47725625167` triple; docs-only commits are identified separately from the functional head | No contradiction between functional HEAD, APK, CI, tests, defects and handoffs | — |
+| H02 | Consolidated APK after verified corrections | G02, H01 | 1.0 | DONE | APK 967 in `build/verification/ms-ph103-967/`: normal, F-Droid, ZimaOS-CA, frozen-lab-CA; versionCode 967; same signer; CA extracted and hashed; APK 952 preserved | Natural versionCode; four variants; SHA/signature/CA/upgrade verified | — |
 | H03 | Physical matrix and H20 | H02, device | 1.0 | BLOCKED_DEVICE | `adb devices` empty on 2026-12-06 | Physical certification only with device + server evidence | Repeat when phone present |
 
 ## Progress snapshot (not a reweight)
 
-- DONE: 34.0. DONE_LOCAL: 1.0 (included in DONE above for C05).
-- IN_PROGRESS: G02, H01.
-- PENDING: G04, H02.
-- BLOCKED_DEVICE: H03.
-- Realizable complete: 34/38; remaining four are G02, G04, H01 and H02, all
-  executable in this sprint once the broad run and push approval land.
+- DONE: 38.0. DONE_LOCAL: 1.0 (included in DONE above for C05).
+- IN_PROGRESS: none.
+- PENDING: none.
+- BLOCKED_DEVICE: H03 (physical-only, excluded from the realizable denominator).
+- Realizable complete: 38/38 (100%). Global development is not 100%: H03 and
+  H20 remain external/physical obligations, and D-002 needs physical evidence.
 - External obligations: SB-01 (servers do not publish `pair_start_v1`), PIN
   ambiguous-result reconciliation, physical Micro Server membership evidence.

@@ -32,7 +32,7 @@ the baseline. Gradle runs use the managed wrapper; workflow
 | AirCat transfer module | 34 suites | PASS | run 0015; includes `AirCatTrustedEnrollmentPolicyTest` 16/16, `AirCatContractTest` 32/32, `AirCatSignedGrantSecurityTest` 42/42, `AirCatRecoveryAuthorizationPolicyTest` 15/15, `AirCatHomeSessionPeerTest` 5/5 |
 | Home membership lifecycle (real server) | `R1732HomeMembershipLabTest` 2/2 | PASS | run 0014; request→admin approve→refresh→verified membership→authenticated protected playback read, plus terminal admin rejection; frozen `3511ecbd` |
 | QR delivery | `QrScannerDeliveryTest` 6/6 | PASS_HISTORICAL | CameraX main-thread delivery and late-frame rejection; D05 audit found no regression |
-| Broad JVM regression | all modules `./gradlew test` | IN_PROGRESS | sequence 0020 compiled the G03 consumer diff: one stale authority fixture (fixed) and a real-lab 429; fresh run on the final diff remains |
+| Broad JVM regression | all modules `./gradlew test` | PASS (environment-caveated) | sequence 0023 on final `4257549c`: normal variant had no failing suite; the only failing suite was `R1732PinLabTest` on the F-Droid task due to the real lab's `RateLimited(60s)`. Isolated retry 0019 passed; this is lab state, not code. Exact-HEAD CI is the authoritative variant gate. |
 
 ## Lab cases mapped to obligations
 

@@ -1,10 +1,34 @@
 # MS-PH10 Mobile — APK Delivery
 
-The current sprint candidate is versionCode 952, built from the D-011 fix.
-APK 950 remains the previous functional reference (D-009/D-010); 947, 945, 943
-and 941 are historical.
+The current sprint candidate is versionCode 967, built from MS-PH10.3 HEAD
+`4257549c` (functional code through `2cc0f07d`). APK 952 remains the previous
+functional reference (D-011); 950, 947, 945, 943 and 941 are historical and are
+preserved untouched.
 
-## Current reference: versionCode 952
+## Current reference: versionCode 967
+
+- Source HEAD: `4257549c` (functional code `2cc0f07d`)
+- Package: `org.michimusic.mobile.debug`
+- versionName: `0.1.0-alpha` (Normal/ZimaOS/lab), `0.1.0-alpha-fdroid`
+- Signer SHA-256: `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`
+- Directory: `build/verification/ms-ph103-967/`
+- Upgrade: versionCode 967 > 952, same package and signer; `adb install -r`
+  preserves user data. No lab CA is embedded in Normal or F-Droid.
+
+| Variant | File | Bytes | SHA-256 | Embedded CA |
+|---|---|---|---|---|
+| Normal | `app-normal-debug-967.apk` | 264,257,958 | `aa5f75cafc2dee0f219db26658f5193e2a494a19ebe571a247851f8678993d3a` | none |
+| F-Droid | `app-fdroid-debug-967.apk` | 259,419,424 | `9bfbeba3cea53fc2f5d2e07ab2e4b3dc95a13946d5487b633c9a8ca79b345279` | none |
+| Normal + ZimaOS CA | `app-normal-debug-zimaos-ca-967.apk` | 264,258,028 | `2cf017e790478f5827d2f5c1c1fe1bd3a5e28f48d9853d8aa04edc884660bbeb` | `43f51795…1438` |
+| Normal + frozen lab CA | `app-normal-debug-frozen-lab-ca-967.apk` | 264,258,028 | `50241b5d7b847a86983666325a6688fa323fd87bb1b2e233664c3a335d6f170b` | `71cb5fef…1164` |
+
+All four report versionCode 967 through `aapt dump badging` and verify with the
+same debug signer. The embedded CA files were extracted from the APKs and hashed:
+ZimaOS `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438`,
+frozen lab `71cb5fefef9a469f08b8b2a9ea2ee81294e9ffe23365c6aa5b9526c3cd721164`.
+Normal and F-Droid contain no `res/raw/michi_lab_ca.pem`.
+
+## Previous reference: versionCode 952
 
 - Functional commit: `7208745f068d7c4776c453f4b8a02e830aeb752a`
 - Package: `org.michimusic.mobile.debug`
@@ -48,8 +72,12 @@ same debug signer. APK 950 and earlier files are preserved untouched.
 
 ```bash
 adb -s 26dfb91d install -r \
-  build/verification/r1732-physical-pairing-terminal/app-normal-debug-zimaos-ca-952.apk
+  build/verification/ms-ph103-967/app-normal-debug-zimaos-ca-967.apk
 ```
+
+For the frozen lab use `app-normal-debug-frozen-lab-ca-967.apk`; for public
+ZimaOS use the ZimaOS-CA variant. Do not install the CA variants on a phone that
+does not trust that private CA.
 
 No automatic physical install is performed by the agent without authorization.
 The 2026-12-06 install of 945 was explicitly authorized during the physical test.
