@@ -1522,10 +1522,15 @@ class SyncViewModel(
             return
         }
         canonicalConfirmInFlight = true
+        // D04/KR-10: the confirm response may arrive after the human cancelled
+        // the pairing (or after a newer attempt began). The credential must
+        // still be persisted because the server already confirmed it, but the
+        // UI state may only be published for the attempt that is still current.
+        val confirmEpoch = pairingEpoch.get()
         val diagnosticsOperation = PairingDiagnostics.newOperationId()
         val diagnosticsOrigin = session.serverMichiId.takeIf { it.isNotBlank() }
             ?.let(PairingDiagnostics::originId)
-        val diagnosticsEpoch = pairingEpoch.get()
+        val diagnosticsEpoch = confirmEpoch
         val diagnosticsStartedAt = System.nanoTime()
         fun diagnostics(
             result: PairingDiagnostics.Result,
@@ -1557,16 +1562,19 @@ class SyncViewModel(
             try {
                 val identity = identityAuthority.await()
                 if (identity == null) {
-                    _error.value = "La identidad del dispositivo no está disponible."
-                    _pairingFlow.value = _pairingFlow.value.copy(
-                        phase = PairingFlowPhase.ERROR,
-                        message = _error.value.orEmpty(),
-                    )
+                    val message = "La identidad del dispositivo no está disponible."
+                    if (confirmEpoch == pairingEpoch.get()) {
+                        _error.value = message
+                        _pairingFlow.value = _pairingFlow.value.copy(
+                            phase = PairingFlowPhase.ERROR,
+                            message = message,
+                        )
+                    }
                     diagnostics(
                         PairingDiagnostics.Result.FAILED,
                         "IDENTITY_UNAVAILABLE",
                     )
-                    onResult(false, _error.value.orEmpty())
+                    onResult(false, message)
                     return@launch
                 }
                 val request = org.michimusic.link.dto.PairConfirmRequestDto(
@@ -1601,18 +1609,35 @@ class SyncViewModel(
                             "un emparejamiento huérfano en el servidor: revisá sus " +
                             "dispositivos antes de volver a vincular. No se reintentó " +
                             "automáticamente."
-                        _pairingFlow.value = _pairingFlow.value.copy(
-                            phase = PairingFlowPhase.ERROR,
-                            message = message,
-                        )
+                        if (confirmEpoch == pairingEpoch.get()) {
+                            _pairingFlow.value = _pairingFlow.value.copy(
+                                phase = PairingFlowPhase.ERROR,
+                                message = message,
+                            )
+                            _connectionState.value = SyncConnectionState.ERROR
+                        }
                         _error.value = message
-                        _connectionState.value = SyncConnectionState.ERROR
                         diagnostics(
                             PairingDiagnostics.Result.FAILED,
                             "LOCAL_PERSISTENCE_FAILED",
                             PairingDiagnostics.Persistence.FAILED,
                         )
                         onResult(false, message)
+                        return@onSuccess
+                    }
+                    if (confirmEpoch != pairingEpoch.get()) {
+                        // The server confirmed and the credential is safely
+                        // stored, but this attempt was cancelled or superseded.
+                        // Do not overwrite the newer flow state; reconciliation
+                        // is complete and the caller gets the durable truth.
+                        diagnostics(
+                            PairingDiagnostics.Result.COMPLETED,
+                            persistence = PairingDiagnostics.Persistence.SAVED,
+                        )
+                        onResult(
+                            true,
+                            "Dispositivo vinculado; la confirmación llegó después de cancelar la espera.",
+                        )
                         return@onSuccess
                     }
                     _pairingFlow.value = _pairingFlow.value.copy(
@@ -1632,6 +1657,12 @@ class SyncViewModel(
                         PairingDiagnostics.Result.FAILED,
                         pairingFailureCode(e),
                     )
+                    if (confirmEpoch != pairingEpoch.get()) {
+                        // A late failure from a cancelled/superseded attempt must
+                        // not overwrite the flow of the current one.
+                        onResult(false, canonicalPairingFailure(e).second)
+                        return@onFailure
+                    }
                     val (phase, message) = canonicalPairingFailure(e)
                     // A rejected/expired session cannot be retried; a wrong code
                     // keeps it so the human can use the remaining attempts.
@@ -1795,7 +1826,9 @@ class SyncViewModel(
         pairingRequestJob?.cancel()
         pairingRequestJob = null
         canonicalPairSession = null
-        canonicalConfirmInFlight = false
+        // Keep canonicalConfirmInFlight owned by the running confirm coroutine:
+        // clearing it here would allow a second confirm to run concurrently
+        // while the first request is still in flight.
         currentClient?.close()
         currentClient = null
         pairingPreparation = null

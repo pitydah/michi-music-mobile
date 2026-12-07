@@ -427,6 +427,7 @@ class SyncViewModelTest {
     ) : AutoCloseable {
         val pairStarts = AtomicInteger()
         val pairConfirms = AtomicInteger()
+        val infoRequests = AtomicInteger()
         val qrClaims = AtomicInteger()
         val startSessions = java.util.concurrent.CopyOnWriteArrayList<String>()
         val confirmSessions = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -493,6 +494,7 @@ class SyncViewModelTest {
                         .find(bodyText)?.groupValues?.get(1)
                     val (status, body) = when (path) {
                         "/api/v1/server/info" -> {
+                            infoRequests.incrementAndGet()
                             if (infoDelayMs > 0) Thread.sleep(infoDelayMs)
                             200 to
                             """{"service":"michi-micro-server","name":"$serverName","server_id":"srv-lab","server_boot_id":"boot-lab","api_version":"v1","michi_id":"rz2gnw8LRcZPMln7OHAknoEL5Dg8TFyJ7utfFKJyPlE","public_key":"F8t5-ytBIPKx7GXkGY1uCLKOgT_rAeSkAIObheGAgM4","identity_scheme":"ed25519-blake3-v1","michi_home_id":"$homeId","tls_ready":$tlsReady,"tls_port":19443,"auth":{"strategy":"$authStrategy","required":true}}"""
@@ -598,6 +600,42 @@ class SyncViewModelTest {
                 assertEquals(1, server.pairStarts.get())
                 assertEquals(1, server.pairConfirms.get())
                 assertEquals(server.startSessions.toList(), server.confirmSessions.toList())
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
+    fun `a confirm response that arrives after cancel is persisted without reviving the flow`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "", playbackStatus = 200, infoDelayMs = 500)
+            try {
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Lab Server", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-lab", authRequired = true,
+                )
+                var ready = false
+                viewModel.beginServerPinPairing(peer) { success, _ -> ready = success }
+                waitForPairing { ready }
+
+                var result: Boolean? = null
+                var message = ""
+                viewModel.confirmReceiverPairing("1234") { ok, text ->
+                    result = ok
+                    message = text
+                }
+                // The server already confirmed; the post-confirm reconciliation
+                // is suspended in the delayed /server/info read. Cancel while the
+                // confirmed credential is still being persisted.
+                waitForPairing { server.infoRequests.get() >= 1 }
+                viewModel.cancelPairing()
+                waitForPairing { result != null }
+
+                assertEquals(true, result)
+                assertTrue(message.contains("después de cancelar"))
+                assertEquals(PairingFlowPhase.CANCELLED, viewModel.pairingFlow.value.phase)
+                verify { registry.saveDevice(match { it.deviceToken == "dev-token" }) }
             } finally {
                 server.close()
             }
