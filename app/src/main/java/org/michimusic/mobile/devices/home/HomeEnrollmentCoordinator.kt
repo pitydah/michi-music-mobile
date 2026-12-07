@@ -1,5 +1,6 @@
 package org.michimusic.mobile.devices.home
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -153,6 +154,38 @@ class HomeEnrollmentCoordinator(
         }
     }
 
+    /**
+     * KR-07: an unexpected throw or cancellation still has to leave a terminal
+     * diagnostic event. Without this, logcat would show STARTED with no result
+     * and the first divergent transition would be invisible.
+     */
+    private fun emitTerminalDiagnostic(
+        operationId: String,
+        origin: String,
+        phase: PairingDiagnostics.Phase,
+        result: PairingDiagnostics.Result,
+        method: PairingDiagnostics.HttpMethod,
+        path: String,
+        code: String,
+        startedAt: Long,
+        persistence: PairingDiagnostics.Persistence? = null,
+    ) {
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = phase,
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = result,
+                origin = origin,
+                method = method,
+                path = path,
+                contractCode = code,
+                durationMs = (System.nanoTime() - startedAt) / 1_000_000,
+                persistence = persistence,
+            ),
+        )
+    }
+
     /** A pending row with a malformed expiry is never treated as reusable. */
     private fun pendingStillValid(pending: HomeMembershipStore.PendingEnrollment): Boolean =
         runCatching { Instant.parse(pending.expiresAt).toEpochMilli() > clock() }.getOrDefault(false)
@@ -182,7 +215,34 @@ class HomeEnrollmentCoordinator(
                 path = "/api/v1/home/enrollment/request",
             ),
         )
-        val outcome = requestEnrollmentInternal(anchor, deviceName, requestedRoles)
+        val outcome = try {
+            requestEnrollmentInternal(anchor, deviceName, requestedRoles)
+        } catch (cancelled: CancellationException) {
+            emitTerminalDiagnostic(
+                operationId,
+                origin,
+                PairingDiagnostics.Phase.CANCELLATION,
+                PairingDiagnostics.Result.CANCELLED,
+                PairingDiagnostics.HttpMethod.POST,
+                "/api/v1/home/enrollment/request",
+                "LOCAL_CANCELLATION",
+                startedAt,
+            )
+            throw cancelled
+        } catch (error: Exception) {
+            emitTerminalDiagnostic(
+                operationId,
+                origin,
+                PairingDiagnostics.Phase.ERROR,
+                PairingDiagnostics.Result.FAILED,
+                PairingDiagnostics.HttpMethod.POST,
+                "/api/v1/home/enrollment/request",
+                "LOCAL_EXCEPTION",
+                startedAt,
+                PairingDiagnostics.Persistence.FAILED,
+            )
+            throw error
+        }
         PairingDiagnostics.emit(
             PairingDiagnostics.Event(
                 operationId = operationId,
@@ -341,7 +401,34 @@ class HomeEnrollmentCoordinator(
                 path = "/api/v1/home/enrollment/{id}/status",
             ),
         )
-        val outcome = refreshEnrollmentInternal(anchor)
+        val outcome = try {
+            refreshEnrollmentInternal(anchor)
+        } catch (cancelled: CancellationException) {
+            emitTerminalDiagnostic(
+                operationId,
+                origin,
+                PairingDiagnostics.Phase.CANCELLATION,
+                PairingDiagnostics.Result.CANCELLED,
+                PairingDiagnostics.HttpMethod.GET,
+                "/api/v1/home/enrollment/{id}/status",
+                "LOCAL_CANCELLATION",
+                startedAt,
+            )
+            throw cancelled
+        } catch (error: Exception) {
+            emitTerminalDiagnostic(
+                operationId,
+                origin,
+                PairingDiagnostics.Phase.ERROR,
+                PairingDiagnostics.Result.FAILED,
+                PairingDiagnostics.HttpMethod.GET,
+                "/api/v1/home/enrollment/{id}/status",
+                "LOCAL_EXCEPTION",
+                startedAt,
+                PairingDiagnostics.Persistence.FAILED,
+            )
+            throw error
+        }
         PairingDiagnostics.emit(
             PairingDiagnostics.Event(
                 operationId = operationId,
@@ -481,7 +568,34 @@ class HomeEnrollmentCoordinator(
                 path = "/api/v1/auth/session",
             ),
         )
-        val outcome = authenticateInternal(anchor, client)
+        val outcome = try {
+            authenticateInternal(anchor, client)
+        } catch (cancelled: CancellationException) {
+            emitTerminalDiagnostic(
+                operationId = operationId,
+                origin = origin,
+                phase = PairingDiagnostics.Phase.CANCELLATION,
+                result = PairingDiagnostics.Result.CANCELLED,
+                method = PairingDiagnostics.HttpMethod.POST,
+                path = "/api/v1/auth/session",
+                code = "LOCAL_CANCELLATION",
+                startedAt = startedAt,
+            )
+            throw cancelled
+        } catch (error: Exception) {
+            emitTerminalDiagnostic(
+                operationId = operationId,
+                origin = origin,
+                phase = PairingDiagnostics.Phase.ERROR,
+                result = PairingDiagnostics.Result.FAILED,
+                method = PairingDiagnostics.HttpMethod.POST,
+                path = "/api/v1/auth/session",
+                code = "LOCAL_EXCEPTION",
+                startedAt = startedAt,
+                persistence = PairingDiagnostics.Persistence.FAILED,
+            )
+            throw error
+        }
         PairingDiagnostics.emit(
             PairingDiagnostics.Event(
                 operationId = operationId,
