@@ -31,26 +31,29 @@ references. H20 remains NO-GO until physical certification.
 | Phase | Scope | Status |
 |---|---|---|
 | MP00 | Preflight, baseline, persistent ledger | DONE |
-| MP01 | Killcritic audit of the pairing/interop chain | IN_PROGRESS |
-| MP02 | Discovery and server selection | TODO |
-| MP03 | SB-01 capability convergence (`pair_start_v1`) | TODO |
-| MP04 | Trust/pairing state machine hardening | TODO |
-| MP05 | Canonical PIN pairing end to end | TODO (mostly certified in TH01) |
-| MP06 | Home QR, membership request, approval, session | IN_PROGRESS (physical incident) |
-| MP07 | CameraX and QR lifecycle | TODO |
-| MP08 | Transport, TLS, SPKI, revocation security | TODO |
-| MP09 | Persistence, identity, crash recovery | TODO |
-| MP10 | SSE, reconciliation, continuous connectivity | TODO |
-| MP11 | Michi Control, remote playback, AirCat authorization | TODO |
-| MP12 | Functional pairing UX | TODO |
-| MP13 | Correlated, secret-free observability | TODO |
-| MP14 | Multi-version differential matrix | TODO |
-| MP15 | Exhaustive regressions | TODO |
-| MP16 | Micro Server / Michi Link handoffs | TODO |
-| MP17 | Adversarial second audit | TODO |
-| MP18 | Local gates and exact-HEAD CI | TODO |
-| MP19 | APK candidate generation | TODO |
+| MP01 | Killcritic audit of the pairing/interop chain | DONE (G01; G03 pending) |
+| MP02 | Discovery and server selection | DONE |
+| MP03 | SB-01 capability convergence (`pair_start_v1`) | DONE Mobile-side; SB-01 external |
+| MP04 | Trust/pairing state machine hardening | DONE |
+| MP05 | Canonical PIN pairing end to end | DONE automated; physical NOT_RUN |
+| MP06 | Home QR, membership request, approval, session | DONE automated + frozen lab; physical press BLOCKED_DEVICE |
+| MP07 | CameraX and QR lifecycle | DONE (audit; no defect) |
+| MP08 | Transport, TLS, SPKI, revocation security | DONE |
+| MP09 | Persistence, identity, crash recovery | DONE |
+| MP10 | SSE, reconciliation, continuous connectivity | DONE (audit; no defect) |
+| MP11 | Michi Control, remote playback, AirCat authorization | DONE automated |
+| MP12 | Functional pairing UX | DONE |
+| MP13 | Correlated, secret-free observability | DONE |
+| MP14 | Multi-version differential matrix | DONE (bounded) |
+| MP15 | Exhaustive regressions | IN_PROGRESS (broad run) |
+| MP16 | Micro Server / Michi Link handoffs | DONE |
+| MP17 | Adversarial second audit | PENDING |
+| MP18 | Local gates and exact-HEAD CI | PENDING |
+| MP19 | APK candidate generation | PENDING |
 | MP20 | Physical certification / H20 | BLOCKED_DEVICE until phone present |
+
+The authoritative atomic decomposition and frozen denominator are in
+`WBS.md`; phase status here is a summary, not a second denominator.
 
 Execution order is risk-first, not strictly numeric: MP06 and MP04 take
 precedence because the operator observed a physical divergence. All phases stay

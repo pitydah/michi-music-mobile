@@ -1,125 +1,141 @@
 # MS-PH10 Mobile — Execution State
 
-Updated: 2026-12-06 (D-009/D-010 committed, APK 950, push/CI pending)
+Updated: 2026-12-06 (MS-PH10.3 blocks A–F complete; G03 committed including
+consumer typed reads; G02 fresh broad run pending on the final diff)
 
 ## Active phase
 
-MP00 complete. MP01 audit active, MP06 physical Home/membership investigation
-active in parallel because it is the operator-reported divergence. D-008 and
-the Home membership lab proof are pushed at `481ffb2e`; D-009/D-010 are
-committed at `fe6a09fb`, with APK 950 built, pending push and exact-head CI.
+MS-PH10.3 persistent execution. Blocks A (Home finalization/fencing), B
+(observability), C (UX/recovery/scheduling), D (contract/PIN/discovery/
+persistence), E (SSE/Control/AirCat/operational lab), and F (differential/
+handoffs) are implemented and committed. Block G is in progress: G03 is
+committed; a fresh broad `./gradlew test` on the final diff and G04 exact-HEAD
+CI follow. Block H follows G.
 
 ## Git
 
 - Branch: `fix/r1732-physical-pairing-recovery`
-- Local HEAD: `fe6a09fb` (D-009/D-010)
-- Remote HEAD: `481ffb2e`
+- Local HEAD: `2cc0f07d` (G03 consumer typed reads and authority rechecks)
+- Remote HEAD: `695791ee` (sprint baseline; no sprint commit pushed yet)
 - Base master: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
-- Last functional commit: `fe6a09fb` (`fix(sync): fail closed on credential persistence and install the paired client`)
 - PR #36: OPEN, draft, MERGEABLE, not merged
-- Working tree: ledger updates for APK 950 in progress
+- Working tree: documentation updates for WBS/differential/handoffs only
+- Sprint commits: `0424aee0`, `c25f973a`, `6b3b4e1f`, `11ae8b68`,
+  `ca291ac9`, `5fc37afc`, `9a3e1afa`, `051e4586`, `bb03793f`, `6bd54d4c`,
+  `6a586c48`, `2cc0f07d`
 
 ## Completed this sprint
 
-- Preflight baseline verified (git, PR, ADB, lab, Link/Server revisions).
-- Incident report absence recorded.
-- Persistent ledger created under `docs/interop/ms-ph10-mobile/`.
-- D-008 confirmed and fixed: per-source enrollment restoration from the durable
-  store, source-scoped follow-up intents, no first-source fallback.
-- Regressions green: `MichiLinkTrustControllerTest` 18/18 and the whole
-  `devices.aircat.experience.*` package 70/70.
-- D-008 committed as `2e6e7872` and pushed; APK 947 built with natural
-  versionCode 947 (four variants, 945 preserved).
-- MP06 automated proof added: `R1732HomeMembershipLabTest` 2/2 against the
-  frozen lab, covering approval→membership→authenticated protected read and
-  administrative rejection. Committed and pushed at `481ffb2e`.
-- D-009 fixed and green: persistence failure after a server-confirmed pairing
-  now publishes ERROR with an actionable message instead of staying in
-  CONFIRMING_PAIRING; WorkManager scheduling failure no longer fails a stored
-  pairing (`SyncViewModelTest.MM10`).
-- D-010 fixed and green: `installClient` installs the client being paired and
-  closes the replaced one; second-server pairing no longer leaves sync pointed
-  at the old endpoint (`SyncViewModelTest.MM11`).
-- D-011 fixed and green: capability declaration read from
-  `features.pair_start_v1` (true→SUPPORTED, false→UNSUPPORTED, absent→UNKNOWN,
-  invalid→CONTRACT_MISMATCH); strict feature truth; tests 7/7 + 6/6; pending
-  commit/push.
-- D-009/D-010 committed as `fe6a09fb`; APK 950 built (four variants, versionCode
-  950, 945/947 preserved).
-- CI run `47683167848` on `2e6e7872` is cancelled/superseded; Job B had failed
-  before tests on Maven Central HTTP 429 (infrastructure). Run `47684103577`
-  on `481ffb2e` remains in progress.
+- A02/A05/A04/C02 (`0424aee0`): one ownership-checked enrollment finalizer,
+  uniform publication order, live pending reuse, deterministic INVALID_ANCHOR
+  precedence, exception-safe load/confirm, `HomeSessionAuthenticator` seam.
+- C06 (`c25f973a`): typed storage recovery (`PendingRead`,
+  `HomeEnrollmentRecovery`); corrupt/unavailable/foreign identity stay explicit
+  and non-destructive; ambiguous states cannot offer a duplicate request.
+- B (`6b3b4e1f`): `PairingDiagnostics` allowlist logger, correlation fields,
+  secret sanitizers, phase instrumentation in controller/coordinator/PIN flow,
+  `PHYSICAL_DIAGNOSTICS.md` ADB procedure.
+- C (`11ae8b68`): truthful request affordance, actionable Home auth copy,
+  poll-window recovery, orphan-pairing messaging, enqueue/scheduler failure
+  visibility.
+- D04 (`ca291ac9`): late PIN confirm after cancel is persisted without reviving
+  the cancelled flow; single-flight confirm ownership.
+- D01 (`5fc37afc`): concurrency-safe discovery ledger; duplicate/stale tests.
+- D03/D06 (`9a3e1afa`): explicit-null feature truth; SSE client cannot follow a
+  bearer redirect; policy/transport tests.
+- D07 (`051e4586`): paired-device registry commits, strict reads, fail-closed
+  migration and writes; orphan-pairing surfaced in every pairing path.
+- E02 (`bb03793f`): receiver commands fenced by session epoch and active
+  endpoint.
+- G01 (`6bd54d4c`): every enrollment diagnostic closes on cancellation or
+  unexpected exception.
+- G03 (`6a586c48`): request dedupe, refresh and authenticate read pending and
+  membership state with typed results; unreadable/corrupt/foreign records fail
+  closed before any network call and keep the request action blocked.
+- G03 consumer follow-up (`2cc0f07d`): the pairing route, enrollment projections
+  and post-auth authority rechecks use typed membership reads; corrupt or
+  unreadable storage can never be presented as an absent membership, so the UI
+  cannot recommend a new QR or destructive re-link. Recovery verifies the
+  record it already read; a replaced certificate is reported as an identity
+  change before signature judgement.
 
 ## Next executable task
 
-1. Wait for `47684103577` to finish; record its result. Push `fe6a09fb` and
-   verify the new exact-head 9/9; rerun only infrastructure-failed jobs.
-2. Commit the APK 950 ledger updates, push, and verify docs-head CI.
-3. Continue MP01 audit of discovery, persistence and trust paths for confirmed
-   findings; physical membership remains BLOCKED_DEVICE.
+1. Run a fresh broad `./gradlew test` on the final committed diff; the previous
+   broad run exposed only one stale authority test fixture (fixed) and a real-lab
+   429 (environment). Record the result, then complete G02.
+2. Ask for push approval. Push only this branch; verify exact-head CI 9/9
+   (Lint, Unit Normal, Unit F-Droid, Room, Build Normal, Build F-Droid,
+   Instrumented API 36, UI7 Release Gate, Quality Gate). Do not merge PR #36.
+3. Build the consolidated APK (natural versionCode, four variants), verify
+   SHA-256/signature/CA/upgrade, preserve APK 952 and earlier.
+4. Final docs reconciliation (WBS progress, evidence index, APK delivery,
+   final report) with the exact HEAD/CI/APK triple.
+5. Physical matrix remains BLOCKED_DEVICE; H20 remains NO-GO.
 
 ## Tests
 
-- Executed and green at baseline: `R1732PairingViewModelLabTest` 6/6
-  (676.6 s), broad JVM regression from TH01; `SyncViewModelTest` now 45/45.
-- Executed this sprint: `MichiLinkTrustControllerTest` 18/18 and
-  `devices.aircat.experience.*` 70/70 (D-008); `R1732HomeMembershipLabTest`
-  2/2 against the frozen lab (MP06 membership lifecycle); `SyncViewModelTest`
-  45/45 including `MM10` (D-009) and `MM11` (D-010).
-- Executed physical (2026-12-06): Home QR enrollment, Home anchor persistence,
-  pinned TLS/SPKI against ZimaOS `9e9ca6a`; membership not requested by the
-  tester; server-side membership state not exercised.
-- Failed: none outstanding from the new suites; CI Job B failure was a Maven
-  Central HTTP 429 before test execution.
-- Not executed: physical membership request/approval, MP20 physical matrix.
-
-## Files modified this sprint
-
-- `docs/interop/ms-ph10-mobile/*` (ledger).
-- D-008: `MichiLinkTrustModels.kt`, `MichiLinkTrustController.kt`,
-  `AirCatExperienceContent.kt`, `MichiLinkTrustControllerTest.kt`.
+- `MichiLinkTrustControllerTest` 33/33, `HomeEnrollmentCoordinatorTest` 23/23,
+  `HomeMembershipStoreStateTest` 29/29, `SyncViewModelTest` 46/46,
+  `HomeSessionAuthorityTest` 27/27, `HomePairingDecisionTest` 7/7,
+  `R1732PairingViewModelLabTest` 6/6, `PairedDeviceRegistryTest` 8/8,
+  `LinkDiscoveryTest` 11/11, `LinkClientTest` 44/44,
+  `ServerFeatureTruthTest` 7/7, `ServerPinCapabilityPolicyTest` 7/7,
+  `PairingDiagnosticsTest` 5/5, `AirCatExperienceContentTest` 18/18,
+  `PlaybackSessionManagerTest` 38/38, `AirCatEligibilityPolicyTest` 14/14,
+  `AirCatSecurityTokenBindingTest` 6/6, `R1732HomeMembershipLabTest` 2/2,
+  `:aircat-transfer` 34 suites green.
+- Broad 0020 compiled the G03 consumer diff and failed one stale
+  `HomeSessionAuthorityTest` fixture (the fake overrode `loadMembership`, now
+  replaced by typed reads; fixed) plus `R1732PinLabTest` hitting a real-server
+  429. Targeted 0022 then passed SyncViewModel 46, authority 27, decision 7,
+  AirCat UI 18, coordinator 23, controller 33, diagnostics 5. A fresh broad run
+  on the final committed diff is the remaining G02 evidence.
+- Physical: 2026-12-06 Home QR + anchor + TLS/SPKI passed on APK 945; membership
+  request/approval/authenticated operation NOT_RUN (operator did not press the
+  button in the observed session). ADB empty today.
 
 ## Blockers
 
-- `BLOCKED_DEVICE`: `adb devices` empty at sprint preflight (phone 26dfb91d
-  intermittently absent).
-- `BLOCKED_SERVER`: physical Micro Server `9e9ca6a` is outside this repo and
-  cannot be modified; differential certification depends on its behavior.
-- `BLOCKED_CONTRACT`: `pair_start_v1` capability not yet published by Michi
-  Link / Micro Server (SB-01).
+- `BLOCKED_DEVICE`: `adb devices` empty; phone 26dfb91d absent.
+- `BLOCKED_CONTRACT`: `features.pair_start_v1` is not published by either
+  observed server (SB-01); remote reconciliation of an ambiguous PIN confirm is
+  not defined.
+- `BLOCKED_SERVER`: physical Micro Server `9e9ca6a1` is read-only; physical
+  membership evidence depends on its admin ledger and operator action.
+- No blocker prevents G02/G04/H02 work.
 
 ## Architectural decisions
 
-- Keep the canonical PIN and Home membership paths distinct; never fall back
-  between them on TLS/SPKI/identity failure.
-- Treat the production `SyncViewModel` + real `LinkClient` as the reference
-  path; mocks are audit aids, not certification.
-- Record only executed evidence; preserve historical results with qualifiers.
+- Keep canonical PIN and Home membership distinct; never fall back between
+  them on TLS/SPKI/identity failure.
+- Persist a server-confirmed credential even when the local wait was cancelled
+  (avoid orphan pairing), but never revive the cancelled flow or overwrite a
+  newer attempt.
+- Treat storage ambiguity as explicit truth, never as absence; no destructive
+  relink.
+- Diagnostics are allowlist-only local events; no new wire headers.
+- The physical device and server are never promoted from automated evidence.
 
 ## Open risks
 
-- Home enrollment may persist a local anchor while the server has no membership
-  request; the UI must not imply completed pairing. This is under investigation
-  (D-002).
-- Physical server `9e9ca6a` differs from the frozen lab `3511ecb`; results must
-  not be mixed.
-- ADB availability is intermittent.
+- D-002 remains unattributed: the physical Home membership request was never
+  observed server-side; Mobile now emits correlated phases to locate the first
+  divergence on the next attempt.
+- The frozen lab and the physical server are different revisions; results are
+  not mixed.
+- `removeDevice` callers outside the pairing flow still ignore the Boolean; the
+  device remains visible and no data is destroyed, but the caller cannot show a
+  persistence failure. Low risk, tracked for a later pass.
 
 ## H20 gate
 
-NO-GO. No physical certification in this sprint yet. Lab and automated evidence
-cannot promote H20.
+NO-GO. Automated/frozen-lab evidence cannot promote physical certification.
 
-## D-011 closure (2026-12-06)
+## History (preserved)
 
-- D-011 fixed and exact-head certified: `7208745f`, CI `47686776718` 9/9.
-- APK 952 built (four variants, versionCode 952); 950/947/945 preserved.
-- Next: docs commit/push and final docs-head CI; continue MP01 audit and the
-  physical matrix when ADB returns.
-
-## C01 closure (2026-12-06)
-
-- C01/KR-01 fixed and green: per-source operation epoch, owner-checked cancel,
-  per-source busy truth, late results rejected. `MichiLinkTrustControllerTest`
-  21/21.
-- Next: commit/push, verify exact-head CI, then C02/KR-02.
+- TH01 closure HEAD `cef2f985`; APK 945; CI 9/9.
+- D-008 `2e6e7872`; D-009/D-010 `fe6a09fb`; D-011 `7208745f`; C01/KR-01
+  `695791ee`; APK 950/952; Home membership lab `481ffb2e`.
+- Baseline for this sprint: HEAD `695791ee`, APK 952, PR #36 draft, CI
+  `47693969964` 9/9 on the exact baseline.

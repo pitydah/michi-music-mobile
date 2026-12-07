@@ -37,3 +37,24 @@ show a pending request, capture on the server: request timestamp, path
 the Home enrollment ledger contains the `client_michi_id`. Until then this
 remains a Mobile-side investigation with a server-side evidence request, not a
 blame assignment.
+
+## Update 2026-12-06 (MS-PH10.3)
+
+- Both the frozen server and the physical ZimaOS server expose 23 features and
+  do **not** advertise `features.pair_start_v1`; `api_version` is `v1` and the
+  identity scheme is `ed25519-blake3-v1`. Mobile therefore stays at UNKNOWN,
+  never UNSUPPORTED, and never degrades automatically from Home to PIN.
+- The physical server is reachable and reports commit `9e9ca6a1…`, exactly the
+  frozen physical reference; the probe was read-only `/server/info`.
+- Home enrollment is implemented by Mobile as two distinct operations:
+  `POST /home/enrollment/request` and `GET /home/enrollment/{id}/status`.
+  Mobile now emits sanitized `MichiInterop` events for start, response,
+  persistence, approval, reconciliation and cancellation, correlated by a local
+  operation id and pseudonymized origin. To locate the first divergent
+  transition, correlate those timestamps with the server's request log.
+- Concrete server evidence requested for the next physical attempt: request
+  arrival (yes/no), HTTP status/code, whether a pending record was created, its
+  `request_id`, and whether admin approval changed it. A request that never
+  arrived and a request rejected by the server must not be conflated.
+- No server change is requested from this repository. The server remains the
+  authority for PIN display, membership approval and revocation.

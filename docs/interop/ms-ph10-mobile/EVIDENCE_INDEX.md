@@ -130,5 +130,69 @@ Embedded CA PEM: ZimaOS `43f51795…`, frozen lab `71cb5fef…`.
 
 | Evidence | Value |
 |---|---|
-| Test XML | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.devices.aircat.experience.MichiLinkTrustControllerTest.xml` (21 tests, 0 failures) |
-| Gradle workflow | `af2a78a753b1f166a4dfa2bcecabdd7c` run 0032 |
+| Test XML | `app/build/test-results/testNormalDebugUnitTest/TEST-org.michimusic.mobile.devices.aircat.experience.MichiLinkTrustControllerTest.xml` (33 tests, 0 failures on the sprint diff) |
+| Sprint commit | `0424aee0` (uniform finalizer, ownership-checked publication/cancel) |
+| Gradle workflow | `c784510de5d156567dfb041ecbc0de7d` runs 0002–0006, 0016, 0018 |
+
+## MS-PH10.3 sprint (2026-12-06)
+
+### Commits
+
+| Commit | Scope |
+|---|---|
+| `0424aee0` | A02/A04/A05/KR-09/KR-11/KR-12/C02: enrollment finalizer, uniform publication, pending reuse, anchor precedence |
+| `c25f973a` | C06/KR-05: typed recovery (`HomeEnrollmentRecovery`, `PendingRead`), no destructive collapse |
+| `6b3b4e1f` | B01–B04/KR-07: allowlist pairing diagnostics, sanitization tests, ADB procedure |
+| `11ae8b68` | C01/C03/C04/C05/C07: recovery gating, actionable copy, poll-window truth, persist-orphan copy, scheduling diagnostics |
+| `ca291ac9` | D04/KR-10: fence late PIN confirm after cancel; single-flight confirm ownership |
+| `5fc37afc` | D01/D-007: concurrent discovery ledger + duplicate/expiry regression |
+| `9a3e1afa` | D03/D06: explicit-null feature truth; SSE bearer redirects rejected |
+| `051e4586` | D07: paired-device storage fail-closed (`commit`, strict reads, migration guard) |
+| `bb03793f` | E02: fence late receiver commands after endpoint/handoff change |
+| `6bd54d4c` | G01: terminal diagnostics for thrown/cancelled request/refresh/authenticate |
+| `6a586c48` | G03: fail-closed pending/membership reads; blocked request action after storage failure |
+| `2cc0f07d` | G03 consumer: typed membership reads in route/UI/authority; corrupt storage never becomes an absent membership or a new QR |
+
+Local HEAD `2cc0f07d`; remote HEAD `695791ee`; PR #36 draft.
+
+### Test runs (workflow `c784510de5d156567dfb041ecbc0de7d`)
+
+| Run | Scope | Result |
+|---|---|---|
+| 0002 | controller 31, coordinator 16, membership store 29 | exit 0 |
+| 0005/0006 | controller 31→32, coordinator 20, diagnostics 5, SyncViewModel 45→46, AirCat UI 18 | exit 0 |
+| 0008 | SyncViewModel 46 (late confirm) | exit 0 |
+| 0010 | LinkDiscovery 11 | exit 0 |
+| 0011 | LinkClient 44, ServerFeatureTruth 7, ServerPinCapabilityPolicy 7 | exit 0 |
+| 0013 | PairedDeviceRegistry 8, SyncViewModel 46, R1732PairingViewModelLab 6 | exit 0 |
+| 0014 | Home membership lab 2 (real frozen server), PlaybackSessionManager 38, AirCat eligibility 14, token binding 6 | exit 0 |
+| 0015 | `:aircat-transfer` 34 suites (trusted enrollment 16, contract 32, signed grant 42, recovery 15, Home peer 5) | exit 0 |
+| 0016 | coordinator 20, controller 32, diagnostics 5 | exit 0 |
+| 0017 | broad `./gradlew test` (pre-G03 diff) | exit 1: only `R1732PinLabTest` hit `RateLimited(60s)` from the real lab; isolated retry 0019 passed, so classified environment, not code |
+| 0018 | coordinator 23, controller 33, diagnostics 5 (G03) | exit 0 |
+| 0019 | `R1732PinLabTest` isolated retry | exit 0 (1/1) after rate-limit window |
+| 0020 | broad `./gradlew test` on the G03-committed diff (compiled the consumer edits) | exit 1: one stale `HomeSessionAuthorityTest` fixture (overrode `loadMembership`; fixed to typed reads) and `R1732PinLabTest` real-lab 429 |
+| 0021 | G03 consumer suites after the authority fixture fix | exit 1: only `certificate replaced before publication...` still used the old `loadMembership` override |
+| 0022 | SyncViewModel 46, HomeSessionAuthority 27, HomePairingDecision 7, AirCat UI 18, coordinator 23, controller 33, diagnostics 5 | exit 0 |
+
+### Frozen lab / environment probes
+
+| Evidence | Value |
+|---|---|
+| Frozen lab container | `michi-r1732-lab-20261205T154051Z-dc39fc46`, image `michi-micro-server:r1.7.3.2-3511ecbdec`, healthy |
+| Frozen server info | commit `3511ecbd`, api v1, 23 features, `pair_start_v1` absent |
+| Physical ZimaOS probe | `https://192.168.31.69:19443/api/v1/server/info`, commit `9e9ca6a1`, api v1, 23 features, `pair_start_v1` absent, read-only |
+| ADB | `adb devices` empty; physical certification blocked |
+
+### Audits and docs
+
+| Evidence | Value |
+|---|---|
+| G01 adversarial audit | full `695791ee..HEAD` production diff; one terminal-diagnostic gap fixed in `6bd54d4c`; D-012–D-023 recorded |
+| G03 second adversarial audit | consumers re-read: request/refresh dedupe and authenticate collapsed corrupt/unreadable stores into absence; fixed fail-closed in `6a586c48`; D-024 recorded |
+| D05 CameraX audit | existing ownership/late-frame/rotation coverage; no code change |
+| E01 SSE audit | existing replay/backoff/authority-resync coverage; only D-016 redirect fixed |
+| E03 AirCat audit | eligibility/token/trusted-enrollment suites green; no implicit permission |
+| WBS | `docs/interop/ms-ph10-mobile/WBS.md` (39 obligations, 39.0 denominator, frozen 2026-12-06) |
+| Differential matrix | `docs/interop/ms-ph10-mobile/DIFFERENTIAL_MATRIX.md` |
+| Diagnostics procedure | `docs/interop/ms-ph10-mobile/PHYSICAL_DIAGNOSTICS.md` |

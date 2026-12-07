@@ -45,3 +45,44 @@ the endpoint; it means the capability is not negotiated.
    `mobile_player`, `remote_controller`, `sync_client`.
 
 No contract mutation is performed from this repository.
+
+## Update 2026-12-06 (MS-PH10.3)
+
+### Capability value semantics (verified in Mobile)
+
+| Wire value of `features.pair_start_v1` | Mobile declaration | Policy result |
+|---|---|---|
+| `true` (JSON boolean) | ENABLED | SUPPORTED |
+| `false` (JSON boolean) | DISABLED | UNSUPPORTED |
+| `"true"` / `"false"` (string) | ENABLED / DISABLED | as declared; legacy tolerance, documented |
+| absent | ABSENT | UNKNOWN, attemptable only after explicit user choice |
+| `null` | INVALID | CONTRACT_MISMATCH, fail closed |
+| number / object / array / other string | INVALID | CONTRACT_MISMATCH, fail closed |
+
+`verifiedFeatures` only includes strict booleans or the literal string
+`"true"`; an explicit `null` never enables anything. `effectiveTokenRefresh`
+keeps the historical `auth.token_refresh` precedence but still uses strict
+boolean parsing for the feature fallback.
+
+### Ambiguous confirmation and cancellation (asks)
+
+1. Confirm whether a lost `pair/confirm` response may be reconciled by a
+   read-only status call. Mobile does not blind-retry a non-idempotent confirm;
+   it reports that the server may have committed and asks the operator to
+   inspect devices. A contract-sanctioned reconciliation endpoint/state would
+   remove that ambiguity.
+2. Define cancellation authority: a local UI cancel stops the local wait and
+   closes the transport, but a server that already committed stays committed.
+   Mobile persists such a confirmation when it arrives (no orphan) but does not
+   revive the cancelled flow or publish PAIRED over a newer attempt.
+3. State whether admin cancellation (`404 PAIRING_NOT_FOUND`) and expiry
+   (`410`) are guaranteed terminal and distinct from transient 404.
+4. Document the per-identity (4) and per-source (8) pairing caps and the typed
+   429 payload; Mobile currently treats a missing `Retry-After` as "wait before
+   retrying".
+5. Home enrollment is two-step (anchor → request → approval → authentication).
+   Confirm this is intentional and publish the operator-facing sequence.
+6. `SB-01` remains open: neither the frozen nor the physical server publishes
+   `pair_start_v1`. This is a contract/adoption gap, not a Mobile defect.
+
+All asks are additive; no wire change is made by Mobile.

@@ -42,9 +42,46 @@ regardless of test convenience.
 14. Diagnostic identifiers are pseudonymized (hashed/truncated session or
     request ids); no personal data beyond what the contract requires.
 
+## Response ownership and late effects
+
+15. Bearer-bearing transports (SSE, raw downloads, authenticated APIs) never
+    follow HTTP redirects. A 3xx on these paths is a failed handshake, not a new
+    origin to trust with the Authorization header.
+16. Only one PIN confirmation may be in flight. A confirmation response that
+    arrives after cancellation may persist the already-confirmed credential to
+    avoid a server-side orphan, but it must not revive the cancelled flow,
+    overwrite a newer session, or clear another operation's state. A late
+    receiver command is dropped when the session epoch or active endpoint
+    changed.
+
+## Storage and recovery
+
+17. Registry and membership writes must be committed (`commit()`, not
+    fire-and-forget `apply()`) before the UI claims success. An unreadable or
+    corrupt registry is preserved and reported; it is never read as empty and
+    then overwritten by a save or migration.
+18. Recovery distinguishes absent, valid, corrupt, unreadable, foreign-identity,
+    stale and pending states. It never deletes credentials, never re-links
+    automatically, and never offers a new membership request while a durable
+    record may still exist but cannot be read.
+
+## Diagnostics
+
+19. Pairing diagnostics use an allowlist: operation id, pseudonymized origin,
+    phase, epoch, result, HTTP method, sanitized path, status, contract code,
+    duration, attempt, persistence and crypto results. PINs, tokens,
+    Authorization headers, cookies, passwords, private keys, full QR payloads
+    and raw response bodies are never emitted; exception messages are classified,
+    not serialized.
+
 ## Verification
 
 - `rg` audit for `trustAll`, `ALLOW_ALL`, `HostnameVerifier`, empty pin,
   cleartext base URLs, and secret logging is part of MP08.
 - Pinned-CA debug variants are recorded by SHA-256 of the embedded PEM.
 - Physical TLS evidence must name the exact server commit and SPKI value.
+- Regression tests: `LinkClientTest.eventClient_doesNotFollowARedirectWithTheBearer`,
+  `PairedDeviceRegistryTest` failed-commit/corrupt-registry/migration cases,
+  `SyncViewModelTest` late-confirm-after-cancel, `MichiLinkTrustControllerTest`
+  cancelled-auth/poll/refresh late results, `PairingDiagnosticsTest`
+  secret/injection sanitization.
