@@ -35,13 +35,15 @@ history and is not erased.
 |---|---|---|
 | A01, D04 (KR-15) | `5d55996b`: persistence split from activation; stale confirm persists only, never mutates connection/peer/authority/schedule; `SyncViewModelTest` 48 | DONE |
 | A07 (KR-16) | `5d55996b`: no callback or `_error` mutation from a stale operation; tests assert null result and untouched global state | DONE |
-| D03 (KR-17) | `5d55996b`: canonical declarations are JSON booleans only; string/number/null/object/array are INVALID | DONE |
+| D03 (KR-17) | `5d55996b` + `2e6cce12`: canonical declarations and `verifiedFeatures` are JSON booleans only; quoted strings cannot enter the effective cache; string/number/null/object/array are INVALID; legacy tolerance remains only in `effectiveTokenRefresh` | DONE |
 | D02, D06 (KR-18) | `5d55996b`: owned client is the single engine owner; repeated close no-op; SSE cannot be allocated after close; injected engine stays open; no-redirect preserved | DONE |
 | D07, C06 (KR-19/20) | `5d55996b`: process-wide mutation lock and generation counter; typed reads preserve Corrupt/Unavailable and the last confirmed snapshot; concurrent two-instance test | DONE |
 | A08 (KR-21) | `5d55996b`: structured error mapping, no substring checks; bare 404 and 500-with-"410" stay ERROR; typed 410/404+code stay EXPIRED | DONE |
 | F01, F02, F05 (KR-22) | K20.1 and K20.2 executed in isolated labs; real PIN 1/1 and Home membership 2/2 on each; distinct identities | DONE |
 | B01, B03, B05 (KR-23) | `5d55996b`: semantic path/code allowlists, canonical `op_` ids, terminal-event guard, adversarial tests 8/8 | DONE |
-| G02, G03, G04 | Must be re-run on the MS-PH10.4 revision; prior runs certified `4257549c` only | IN_PROGRESS |
+| G02 | Broad and full app-normal runs on the MS-PH10.4 revision: every executed suite passed; only the real frozen-lab `R1732PinLabTest` failed at `pairStart` with its 60-second `RateLimited` (environment, not code) | DONE |
+| G03 | Second adversarial audit: equivalent stale activation in legacy PIN and canonical QR fixed, plus corrupt-registry roster suppression; D-036; `SyncViewModelTest` 50/50, projector 20/20 | DONE |
+| G04 | Exact-HEAD CI pending on the final MS-PH10.4 head | IN_PROGRESS |
 | H01, H02 | New consolidated APK and doc triple not produced yet; APK 967 remains the prior candidate | IN_PROGRESS |
 | H03 | Physical device still unavailable | BLOCKED_DEVICE |
 

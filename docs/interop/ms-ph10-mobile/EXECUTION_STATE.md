@@ -6,21 +6,28 @@ evidence on the new revision)
 
 ## Active phase
 
-MS-PH10.4 KILLCRITIC final hardening. KR-15–KR-23 are implemented and verified
+MS-PH10.4 KILLCRITIC final hardening. KR-15–KR-24 are implemented and verified
 by targeted suites; KR-22 also has real K20.1/K20.2 differential evidence.
-KR-24 documentation reconciliation is underway. The broad regression, second
-adversarial audit, exact-HEAD CI and consolidated APK are still pending.
+The second adversarial audit found and fixed the equivalent stale-activation
+paths (legacy PIN, canonical QR) and the corrupt-registry roster. The broad
+regression on `95cd7491` and the full app-normal revalidation on the strict
+`verifiedFeatures` head (`2e6cce12`) both failed only the real frozen-lab
+`R1732PinLabTest` 60-second rate limit at `pairStart`; every other executed
+suite passed. Exact-HEAD CI and the consolidated APK remain pending.
 
 ## Git
 
 - Branch: `fix/r1732-physical-pairing-recovery`
-- Local HEAD: `95cd7491` (G03 legacy/QR fencing + corrupt-roster suppression)
+- Local HEAD: `2e6cce12` (strict verifiedFeatures; docs consistent)
+- Code head: `95cd7491` (G03 legacy/QR fencing + corrupt-roster suppression)
 - Functional commit: `5d55996b` (KR-15–21 + KR-23)
 - Remote HEAD: `7f98a046` (MS-PH10.3 documentation; MS-PH10.4 not pushed yet)
 - Base master: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
 - PR #36: OPEN, draft, not merged
-- Working tree: documentation edits in progress; production fixes committed
-- MS-PH10.4 commits: `5d55996b` (production), `31d4c5ce` (tests/KR-22 evidence/WBS v2), `dffdd24d` (docs), `95cd7491` (G03 legacy/QR/roster)
+- Working tree: clean after `2e6cce12`
+- MS-PH10.4 commits: `5d55996b` (production), `31d4c5ce` (tests/KR-22
+  evidence/WBS v2), `dffdd24d` (docs), `95cd7491` (G03 legacy/QR/roster),
+  `8b64b126` (G03 docs), `2e6cce12` (strict verifiedFeatures + docs)
 
 ## Completed this sprint
 
