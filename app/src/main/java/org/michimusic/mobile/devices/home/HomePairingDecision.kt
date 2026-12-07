@@ -24,3 +24,23 @@ fun decideHomePairingRoute(
     protectedOperationVerified -> HomePairingRoute.HOME_SESSION_REUSE
     else -> HomePairingRoute.HOME_SESSION_RETRY
 }
+
+/**
+ * C06/KR-05: route from the typed durable read. A corrupt or unreadable store
+ * must never be presented as "no membership", because that would recommend a
+ * new QR and a destructive re-link while a valid record may still exist.
+ */
+fun decideHomePairingRoute(
+    hasAnchor: Boolean,
+    membershipRead: MembershipRead,
+    revoked: Boolean,
+    protectedOperationVerified: Boolean,
+): HomePairingRoute = when {
+    revoked -> HomePairingRoute.HOME_MEMBERSHIP_REVOKED
+    !hasAnchor -> HomePairingRoute.HOME_ENROLLMENT_QR
+    membershipRead is MembershipRead.Corrupt ||
+        membershipRead is MembershipRead.StorageUnavailable -> HomePairingRoute.HOME_SESSION_RETRY
+    membershipRead is MembershipRead.Absent -> HomePairingRoute.HOME_ENROLLMENT_QR
+    protectedOperationVerified -> HomePairingRoute.HOME_SESSION_REUSE
+    else -> HomePairingRoute.HOME_SESSION_RETRY
+}

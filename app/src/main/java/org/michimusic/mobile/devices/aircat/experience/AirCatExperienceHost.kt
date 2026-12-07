@@ -164,15 +164,25 @@ private fun UnifiedDevice.toSourceUi(
     val enrolledResult = canonical?.let { runCatching { store.anchorForSource(it) } }
     val enrolled = enrolledResult?.getOrNull() != null
     val advertised = runCatching { AirCatCapabilityPolicy.hasFeature(features) }.getOrDefault(false)
-    val trustFailure = enrolledResult?.isFailure == true
-    val anchor = canonical?.let { runCatching { store.anchorForSource(it) }.getOrNull() }
-    val pending = anchor?.let { runCatching { membershipStore.loadPending(it.homeId) }.getOrNull() }
+    val anchor = enrolledResult?.getOrNull()
+    val pendingRead = anchor?.let {
+        runCatching { membershipStore.readPendingState(it.homeId) }
+            .getOrElse { org.michimusic.mobile.devices.home.PendingRead.StorageUnavailable }
+    }
     val lastOutcome = anchor?.let {
         runCatching { membershipStore.loadLastOutcome(it.homeId) }.getOrNull()
     }
-    val membership = anchor?.let {
-        runCatching { membershipStore.loadMembership(it.homeId) }.getOrNull()
+    val membershipRead = anchor?.let {
+        runCatching { membershipStore.readMembershipState(it.homeId) }
+            .getOrElse { org.michimusic.mobile.devices.home.MembershipRead.StorageUnavailable }
     }
+    // C06/KR-05: corrupt/unreadable durable state is a trust failure, not an
+    // absence that would offer a fresh membership request.
+    val trustFailure = enrolledResult?.isFailure == true ||
+        pendingRead is org.michimusic.mobile.devices.home.PendingRead.Corrupt ||
+        pendingRead is org.michimusic.mobile.devices.home.PendingRead.StorageUnavailable ||
+        membershipRead is org.michimusic.mobile.devices.home.MembershipRead.Corrupt ||
+        membershipRead is org.michimusic.mobile.devices.home.MembershipRead.StorageUnavailable
     // Only the session of THIS Home may describe this source. A second Home
     // that happens to be authenticated must never make the row look enrolled.
     val phaseForThisHome = homeSession
@@ -184,8 +194,8 @@ private fun UnifiedDevice.toSourceUi(
         tlsReady = serverTlsReady,
         hasVerifiedIdentity = canonical != null,
         hasAnchor = anchor != null,
-        hasPendingRequest = pending != null,
-        hasMembership = membership != null,
+        hasPendingRequest = pendingRead is org.michimusic.mobile.devices.home.PendingRead.Found,
+        hasMembership = membershipRead is org.michimusic.mobile.devices.home.MembershipRead.Found,
         homeAuthorized = accessState.homeAuthorized,
         authenticated = accessState.authenticated,
         sessionPhase = phaseForThisHome,

@@ -487,6 +487,46 @@ class HomeSessionAuthorityTest {
     }
 
     @Test
+    fun `a membership store that becomes corrupt after authentication publishes no token`() = runTest {
+        val fakeClient = mockk<LinkClient>(relaxed = true)
+        every { fakeClient.isHomeSessionValid(any()) } returns true
+        val coordinator = mockk<HomeEnrollmentCoordinator>()
+        coEvery { coordinator.authenticate(anchor, any()) } returns
+            HomeEnrollmentCoordinator.AuthOutcome.Authenticated(3600)
+        val base = FakePersistence().apply { saveMembership(record()) }
+        var reads = 0
+        val store = object : HomeMembershipPersistence by base {
+            override fun readMembershipState(homeId: String): MembershipRead {
+                reads++
+                // The pre-auth read succeeds; the post-auth recheck sees a
+                // corrupt store. The token must not be published.
+                return if (reads == 1) {
+                    base.readMembershipState(homeId)
+                } else {
+                    MembershipRead.Corrupt
+                }
+            }
+        }
+        val authority = HomeSessionAuthority(
+            coordinator = coordinator,
+            membershipStore = store,
+            identityProvider = { signer },
+            clientFactory = { _, _ -> fakeClient },
+            monotonicClock = { 0L },
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+
+        val result = authority.ensureAuthenticated(anchor)
+
+        assertEquals(
+            "MEMBERSHIP_STORE_CORRUPT",
+            (result.exceptionOrNull() as HomeSessionException).code,
+        )
+        assertNull(authority.currentLease())
+        verify(exactly = 1) { fakeClient.close() }
+    }
+
+    @Test
     fun `certificate replaced before publication is never bound to the token`() = runTest {
         val fakeClient = mockk<LinkClient>(relaxed = true)
         every { fakeClient.isHomeSessionValid(any()) } returns true
@@ -496,7 +536,7 @@ class HomeSessionAuthorityTest {
         val base = FakePersistence().apply { saveMembership(record()) }
         var loads = 0
         val store = object : HomeMembershipPersistence by base {
-            override fun loadMembership(homeId: String): HomeMembershipStore.MembershipRecord? {
+            override fun readMembershipState(homeId: String): MembershipRead {
                 loads++
                 // The post-auth recheck sees the original certificate; the
                 // Home replaces it right before the lease is published.
@@ -509,7 +549,7 @@ class HomeSessionAuthorityTest {
                         ),
                     )
                 }
-                return base.loadMembership(homeId)
+                return base.readMembershipState(homeId)
             }
         }
         val authority = HomeSessionAuthority(

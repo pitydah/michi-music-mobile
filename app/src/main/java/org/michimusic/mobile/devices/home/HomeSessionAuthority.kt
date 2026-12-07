@@ -325,8 +325,36 @@ class HomeSessionAuthority(
                         // the same serial and roles.
                         val certificateFingerprint =
                             membershipCertificateFingerprint(authenticatedMembership)
+                        val refreshedRead = try {
+                            membershipStore.readMembershipState(anchor.homeId)
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            MembershipRead.StorageUnavailable
+                        }
+                        // G03: an unreadable/corrupt store is not "no membership";
+                        // report the storage truth so the UI never recommends a
+                        // destructive re-link.
+                        when (refreshedRead) {
+                            is MembershipRead.Corrupt -> {
+                                client.close()
+                                return@withLock failGeneration(
+                                    requestGeneration, "MEMBERSHIP_STORE_CORRUPT",
+                                    "La membresía guardada está dañada; no se publicó el token",
+                                    HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT, permanent = false,
+                                )
+                            }
+                            is MembershipRead.StorageUnavailable -> {
+                                client.close()
+                                return@withLock failGeneration(
+                                    requestGeneration, "MEMBERSHIP_STORE_UNAVAILABLE",
+                                    "El almacenamiento seguro de membresías no está disponible; no se publicó el token",
+                                    HomeSessionPhase.ERROR, permanent = false,
+                                )
+                            }
+                            else -> Unit
+                        }
                         val refreshedMembership =
-                            membershipStore.loadMembership(anchor.homeId)?.membership
+                            (refreshedRead as? MembershipRead.Found)?.record?.membership
                         if (refreshedMembership == null ||
                             membershipCertificateFingerprint(refreshedMembership) != certificateFingerprint
                         ) {
@@ -358,11 +386,14 @@ class HomeSessionAuthority(
                             // enrollment can land between the recheck above and
                             // this point, and the token must never be published
                             // under a certificate it did not authenticate.
-                            val stillCurrent = membershipStore.loadMembership(anchor.homeId)
-                                ?.membership
-                                ?.let {
-                                    membershipCertificateFingerprint(it) == certificateFingerprint
-                                } == true
+                            val stillCurrent =
+                                (membershipStore.readMembershipState(anchor.homeId)
+                                    as? MembershipRead.Found)
+                                    ?.record
+                                    ?.membership
+                                    ?.let {
+                                        membershipCertificateFingerprint(it) == certificateFingerprint
+                                    } == true
                             when {
                                 requestGeneration != generation.get() -> {
                                     rejection = "STALE_SESSION"

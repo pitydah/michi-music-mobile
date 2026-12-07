@@ -63,6 +63,13 @@ class HomeEnrollmentCoordinator(
 
     override fun storedMembership(anchor: AirCatHomeAnchor): HomeMembershipDto? {
         val record = membershipStore.loadMembership(anchor.homeId) ?: return null
+        return verifyMembership(record, anchor)
+    }
+
+    private fun verifyMembership(
+        record: HomeMembershipStore.MembershipRecord,
+        anchor: AirCatHomeAnchor,
+    ): HomeMembershipDto? {
         if (record.sourceMichiId != anchor.sourceMichiId) return null
         return record.membership.takeIf {
             HomeMembershipVerifier.verify(
@@ -111,7 +118,7 @@ class HomeEnrollmentCoordinator(
                     )
                 }
                 val verified = try {
-                    storedMembership(anchor)
+                    verifyMembership(record, anchor)
                 } catch (error: Exception) {
                     return HomeEnrollmentRecovery.StorageUnavailable(
                         error.message ?: error.javaClass.simpleName,
@@ -719,6 +726,12 @@ class HomeEnrollmentCoordinator(
                 "La membresía guardada pertenece a otro origen Home",
             )
         }
+        // A record for another device identity is a replaced membership, not a
+        // corrupt one: report the identity change before judging its signature.
+        if (record.membership.deviceMichiId != identity.michiId ||
+            record.membership.devicePublicKey != identity.publicKeyBase64Url) {
+            return AuthOutcome.Failure("IDENTITY_CHANGED", "La membresía pertenece a otra identidad local")
+        }
         val membership = record.membership.takeIf {
             HomeMembershipVerifier.verify(
                 it, anchor.authorityPublicKeyBase64Url, anchor.homeId,
@@ -727,10 +740,6 @@ class HomeEnrollmentCoordinator(
             "MEMBERSHIP_STORE_CORRUPT",
             "La membresía guardada no verifica contra el ancla Home actual",
         )
-        if (membership.deviceMichiId != identity.michiId ||
-            membership.devicePublicKey != identity.publicKeyBase64Url) {
-            return AuthOutcome.Failure("IDENTITY_CHANGED", "La membresía pertenece a otra identidad local")
-        }
         val challenge = client.homeAuthChallenge(
             HomeDeviceAuthChallengeRequestDto(
                 clientMichiId = identity.michiId,

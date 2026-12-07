@@ -325,31 +325,53 @@ class SyncViewModel(
                 devices.mapNotNull { device ->
                     if (!device.isPaired && !device.accessState.homeAuthorized) return@mapNotNull null
                     val canonical = device.canonicalMichiId?.takeIf { it.isNotBlank() }
-                    val anchor = canonical?.let {
-                        runCatching { airCatHomeTrust?.anchorForSource(it) }.getOrNull()
+                    val anchorRead = canonical?.let {
+                        runCatching { airCatHomeTrust?.anchorForSource(it) }
                     }
+                    val anchorReadFailed = anchorRead?.isFailure == true
+                    val anchor = anchorRead?.getOrNull()
                     // Legacy pairing without Home/AirCat keeps its existing
                     // surface; the enrollment projection is not a new badge.
                     if (anchor == null && !device.accessState.homeAuthorized &&
                         !org.michimusic.core.devices.AirCatCapabilityPolicy.hasFeature(device.features)
                     ) return@mapNotNull null
-                    val pending = anchor?.let {
-                        runCatching { homeMembershipStore.loadPending(it.homeId) }.getOrNull()
+                    val pendingRead = anchor?.let {
+                        try {
+                            homeMembershipStore.readPendingState(it.homeId)
+                        } catch (error: Exception) {
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            org.michimusic.mobile.devices.home.PendingRead.StorageUnavailable
+                        }
                     }
-                    val membership = anchor?.let {
-                        runCatching { homeMembershipStore.loadMembership(it.homeId) }.getOrNull()
+                    val membershipRead = anchor?.let {
+                        try {
+                            homeMembershipStore.readMembershipState(it.homeId)
+                        } catch (error: Exception) {
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            org.michimusic.mobile.devices.home.MembershipRead.StorageUnavailable
+                        }
                     }
                     val lastOutcome = anchor?.let {
                         runCatching { homeMembershipStore.loadLastOutcome(it.homeId) }.getOrNull()
                     }
+                    // C06/KR-05: corrupt or unreadable durable state is a trust
+                    // failure, never an absence that invites a new enrollment.
+                    val storageFailure =
+                        anchorReadFailed ||
+                            pendingRead is org.michimusic.mobile.devices.home.PendingRead.Corrupt ||
+                            pendingRead is org.michimusic.mobile.devices.home.PendingRead.StorageUnavailable ||
+                            membershipRead is org.michimusic.mobile.devices.home.MembershipRead.Corrupt ||
+                            membershipRead is org.michimusic.mobile.devices.home.MembershipRead.StorageUnavailable
                     val phase = projectHomeEnrollment(
                         revoked = device.isRevoked,
-                        trustFailure = false,
+                        trustFailure = storageFailure,
                         tlsReady = device.serverTlsReady,
                         hasVerifiedIdentity = canonical != null,
                         hasAnchor = anchor != null,
-                        hasPendingRequest = pending != null,
-                        hasMembership = membership != null,
+                        hasPendingRequest =
+                            pendingRead is org.michimusic.mobile.devices.home.PendingRead.Found,
+                        hasMembership =
+                            membershipRead is org.michimusic.mobile.devices.home.MembershipRead.Found,
                         homeAuthorized = device.accessState.homeAuthorized,
                         authenticated = device.accessState.authenticated,
                         sessionPhase = session.takeIf { it.homeId == anchor?.homeId }?.phase,
@@ -967,13 +989,16 @@ class SyncViewModel(
         val revokedNow = state.phase ==
             org.michimusic.mobile.devices.home.HomeSessionPhase.REVOKED &&
             (state.homeId.orEmpty().isBlank() || state.homeId == anchor.homeId)
-        val membership = runCatching {
-            homeMembershipStore.loadMembership(anchor.homeId)
-        }.getOrNull() != null
-        if (!membership) {
+        val membershipRead = try {
+            homeMembershipStore.readMembershipState(anchor.homeId)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            org.michimusic.mobile.devices.home.MembershipRead.StorageUnavailable
+        }
+        if (membershipRead !is org.michimusic.mobile.devices.home.MembershipRead.Found) {
             return org.michimusic.mobile.devices.home.decideHomePairingRoute(
                 hasAnchor = true,
-                hasMembership = false,
+                membershipRead = membershipRead,
                 revoked = revokedNow,
                 protectedOperationVerified = false,
             )
