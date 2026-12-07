@@ -72,6 +72,7 @@ class SyncViewModelTest {
         every { linkDiscovery.peers } returns peersFlow
         every { connectionManager.connectionStates } returns MutableStateFlow(emptyMap())
         every { registry.getAllDevices() } returns emptyList()
+        every { registry.saveDevice(any()) } returns true
 
         viewModel = SyncViewModel(
             context = context,

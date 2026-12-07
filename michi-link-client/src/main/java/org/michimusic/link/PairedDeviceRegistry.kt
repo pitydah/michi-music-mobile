@@ -108,10 +108,15 @@ class PairedDeviceRegistry(
 
     private fun migrateFromLegacyIfNeeded(prefs: SharedPreferences) {
         if (prefs.getBoolean(MIGRATED_FROM_TOKENSTORE, false)) return
-        
+
+        // D07: never migrate over a registry that exists but cannot be read.
+        // Overwriting it would destroy every device paired before the parse or
+        // decryption failure. Migration is retried on the next process start.
+        val existing = readDevicesResult(prefs).getOrElse { return }
+
         val legacyServerId = legacyTokenStore.getServerDeviceId() ?: legacyTokenStore.getServerId()
         val legacyToken = legacyTokenStore.getDeviceToken()
-        
+
         if (!legacyServerId.isNullOrEmpty() && !legacyToken.isNullOrEmpty()) {
             val device = PairedDevice(
                 deviceId = legacyServerId,
@@ -127,33 +132,42 @@ class PairedDeviceRegistry(
                 pairedAt = legacyTokenStore.getPairedAt(),
                 lastUrl = legacyTokenStore.getServerUrl() ?: ""
             )
-            val current = readDevices(prefs).filter { it.deviceId != device.deviceId }.toMutableList()
+            val current = existing.filter { it.deviceId != device.deviceId }.toMutableList()
             current.add(device)
             // publish = false on purpose: this runs inside the lazy `securePrefs`
             // initialiser, and comparing against that property here would re-enter it.
-            writeDevices(current, prefs, publish = false)
+            if (!writeDevices(current, prefs, publish = false)) return
         }
-        prefs.edit().putBoolean(MIGRATED_FROM_TOKENSTORE, true).apply()
+        prefs.edit().putBoolean(MIGRATED_FROM_TOKENSTORE, true).commit()
     }
 
-    private fun readDevices(prefs: SharedPreferences): List<PairedDevice> {
-        val devicesJson = prefs.getString(DEVICES_KEY, "[]") ?: "[]"
-        return try {
-            json.decodeFromString<List<PairedDevice>>(devicesJson)
-        } catch (e: Exception) {
-            emptyList()
-        }
+    private fun readDevices(prefs: SharedPreferences): List<PairedDevice> =
+        readDevicesResult(prefs).getOrDefault(emptyList())
+
+    /**
+     * D07: distinguish an absent registry from one that exists but cannot be
+     * parsed. Mutations must never replace an unreadable blob with a partial
+     * list, because that would silently drop every other paired device.
+     */
+    private fun readDevicesResult(prefs: SharedPreferences): Result<List<PairedDevice>> {
+        val devicesJson = prefs.getString(DEVICES_KEY, null) ?: return Result.success(emptyList())
+        if (devicesJson.isBlank()) return Result.success(emptyList())
+        return runCatching { json.decodeFromString<List<PairedDevice>>(devicesJson) }
     }
 
     private fun writeDevices(
         devices: List<PairedDevice>,
         prefs: SharedPreferences,
         publish: Boolean = true,
-    ) {
-        prefs.edit().putString(DEVICES_KEY, json.encodeToString(devices)).apply()
-        // Publish only after the write was handed to the editor: a failed or
-        // dropped write must not leave the snapshot claiming a device exists.
-        if (publish) _devices.value = devices
+    ): Boolean {
+        // D07: commit before publishing. `apply()` can be lost on process death
+        // and reports no failure, which would let the UI claim a pairing whose
+        // credential never reached disk.
+        val committed = runCatching {
+            prefs.edit().putString(DEVICES_KEY, json.encodeToString(devices)).commit()
+        }.getOrDefault(false)
+        if (committed && publish) _devices.value = devices
+        return committed
     }
 
     /**
@@ -175,24 +189,33 @@ class PairedDeviceRegistry(
         }
     }
 
-    fun saveDevice(device: PairedDevice, prefs: SharedPreferences = securePrefs) {
+    /**
+     * D07: returns false when the registry could not be read or committed.
+     * Callers must treat false as a persistence failure instead of assuming
+     * the credential is durable.
+     */
+    fun saveDevice(device: PairedDevice, prefs: SharedPreferences = securePrefs): Boolean {
+        val existing = readDevicesResult(prefs).getOrElse { return false }
         val targetKey = device.effectiveServerId
-        val current = readDevices(prefs).filter { 
-            it.effectiveServerId != targetKey && it.deviceId != device.deviceId 
+        val current = existing.filter {
+            it.effectiveServerId != targetKey && it.deviceId != device.deviceId
         }.toMutableList()
         current.add(device)
-        writeDevices(current, prefs, publish = prefs === securePrefs)
+        return writeDevices(current, prefs, publish = prefs === securePrefs)
     }
 
-    fun removeDevice(deviceId: String) {
-        val current = getAllDevices().filter { 
+    fun removeDevice(deviceId: String): Boolean {
+        val existing = readDevicesResult(securePrefs).getOrElse { return false }
+        val current = existing.filter {
             it.effectiveServerId != deviceId && it.deviceId != deviceId && (it.remoteMichiId.isEmpty() || it.remoteMichiId != deviceId)
         }
-        writeDevices(current, securePrefs)
+        return writeDevices(current, securePrefs)
     }
 
-    fun clearAll() {
-        securePrefs.edit().remove(DEVICES_KEY).apply()
-        _devices.value = emptyList()
+    fun clearAll(): Boolean {
+        val cleared = runCatching { securePrefs.edit().remove(DEVICES_KEY).commit() }
+            .getOrDefault(false)
+        if (cleared) _devices.value = emptyList()
+        return cleared
     }
 }

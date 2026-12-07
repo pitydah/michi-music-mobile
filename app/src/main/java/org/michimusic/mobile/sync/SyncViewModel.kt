@@ -1184,7 +1184,7 @@ class SyncViewModel(
                     clientDeviceId = clientId,
                     alias = android.os.Build.MODEL,
                     deviceModel = android.os.Build.MODEL,
-                ).onSuccess { confirmResp ->
+                ).onSuccess confirm@{ confirmResp ->
                     val effectiveToken = confirmResp.deviceToken.ifEmpty { confirmResp.sessionToken }
                     if (effectiveToken.isBlank()) {
                         _error.value = "El servidor no otorgó un token válido"
@@ -1216,9 +1216,15 @@ class SyncViewModel(
                         identityScheme = serverInfo?.identityScheme ?: "legacy",
                         pairedClientDeviceId = assignedClientId,
                     )
-                    registry.saveDevice(device)
+                    if (!registry.saveDevice(device)) {
+                        _error.value = "El servidor confirmó la vinculación, pero la credencial " +
+                            "no se pudo guardar en el almacenamiento seguro. No se reintentó " +
+                            "automáticamente."
+                        _connectionState.value = SyncConnectionState.ERROR
+                        return@confirm
+                    }
                     schedulePeriodicSyncIfEnabled()
-                    
+
                     client.deviceToken = effectiveToken
                     client.clientDeviceId = assignedClientId
                     client.pairedClientDeviceId = assignedClientId
@@ -1777,7 +1783,9 @@ class SyncViewModel(
             remotePublicKey = serverPublicKey,
             pairedClientDeviceId = assignedClientId,
         )
-        registry.saveDevice(device)
+        check(registry.saveDevice(device)) {
+            "El registro seguro no pudo persistir la credencial del dispositivo"
+        }
         // Scheduling is best-effort: a WorkManager failure must not turn a
         // durably stored pairing into a failed confirmation.
         runCatching { schedulePeriodicSyncIfEnabled() }
@@ -2449,7 +2457,15 @@ class SyncViewModel(
                         remotePublicKey = canonicalQr.serverPublicKey,
                         pairedClientDeviceId = assignedClientId,
                     )
-                    registry.saveDevice(device)
+                    if (!registry.saveDevice(device)) {
+                        onResult(
+                            false,
+                            "El servidor confirmó la vinculación, pero la credencial no se " +
+                                "pudo guardar en el almacenamiento seguro. No se reintentó " +
+                                "automáticamente.",
+                        )
+                        return@onSuccess
+                    }
                     schedulePeriodicSyncIfEnabled()
                     client.deviceToken = confirmResp.token
                     client.clientDeviceId = assignedClientId
@@ -2640,7 +2656,14 @@ class SyncViewModel(
                     remotePublicKey = infoKey,
                     pairedClientDeviceId = assignedClientId,
                 )
-                registry.saveDevice(device)
+                if (!registry.saveDevice(device)) {
+                    report(
+                        false,
+                        "El QR fue reclamado, pero la credencial no se pudo guardar en el " +
+                            "almacenamiento seguro. No se reintentó automáticamente.",
+                    )
+                    return@launch
+                }
                 schedulePeriodicSyncIfEnabled()
                 client.deviceToken = token
                 client.sessionToken = token

@@ -6,8 +6,10 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.michimusic.link.dto.PairingStrategy
@@ -86,6 +88,45 @@ class PairedDeviceRegistryTest {
     }
 
     @Test
+    fun `a failed commit is reported and never published`() {
+        prefs.commitSucceeds = false
+
+        val saved = registry.saveDevice(
+            PairedDevice(deviceId = "dev_1", deviceToken = "token"),
+        )
+
+        assertFalse(saved)
+        assertNull(prefs.getString("paired_devices", null))
+        assertEquals(0, registry.getAllDevices().size)
+    }
+
+    @Test
+    fun `saveDevice refuses to overwrite an unreadable registry`() {
+        prefs.edit().putString("paired_devices", "{not-json").commit()
+
+        val saved = registry.saveDevice(
+            PairedDevice(deviceId = "dev_1", deviceToken = "token"),
+        )
+
+        assertFalse(saved)
+        assertEquals("{not-json", prefs.getString("paired_devices", null))
+    }
+
+    @Test
+    fun `migration preserves an unreadable registry instead of replacing it`() {
+        val freshPrefs = FakeSharedPreferences()
+        freshPrefs.edit().putString("paired_devices", "{not-json").commit()
+        every { legacyTokenStore.getServerDeviceId() } returns "legacy_id"
+        every { legacyTokenStore.getDeviceToken() } returns "legacy_token"
+
+        val freshRegistry = PairedDeviceRegistry(context, legacyTokenStore, freshPrefs)
+
+        assertNull(freshRegistry.getDevice("legacy_id"))
+        assertEquals("{not-json", freshPrefs.getString("paired_devices", null))
+        assertFalse(freshPrefs.getBoolean("migrated_from_tokenstore", false))
+    }
+
+    @Test
     fun `migrates from legacy TokenStore if not migrated yet`() {
         // Reset prefs for migration test
         prefs = FakeSharedPreferences()
@@ -109,6 +150,7 @@ class PairedDeviceRegistryTest {
 
 class FakeSharedPreferences : SharedPreferences {
     private val map = mutableMapOf<String, Any>()
+    var commitSucceeds: Boolean = true
 
     override fun getAll(): MutableMap<String, *> = map
 
@@ -139,6 +181,7 @@ class FakeSharedPreferences : SharedPreferences {
         override fun clear(): SharedPreferences.Editor = apply { clear = true }
 
         override fun commit(): Boolean {
+            if (!commitSucceeds) return false
             apply()
             return true
         }

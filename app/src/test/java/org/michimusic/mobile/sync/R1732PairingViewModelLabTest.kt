@@ -473,6 +473,7 @@ class R1732PairingViewModelLabTest {
         every { discovery.peers } returns MutableStateFlow(emptyMap())
         val registry = mockk<PairedDeviceRegistry>(relaxed = true)
         every { registry.getAllDevices() } returns emptyList()
+        every { registry.saveDevice(any()) } returns true
         val connections = mockk<ConnectionManager>(relaxed = true)
         every { connections.connectionStates } returns MutableStateFlow(emptyMap())
         val tracks = mockk<SyncedTrackRepository>(relaxed = true)
