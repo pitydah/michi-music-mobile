@@ -190,6 +190,55 @@ class HomeEnrollmentCoordinator(
     private fun pendingStillValid(pending: HomeMembershipStore.PendingEnrollment): Boolean =
         runCatching { Instant.parse(pending.expiresAt).toEpochMilli() > clock() }.getOrDefault(false)
 
+    /**
+     * C06/KR-05: a request/refresh must not treat an unreadable pending row as
+     * "no pending" and send a duplicate remote request. The store exposes the
+     * typed read so this path can fail closed before the network call.
+     */
+    private sealed interface PendingLookup {
+        data class Found(val pending: HomeMembershipStore.PendingEnrollment) : PendingLookup
+        data object Absent : PendingLookup
+        data object Corrupt : PendingLookup
+        data object Foreign : PendingLookup
+        data class Unavailable(val detail: String) : PendingLookup
+    }
+
+    private fun readPendingFor(anchor: AirCatHomeAnchor): PendingLookup {
+        val read = try {
+            membershipStore.readPendingState(anchor.homeId)
+        } catch (error: Exception) {
+            return PendingLookup.Unavailable(error.message ?: error.javaClass.simpleName)
+        }
+        return when (read) {
+            is PendingRead.Found -> if (read.pending.sourceMichiId == anchor.sourceMichiId) {
+                PendingLookup.Found(read.pending)
+            } else {
+                PendingLookup.Foreign
+            }
+            PendingRead.Absent -> PendingLookup.Absent
+            PendingRead.Corrupt -> PendingLookup.Corrupt
+            PendingRead.StorageUnavailable -> PendingLookup.Unavailable(
+                "El almacenamiento seguro de solicitudes no está disponible",
+            )
+        }
+    }
+
+    private fun pendingLookupFailure(lookup: PendingLookup): Outcome.Failure? = when (lookup) {
+        is PendingLookup.Found, PendingLookup.Absent -> null
+        PendingLookup.Foreign -> Outcome.Failure(
+            "PENDING_IDENTITY_MISMATCH",
+            "Hay una solicitud pendiente guardada para otra identidad; no se envió una solicitud nueva",
+        )
+        PendingLookup.Corrupt -> Outcome.Failure(
+            "MEMBERSHIP_STORE_CORRUPT",
+            "El registro de solicitudes está dañado; no se envió una solicitud nueva",
+        )
+        is PendingLookup.Unavailable -> Outcome.Failure(
+            "MEMBERSHIP_STORE_UNAVAILABLE",
+            "${lookup.detail}; no se envió una solicitud nueva",
+        )
+    }
+
     suspend fun requestEnrollment(
         anchor: AirCatHomeAnchor,
         deviceName: String,
@@ -291,7 +340,12 @@ class HomeEnrollmentCoordinator(
         // KR-11: a live pending row is already the remote request. Reuse it
         // instead of creating a duplicate after a local cancellation or a
         // repeated tap; only an expired or differently-shaped request is replaced.
-        pendingRequest(anchor)
+        // A corrupt/unavailable/foreign row fails closed: sending a new request
+        // while the durable truth is unknown could create a second enrollment.
+        val pendingLookup = readPendingFor(anchor)
+        pendingLookupFailure(pendingLookup)?.let { return it }
+        (pendingLookup as? PendingLookup.Found)
+            ?.pending
             ?.takeIf {
                 it.deviceName == deviceName.trim() &&
                     it.requestedRoles == requestedRoles.distinct() &&
@@ -479,7 +533,9 @@ class HomeEnrollmentCoordinator(
         validateAnchor(anchor)?.let { return Outcome.Failure("INVALID_ANCHOR", it) }
         val identity = identityProvider()
             ?: return Outcome.Failure("IDENTITY_UNAVAILABLE", "La identidad local no está disponible")
-        val pending = pendingRequest(anchor)
+        val pendingLookup = readPendingFor(anchor)
+        pendingLookupFailure(pendingLookup)?.let { return it }
+        val pending = (pendingLookup as? PendingLookup.Found)?.pending
             ?: return Outcome.Failure("NO_PENDING_ENROLLMENT", "No hay una solicitud pendiente para este Home")
         val client = runCatching { newClient(anchor, identity) }.getOrElse {
             return Outcome.Failure("TLS_PIN_INVALID", it.message ?: "No se pudo crear el transporte Home")
@@ -631,8 +687,46 @@ class HomeEnrollmentCoordinator(
         val identity = identityProvider()
             ?: return AuthOutcome.Failure("IDENTITY_UNAVAILABLE", "La identidad local no está disponible")
         validateAnchor(anchor)?.let { return AuthOutcome.Failure("INVALID_ANCHOR", it) }
-        val membership = storedMembership(anchor)
-            ?: return AuthOutcome.Failure("NOT_ENROLLED", "No hay una membresía verificada para este Home")
+        // C06/KR-05: authenticate must not report a corrupt/unreadable store as
+        // NOT_ENROLLED (which would invite a destructive re-link). Read the
+        // typed state and surface the real, non-destructive condition.
+        val membershipRead = try {
+            membershipStore.readMembershipState(anchor.homeId)
+        } catch (error: Exception) {
+            return AuthOutcome.Failure(
+                "MEMBERSHIP_STORE_UNAVAILABLE",
+                error.message ?: "El almacenamiento de membresías no está disponible",
+            )
+        }
+        val record = when (membershipRead) {
+            is MembershipRead.Found -> membershipRead.record
+            MembershipRead.Absent -> return AuthOutcome.Failure(
+                "NOT_ENROLLED",
+                "No hay una membresía verificada para este Home",
+            )
+            MembershipRead.Corrupt -> return AuthOutcome.Failure(
+                "MEMBERSHIP_STORE_CORRUPT",
+                "El registro de membresía está dañado; no se borró ningún dato",
+            )
+            MembershipRead.StorageUnavailable -> return AuthOutcome.Failure(
+                "MEMBERSHIP_STORE_UNAVAILABLE",
+                "El almacenamiento seguro de membresías no está disponible",
+            )
+        }
+        if (record.sourceMichiId != anchor.sourceMichiId) {
+            return AuthOutcome.Failure(
+                "MEMBERSHIP_SUPERSEDED",
+                "La membresía guardada pertenece a otro origen Home",
+            )
+        }
+        val membership = record.membership.takeIf {
+            HomeMembershipVerifier.verify(
+                it, anchor.authorityPublicKeyBase64Url, anchor.homeId,
+            ) == HomeVerification.Valid
+        } ?: return AuthOutcome.Failure(
+            "MEMBERSHIP_STORE_CORRUPT",
+            "La membresía guardada no verifica contra el ancla Home actual",
+        )
         if (membership.deviceMichiId != identity.michiId ||
             membership.devicePublicKey != identity.publicKeyBase64Url) {
             return AuthOutcome.Failure("IDENTITY_CHANGED", "La membresía pertenece a otra identidad local")

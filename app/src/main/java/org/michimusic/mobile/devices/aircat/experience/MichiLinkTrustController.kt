@@ -424,8 +424,40 @@ internal class MichiLinkTrustController(
                 "TLS_PIN_INVALID" -> HomeEnrollmentPhase.ERROR
                 else -> HomeEnrollmentPhase.ERROR
             },
-            message = "$code: $message",
+            message = enrollmentFailureMessage(code, "$code: $message"),
+            // A request/refresh that could not read durable state must not
+            // re-enable "Solicitar membresía": a second request could duplicate
+            // the one already stored or in flight.
+            recoveryBlocked = code in enrollmentRecoveryBlockedCodes,
         )
+    }
+
+    private val enrollmentRecoveryBlockedCodes = setOf(
+        "PENDING_IDENTITY_MISMATCH",
+        "MEMBERSHIP_STORE_CORRUPT",
+        "MEMBERSHIP_STORE_UNAVAILABLE",
+    )
+
+    private fun enrollmentFailureMessage(code: String, fallback: String): String = when (code) {
+        "INVALID_ANCHOR", "INVALID_ARGUMENT" ->
+            "El ancla Home no es válida o cambió. Volvé a escanear el QR administrativo del Home."
+        "PENDING_IDENTITY_MISMATCH" ->
+            "Hay una solicitud pendiente guardada para otra identidad. Revisá el estado del Home " +
+                "antes de volver a solicitar."
+        "MEMBERSHIP_STORE_UNAVAILABLE" ->
+            "No se pudo acceder al almacén de solicitudes; no se envió nada. No se borraron datos."
+        "MEMBERSHIP_STORE_CORRUPT" ->
+            "El almacén de solicitudes está dañado; no se envió nada. No se borraron datos."
+        "NO_PENDING_ENROLLMENT" ->
+            "No hay una solicitud pendiente para este Home. Solicitá membresía primero."
+        "PENDING_PERSISTENCE_FAILED", "MEMBERSHIP_PERSISTENCE_FAILED" ->
+            "El Home respondió, pero el resultado no se pudo guardar de forma durable. " +
+                "Revisá el estado del Home antes de reintentar."
+        "ENROLLMENT_SUPERSEDED" ->
+            "Una solicitud más reciente reemplazó esta operación. Consultá el estado actual."
+        "IDENTITY_UNAVAILABLE" ->
+            "La identidad local no está disponible. Verificá el keystore del dispositivo."
+        else -> fallback
     }
 
     /**

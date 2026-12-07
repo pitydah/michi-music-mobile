@@ -631,6 +631,72 @@ class HomeEnrollmentCoordinatorTest {
         assertEquals(HomeEnrollmentRecovery.Pending(challengeId), recovery)
     }
 
+    @Test
+    fun `an unreadable pending store fails closed before sending a request`() = runTest {
+        val store = fake()
+        store.pendingReadOverride = PendingRead.StorageUnavailable
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.InternalServerError, headers())
+        }
+
+        val outcome = HomeEnrollmentCoordinator({ signer }, store, { 1_000L }) { _, _, _ ->
+            client(engine)
+        }.requestEnrollment(anchor, "Pixel")
+
+        assertTrue("unexpected $outcome", outcome is HomeEnrollmentCoordinator.Outcome.Failure)
+        assertEquals(
+            "MEMBERSHIP_STORE_UNAVAILABLE",
+            (outcome as HomeEnrollmentCoordinator.Outcome.Failure).code,
+        )
+        assertEquals(0, calls)
+        assertTrue(store.pending.isEmpty())
+    }
+
+    @Test
+    fun `a corrupt pending store does not trigger a duplicate request on refresh`() = runTest {
+        val store = fake()
+        store.pendingReadOverride = PendingRead.Corrupt
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.InternalServerError, headers())
+        }
+
+        val outcome = HomeEnrollmentCoordinator({ signer }, store, { 1_000L }) { _, _, _ ->
+            client(engine)
+        }.refreshEnrollment(anchor)
+
+        assertTrue("unexpected $outcome", outcome is HomeEnrollmentCoordinator.Outcome.Failure)
+        assertEquals(
+            "MEMBERSHIP_STORE_CORRUPT",
+            (outcome as HomeEnrollmentCoordinator.Outcome.Failure).code,
+        )
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun `a corrupt membership store is not reported as not enrolled`() = runTest {
+        val store = fake()
+        store.membershipReadOverride = MembershipRead.Corrupt
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.InternalServerError, headers())
+        }
+
+        val outcome = HomeEnrollmentCoordinator({ signer }, store)
+            .authenticate(anchor, client(engine))
+
+        assertTrue("unexpected $outcome", outcome is HomeEnrollmentCoordinator.AuthOutcome.Failure)
+        assertEquals(
+            "MEMBERSHIP_STORE_CORRUPT",
+            (outcome as HomeEnrollmentCoordinator.AuthOutcome.Failure).code,
+        )
+        assertEquals(0, calls)
+    }
+
     private class FakePersistence : HomeMembershipPersistence {
         var membershipReadOverride: MembershipRead? = null
         var pendingReadOverride: PendingRead? = null

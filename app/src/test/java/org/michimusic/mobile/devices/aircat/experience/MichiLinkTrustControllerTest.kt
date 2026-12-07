@@ -910,6 +910,31 @@ class MichiLinkTrustControllerTest {
     }
 
     @Test
+    fun aRefreshStorageFailureKeepsTheRequestActionBlocked() = runTest {
+        val store = FakeStore()
+        val enrollment = FakeEnrollment().apply {
+            refreshOutcome = HomeEnrollmentCoordinator.Outcome.Failure(
+                "MEMBERSHIP_STORE_CORRUPT",
+                "El almacén de solicitudes está dañado",
+            )
+        }
+        val controller = enrollmentControllerFor(store, enrollment)
+        load(controller)
+
+        controller.dispatch(MichiLinkTrustIntent.RefreshEnrollment(SOURCE_A))
+        advanceUntilIdle()
+
+        val row = controller.state.value.enrollmentFor(SOURCE_A)
+            ?: throw AssertionError("missing failure row")
+        assertEquals(HomeEnrollmentPhase.ERROR, row.phase)
+        assertTrue("expected recoveryBlocked", row.recoveryBlocked)
+        assertTrue(
+            "message was ${row.message}",
+            row.message.orEmpty().contains("no se envió nada"),
+        )
+    }
+
+    @Test
     fun ambiguousRecoveryStatesSurfaceAsExplicitErrors() = runTest {
         val cases = listOf(
             HomeEnrollmentRecovery.StorageUnavailable(
