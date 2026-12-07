@@ -196,6 +196,14 @@ class LinkClient(
         client.config { followRedirects = false }
     }
     private val originalBytesHttpClient: HttpClient get() = lazyRawClient.value
+    /**
+     * D06: the SSE transport carries the Home bearer, so it uses a derived
+     * client that never follows redirects. `config` shares the engine and does
+     * not transfer engine ownership, so closing this client is safe.
+     */
+    private val lazyEventClient = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        client.config { followRedirects = false }
+    }
 
     private var client: HttpClient = HttpClient {
         install(HttpTimeout) {
@@ -246,7 +254,7 @@ class LinkClient(
             baseUrl = baseUrl,
             token = token.ifBlank { homeSessionBearer() ?: legacyFallback },
             clientDeviceId = clientDeviceId,
-            client = client,
+            client = lazyEventClient.value,
             tokenProvider = tokenProviderOverride
                 ?: {
                     homeSessionBearer()

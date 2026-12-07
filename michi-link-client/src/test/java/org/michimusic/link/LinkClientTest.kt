@@ -12,7 +12,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -677,6 +679,37 @@ class LinkClientTest {
             "remote-1", java.io.ByteArrayOutputStream())
         assertTrue(result.isFailure)
         assertEquals(1, requests)
+        client.close()
+    }
+
+    @Test
+    fun eventClient_doesNotFollowARedirectWithTheBearer() = runBlocking {
+        var calls = 0
+        val engine = MockEngine { request ->
+            calls++
+            if (calls != 1) throw AssertionError("SSE bearer reached a redirected request")
+            assertEquals(
+                "Bearer secret",
+                request.headers[HttpHeaders.Authorization],
+            )
+            respond(
+                content = "",
+                status = HttpStatusCode.Found,
+                headers = headersOf(HttpHeaders.Location, "https://attacker.example/sse"),
+            )
+        }
+        val client = LinkClient.createForTest(
+            baseUrl = "http://127.0.0.1:53318",
+            deviceToken = "secret",
+            httpClient = jsonClient(engine),
+        )
+        val events = client.createEventClient()
+        events.connect(this)
+        withTimeout(5_000) {
+            events.connectionState.first { it == EventConnectionState.ERROR }
+        }
+        assertEquals(1, calls)
+        events.disconnect()
         client.close()
     }
 

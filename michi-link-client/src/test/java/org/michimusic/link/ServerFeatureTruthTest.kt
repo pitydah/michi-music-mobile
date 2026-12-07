@@ -65,6 +65,15 @@ class ServerFeatureTruthTest {
     }
 
     @Test
+    fun `an explicit null feature is invalid and never verified`() {
+        val info = json.decodeFromString<ServerInfoDto>(
+            """{"service":"michi-micro-server","features":{"pair_start_v1":null,"playback":true}}""",
+        )
+        assertEquals(FeatureDeclaration.INVALID, info.featureDeclaration("pair_start_v1"))
+        assertEquals(setOf("playback"), info.verifiedFeatures?.toSet())
+    }
+
+    @Test
     fun `verified features only accept real booleans and the literal true string`() {
         val info = json.decodeFromString<ServerInfoDto>(
             """

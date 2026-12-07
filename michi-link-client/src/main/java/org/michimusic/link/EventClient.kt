@@ -42,6 +42,9 @@ class EventClient(
     private val token: String,
     private val clientDeviceId: String = "",
     private val client: HttpClient = HttpClient {
+        // D06: a redirect is not a valid SSE handshake and must never forward
+        // the Home bearer to another origin before validation.
+        followRedirects = false
         install(HttpTimeout) {
             connectTimeoutMillis = 8_000
             requestTimeoutMillis = Long.MAX_VALUE
