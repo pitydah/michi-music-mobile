@@ -650,6 +650,87 @@ class SyncViewModelTest {
         }
 
     @Test
+    fun `a late confirmation cannot activate a server selected after the cancellation`() =
+        runTest(testDispatcher) {
+            val serverA = TestHttpServer(homeId = "", playbackStatus = 200, infoDelayMs = 500)
+            val serverB = TestHttpServer(homeId = "", playbackStatus = 200)
+            try {
+                backgroundScope.launch { viewModel.uiState.collect { } }
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peerA = DiscoveredPeer(
+                    alias = "Server A", ip = "127.0.0.1", port = serverA.port,
+                    deviceType = "server", deviceId = "srv-a", authRequired = true,
+                )
+                val peerB = DiscoveredPeer(
+                    alias = "Server B", ip = "127.0.0.1", port = serverB.port,
+                    deviceType = "server", deviceId = "srv-b", authRequired = true,
+                )
+                var readyA = false
+                viewModel.beginServerPinPairing(peerA) { success, _ -> readyA = success }
+                waitForPairing { readyA }
+                var lateResult: Boolean? = null
+                viewModel.confirmReceiverPairing("1234") { ok, _ -> lateResult = ok }
+                waitForPairing { serverA.infoRequests.get() >= 1 }
+
+                viewModel.cancelPairing()
+                var readyB = false
+                viewModel.beginServerPinPairing(peerB) { success, _ -> readyB = success }
+                waitForPairing { readyB }
+                assertEquals(PairingFlowPhase.WAITING_FOR_PIN, viewModel.pairingFlow.value.phase)
+
+                // A's delayed reconciliation finishes only after B is active.
+                waitForPairing { runCatching { verify { registry.saveDevice(any()) } }.isSuccess }
+                assertEquals(PairingFlowPhase.WAITING_FOR_PIN, viewModel.pairingFlow.value.phase)
+                assertEquals(SyncConnectionState.PAIRING, viewModel.uiState.value.state)
+                assertNull(lateResult)
+                verify { registry.saveDevice(match { it.deviceToken == "dev-token" }) }
+            } finally {
+                serverA.close()
+                serverB.close()
+            }
+        }
+
+    @Test
+    fun `a late confirmation whose persistence fails cannot change the cancelled context`() =
+        runTest(testDispatcher) {
+            val server = TestHttpServer(homeId = "", playbackStatus = 200, infoDelayMs = 500)
+            try {
+                backgroundScope.launch { viewModel.uiState.collect { } }
+                every { identity.verifyServerIdentity(any(), any()) } returns true
+                val peer = DiscoveredPeer(
+                    alias = "Late Persist Failure", ip = "127.0.0.1", port = server.port,
+                    deviceType = "server", deviceId = "srv-late-fail", authRequired = true,
+                )
+                var ready = false
+                viewModel.beginServerPinPairing(peer) { success, _ -> ready = success }
+                waitForPairing { ready }
+                var persistAttempted = false
+                every { registry.saveDevice(any()) } answers {
+                    persistAttempted = true
+                    throw IllegalStateException("secure storage unavailable")
+                }
+                var result: Boolean? = null
+                var message = ""
+                viewModel.confirmReceiverPairing("1234") { ok, text ->
+                    result = ok
+                    message = text
+                }
+                waitForPairing { server.infoRequests.get() >= 1 }
+                viewModel.cancelPairing()
+                waitForPairing { persistAttempted }
+
+                assertNull(result)
+                assertEquals("", message)
+                assertNull(viewModel.uiState.value.error)
+                assertEquals(PairingFlowPhase.CANCELLED, viewModel.pairingFlow.value.phase)
+                assertEquals(SyncConnectionState.DISCONNECTED, viewModel.uiState.value.state)
+                assertNull(viewModel.uiState.value.connectedPeer)
+            } finally {
+                server.close()
+            }
+        }
+
+    @Test
     fun `KR21 a bare 404 with an unrelated code is not treated as an expired session`() =
         runTest(testDispatcher) {
             val server = TestHttpServer(

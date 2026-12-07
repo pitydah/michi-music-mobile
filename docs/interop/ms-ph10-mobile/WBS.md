@@ -1,22 +1,50 @@
-# MS-PH10.3 Mobile — Frozen Atomic WBS
+# MS-PH10.3/10.4 Mobile — Frozen Atomic WBS
 
-Frozen: 2026-12-06. Denominator fixed before evaluation; later findings may add
-rows but may not reweight existing ones.
+Frozen: 2026-12-06. Reopened and extended for MS-PH10.4 on 2026-12-07.
+Denominator fixed before each evaluation; later findings add rows or reopen rows
+but never reweight existing ones.
 
-## Denominator
+## Version 2 — MS-PH10.4 reopening
 
-- 39 atomic obligations, weight 1.0 each. Total 39.0.
-- Realizable development under agent control: 38.0 (all except H03, which
-  requires the physical phone).
-- Contractual/external certification is reported separately and does not move
-  the denominator: SB-01 publication, remote PIN confirmation reconciliation,
-  physical Micro Server acceptance.
-- Physical certification is H03/H20 only. Automated evidence never promotes it.
-- A DONE row means: implementation and its automated evidence are complete on
-  the cited revision. `DONE_LOCAL` means the Mobile-side work is complete while
-  an external contract obligation remains. `BLOCKED_DEVICE` is not DONE.
+The independent MS-PH10.4 audit found ten defects (KR-15–KR-24). Four are
+genuinely new acceptance criteria and add weight. Six reopen criteria that
+MS-PH10.3 had declared closed without satisfying the full contract; reopening
+does not duplicate weight.
 
-State vocabulary: DONE, DONE_LOCAL, IN_PROGRESS, PENDING, BLOCKED_DEVICE.
+| KR | WBS action | Reason |
+|---|---|---|
+| KR-15 | Reopen A01 and D04 | A late PIN confirmation persisted the credential and then activated the server/connection, so a cancelled attempt changed global authority |
+| KR-16 | New row A07 | Late callbacks could still notify a dialog or consumer belonging to a newer operation |
+| KR-17 | Reopen D03 | Canonical `pair_start_v1` accepted JSON strings, not only booleans |
+| KR-18 | Reopen D02 and D06 | `LinkClient.close()` ownership and post-close SSE allocation were not verified |
+| KR-19 | Reopen D07 | Read-modify-write was not atomic across registry instances |
+| KR-20 | Reopen D07 and C06 | Some consumers still converted a failed read into an empty registry |
+| KR-21 | New row A08 | Pairing failures were classified with substring checks (`404`, `410`, `429`, `timeout`) |
+| KR-22 | Reopen F01/F02 | K20.1 and K20.2 images were inventoried but not executed |
+| KR-23 | Reopen B01 and B03 | Sanitizers accepted syntactically valid but semantically unknown paths/codes |
+| KR-24 | Reopen H01 | Final report, master plan, WBS and PR state contradicted each other |
+
+Version 2 denominator: 39.0 original + 4.0 new rows (A07, A08, F05, B05) =
+43.0. Realizable: 42.0 (H03 remains physical-only). Reopened rows return to
+IN_PROGRESS until their new evidence exists; the prior closure is kept in
+history and is not erased.
+
+### Version 2 resolution
+
+| Rows | New evidence | State |
+|---|---|---|
+| A01, D04 (KR-15) | `5d55996b`: persistence split from activation; stale confirm persists only, never mutates connection/peer/authority/schedule; `SyncViewModelTest` 48 | DONE |
+| A07 (KR-16) | `5d55996b`: no callback or `_error` mutation from a stale operation; tests assert null result and untouched global state | DONE |
+| D03 (KR-17) | `5d55996b`: canonical declarations are JSON booleans only; string/number/null/object/array are INVALID | DONE |
+| D02, D06 (KR-18) | `5d55996b`: owned client is the single engine owner; repeated close no-op; SSE cannot be allocated after close; injected engine stays open; no-redirect preserved | DONE |
+| D07, C06 (KR-19/20) | `5d55996b`: process-wide mutation lock and generation counter; typed reads preserve Corrupt/Unavailable and the last confirmed snapshot; concurrent two-instance test | DONE |
+| A08 (KR-21) | `5d55996b`: structured error mapping, no substring checks; bare 404 and 500-with-"410" stay ERROR; typed 410/404+code stay EXPIRED | DONE |
+| F01, F02, F05 (KR-22) | K20.1 and K20.2 executed in isolated labs; real PIN 1/1 and Home membership 2/2 on each; distinct identities | DONE |
+| B01, B03, B05 (KR-23) | `5d55996b`: semantic path/code allowlists, canonical `op_` ids, terminal-event guard, adversarial tests 8/8 | DONE |
+| G02, G03, G04 | Must be re-run on the MS-PH10.4 revision; prior runs certified `4257549c` only | IN_PROGRESS |
+| H01, H02 | New consolidated APK and doc triple not produced yet; APK 967 remains the prior candidate | IN_PROGRESS |
+| H03 | Physical device still unavailable | BLOCKED_DEVICE |
+
 
 ## Reconciliation map
 
@@ -61,11 +89,14 @@ KR-11→A04, KR-12→A05, KR-13→A06, KR-14→H01.
 | A03 | Late persistent effects: identity/generation/anchor/state guards at mutation points | A01 | 1.0 | DONE | Controller epoch guard; coordinator sequence fences; `c25f973a` recovery identities | No stale anchor/identity/revoked record accepted after origin change | — |
 | A04 | Reconciliation after cancel: distinguish unsent/sent-no-response/pending/approved/local cancel/unknown | A01 | 1.0 | DONE | Live pending reuse (`0424aee0`); `HomeEnrollmentRecovery` (`c25f973a`); poll-window copy (`11ae8b68`) | Durable request survives local cancel/timeout without duplicate request; no invented cancel endpoint | — |
 | A05 | Uniform finalization across request/refresh/poll/authenticate | A02 | 1.0 | DONE | One `launchEnrollment` path; publish→finish order; `0424aee0` | Same publication/ownership/busy/epoch order in all four operations | — |
-| A06 | Deterministic concurrency coverage | A02–A05 | 1.0 | DONE | `MichiLinkTrustControllerTest` 33; `HomeEnrollmentCoordinatorTest` 23; no sleeps; gates/`CompletableDeferred` | Cancelled-late, exception, double tap, repeated cancel, wrong origin, recreation covered | — |
+| A06 | Deterministic concurrency coverage | A02–A05 | 1.0 | DONE | `MichiLinkTrustControllerTest` 33; `HomeEnrollmentCoordinatorTest` 23; `SyncViewModelTest` 48; no sleeps; gates/`CompletableDeferred` | Cancelled-late, exception, double tap, repeated cancel, wrong origin, recreation covered | — |
+| A07 | KR-16 stale callbacks and secondary publication channels | A01 | 1.0 | DONE | `confirmCanonicalSession` only notifies/mutates for the owning epoch and active transport; stale success/failure silent; `5d55996b`; `SyncViewModelTest` 48 | No stale result can alter a newer dialog, server, error or sync schedule | — |
+| A08 | KR-21 structured HTTP/contract error classification | — | 1.0 | DONE | `canonicalPairingFailure` typed mapping, no text `contains`; bare 404 and 500-with-"410" tests; `5d55996b` | Terminal states derive from typed status/code; ambiguous outcomes stay explicit | — |
 | B01 | Structured safe instrumentation phases | — | 1.0 | DONE | `PairingDiagnostics.kt`; `6b3b4e1f`; phase wrappers in controller/coordinator/SyncViewModel | All required phases emit allowlisted events | — |
 | B02 | Correlation: op id, pseudonym origin, epoch, method/path/status/duration/attempt | B01 | 1.0 | DONE | `Event.toLogLine`; `PairingDiagnosticsTest` 5/5 | Locally correlated without new wire headers | — |
 | B03 | Log security: no PIN/token/Authorization/QR payload/keys/secrets | B01 | 1.0 | DONE | Sanitizers + secret tests; `6b3b4e1f` | Injection/secret fixtures never appear in output | — |
 | B04 | Repeatable ADB capture / first-divergence procedure | B01 | 1.0 | DONE | `PHYSICAL_DIAGNOSTICS.md` | Operator can capture and correlate without deleting user data | — |
+| B05 | KR-23 semantic diagnostics allowlists, correlation and terminality | B01–B03 | 1.0 | DONE | Known-path/known-code allowlists, `op_` ids, terminal guard, adversarial tests 8/8; `5d55996b` | Unknown path/code rejected without leaking; every started operation terminates | — |
 | C01 | Full Home flow audit and truthful request affordance | A/B | 1.0 | DONE (physical press BLOCKED_DEVICE) | `recoveryBlocked`; Compose tests 18; request path tests; `11ae8b68` | UI never implies pairing completion; ambiguous recovery cannot duplicate request | Physical press evidence when device returns |
 | C02 | Deterministic security error precedence in refresh | — | 1.0 | DONE | `validateAnchor` first; coordinator test `INVALID_ANCHOR`; `0424aee0` | Invalid anchor never surfaces `NO_PENDING_ENROLLMENT` | — |
 | C03 | Actionable Home/PIN failure copy and retry paths | C01 | 1.0 | DONE | `homeSessionFailureMessage`; `11ae8b68` | Every known class has truthful Spanish copy; no raw technical dump | — |
@@ -88,6 +119,7 @@ KR-11→A04, KR-12→A05, KR-13→A06, KR-14→H01.
 | F02 | Differential matrix across Mobile/server revisions | F01 | 1.0 | DONE (bounded) | `DIFFERENTIAL_MATRIX.md`; both servers report 23 features, no `pair_start_v1` | Every row names Mobile SHA, server SHA, contract, evidence, limitation | — |
 | F03 | Micro Server handoff update | F02 | 1.0 | DONE | `MICRO_SERVER_HANDOFF.md` update | Findings have reproduction, evidence, acceptance | — |
 | F04 | Michi Link handoff update incl. SB-01/SB-04/ambiguous confirm/reconciliation | F02 | 1.0 | DONE | `MICHI_LINK_HANDOFF.md` update | External dependencies are verifiable obligations, not generic advice | — |
+| F05 | KR-22 execute every available multiversion environment | F01 | 1.0 | DONE | K20.1 and K20.2 containers executed in isolation; real PIN 1/1 and Home membership 2/2 on each; distinct identities; `DIFFERENTIAL_MATRIX.md` | Each available server executed and evidenced separately; not-run rows explicit | — |
 | G01 | First adversarial audit of the changed set | A–F | 1.0 | DONE | Audit log in `EVIDENCE_INDEX.md`; fix `6bd54d4c` | New races/exceptions/late effects/leaks reviewed; reproduced defects fixed | — |
 | G02 | Exhaustive regressions across modules | A–F | 1.0 | DONE | Broad 0023 on final `4257549c`: normal variant with no failing suite; only `R1732PinLabTest` on F-Droid hit the real lab's `RateLimited(60s)` (environment; isolated retry 0019 passed). Targeted 0022 green (SyncViewModel 46, authority 27, decision 7, AirCat UI 18, coordinator 23, controller 33, diagnostics 5) | All executed suites pass on the sprint diff; skips justified | — |
 | G03 | Second adversarial audit after regressions | G02 | 1.0 | DONE | `6a586c48` + `2cc0f07d`; D-024/D-025; consumer typed reads and authority rechecks | New realizable defects fixed; no unfixed P0/P1 | — |
@@ -96,13 +128,23 @@ KR-11→A04, KR-12→A05, KR-13→A06, KR-14→H01.
 | H02 | Consolidated APK after verified corrections | G02, H01 | 1.0 | DONE | APK 967 in `build/verification/ms-ph103-967/`: normal, F-Droid, ZimaOS-CA, frozen-lab-CA; versionCode 967; same signer; CA extracted and hashed; APK 952 preserved | Natural versionCode; four variants; SHA/signature/CA/upgrade verified | — |
 | H03 | Physical matrix and H20 | H02, device | 1.0 | BLOCKED_DEVICE | `adb devices` empty on 2026-12-06 | Physical certification only with device + server evidence | Repeat when phone present |
 
-## Progress snapshot (not a reweight)
+## Progress snapshot — version 2 (not a reweight)
 
-- DONE: 38.0. DONE_LOCAL: 1.0 (included in DONE above for C05).
-- IN_PROGRESS: none.
+- Denominator: 43.0. Realizable: 42.0. H03 is physical-only (`BLOCKED_DEVICE`)
+  and excluded from the realizable denominator.
+- DONE under v2 evidence: A01, A02, A03, A04, A05, A06, A07, A08, B01, B02,
+  B03, B04, B05, C01, C02, C03, C04, C05 (DONE_LOCAL), C06, C07, D01, D02,
+  D03, D04, D05, D06, D07, E01, E02, E03, E04, F01, F02, F03, F04, F05.
+- IN_PROGRESS: G02, G03, G04 (new broad run, two adversarial audits and
+  exact-HEAD CI must be repeated on the MS-PH10.4 revision); H01, H02 (new
+  documentation triple and APK after the corrected revision).
 - PENDING: none.
-- BLOCKED_DEVICE: H03 (physical-only, excluded from the realizable denominator).
-- Realizable complete: 38/38 (100%). Global development is not 100%: H03 and
-  H20 remain external/physical obligations, and D-002 needs physical evidence.
-- External obligations: SB-01 (servers do not publish `pair_start_v1`), PIN
-  ambiguous-result reconciliation, physical Micro Server membership evidence.
+- BLOCKED_DEVICE: H03 (physical matrix only).
+- Reopened obligations are counted once: KR-15 reopens A01/D04, KR-17 D03,
+  KR-18 D02/D06, KR-19/KR-20 D07/C06, KR-22 F01/F02, KR-23 B01/B03, KR-24
+  H01. New criteria add exactly four rows: A07, A08, B05, F05.
+- Realizable completion is therefore not 42/42 yet. It becomes 42/42 only after
+  G02–G04 and H01/H02 are re-earned on the corrected revision.
+- External obligations unchanged: SB-01 (`pair_start_v1` not published),
+  PIN ambiguous-result reconciliation (`BLOCKED_CONTRACT`), physical Home
+  evidence for D-002. H20 remains NO-GO.
