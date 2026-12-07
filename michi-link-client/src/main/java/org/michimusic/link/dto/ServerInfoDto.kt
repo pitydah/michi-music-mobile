@@ -62,7 +62,17 @@ data class ServerInfoDto(
      * features and the cache must be cleared. Never collapse these two cases.
      */
     val verifiedFeatures: List<String>?
-        get() = features?.filter { parseBool(it.value) }?.keys?.toList()
+        get() = features
+            ?.filter { (key, value) ->
+                // KR-17: only a real JSON boolean can verify a canonical
+                // capability. Legacy string tolerance stays confined to
+                // `effectiveTokenRefresh`; a quoted "true" must never enter
+                // the effective feature set through a cache or fallback.
+                val primitive = value as? JsonPrimitive
+                primitive != null && !primitive.isString && primitive.booleanOrNull == true
+            }
+            ?.keys
+            ?.toList()
 
     val effectiveFeatures: List<String> get() = verifiedFeatures.orEmpty()
 

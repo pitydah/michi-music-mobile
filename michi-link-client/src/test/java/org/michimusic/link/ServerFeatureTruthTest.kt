@@ -82,7 +82,7 @@ class ServerFeatureTruthTest {
     }
 
     @Test
-    fun `verified features only accept real booleans and the literal true string`() {
+    fun `verified features only accept real JSON booleans`() {
         val info = json.decodeFromString<ServerInfoDto>(
             """
             {"service":"michi-micro-server","features":{
@@ -98,7 +98,7 @@ class ServerFeatureTruthTest {
             """.trimIndent(),
         )
 
-        assertEquals(setOf("bool_true", "string_true"), info.verifiedFeatures?.toSet())
+        assertEquals(setOf("bool_true"), info.verifiedFeatures?.toSet())
     }
 
     @Test

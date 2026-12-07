@@ -41,16 +41,18 @@
 |---|---|---|---|
 | boolean `true` | ENABLED | included | SUPPORTED (after service/strategy gates) |
 | boolean `false` | DISABLED | excluded | UNSUPPORTED |
-| string `"true"` | INVALID (canonical) | included (legacy cache) | CONTRACT_MISMATCH |
-| string `"false"` | INVALID (canonical) | excluded (legacy cache) | CONTRACT_MISMATCH |
+| string `"true"` | INVALID (canonical) | excluded (strict booleans only) | CONTRACT_MISMATCH |
+| string `"false"` | INVALID (canonical) | excluded (strict booleans only) | CONTRACT_MISMATCH |
 | absent key | ABSENT | excluded | UNKNOWN, attemptable |
 | explicit JSON `null` | INVALID | excluded | CONTRACT_MISMATCH |
 | number / object / array / other string | INVALID | excluded | CONTRACT_MISMATCH |
 
 `effectiveTokenRefresh` keeps historical precedence: `auth.token_refresh == true`
 wins; otherwise the feature value is parsed strictly, so `"false"` or an invalid
-declaration can never enable refresh. `verifiedFeatures` is `null` only when the
-`features` object is absent; an explicit empty object clears cached features.
+declaration can never enable refresh. `verifiedFeatures` accepts only non-string
+JSON primitives whose value is `true`; quoted strings never enter the effective
+feature cache. It is `null` only when the `features` object is absent; an explicit
+empty object clears cached features.
 
 Home and AirCat capabilities are evaluated independently (`home_tls_spki_pinned`,
 `aircat_authorize_v1`, `aircat_original_v1`). A PIN capability never grants Home

@@ -60,15 +60,16 @@ No contract mutation is performed from this repository.
 | number / object / array / other string | INVALID | CONTRACT_MISMATCH, fail closed |
 
 MS-PH10.4/KR-17: `featureDeclaration` (used for `pair_start_v1`) now accepts
-only JSON booleans. String `"true"`/`"false"` remain tolerated only in the
-legacy `verifiedFeatures` list and `effectiveTokenRefresh` fallback; they never
-enable the canonical PIN capability. A syntactically valid but unknown
-diagnostic path or code is replaced by a placeholder, never logged verbatim.
+only JSON booleans. `verifiedFeatures` also accepts only non-string JSON
+primitives whose value is `true`, so a quoted `"true"` cannot enter the effective
+feature cache. Legacy string tolerance remains only in the explicit
+`effectiveTokenRefresh` fallback; it never enables the canonical PIN capability.
+A syntactically valid but unknown diagnostic path or code is replaced by a
+placeholder, never logged verbatim.
 
-`verifiedFeatures` only includes strict booleans or the literal string
-`"true"`; an explicit `null` never enables anything. `effectiveTokenRefresh`
-keeps the historical `auth.token_refresh` precedence but still uses strict
-boolean parsing for the feature fallback.
+An explicit `null` never enables anything. `effectiveTokenRefresh` keeps the
+historical `auth.token_refresh` precedence and its boolean-or-string parsing for
+the feature fallback; it is the only remaining legacy-tolerant field.
 
 ### Ambiguous confirmation and cancellation (asks)
 

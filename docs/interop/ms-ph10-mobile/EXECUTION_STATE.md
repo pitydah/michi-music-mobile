@@ -31,8 +31,9 @@ adversarial audit, exact-HEAD CI and consolidated APK are still pending.
   results never call back or mutate `_error`. New regressions prove A-after-B
   and stale persisence-failure isolation; `SyncViewModelTest` 50/50.
 - KR-17/D03 (`5d55996b`): canonical `featureDeclaration` accepts JSON booleans
-  only; strings, numbers, null, object and array are `INVALID`. Legacy tolerant
-  parsing remains only in `verifiedFeatures`/`effectiveTokenRefresh`.
+  only; strings, numbers, null, object and array are `INVALID`.
+  `verifiedFeatures` also requires non-string JSON `true`; legacy tolerant
+  parsing remains only in the explicit `effectiveTokenRefresh` fallback.
 - KR-18/D02/D06 (`5d55996b`): one engine owner; repeated close is a no-op;
   SS­E transports are rejected after close; an injected engine stays open;
   bearer redirects remain disabled.

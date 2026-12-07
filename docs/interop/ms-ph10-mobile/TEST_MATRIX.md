@@ -100,6 +100,7 @@ NO-GO. No physical certification; automated evidence cannot promote it.
 | service/strategy gates win over declaration | PASS | same suite |
 | feature truth rejects `"false"`, `"yes"`, numbers, objects, arrays | PASS | `ServerFeatureTruthTest` 7/7 |
 | explicit `null` → INVALID, never verified | PASS | same suite |
+| `verifiedFeatures` never includes quoted strings | PASS | same suite, `setOf("bool_true")` |
 | `effectiveTokenRefresh` accepts only boolean/string true | PASS | same suite |
 
 ## C01 / KR-01 — enrollment cancellation and finalization
