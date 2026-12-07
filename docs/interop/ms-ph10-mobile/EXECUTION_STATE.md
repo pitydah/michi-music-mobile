@@ -14,13 +14,13 @@ adversarial audit, exact-HEAD CI and consolidated APK are still pending.
 ## Git
 
 - Branch: `fix/r1732-physical-pairing-recovery`
-- Local HEAD: `31d4c5ce` (tests, KR-22 evidence, WBS v2)
+- Local HEAD: `95cd7491` (G03 legacy/QR fencing + corrupt-roster suppression)
 - Functional commit: `5d55996b` (KR-15–21 + KR-23)
 - Remote HEAD: `7f98a046` (MS-PH10.3 documentation; MS-PH10.4 not pushed yet)
 - Base master: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
 - PR #36: OPEN, draft, not merged
 - Working tree: documentation edits in progress; production fixes committed
-- MS-PH10.4 commits: `5d55996b`, `31d4c5ce`
+- MS-PH10.4 commits: `5d55996b` (production), `31d4c5ce` (tests/KR-22 evidence/WBS v2), `dffdd24d` (docs), `95cd7491` (G03 legacy/QR/roster)
 
 ## Completed this sprint
 

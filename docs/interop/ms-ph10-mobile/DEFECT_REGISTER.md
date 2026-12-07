@@ -64,6 +64,14 @@ independently rechecked), NOT_A_DEFECT (closed with rationale).
   roles, and trusted-enrollment/token-binding suites cover wrong Home, root,
   source, type, scheme and nonce. No implicit permissions found.
 
+## D-036 — Legacy/QR stale activation and corrupt-registry roster (G03)
+
+- Severity: P0. Status: FIXED in `95cd7491`.
+- Finding: the legacy PIN and canonical QR confirmation paths persisted a server-confirmed credential and then activated the server, connection and pairing flow without an epoch fence; a cancel or newer attempt could be overwritten. The device roster also treated a corrupt registry read as an empty registry and offered verified peers as unpaired.
+- Fix: both paths capture the pairing epoch, always persist the credential, and activate only when the operation is still current; stale persistence failures do not mutate global state or callbacks. The QR path uses structured `canonicalPairingFailure`, closes its temporary client and rejects cancellation cleanly. The roster consults typed `readState` and suppresses discovered-as-unpaired rows when storage is corrupt or unavailable.
+- Evidence: `SyncViewModelTest` 50/50, `LinkDeviceRosterProjectorTest` 20/20, targeted run 0016 exit 0; commit `95cd7491`.
+- Acceptance: a cancelled or superseded legacy/QR operation cannot change the active server, connection, peer or flow; a corrupt registry cannot invite pairing.
+
 ## BLOCKED_CONTRACT
 
 - C05/KR-03 remote pairing reconciliation: Mobile cannot query or cancel a

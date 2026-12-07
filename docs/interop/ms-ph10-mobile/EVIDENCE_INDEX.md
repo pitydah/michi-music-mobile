@@ -261,3 +261,16 @@ KR-15→D-026/A01+D04, KR-16→D-027/A07, KR-17→D-028/D03, KR-18→D-029/D02+D
 ### Pending at this checkpoint
 
 Broad JVM regression, second adversarial audit, exact-HEAD CI, consolidated APK and the final MS-PH10.4 report remain open.
+
+## MS-PH10.4 G03 update (2026-12-07)
+
+- Local HEAD: `95cd7491` (G03 legacy/QR fencing + corrupt-roster suppression).
+- MS-PH10.4 commits: `5d55996b` (KR-15–21 + KR-23), `31d4c5ce`
+  (KR-15 expanded tests, K20.1/K20.2 evidence, WBS v2), `dffdd24d`
+  (KR-24 docs), `95cd7491` (KR-20 roster read truth; legacy PIN and
+  canonical QR activation fences).
+- Targeted run 0016: `LinkDeviceRosterProjectorTest` 20/20,
+  `SyncViewModelTest` 50/50, `MichiLinkTrustControllerTest` 33/33,
+  `HomeEnrollmentCoordinatorTest` 23/23, `PairingDiagnosticsTest` 8/8.
+- Remote HEAD remains `7f98a046` until the MS-PH10.4 push; the earlier
+  table above describes the pre-G03 revision and is retained as history.
