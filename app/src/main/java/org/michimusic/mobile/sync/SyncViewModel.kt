@@ -1191,12 +1191,17 @@ class SyncViewModel(
 
 
     private fun startLegacyPairing(client: LinkClient, username: String, password: String, peer: DiscoveredPeer?) {
+        // G03/KR-15: the legacy exchange has the same late-response hazard as
+        // the canonical confirm. Capture the operation epoch before the first
+        // network call and fence every activation below.
+        val operationEpoch = pairingEpoch.get()
         viewModelScope.launch {
             client.pairStartLegacy(
                 alias = android.os.Build.MODEL,
                 deviceModel = android.os.Build.MODEL,
                 clientDeviceId = clientId,
             ).onSuccess { startResp ->
+                if (operationEpoch != pairingEpoch.get()) return@launch
                 pendingPairingId = startResp.pairingId
                 _pairStartResponse.value = startResp
                 _connectionState.value = SyncConnectionState.PAIRING
@@ -1242,12 +1247,19 @@ class SyncViewModel(
                         pairedClientDeviceId = assignedClientId,
                     )
                     if (!registry.saveDevice(device)) {
-                        _error.value = "El servidor confirmó la vinculación, pero la credencial " +
-                            "no se pudo guardar en el almacenamiento seguro. No se reintentó " +
-                            "automáticamente."
-                        _connectionState.value = SyncConnectionState.ERROR
+                        if (operationEpoch == pairingEpoch.get()) {
+                            _error.value = "El servidor confirmó la vinculación, pero la credencial " +
+                                "no se pudo guardar en el almacenamiento seguro. No se reintentó " +
+                                "automáticamente."
+                            _connectionState.value = SyncConnectionState.ERROR
+                        }
                         return@confirm
                     }
+                    // The credential above is a legitimate server-confirmed
+                    // durable effect even if the human cancelled while the HTTP
+                    // call was in flight. Activation, scheduling and UI belong
+                    // only to the still-current attempt.
+                    if (operationEpoch != pairingEpoch.get()) return@confirm
                     schedulePeriodicSyncIfEnabled()
 
                     client.deviceToken = effectiveToken
@@ -1264,11 +1276,15 @@ class SyncViewModel(
                         message = "Vinculado; falta una operación protegida",
                     )
                 }.onFailure { e ->
-                    handlePairingFailure(Result.failure<Any>(e))
+                    if (operationEpoch == pairingEpoch.get()) {
+                        handlePairingFailure(Result.failure<Any>(e))
+                    }
                 }
             }.onFailure { e ->
-                _error.value = "Error al iniciar emparejamiento: ${e.message}"
-                _connectionState.value = SyncConnectionState.ERROR
+                if (operationEpoch == pairingEpoch.get()) {
+                    _error.value = "Error al iniciar emparejamiento: ${e.message}"
+                    _connectionState.value = SyncConnectionState.ERROR
+                }
             }
         }
     }
@@ -2461,14 +2477,18 @@ class SyncViewModel(
 
         val canonicalQr = result.getOrThrow()
 
-
+        // KR-15/G03: a QR confirmation is another non-idempotent pairing
+        // operation. Capture its epoch before the request and only activate the
+        // server when this attempt is still the current one.
+        val operationEpoch = pairingEpoch.get()
+        var qrClient: LinkClient? = null
         viewModelScope.launch {
             try {
                 val url = canonicalQr.endpoint
                 val client = LinkClient(
                     baseUrl = url,
                     clientDeviceId = identity.michiId
-                )
+                ).also { qrClient = it }
                 
                 val req = org.michimusic.link.dto.PairConfirmRequestDto(
                     sessionId = canonicalQr.sessionId,
@@ -2507,12 +2527,23 @@ class SyncViewModel(
                         pairedClientDeviceId = assignedClientId,
                     )
                     if (!registry.saveDevice(device)) {
-                        onResult(
-                            false,
-                            "El servidor confirmó la vinculación, pero la credencial no se " +
-                                "pudo guardar en el almacenamiento seguro. No se reintentó " +
-                                "automáticamente.",
-                        )
+                        // The server confirmed and the credential exists remotely,
+                        // but this device could not store it. A stale attempt must
+                        // not surface an error over a newer pairing context.
+                        if (operationEpoch == pairingEpoch.get()) {
+                            onResult(
+                                false,
+                                "El servidor confirmó la vinculación, pero la credencial no se " +
+                                    "pudo guardar en el almacenamiento seguro. No se reintentó " +
+                                    "automáticamente.",
+                            )
+                        }
+                        return@onSuccess
+                    }
+                    if (operationEpoch != pairingEpoch.get()) {
+                        // Durable credential is kept for reconciliation, but the
+                        // cancelled/superseded attempt must not activate a server,
+                        // schedule work or notify the active consumer.
                         return@onSuccess
                     }
                     schedulePeriodicSyncIfEnabled()
@@ -2529,16 +2560,26 @@ class SyncViewModel(
                     )
                     onResult(true, "Dispositivo vinculado correctamente")
                 }.onFailure { err ->
-                    val msg = when {
-                        err.message?.contains("404") == true -> "Código QR expirado o no encontrado"
-                        err.message?.contains("401") == true -> "Permiso denegado por el servidor"
-                        err.message?.contains("Connect") == true -> "No se pudo conectar con el servidor"
-                        else -> "Error de vinculación: ${err.message ?: "Intenta de nuevo"}"
+                    // KR-21/G03: classify from the typed exception, never from
+                    // substrings in a server-controlled message.
+                    val (phase, genericMessage) = canonicalPairingFailure(err)
+                    val msg = if (phase == PairingFlowPhase.EXPIRED) {
+                        "Código QR expirado o no encontrado"
+                    } else {
+                        genericMessage
                     }
-                    onResult(false, msg)
+                    if (operationEpoch == pairingEpoch.get()) {
+                        onResult(false, msg)
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                onResult(false, "Error interno: ${e.message}")
+                if (operationEpoch == pairingEpoch.get()) {
+                    onResult(false, "No se pudo completar la vinculación por QR.")
+                }
+            } finally {
+                qrClient?.close()
             }
         }
     }
