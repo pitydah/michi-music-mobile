@@ -1,8 +1,9 @@
 # MS-PH10 Mobile — Execution State
 
 Updated: 2026-12-06 (MS-PH10.3 blocks A–H complete for all realizable work;
-final docs commit pending push; exact-HEAD CI `47725625167` is 9/9; APK 967
-verified; physical H03 BLOCKED_DEVICE and H20 NO-GO)
+final docs delivered on the branch; exact-HEAD CI `47725625167` on functional
+head `4257549c` is 9/9; APK 967 verified; physical H03 BLOCKED_DEVICE and H20
+NO-GO)
 
 ## Active phase
 
@@ -14,11 +15,11 @@ remains blocked by device availability, and H20 retains NO-GO.
 ## Git
 
 - Branch: `fix/r1732-physical-pairing-recovery`
-- Local HEAD: `4257549c` (functional head) + final documentation commit pending
-- Remote HEAD: `4257549c` (sprint commits pushed with user approval)
+- Local HEAD: functional head `4257549c`; final documentation commit on the branch
+- Remote HEAD: functional head `4257549c`; final documentation commit pushed with user approval
 - Base master: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
 - PR #36: OPEN, draft, not merged
-- Working tree: final documentation and APK evidence updates
+- Working tree: clean; documentation and APK evidence committed
 - Sprint commits: `0424aee0`, `c25f973a`, `6b3b4e1f`, `11ae8b68`,
   `ca291ac9`, `5fc37afc`, `9a3e1afa`, `051e4586`, `bb03793f`, `6bd54d4c`,
   `6a586c48`, `2cc0f07d`, `4257549c`
@@ -58,18 +59,18 @@ remains blocked by device availability, and H20 retains NO-GO.
   record it already read; a replaced certificate is reported as an identity
   change before signature judgement.
 
-## Next executable task
+## Completion state
 
 1. Broad 0023 on final `4257549c` is recorded: normal variant had no failing
    suite; only `R1732PinLabTest` on F-Droid hit the real lab's `RateLimited(60s)`
    (environment; isolated retry 0019 passed). G02 is closed with that caveat.
-2. Verify exact-head CI `47725625167` on `4257549c` reaches 9/9 success
-   (Lint, Unit Normal, Unit F-Droid, Room, Build Normal, Build F-Droid,
-   Instrumented API 36, UI7 Release Gate, Quality Gate). Do not merge PR #36.
-3. Build the consolidated APK (natural versionCode 967, four variants), verify
-   SHA-256/signature/CA/upgrade, preserve APK 952 and earlier.
+2. Exact-head CI `47725625167` on `4257549c` is 9/9 success (Lint, Unit Normal,
+   Unit F-Droid, Room, Build Normal, Build F-Droid, Instrumented API 36, UI7
+   Release Gate, Quality Gate). PR #36 remains draft and unmerged.
+3. Consolidated APK 967 built and verified (natural versionCode 967, four
+   variants), SHA-256/signature/CA/upgrade checked; APK 952 and earlier preserved.
 4. Final docs reconciliation (WBS progress, evidence index, APK delivery,
-   final report) with the exact HEAD/CI/APK triple.
+   final report) completed with the exact functional HEAD/CI/APK triple.
 5. Physical matrix remains BLOCKED_DEVICE; H20 remains NO-GO.
 
 ## Tests
