@@ -37,7 +37,11 @@ open class LinkDiscovery(
     }
 
     private val json = Json { ignoreUnknownKeys = true }
-    private val peerLastSeen = mutableMapOf<String, Long>()
+    // D01/D07: the receive loop, stale sweep/stop paths and tests may touch
+    // this map from different threads; a plain HashMap can corrupt under that
+    // race and duplicate or lose a peer. ConcurrentMap keeps the observation
+    // ledger safe without widening the public API.
+    private val peerLastSeen = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val signedSecurity = LinkSignedAnnounceSecurity()
 
     private val _peers = MutableStateFlow<Map<String, DiscoveredPeer>>(emptyMap())
