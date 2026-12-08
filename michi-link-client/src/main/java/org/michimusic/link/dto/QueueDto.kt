@@ -36,6 +36,9 @@ data class QueueDto(
     /** Parallel to [tracks]; empty when the producer did not expose item ids. */
     @SerialName("item_ids") val itemIds: List<String> = emptyList(),
     @SerialName("item_positions") val itemPositions: List<Int> = emptyList(),
+    // UI9-46 queue evidence is a runtime projection; never serialized back.
+    @kotlinx.serialization.Transient val ui9Revision: UI9QueueRevision? = null,
+    @kotlinx.serialization.Transient val ui9CurrentItemId: String? = null,
 ) {
     fun itemIdAt(index: Int): String? =
         items.getOrNull(index)?.id?.takeIf { it.isNotBlank() }
