@@ -1,5 +1,10 @@
 # MS-PH10 Mobile — Execution State
 
+> **Master Bunker 01 (2026-12-08):** `master` is now the canonical development
+> branch. The `fix/r1732-physical-pairing-recovery` and PR #36 references below
+> are historical; MS-PH10.5 work, APK 990 and the current state live in
+> `docs/development/MASTER_BUNKER_STATE.md` and `APK_DELIVERY.md`.
+
 Updated: 2026-12-07 (MS-PH10.4 corrective sprint in progress; the MS-PH10.3
 "complete" declaration is reopened by KR-15–KR-24 and will only be replaced by
 evidence on the new revision)
