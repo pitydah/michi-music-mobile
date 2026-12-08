@@ -1,12 +1,33 @@
 # MS-PH10 Mobile — APK Delivery
 
-The current canonical candidate is versionCode 985, built from `master` at
-`01de1a32` (functional through the KR-25–KR-29 corrections). APK 976 is the
-previous MS-PH10.4 reference; 967 is the MS-PH10.3 reference; 952 is the earlier
-functional reference (D-011); 950, 947, 945, 943 and 941 are historical and
-remain preserved untouched.
+The current canonical candidate is versionCode 990, built from `master` at
+`50187816` (KR-25–KR-29, including the AirCat verified-credential correction).
+APK 985 is the previous MS-PH10.5 candidate; 976 is the MS-PH10.4 reference;
+967 is the MS-PH10.3 reference; 952 is the earlier functional reference (D-011);
+950, 947, 945, 943 and 941 remain preserved untouched.
 
-## Current canonical reference: versionCode 985
+## Current canonical reference: versionCode 990
+
+- Source HEAD: `50187816` (`master`, exact-HEAD CI 9/9)
+- Package: `org.michimusic.mobile.debug`
+- versionName: `0.1.0-alpha` (Normal/ZimaOS/lab), `0.1.0-alpha-fdroid`
+- Signer SHA-256: `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`
+- Directory: `build/verification/ms-ph105-990/`
+- Upgrade: versionCode 990 > 985 > 976 > 967 > 952, same package/signer;
+  `adb install -r` preserves user data. Normal/F-Droid embed no lab CA.
+
+| Variant | File | Bytes | SHA-256 | Embedded CA |
+|---|---|---|---|---|
+| Normal | `app-normal-debug-990.apk` | 264,290,734 | `6f69ccdb204c6fd7ff241f9795e77f3830074f899b3af53bbf914314aadaf68b` | none |
+| F-Droid | `app-fdroid-debug-990.apk` | 259,435,808 | `9628716a1dfd74c5e2a677b23023fb6b2642c81a0191a708d9f630ec7ed004c8` | none |
+| Normal + ZimaOS CA | `app-normal-debug-zimaos-ca-990.apk` | 264,290,804 | `977a286da0c25dbe2dba11384d436ff46d56ef6b2289a308ee7ee60bc9de1590` | `43f51795…1438` |
+| Normal + frozen lab CA | `app-normal-debug-frozen-lab-ca-990.apk` | 264,290,804 | `4bb2afec8dda60243b4a5e663cdc393928d55fc82a2937518421d3e5e4bd904a` | `71cb5fef…1164` |
+
+All four report versionCode 990 and signer `ffc9339e…`. Extracted CA hashes match
+ZimaOS `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438`
+and frozen lab `71cb5fefef9a469f08b8b2a9ea2ee81294e9ffe23365c6aa5b9526c3cd721164`.
+
+## Previous candidate: versionCode 985
 
 - Source HEAD: `01de1a32` (`master`, KR-25–KR-29)
 - Package: `org.michimusic.mobile.debug`

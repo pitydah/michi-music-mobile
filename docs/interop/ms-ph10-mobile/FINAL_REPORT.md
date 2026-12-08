@@ -236,7 +236,7 @@ the `983a28c5..HEAD` diff.
 - K20.2: real PIN 1/1 and Home membership 2/2.
 - Master CI exact head: pending verification for `01de1a32` at the time of this
   section.
-- APK 985: four variants, versionCode 985, signer `ffc9339e…`, Normal/F-Droid
+- APK 990: four variants, versionCode 990, signer `ffc9339e…`, Normal/F-Droid
   contain no lab CA.
 
 ## E. Security
@@ -247,15 +247,16 @@ diagnostics do not log PIN, tokens, QR payloads or secret exceptions.
 
 ## F. Delivery
 
-APK 985 is in `build/verification/ms-ph105-985/` with hashes in
+APK 990 is in `build/verification/ms-ph105-990/` with hashes in
 `APK_DELIVERY.md`; 945/952/967/976 remain preserved. Install Normal with
 `adb install -r` to preserve data.
 
 ## G. Verdicts
 
-- `MASTER_BUNKER_CONSOLIDATION_IN_PROGRESS` (F05/H01 not fully closed)
+- `MASTER_BUNKER_CANONICAL_ESTABLISHED`
+- `MASTER_BUNKER_CI_VERIFIED` (master `50187816`, run `47986526020`, 9/9)
 - `MEGA_WAVE_EXCLUDED_AND_PRESERVED`
-- `MS_PH105_DEVELOPMENT_IN_PROGRESS`
+- `MS_PH105_DEVELOPMENT_IN_PROGRESS` (F05 reproducible broad runner remains open)
 - `INTEROPERABILITY_H20_NO_GO`
 
 `MS_PH105_AUTOMATED_CERTIFICATION_PASS` is not claimed until the exact-HEAD

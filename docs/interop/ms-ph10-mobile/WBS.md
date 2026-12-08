@@ -175,7 +175,7 @@ Realizable completion is not claimed while F05 and H01 are open.
 
 ### Version 3 delivery update
 
-- H12: APK 985 built from `master` `01de1a32`, all four variants, versionCode 985,
+- H12: APK 990 built from `master` `50187816`, all four variants, versionCode 990,
   same signer; hashes in `APK_DELIVERY.md`. This is a development candidate, not
   physical certification.
 - H01 remains IN_PROGRESS until the final exact-HEAD CI, APK and documentation

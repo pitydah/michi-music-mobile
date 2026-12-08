@@ -13,7 +13,8 @@ Updated: 2026-12-08 (Master Bunker 01 / MS-PH10.5 in progress)
 - KR-25/26/28/29 commit: `6fa90ddc`
 - KR-27 commit: `b423b80c`
 - KR-29 test/documentation commit: `01de1a32`
-- Current functional HEAD `01de1a32`; canonical APK 985 built from it.
+- AirCat verified-credential and fixture commits: `fd99c807`, `8f526bc2`, `50187816`
+- Current functional HEAD `50187816`; exact-HEAD CI 9/9; canonical APK 990 built from it.
 
 ## Integrated
 
@@ -58,8 +59,8 @@ The six local refs with exclusive commits (`fix/mf-p1-recovery-resume`, `fix/mf0
 - KR-27 registry/ConnectionManager tests: exit 0.
 - K20.1: `R1732PinLabTest` + `R1732HomeMembershipLabTest` exit 0 (real lab).
 - K20.2: `R1732PinLabTest` + `R1732HomeMembershipLabTest` exit 0 (real lab).
-- Master CI: exact-HEAD run for `01de1a32` was in progress at the last check. Verify the final tip before claiming master CI.
-- APK 985 built from `01de1a32`: Normal, F-Droid, ZimaOS CA and frozen-lab CA; all share signer `ffc9339e…`, versionCode 985, package `org.michimusic.mobile.debug`; Normal/F-Droid contain no lab CA. Hashes in `docs/interop/ms-ph10-mobile/APK_DELIVERY.md`.
+- Master CI `47986526020` on `50187816`: all nine jobs success.
+- APK 990 built from `50187816`: Normal, F-Droid, ZimaOS CA and frozen-lab CA; all share signer `ffc9339e…`, versionCode 990, package `org.michimusic.mobile.debug`; Normal/F-Droid contain no lab CA. Hashes in `docs/interop/ms-ph10-mobile/APK_DELIVERY.md`.
 
 ## External dependencies
 
