@@ -65,4 +65,52 @@ class HomePairingDecisionTest {
             ),
         )
     }
+
+    @Test
+    fun `unreadable membership storage never recommends a new QR`() {
+        assertEquals(
+            HomePairingRoute.HOME_SESSION_RETRY,
+            decideHomePairingRoute(
+                hasAnchor = true,
+                membershipRead = MembershipRead.Corrupt,
+                revoked = false,
+                protectedOperationVerified = false,
+            ),
+        )
+        assertEquals(
+            HomePairingRoute.HOME_SESSION_RETRY,
+            decideHomePairingRoute(
+                hasAnchor = true,
+                membershipRead = MembershipRead.StorageUnavailable,
+                revoked = false,
+                protectedOperationVerified = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `absent membership still requires a fresh Home QR`() {
+        assertEquals(
+            HomePairingRoute.HOME_ENROLLMENT_QR,
+            decideHomePairingRoute(
+                hasAnchor = true,
+                membershipRead = MembershipRead.Absent,
+                revoked = false,
+                protectedOperationVerified = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `revocation wins over unreadable membership storage`() {
+        assertEquals(
+            HomePairingRoute.HOME_MEMBERSHIP_REVOKED,
+            decideHomePairingRoute(
+                hasAnchor = true,
+                membershipRead = MembershipRead.Corrupt,
+                revoked = true,
+                protectedOperationVerified = true,
+            ),
+        )
+    }
 }

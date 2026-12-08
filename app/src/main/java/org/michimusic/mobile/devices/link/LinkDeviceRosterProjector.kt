@@ -9,6 +9,7 @@ import org.michimusic.core.models.DiscoveredPeer
 import org.michimusic.core.models.SyncConnectionState
 import org.michimusic.core.models.UnifiedDevice
 import org.michimusic.core.devices.AirCatCapabilityPolicy
+import org.michimusic.link.PairedDeviceRead
 import org.michimusic.link.PairedDeviceRegistry
 
 /** Pure roster projection with no sockets, pairing or credential exposure. */
@@ -21,7 +22,16 @@ internal class LinkDeviceRosterProjector(
         peers: List<DiscoveredPeer>,
         connectionStates: Map<String, SyncConnectionState>,
     ): List<UnifiedDevice> {
+        // KR-20: a corrupt/unreadable registry is not an empty registry. Use
+        // the typed read; when it fails, keep the last confirmed snapshot and
+        // never append discovered peers as "unpaired" (that would invite a
+        // destructive re-pairing while credentials may still exist).
         val registered = registry.getAllDevices()
+        // KR-20: getAllDevices() refreshes the typed read state. A corrupt or
+        // unreadable registry may still return the last confirmed snapshot; it
+        // must never be treated as "no devices" or the discovered peers would
+        // be offered as new pairings.
+        val registryRead = runCatching { registry.readState.value }.getOrNull()
         val unified = mutableListOf<UnifiedDevice>()
 
         registered.forEach { reg ->
@@ -81,6 +91,11 @@ internal class LinkDeviceRosterProjector(
                     ),
                 )
             )
+        }
+        if (registryRead is PairedDeviceRead.Corrupt ||
+            registryRead is PairedDeviceRead.Unavailable
+        ) {
+            return unified
         }
 
         peers.filter { candidate ->

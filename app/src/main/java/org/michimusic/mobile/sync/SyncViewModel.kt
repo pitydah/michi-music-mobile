@@ -40,6 +40,7 @@ import org.michimusic.mobile.devices.home.HomeEnrollmentSurfacePhase
 import org.michimusic.mobile.devices.home.HomeMembershipStore
 import org.michimusic.mobile.devices.home.HomeSessionState
 import org.michimusic.mobile.devices.home.projectHomeEnrollment
+import org.michimusic.mobile.diagnostics.PairingDiagnostics
 
 
 import org.michimusic.link.PairedDeviceRegistry
@@ -117,6 +118,9 @@ class SyncViewModel(
     private val airCatHomeTrust: org.michimusic.mobile.devices.aircat.AirCatHomeAuthorityProvider? = null,
     private val homeSessionAuthority: org.michimusic.mobile.devices.home.HomeSessionAuthority? = null,
     private val nsdDiscovery: MichiNsdDiscovery? = null,
+    /** Testable transport seam; production always uses the pinned real client. */
+    private val pairingClientFactory: (baseUrl: String, clientDeviceId: String) -> LinkClient =
+        { baseUrl, clientDeviceId -> LinkClient(baseUrl, clientDeviceId) },
     // A68-08: releasing the multicast socket must survive this ViewModel's death,
     // so the coordinator tears down on its own scope. Production uses IO; a test
     // that drives discovery deterministically passes its own scheduler.
@@ -321,31 +325,53 @@ class SyncViewModel(
                 devices.mapNotNull { device ->
                     if (!device.isPaired && !device.accessState.homeAuthorized) return@mapNotNull null
                     val canonical = device.canonicalMichiId?.takeIf { it.isNotBlank() }
-                    val anchor = canonical?.let {
-                        runCatching { airCatHomeTrust?.anchorForSource(it) }.getOrNull()
+                    val anchorRead = canonical?.let {
+                        runCatching { airCatHomeTrust?.anchorForSource(it) }
                     }
+                    val anchorReadFailed = anchorRead?.isFailure == true
+                    val anchor = anchorRead?.getOrNull()
                     // Legacy pairing without Home/AirCat keeps its existing
                     // surface; the enrollment projection is not a new badge.
                     if (anchor == null && !device.accessState.homeAuthorized &&
                         !org.michimusic.core.devices.AirCatCapabilityPolicy.hasFeature(device.features)
                     ) return@mapNotNull null
-                    val pending = anchor?.let {
-                        runCatching { homeMembershipStore.loadPending(it.homeId) }.getOrNull()
+                    val pendingRead = anchor?.let {
+                        try {
+                            homeMembershipStore.readPendingState(it.homeId)
+                        } catch (error: Exception) {
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            org.michimusic.mobile.devices.home.PendingRead.StorageUnavailable
+                        }
                     }
-                    val membership = anchor?.let {
-                        runCatching { homeMembershipStore.loadMembership(it.homeId) }.getOrNull()
+                    val membershipRead = anchor?.let {
+                        try {
+                            homeMembershipStore.readMembershipState(it.homeId)
+                        } catch (error: Exception) {
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            org.michimusic.mobile.devices.home.MembershipRead.StorageUnavailable
+                        }
                     }
                     val lastOutcome = anchor?.let {
                         runCatching { homeMembershipStore.loadLastOutcome(it.homeId) }.getOrNull()
                     }
+                    // C06/KR-05: corrupt or unreadable durable state is a trust
+                    // failure, never an absence that invites a new enrollment.
+                    val storageFailure =
+                        anchorReadFailed ||
+                            pendingRead is org.michimusic.mobile.devices.home.PendingRead.Corrupt ||
+                            pendingRead is org.michimusic.mobile.devices.home.PendingRead.StorageUnavailable ||
+                            membershipRead is org.michimusic.mobile.devices.home.MembershipRead.Corrupt ||
+                            membershipRead is org.michimusic.mobile.devices.home.MembershipRead.StorageUnavailable
                     val phase = projectHomeEnrollment(
                         revoked = device.isRevoked,
-                        trustFailure = false,
+                        trustFailure = storageFailure,
                         tlsReady = device.serverTlsReady,
                         hasVerifiedIdentity = canonical != null,
                         hasAnchor = anchor != null,
-                        hasPendingRequest = pending != null,
-                        hasMembership = membership != null,
+                        hasPendingRequest =
+                            pendingRead is org.michimusic.mobile.devices.home.PendingRead.Found,
+                        hasMembership =
+                            membershipRead is org.michimusic.mobile.devices.home.MembershipRead.Found,
                         homeAuthorized = device.accessState.homeAuthorized,
                         authenticated = device.accessState.authenticated,
                         sessionPhase = session.takeIf { it.homeId == anchor?.homeId }?.phase,
@@ -534,10 +560,10 @@ class SyncViewModel(
 
 
         stopDiscovery()
-        currentClient = LinkClient(
+        installClient(LinkClient(
             baseUrl = "http://${peer.ip}:${peer.port}",
             clientDeviceId = clientId,
-        )
+        ))
 
 
         viewModelScope.launch {
@@ -589,7 +615,7 @@ class SyncViewModel(
         _connectionState.value = SyncConnectionState.CONNECTING
         val baseUrl = "http://${peer.ip}:${peer.port}"
         val client = LinkClient(baseUrl = baseUrl, clientDeviceId = clientId)
-        currentClient = client
+        installClient(client)
 
 
         viewModelScope.launch {
@@ -628,8 +654,10 @@ class SyncViewModel(
 
     /**
      * MIM07/M1: verify the public identity and classify the only viable flow
-     * before any surface opens a PIN dialog. In R1.7.2 `/pair/start` is
-     * administrator-only; Mobile must never attempt it anonymously.
+     * before any surface opens a PIN dialog. R1.7.3.2 exposes a public
+     * `POST /api/v1/pair/start`; Home remains preferred, and a compatible
+     * SERVER_CODE Micro Server is offered an explicit PIN choice. Preparation
+     * never starts that session by itself.
      */
     fun preparePairingDetailed(
         peer: DiscoveredPeer,
@@ -666,7 +694,7 @@ class SyncViewModel(
                 baseUrl = "$scheme://${formatPairingHost(peer.ip)}:${peer.port}",
                 clientDeviceId = identity.michiId,
             )
-            currentClient = client
+            installClient(client)
             val infoResult = client.getServerInfo()
             val serverInfo = infoResult.getOrNull()
             if (serverInfo == null) {
@@ -762,7 +790,7 @@ class SyncViewModel(
                         if (currentClient === client) currentClient = null
                         return@launch
                     }
-                    val action = when (route) {
+                    val homeAction = when (route) {
                         org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE ->
                             PairingNextAction.CONNECTED
                         org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY ->
@@ -772,25 +800,44 @@ class SyncViewModel(
                         org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR ->
                             PairingNextAction.HOME_ENROLLMENT_QR
                     }
+                    val pinCapability = if (
+                        route == org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR
+                    ) {
+                        ServerPinCapabilityPolicy.evaluate(
+                            service = serverInfo.service,
+                            strategy = serverInfo.effectiveAuthStrategy,
+                            apiVersion = serverInfo.apiVersion,
+                            declaration = serverInfo.featureDeclaration("pair_start_v1"),
+                        )
+                    } else {
+                        null
+                    }
+                    val pinAlternative = pinCapability?.isAttemptable == true
                     if (route == org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE) {
                         _connectionState.value = SyncConnectionState.CONNECTED
                     }
                     PairingPreparation(
                         PairingStrategy.HOME_MEMBERSHIP, serverInfo.effectiveName,
-                        action,
+                        homeAction,
                         serverMichiId = remoteMichiId,
                         homeId = serverInfo.michiHomeId,
                         tlsReady = serverInfo.tlsReady,
-                        message = when (route) {
-                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE ->
+                        message = when {
+                            pinAlternative ->
+                                "Home es la modalidad recomendada y sigue disponible. " +
+                                    "También podés iniciar una sesión PIN convencional; " +
+                                    "la capacidad PIN no está anunciada de forma explícita."
+                            route == org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_REUSE ->
                                 "Membresía y sesión Home verificadas; no hace falta un QR nuevo."
-                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY ->
+                            route == org.michimusic.mobile.devices.home.HomePairingRoute.HOME_SESSION_RETRY ->
                                 "Ya existe una membresía Home. No se pide otro QR; reintentá la sesión Home desde el detalle del dispositivo."
-                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_MEMBERSHIP_REVOKED ->
+                            route == org.michimusic.mobile.devices.home.HomePairingRoute.HOME_MEMBERSHIP_REVOKED ->
                                 "La membresía Home fue revocada; necesitás un QR administrativo nuevo."
-                            org.michimusic.mobile.devices.home.HomePairingRoute.HOME_ENROLLMENT_QR ->
+                            else ->
                                 "Este servidor requiere Home. Escaneá el QR administrativo Home; no se usa PIN legacy."
                         },
+                        pinCapability = pinCapability,
+                        pinAlternative = pinAlternative,
                     )
                 }
                 client.close()
@@ -855,12 +902,26 @@ class SyncViewModel(
                 )
                 return@launch
             }
+            val canonicalPinCapability = ServerPinCapabilityPolicy.evaluate(
+                service = serverInfo.service,
+                strategy = strategy,
+                apiVersion = serverInfo.apiVersion,
+                declaration = serverInfo.featureDeclaration("pair_start_v1"),
+            )
+            val canonicalPinAttemptable = canonicalPinCapability.isAttemptable
             val prep = when {
+                strategy == PairingStrategy.SERVER_CODE && canonicalPinAttemptable -> PairingPreparation(
+                    strategy, serverInfo.effectiveName, PairingNextAction.SERVER_PIN,
+                    serverMichiId = remoteMichiId,
+                    tlsReady = serverInfo.tlsReady,
+                    message = "Este servidor admite iniciar una sesión PIN. Elegí PIN para abrirla o escaneá el QR legacy si preferís el flujo administrativo.",
+                    pinCapability = canonicalPinCapability,
+                )
                 strategy == PairingStrategy.SERVER_CODE && microServer -> PairingPreparation(
                     strategy, serverInfo.effectiveName, PairingNextAction.LEGACY_ADMIN_QR,
                     serverMichiId = remoteMichiId,
                     tlsReady = serverInfo.tlsReady,
-                    message = "R1.7.2 exige que el administrador genere el QR legacy. Escanealo desde la WebUI; Mobile no llama /pair/start anónimo.",
+                    message = "Este Micro Server no anuncia el inicio de pairing canónico. Escaneá el QR legacy generado por su administrador.",
                 )
                 strategy == PairingStrategy.SERVER_CODE -> PairingPreparation(
                     strategy, serverInfo.effectiveName, PairingNextAction.LEGACY_ADMIN_QR,
@@ -928,13 +989,16 @@ class SyncViewModel(
         val revokedNow = state.phase ==
             org.michimusic.mobile.devices.home.HomeSessionPhase.REVOKED &&
             (state.homeId.orEmpty().isBlank() || state.homeId == anchor.homeId)
-        val membership = runCatching {
-            homeMembershipStore.loadMembership(anchor.homeId)
-        }.getOrNull() != null
-        if (!membership) {
+        val membershipRead = try {
+            homeMembershipStore.readMembershipState(anchor.homeId)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            org.michimusic.mobile.devices.home.MembershipRead.StorageUnavailable
+        }
+        if (membershipRead !is org.michimusic.mobile.devices.home.MembershipRead.Found) {
             return org.michimusic.mobile.devices.home.decideHomePairingRoute(
                 hasAnchor = true,
-                hasMembership = false,
+                membershipRead = membershipRead,
                 revoked = revokedNow,
                 protectedOperationVerified = false,
             )
@@ -986,6 +1050,8 @@ class SyncViewModel(
             tlsReady = prep.tlsReady,
             action = prep.action,
             message = prep.message,
+            pinCapability = prep.pinCapability,
+            pinAlternative = prep.pinAlternative,
         )
         if (prep.action == PairingNextAction.BLOCKED_TLS_NOT_CONFIGURED ||
             prep.action == PairingNextAction.BLOCKED_TLS_UNTRUSTED ||
@@ -1037,6 +1103,17 @@ class SyncViewModel(
     private fun formatPairingHost(host: String): String =
         if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
 
+    /**
+     * Adopts [client] as the active transport and closes the previous one.
+     * Switching the pairing target invalidates the old endpoint: keeping it
+     * open leaked a client and let later operations read a stale base URL.
+     */
+    private fun installClient(client: LinkClient) {
+        val previous = currentClient
+        currentClient = client
+        if (previous != null && previous !== client) previous.close()
+    }
+
     fun startPairing(peer: DiscoveredPeer? = _connectedPeer.value, username: String = "", password: String = "", pin: String = "") {
         confirmPairing(pin = pin, username = username, password = password, peer = peer)
     }
@@ -1067,17 +1144,27 @@ class SyncViewModel(
                 return
             }
             PairingStrategy.SERVER_CODE -> {
-                // R1.7.2 `/pair/start` is admin-only. Mobile has no admin session,
-                // so the only legitimate path is a QR generated by the admin and
-                // claimed through the public endpoint. Never call pairStart here.
-                _error.value = "Este servidor requiere un QR legacy generado por su administrador. No se envía un PIN ni se llama /pair/start sin sesión admin."
-                _pairingFlow.value = _pairingFlow.value.copy(
-                    phase = PairingFlowPhase.WAITING_FOR_LEGACY_QR,
-                    action = PairingNextAction.LEGACY_ADMIN_QR,
-                    message = _error.value.orEmpty(),
-                )
-                _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
-                return
+                // R1.7.3.2 exposes a public pair/start challenge. Never invent a
+                // PIN locally: the server must have opened the session and the
+                // human enters the code it displays.
+                if (pin.isBlank()) {
+                    _error.value = "Ingresá el código PIN que muestra el servidor."
+                    _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
+                    return
+                }
+                if (canonicalPairSession == null) {
+                    _error.value = "No hay una sesión PIN iniciada. Volvé a tocar Vincular y elegí PIN."
+                    _pairingFlow.value = _pairingFlow.value.copy(
+                        phase = PairingFlowPhase.REJECTED,
+                        action = PairingNextAction.SERVER_PIN,
+                        message = _error.value.orEmpty(),
+                    )
+                    _connectionState.value = SyncConnectionState.PAIRING_REQUIRED
+                    return
+                }
+                confirmReceiverPairing(pin) { success, message ->
+                    if (!success) _error.value = message
+                }
             }
             PairingStrategy.RECEIVER_BUTTON -> {
                 if (pin.isBlank()) {
@@ -1104,12 +1191,17 @@ class SyncViewModel(
 
 
     private fun startLegacyPairing(client: LinkClient, username: String, password: String, peer: DiscoveredPeer?) {
+        // G03/KR-15: the legacy exchange has the same late-response hazard as
+        // the canonical confirm. Capture the operation epoch before the first
+        // network call and fence every activation below.
+        val operationEpoch = pairingEpoch.get()
         viewModelScope.launch {
             client.pairStartLegacy(
                 alias = android.os.Build.MODEL,
                 deviceModel = android.os.Build.MODEL,
                 clientDeviceId = clientId,
             ).onSuccess { startResp ->
+                if (operationEpoch != pairingEpoch.get()) return@launch
                 pendingPairingId = startResp.pairingId
                 _pairStartResponse.value = startResp
                 _connectionState.value = SyncConnectionState.PAIRING
@@ -1122,7 +1214,7 @@ class SyncViewModel(
                     clientDeviceId = clientId,
                     alias = android.os.Build.MODEL,
                     deviceModel = android.os.Build.MODEL,
-                ).onSuccess { confirmResp ->
+                ).onSuccess confirm@{ confirmResp ->
                     val effectiveToken = confirmResp.deviceToken.ifEmpty { confirmResp.sessionToken }
                     if (effectiveToken.isBlank()) {
                         _error.value = "El servidor no otorgó un token válido"
@@ -1154,9 +1246,22 @@ class SyncViewModel(
                         identityScheme = serverInfo?.identityScheme ?: "legacy",
                         pairedClientDeviceId = assignedClientId,
                     )
-                    registry.saveDevice(device)
+                    if (!registry.saveDevice(device)) {
+                        if (operationEpoch == pairingEpoch.get()) {
+                            _error.value = "El servidor confirmó la vinculación, pero la credencial " +
+                                "no se pudo guardar en el almacenamiento seguro. No se reintentó " +
+                                "automáticamente."
+                            _connectionState.value = SyncConnectionState.ERROR
+                        }
+                        return@confirm
+                    }
+                    // The credential above is a legitimate server-confirmed
+                    // durable effect even if the human cancelled while the HTTP
+                    // call was in flight. Activation, scheduling and UI belong
+                    // only to the still-current attempt.
+                    if (operationEpoch != pairingEpoch.get()) return@confirm
                     schedulePeriodicSyncIfEnabled()
-                    
+
                     client.deviceToken = effectiveToken
                     client.clientDeviceId = assignedClientId
                     client.pairedClientDeviceId = assignedClientId
@@ -1171,11 +1276,15 @@ class SyncViewModel(
                         message = "Vinculado; falta una operación protegida",
                     )
                 }.onFailure { e ->
-                    handlePairingFailure(Result.failure<Any>(e))
+                    if (operationEpoch == pairingEpoch.get()) {
+                        handlePairingFailure(Result.failure<Any>(e))
+                    }
                 }
             }.onFailure { e ->
-                _error.value = "Error al iniciar emparejamiento: ${e.message}"
-                _connectionState.value = SyncConnectionState.ERROR
+                if (operationEpoch == pairingEpoch.get()) {
+                    _error.value = "Error al iniciar emparejamiento: ${e.message}"
+                    _connectionState.value = SyncConnectionState.ERROR
+                }
             }
         }
     }
@@ -1196,7 +1305,7 @@ class SyncViewModel(
     // M71-07: a late response from a previous preparation must never overwrite a
     // newer pairing attempt for another server.
     private val pairingEpoch = java.util.concurrent.atomic.AtomicLong(0L)
-    @Volatile private var canonicalConfirmInFlight = false
+    @Volatile private var canonicalConfirmEpoch: Long? = null
     @Volatile private var canonicalPairSession: CanonicalPairSession? = null
 
     /**
@@ -1219,6 +1328,16 @@ class SyncViewModel(
         onSessionReady: (Boolean, String) -> Unit,
     ) = beginCanonicalPairing(peer, PairingStrategy.ED25519_CHALLENGE, onSessionReady)
 
+    /**
+     * Opens the canonical public `pair/start` session for a SERVER_CODE Micro
+     * Server after the human explicitly chose PIN. The server still owns the
+     * PIN display and the approval; Mobile never fabricates a code.
+     */
+    fun beginServerPinPairing(
+        peer: DiscoveredPeer,
+        onSessionReady: (Boolean, String) -> Unit,
+    ) = beginCanonicalPairing(peer, PairingStrategy.SERVER_CODE, onSessionReady)
+
     private fun beginCanonicalPairing(
         peer: DiscoveredPeer,
         strategy: PairingStrategy,
@@ -1232,13 +1351,20 @@ class SyncViewModel(
             onSessionReady(false, "Ya hay una vinculación en curso para este dispositivo.")
             return
         }
-        val client = currentClient ?: LinkClient(
-            baseUrl = "${if (peer.transport.equals("https", true)) "https" else "http"}://" +
-                "${formatPairingHost(peer.ip)}:${peer.port}",
-            clientDeviceId = clientId,
-        )
-        if (currentClient == null) currentClient = client
-        requestCanonicalPairStart(client, strategy, peer) {
+        val expectedBaseUrl = "${if (peer.transport.equals("https", true)) "https" else "http"}://" +
+            "${formatPairingHost(peer.ip)}:${peer.port}"
+        val reused = currentClient?.takeIf {
+            it.baseUrl.trimEnd('/').equals(expectedBaseUrl.trimEnd('/'), ignoreCase = true)
+        }
+        val client = reused ?: pairingClientFactory(expectedBaseUrl, clientId).also(::installClient)
+        if (reused != null) currentClient = reused
+        requestCanonicalPairStart(
+            client = client,
+            strategy = strategy,
+            peer = peer,
+            expectedBaseUrl = expectedBaseUrl,
+            expectedServerMichiId = peer.michiId,
+        ) {
             onSessionReady(true, "")
         }
     }
@@ -1266,17 +1392,48 @@ class SyncViewModel(
         client: LinkClient,
         strategy: PairingStrategy,
         peer: DiscoveredPeer?,
+        expectedBaseUrl: String = client.baseUrl,
+        expectedServerMichiId: String = "",
         onStarted: (CanonicalPairSession) -> Unit,
     ) {
         if (!canonicalStartInFlight.compareAndSet(false, true)) return
+        val startEpoch = pairingEpoch.get()
+        val diagnosticsOperation = PairingDiagnostics.newOperationId()
+        val diagnosticsOrigin = peer?.michiId?.takeIf { it.isNotBlank() }
+            ?.let(PairingDiagnostics::originId)
+        val diagnosticsStartedAt = System.nanoTime()
+        fun diagnostics(
+            phase: PairingDiagnostics.Phase,
+            result: PairingDiagnostics.Result,
+            code: String? = null,
+            crypto: PairingDiagnostics.Crypto? = null,
+        ) {
+            PairingDiagnostics.emit(
+                PairingDiagnostics.Event(
+                    operationId = diagnosticsOperation,
+                    phase = phase,
+                    modality = PairingDiagnostics.Modality.PIN,
+                    result = result,
+                    origin = diagnosticsOrigin,
+                    epoch = startEpoch,
+                    method = PairingDiagnostics.HttpMethod.POST,
+                    path = "/api/v1/pair/start",
+                    contractCode = code,
+                    durationMs = (System.nanoTime() - diagnosticsStartedAt) / 1_000_000,
+                    crypto = crypto,
+                ),
+            )
+        }
+        diagnostics(PairingDiagnostics.Phase.PIN_START, PairingDiagnostics.Result.STARTED)
+        _pairingStrategy.value = strategy
         _pairingFlow.value = _pairingFlow.value.copy(
             phase = PairingFlowPhase.STARTING_PAIRING,
             strategy = strategy,
             serverName = peer?.alias ?: _pairingFlow.value.serverName,
-            action = if (strategy == PairingStrategy.RECEIVER_BUTTON) {
-                PairingNextAction.RECEIVER_BUTTON
-            } else {
-                PairingNextAction.ED25519_CHALLENGE
+            action = when (strategy) {
+                PairingStrategy.RECEIVER_BUTTON -> PairingNextAction.RECEIVER_BUTTON
+                PairingStrategy.SERVER_CODE -> PairingNextAction.SERVER_PIN
+                else -> PairingNextAction.ED25519_CHALLENGE
             },
             message = "Iniciando sesión de vinculación…",
         )
@@ -1293,6 +1450,11 @@ class SyncViewModel(
                         phase = PairingFlowPhase.REJECTED,
                         message = _error.value.orEmpty(),
                     )
+                    diagnostics(
+                        PairingDiagnostics.Phase.PIN_START,
+                        PairingDiagnostics.Result.FAILED,
+                        "IDENTITY_UNAVAILABLE",
+                    )
                     return@launch
                 }
                 val nonce = identity.generateNonce()
@@ -1308,6 +1470,33 @@ class SyncViewModel(
                     challengeSignature = signature,
                 )
                 client.pairStart(request).onSuccess { startResp ->
+                    if (
+                        startEpoch != pairingEpoch.get() ||
+                        !client.baseUrl.trimEnd('/').equals(
+                            expectedBaseUrl.trimEnd('/'),
+                            ignoreCase = true,
+                        ) ||
+                        (expectedServerMichiId.isNotBlank() &&
+                            startResp.serverMichiId != expectedServerMichiId)
+                    ) {
+                        if (currentClient === client) {
+                            client.close()
+                            currentClient = null
+                        }
+                        _error.value =
+                            "La respuesta de vinculación no corresponde al servidor seleccionado."
+                        _pairingFlow.value = _pairingFlow.value.copy(
+                            phase = PairingFlowPhase.REJECTED,
+                            message = _error.value.orEmpty(),
+                        )
+                        _connectionState.value = SyncConnectionState.ERROR
+                        diagnostics(
+                            PairingDiagnostics.Phase.PIN_START,
+                            PairingDiagnostics.Result.FAILED,
+                            "SERVER_MISMATCH",
+                        )
+                        return@onSuccess
+                    }
                     if (!identity.verifyServerIdentity(
                             startResp.serverMichiId,
                             startResp.serverPublicKey,
@@ -1320,6 +1509,12 @@ class SyncViewModel(
                             message = _error.value.orEmpty(),
                         )
                         _connectionState.value = SyncConnectionState.ERROR
+                        diagnostics(
+                            PairingDiagnostics.Phase.PIN_START,
+                            PairingDiagnostics.Result.FAILED,
+                            "IDENTITY_MISMATCH",
+                            crypto = PairingDiagnostics.Crypto.INVALID,
+                        )
                         return@onSuccess
                     }
                     val session = CanonicalPairSession(
@@ -1338,10 +1533,26 @@ class SyncViewModel(
                         serverMichiId = startResp.serverMichiId,
                         message = "Sesión iniciada. Ingresá el código que muestra el servidor.",
                     )
+                    diagnostics(
+                        PairingDiagnostics.Phase.PIN_START,
+                        PairingDiagnostics.Result.COMPLETED,
+                        crypto = PairingDiagnostics.Crypto.VERIFIED,
+                    )
                     onStarted(session)
                 }.onFailure { e ->
+                    diagnostics(
+                        PairingDiagnostics.Phase.PIN_START,
+                        PairingDiagnostics.Result.FAILED,
+                        pairingFailureCode(e),
+                    )
                     handlePairingFailure(Result.failure<Any>(e))
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                diagnostics(
+                    PairingDiagnostics.Phase.PIN_START,
+                    PairingDiagnostics.Result.CANCELLED,
+                )
+                throw e
             } finally {
                 canonicalStartInFlight.set(false)
             }
@@ -1353,11 +1564,44 @@ class SyncViewModel(
         pin: String,
         onResult: (Boolean, String) -> Unit = { _, _ -> },
     ) {
-        if (canonicalConfirmInFlight) {
+        val confirmEpoch = pairingEpoch.get()
+        if (canonicalConfirmEpoch == confirmEpoch) {
             onResult(false, "La confirmación ya está en curso.")
             return
         }
-        canonicalConfirmInFlight = true
+        // D04/KR-10/KR-15: the confirm response may arrive after the human
+        // cancelled the pairing (or after a newer attempt began). The credential
+        // must still be persisted because the server already confirmed it, but
+        // no global state, transport, callback or scheduled work may be
+        // published for an attempt that no longer owns the epoch.
+        canonicalConfirmEpoch = confirmEpoch
+        val diagnosticsOperation = PairingDiagnostics.newOperationId()
+        val diagnosticsOrigin = session.serverMichiId.takeIf { it.isNotBlank() }
+            ?.let(PairingDiagnostics::originId)
+        val diagnosticsEpoch = confirmEpoch
+        val diagnosticsStartedAt = System.nanoTime()
+        fun diagnostics(
+            result: PairingDiagnostics.Result,
+            code: String? = null,
+            persistence: PairingDiagnostics.Persistence? = null,
+        ) {
+            PairingDiagnostics.emit(
+                PairingDiagnostics.Event(
+                    operationId = diagnosticsOperation,
+                    phase = PairingDiagnostics.Phase.PIN_CONFIRM,
+                    modality = PairingDiagnostics.Modality.PIN,
+                    result = result,
+                    origin = diagnosticsOrigin,
+                    epoch = diagnosticsEpoch,
+                    method = PairingDiagnostics.HttpMethod.POST,
+                    path = "/api/v1/pair/confirm",
+                    contractCode = code,
+                    durationMs = (System.nanoTime() - diagnosticsStartedAt) / 1_000_000,
+                    persistence = persistence,
+                ),
+            )
+        }
+        diagnostics(PairingDiagnostics.Result.STARTED)
         _pairingFlow.value = _pairingFlow.value.copy(
             phase = PairingFlowPhase.CONFIRMING_PAIRING,
             message = "Confirmando vinculación…",
@@ -1366,12 +1610,19 @@ class SyncViewModel(
             try {
                 val identity = identityAuthority.await()
                 if (identity == null) {
-                    _error.value = "La identidad del dispositivo no está disponible."
-                    _pairingFlow.value = _pairingFlow.value.copy(
-                        phase = PairingFlowPhase.ERROR,
-                        message = _error.value.orEmpty(),
+                    val message = "La identidad del dispositivo no está disponible."
+                    diagnostics(
+                        PairingDiagnostics.Result.FAILED,
+                        "IDENTITY_UNAVAILABLE",
                     )
-                    onResult(false, _error.value.orEmpty())
+                    if (confirmEpoch == pairingEpoch.get()) {
+                        _error.value = message
+                        _pairingFlow.value = _pairingFlow.value.copy(
+                            phase = PairingFlowPhase.ERROR,
+                            message = message,
+                        )
+                        onResult(false, message)
+                    }
                     return@launch
                 }
                 val request = org.michimusic.link.dto.PairConfirmRequestDto(
@@ -1384,14 +1635,62 @@ class SyncViewModel(
                     if (canonicalPairSession?.sessionId == session.sessionId) {
                         canonicalPairSession = null
                     }
-                    val device = persistCanonicalPairing(
-                        client = session.client,
-                        peer = session.peer,
-                        strategy = session.strategy,
-                        serverMichiId = session.serverMichiId,
-                        serverPublicKey = session.serverPublicKey,
-                        confirmResp = confirmResp,
-                    )
+                    val device = try {
+                        persistCanonicalPairing(
+                            client = session.client,
+                            peer = session.peer,
+                            strategy = session.strategy,
+                            serverMichiId = session.serverMichiId,
+                            serverPublicKey = session.serverPublicKey,
+                            confirmResp = confirmResp,
+                        )
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // C05/KR-03: the server already issued the credential but
+                        // the local encrypted store refused it. There is no official
+                        // remote reconciliation endpoint (BLOCKED_CONTRACT), so the
+                        // app must not blind-retry the non-idempotent confirm nor
+                        // claim PAIRED. It states the possible orphan explicitly.
+                        val message = "El servidor confirmó la vinculación, pero no se pudo " +
+                            "guardar la credencial en este dispositivo. Puede haber quedado " +
+                            "un emparejamiento huérfano en el servidor: revisá sus " +
+                            "dispositivos antes de volver a vincular. No se reintentó " +
+                            "automáticamente."
+                        diagnostics(
+                            PairingDiagnostics.Result.FAILED,
+                            "LOCAL_PERSISTENCE_FAILED",
+                            PairingDiagnostics.Persistence.FAILED,
+                        )
+                        if (confirmEpoch == pairingEpoch.get() &&
+                            currentClient === session.client
+                        ) {
+                            _pairingFlow.value = _pairingFlow.value.copy(
+                                phase = PairingFlowPhase.ERROR,
+                                message = message,
+                            )
+                            _connectionState.value = SyncConnectionState.ERROR
+                            _error.value = message
+                            onResult(false, message)
+                        }
+                        return@onSuccess
+                    }
+                    if (confirmEpoch != pairingEpoch.get() ||
+                        currentClient !== session.client
+                    ) {
+                        // The server confirmed and the credential is safely
+                        // stored, but this attempt was cancelled or superseded.
+                        // Activation and every consumer callback belong to the
+                        // current operation only: a stale confirmation must not
+                        // change the active server, the connection state, the
+                        // scheduled sync target or a newer dialog.
+                        diagnostics(
+                            PairingDiagnostics.Result.COMPLETED,
+                            persistence = PairingDiagnostics.Persistence.SAVED,
+                        )
+                        return@onSuccess
+                    }
+                    activateCanonicalPairing(session, device)
                     _pairingFlow.value = _pairingFlow.value.copy(
                         phase = PairingFlowPhase.PAIRED,
                         strategy = session.strategy,
@@ -1399,8 +1698,24 @@ class SyncViewModel(
                         serverMichiId = session.serverMichiId,
                         message = "Vinculado; falta una operación protegida",
                     )
+                    diagnostics(
+                        PairingDiagnostics.Result.COMPLETED,
+                        persistence = PairingDiagnostics.Persistence.SAVED,
+                    )
                     onResult(true, "Dispositivo vinculado")
                 }.onFailure { e ->
+                    diagnostics(
+                        PairingDiagnostics.Result.FAILED,
+                        pairingFailureCode(e),
+                    )
+                    if (confirmEpoch != pairingEpoch.get() ||
+                        currentClient !== session.client
+                    ) {
+                        // A late failure from a cancelled/superseded attempt must
+                        // not overwrite the flow of the current one nor notify a
+                        // consumer that may now belong to a newer operation.
+                        return@onFailure
+                    }
                     val (phase, message) = canonicalPairingFailure(e)
                     // A rejected/expired session cannot be retried; a wrong code
                     // keeps it so the human can use the remaining attempts.
@@ -1417,14 +1732,27 @@ class SyncViewModel(
                     }
                     onResult(false, message)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                diagnostics(PairingDiagnostics.Result.CANCELLED)
+                throw e
             } finally {
-                canonicalConfirmInFlight = false
+                if (canonicalConfirmEpoch == confirmEpoch) canonicalConfirmEpoch = null
             }
         }
     }
 
+    private fun pairingFailureCode(error: Throwable): String = when (error) {
+        is LinkException.ServerError -> error.code
+        is LinkException.RateLimited -> "RATE_LIMITED"
+        is LinkException.Unauthorized -> "UNAUTHORIZED"
+        is LinkException.Forbidden -> "FORBIDDEN"
+        is LinkException.InvalidCredentials -> "INVALID_CREDENTIALS"
+        is LinkException.PairingRequired -> "PAIRING_REQUIRED"
+        is LinkException.NetworkError -> "NETWORK_ERROR"
+        else -> "LOCAL_ERROR"
+    }
+
     private fun canonicalPairingFailure(error: Throwable): Pair<PairingFlowPhase, String> {
-        val raw = error.message.orEmpty()
         val code = (error as? LinkException.ServerError)?.code.orEmpty()
         return when {
             error is LinkException.RateLimited -> {
@@ -1438,18 +1766,35 @@ class SyncViewModel(
                 error is LinkException.InvalidCredentials ||
                 code in setOf("INVALID_PIN", "BAD_PIN", "UNAUTHORIZED", "PAIRING_REJECTED") ->
                 PairingFlowPhase.REJECTED to "El código fue rechazado por el servidor."
-            code == "RATE_LIMITED" || raw.contains("429") ->
+            code == "RATE_LIMITED" ->
                 PairingFlowPhase.REJECTED to
                     "Demasiados intentos. Esperá unos minutos y volvé a iniciar la vinculación."
             error is LinkException.PairingRequired ||
-                code in setOf("PAIRING_EXPIRED", "QR_EXPIRED", "SESSION_EXPIRED") ||
-                raw.contains("410") || raw.contains("404") ->
+                error is LinkException.SessionConflict ||
+                code in setOf(
+                    "PAIRING_EXPIRED",
+                    "PAIRING_NOT_FOUND",
+                    "QR_EXPIRED",
+                    "SESSION_EXPIRED",
+                    "SESSION_CONSUMED",
+                    "ENROLLMENT_NOT_FOUND",
+                ) ||
+                // HTTP 410 is a structured terminal status. A bare 404 is not:
+                // it may mean the endpoint is missing, so only the contractual
+                // session codes above may mark the pairing expired.
+                (error is LinkException.ServerError && code == "410") ->
                 PairingFlowPhase.EXPIRED to
                     "La sesión de vinculación expiró o ya fue usada. Iniciá el pairing de nuevo."
-            raw.contains("Connect") || raw.contains("timeout", ignoreCase = true) ->
-                PairingFlowPhase.ERROR to "No se pudo conectar con el dispositivo."
+            error is LinkException.NetworkError ->
+                // C05/KR-03: the confirm POST is not idempotent; a lost
+                // response leaves the remote result unknown, so the copy must
+                // not encourage an automatic retry that could duplicate it.
+                PairingFlowPhase.ERROR to
+                    "No se pudo saber si el servidor completó la vinculación. " +
+                    "Revisá los dispositivos del servidor antes de reintentar; " +
+                    "no se reintentó automáticamente."
             else -> PairingFlowPhase.ERROR to
-                "No se pudo completar la vinculación: ${raw.ifBlank { "error desconocido" }}"
+                "No se pudo completar la vinculación. Revisá el estado del servidor e intentá de nuevo."
         }
     }
 
@@ -1489,14 +1834,31 @@ class SyncViewModel(
             remotePublicKey = serverPublicKey,
             pairedClientDeviceId = assignedClientId,
         )
-        registry.saveDevice(device)
-        schedulePeriodicSyncIfEnabled()
-        client.deviceToken = effectiveToken
-        client.clientDeviceId = assignedClientId
-        client.pairedClientDeviceId = assignedClientId
-        _connectedPeer.value = peer
-        _connectionState.value = SyncConnectionState.PAIRED
+        check(registry.saveDevice(device)) {
+            "El registro seguro no pudo persistir la credencial del dispositivo"
+        }
         return device
+    }
+
+    /**
+     * KR-15: activation is a separate authority step from durable persistence.
+     * Only the operation that still owns the pairing epoch and the active
+     * transport may adopt the confirmed credential, publish PAIRED, replace the
+     * connected peer or schedule sync for that server.
+     */
+    private fun activateCanonicalPairing(
+        session: CanonicalPairSession,
+        device: org.michimusic.link.PairedDevice,
+    ) {
+        session.client.deviceToken = device.deviceToken
+        session.client.clientDeviceId = device.pairedClientDeviceId
+        session.client.pairedClientDeviceId = device.pairedClientDeviceId
+        _connectedPeer.value = session.peer
+        _connectionState.value = SyncConnectionState.PAIRED
+        // Scheduling is best-effort and only after activation succeeded for the
+        // current authority: a stale confirmation must not enqueue work for a
+        // server that is no longer active.
+        runCatching { schedulePeriodicSyncIfEnabled() }
     }
 
     private fun handlePairingFailure(result: Result<*>) {
@@ -1536,7 +1898,10 @@ class SyncViewModel(
         pairingRequestJob?.cancel()
         pairingRequestJob = null
         canonicalPairSession = null
-        canonicalConfirmInFlight = false
+        // Keep the running confirm's epoch owned by its coroutine: clearing it
+        // here would allow a duplicate confirm for the same attempt while the
+        // first request is still in flight. A newer attempt has a new epoch and
+        // may proceed; its completion is fenced independently.
         currentClient?.close()
         currentClient = null
         pairingPreparation = null
@@ -1707,8 +2072,31 @@ class SyncViewModel(
 
 
         val workName = if (safePlan.isNotEmpty()) "michi_sync_plan_$safePlan" else "michi_sync_$safeDev"
-        WorkManager.getInstance(context)
-            .enqueueUniqueWork(workName, ExistingWorkPolicy.REPLACE, workRequest)
+        try {
+            WorkManager.getInstance(context)
+                .enqueueUniqueWork(workName, ExistingWorkPolicy.REPLACE, workRequest)
+        } catch (error: Exception) {
+            // C07/KR-06: never leave a phantom download or an invalidated link
+            // when WorkManager rejects the request.
+            val failure = SyncProgress.Error("No se pudo programar la sincronización")
+            _syncProgress.value = failure
+            _deviceSyncProgress.value =
+                _deviceSyncProgress.value + (remoteDeviceId to failure)
+            if (planId.isNotEmpty()) {
+                _planSyncProgress.value = _planSyncProgress.value + (planId to failure)
+            }
+            PairingDiagnostics.emit(
+                PairingDiagnostics.Event(
+                    operationId = PairingDiagnostics.newOperationId(),
+                    phase = PairingDiagnostics.Phase.PERSISTENCE,
+                    modality = PairingDiagnostics.Modality.SYNC,
+                    result = PairingDiagnostics.Result.FAILED,
+                    contractCode = "SCHEDULING_FAILED",
+                    persistence = PairingDiagnostics.Persistence.FAILED,
+                ),
+            )
+            return
+        }
 
 
         if (planId.isNotEmpty()) {
@@ -2089,14 +2477,18 @@ class SyncViewModel(
 
         val canonicalQr = result.getOrThrow()
 
-
+        // KR-15/G03: a QR confirmation is another non-idempotent pairing
+        // operation. Capture its epoch before the request and only activate the
+        // server when this attempt is still the current one.
+        val operationEpoch = pairingEpoch.get()
+        var qrClient: LinkClient? = null
         viewModelScope.launch {
             try {
                 val url = canonicalQr.endpoint
                 val client = LinkClient(
                     baseUrl = url,
                     clientDeviceId = identity.michiId
-                )
+                ).also { qrClient = it }
                 
                 val req = org.michimusic.link.dto.PairConfirmRequestDto(
                     sessionId = canonicalQr.sessionId,
@@ -2134,7 +2526,26 @@ class SyncViewModel(
                         remotePublicKey = canonicalQr.serverPublicKey,
                         pairedClientDeviceId = assignedClientId,
                     )
-                    registry.saveDevice(device)
+                    if (!registry.saveDevice(device)) {
+                        // The server confirmed and the credential exists remotely,
+                        // but this device could not store it. A stale attempt must
+                        // not surface an error over a newer pairing context.
+                        if (operationEpoch == pairingEpoch.get()) {
+                            onResult(
+                                false,
+                                "El servidor confirmó la vinculación, pero la credencial no se " +
+                                    "pudo guardar en el almacenamiento seguro. No se reintentó " +
+                                    "automáticamente.",
+                            )
+                        }
+                        return@onSuccess
+                    }
+                    if (operationEpoch != pairingEpoch.get()) {
+                        // Durable credential is kept for reconciliation, but the
+                        // cancelled/superseded attempt must not activate a server,
+                        // schedule work or notify the active consumer.
+                        return@onSuccess
+                    }
                     schedulePeriodicSyncIfEnabled()
                     client.deviceToken = confirmResp.token
                     client.clientDeviceId = assignedClientId
@@ -2149,16 +2560,26 @@ class SyncViewModel(
                     )
                     onResult(true, "Dispositivo vinculado correctamente")
                 }.onFailure { err ->
-                    val msg = when {
-                        err.message?.contains("404") == true -> "Código QR expirado o no encontrado"
-                        err.message?.contains("401") == true -> "Permiso denegado por el servidor"
-                        err.message?.contains("Connect") == true -> "No se pudo conectar con el servidor"
-                        else -> "Error de vinculación: ${err.message ?: "Intenta de nuevo"}"
+                    // KR-21/G03: classify from the typed exception, never from
+                    // substrings in a server-controlled message.
+                    val (phase, genericMessage) = canonicalPairingFailure(err)
+                    val msg = if (phase == PairingFlowPhase.EXPIRED) {
+                        "Código QR expirado o no encontrado"
+                    } else {
+                        genericMessage
                     }
-                    onResult(false, msg)
+                    if (operationEpoch == pairingEpoch.get()) {
+                        onResult(false, msg)
+                    }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                onResult(false, "Error interno: ${e.message}")
+                if (operationEpoch == pairingEpoch.get()) {
+                    onResult(false, "No se pudo completar la vinculación por QR.")
+                }
+            } finally {
+                qrClient?.close()
             }
         }
     }
@@ -2325,7 +2746,14 @@ class SyncViewModel(
                     remotePublicKey = infoKey,
                     pairedClientDeviceId = assignedClientId,
                 )
-                registry.saveDevice(device)
+                if (!registry.saveDevice(device)) {
+                    report(
+                        false,
+                        "El QR fue reclamado, pero la credencial no se pudo guardar en el " +
+                            "almacenamiento seguro. No se reintentó automáticamente.",
+                    )
+                    return@launch
+                }
                 schedulePeriodicSyncIfEnabled()
                 client.deviceToken = token
                 client.sessionToken = token

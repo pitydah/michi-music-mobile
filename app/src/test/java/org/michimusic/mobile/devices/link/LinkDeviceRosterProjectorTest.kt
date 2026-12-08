@@ -12,7 +12,9 @@ import org.michimusic.core.models.DeviceAuthorization
 import org.michimusic.core.models.DeviceAvailability
 import org.michimusic.core.models.DiscoveredPeer
 import org.michimusic.core.models.SyncConnectionState
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.michimusic.link.PairedDevice
+import org.michimusic.link.PairedDeviceRead
 import org.michimusic.link.PairedDeviceRegistry
 
 class LinkDeviceRosterProjectorTest {
@@ -326,5 +328,34 @@ class IdentityEvidenceProjectionTest {
             org.michimusic.core.models.DeviceIdentityEvidence.SIGNED_ANNOUNCE,
             roster.single().accessState.identityEvidence,
         )
+    }
+
+    @Test fun aCorruptRegistryCannotPresentVerifiedPeersAsUnpaired() {
+        val registry = mockk<PairedDeviceRegistry>()
+        val paired = PairedDevice(
+            deviceId = "paired",
+            deviceName = "Micro",
+            deviceToken = "token",
+            lastUrl = "https://192.168.1.2:9443",
+            michiId = "B".repeat(43),
+        )
+        every { registry.getAllDevices() } returns listOf(paired)
+        every { registry.readState } returns
+            MutableStateFlow<PairedDeviceRead?>(PairedDeviceRead.Corrupt("bad blob"))
+        val discovered = DiscoveredPeer(
+            alias = "Unpaired",
+            ip = "192.168.1.9",
+            port = 8400,
+            michiId = "C".repeat(43),
+            identityTrust = "VERIFIED",
+            discoverySource = "mdns",
+            roles = listOf("music_server"),
+        )
+
+        val roster = LinkDeviceRosterProjector(registry).project(listOf(discovered), emptyMap())
+
+        assertEquals(1, roster.size)
+        assertTrue(roster.single().isPaired)
+        assertTrue(roster.none { !it.isPaired })
     }
 }

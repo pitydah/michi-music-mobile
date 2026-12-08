@@ -79,6 +79,12 @@ internal data class HomeEnrollmentUiState(
     val requestId: String? = null,
     val message: String? = null,
     val busy: Boolean = false,
+    /**
+     * C01/C06: the local recovery truth is unknown (storage unreadable, corrupt,
+     * or bound to another identity). A new request must not be offered because it
+     * could duplicate a durable request that this device cannot currently read.
+     */
+    val recoveryBlocked: Boolean = false,
 ) {
     val isPending: Boolean get() = phase == HomeEnrollmentPhase.ENROLLMENT_PENDING
     val isEnrolled: Boolean get() = phase == HomeEnrollmentPhase.ENROLLED_OFFLINE
@@ -95,9 +101,14 @@ internal data class MichiLinkTrustState(
     val busy: Boolean = false,
     val notice: MichiLinkTrustNotice? = null,
     val enrollment: HomeEnrollmentUiState = HomeEnrollmentUiState(),
+    val enrollments: Map<String, HomeEnrollmentUiState> = emptyMap(),
     val enrollmentAvailable: Boolean = false,
 ) {
     val hasInventory: Boolean get() = homes.isNotEmpty() || sources.isNotEmpty()
+
+    /** Exact enrollment truth for one source, never another source's state. */
+    fun enrollmentFor(sourceMichiId: String): HomeEnrollmentUiState? =
+        enrollments[sourceMichiId] ?: enrollment.takeIf { it.sourceMichiId == sourceMichiId }
 
     /** Actions are only offered while the inventory is readable and settled. */
     val canRequest: Boolean get() = !loading && !busy && loadFailure == null
@@ -116,11 +127,13 @@ internal sealed interface MichiLinkTrustIntent {
     data object DismissNotice : MichiLinkTrustIntent
 
     // MIM-05.5: explicit, user-driven enrollment; no discovery or automatic approval.
+    // Every follow-up action names its source so a second Home can never receive
+    // the polling, authentication or cancellation meant for another one.
     data class RequestEnrollment(val source: AirCatEnrolledHomeSource) : MichiLinkTrustIntent
-    data object RefreshEnrollment : MichiLinkTrustIntent
-    data object PollEnrollment : MichiLinkTrustIntent
-    data object AuthenticateEnrollment : MichiLinkTrustIntent
-    data object CancelEnrollment : MichiLinkTrustIntent
+    data class RefreshEnrollment(val sourceMichiId: String) : MichiLinkTrustIntent
+    data class PollEnrollment(val sourceMichiId: String) : MichiLinkTrustIntent
+    data class AuthenticateEnrollment(val sourceMichiId: String) : MichiLinkTrustIntent
+    data class CancelEnrollment(val sourceMichiId: String) : MichiLinkTrustIntent
 }
 
 /** Short, stable rendering for base64url identifiers and digests. */

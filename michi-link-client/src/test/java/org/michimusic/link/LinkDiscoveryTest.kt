@@ -263,4 +263,35 @@ class LinkDiscoveryTest {
         assertEquals("Living Room", lostEvents[0].alias)
         job.cancel()
     }
+
+    @Test
+    fun `repeated announcements do not duplicate the peer and disappearance is re-announceable`() =
+        runTest {
+            val discovery = LinkDiscovery()
+            val msg = AnnounceMessage(
+                alias = "Kitchen",
+                port = 8400,
+                device = "player",
+                deviceId = "dev_kitchen",
+                version = "1.0",
+                authRequired = false,
+            )
+            val found = mutableListOf<DiscoveryEvent.PeerFound>()
+            val job = launch(kotlinx.coroutines.Dispatchers.Unconfined) {
+                discovery.events.collect { event ->
+                    if (event is DiscoveryEvent.PeerFound) found.add(event)
+                }
+            }
+
+            discovery.processAnnounce(msg, "192.168.1.30", now = 100_000L)
+            discovery.processAnnounce(msg, "192.168.1.30", now = 101_000L)
+            assertEquals(1, found.size)
+
+            discovery.cleanStalePeers(now = 191_001L)
+            assertTrue(discovery.peers.value.isEmpty())
+            discovery.processAnnounce(msg, "192.168.1.30", now = 191_002L)
+            assertEquals(1, discovery.peers.value.size)
+            assertEquals(2, found.size)
+            job.cancel()
+        }
 }

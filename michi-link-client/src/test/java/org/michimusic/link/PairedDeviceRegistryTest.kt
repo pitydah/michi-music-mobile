@@ -6,11 +6,16 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.michimusic.link.dto.PairingStrategy
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class PairedDeviceRegistryTest {
 
@@ -86,6 +91,45 @@ class PairedDeviceRegistryTest {
     }
 
     @Test
+    fun `a failed commit is reported and never published`() {
+        prefs.commitSucceeds = false
+
+        val saved = registry.saveDevice(
+            PairedDevice(deviceId = "dev_1", deviceToken = "token"),
+        )
+
+        assertFalse(saved)
+        assertNull(prefs.getString("paired_devices", null))
+        assertEquals(0, registry.getAllDevices().size)
+    }
+
+    @Test
+    fun `saveDevice refuses to overwrite an unreadable registry`() {
+        prefs.edit().putString("paired_devices", "{not-json").commit()
+
+        val saved = registry.saveDevice(
+            PairedDevice(deviceId = "dev_1", deviceToken = "token"),
+        )
+
+        assertFalse(saved)
+        assertEquals("{not-json", prefs.getString("paired_devices", null))
+    }
+
+    @Test
+    fun `migration preserves an unreadable registry instead of replacing it`() {
+        val freshPrefs = FakeSharedPreferences()
+        freshPrefs.edit().putString("paired_devices", "{not-json").commit()
+        every { legacyTokenStore.getServerDeviceId() } returns "legacy_id"
+        every { legacyTokenStore.getDeviceToken() } returns "legacy_token"
+
+        val freshRegistry = PairedDeviceRegistry(context, legacyTokenStore, freshPrefs)
+
+        assertNull(freshRegistry.getDevice("legacy_id"))
+        assertEquals("{not-json", freshPrefs.getString("paired_devices", null))
+        assertFalse(freshPrefs.getBoolean("migrated_from_tokenstore", false))
+    }
+
+    @Test
     fun `migrates from legacy TokenStore if not migrated yet`() {
         // Reset prefs for migration test
         prefs = FakeSharedPreferences()
@@ -105,10 +149,51 @@ class PairedDeviceRegistryTest {
         assertEquals("Legacy Node", device?.deviceName)
         assertEquals(true, prefs.getBoolean("migrated_from_tokenstore", false))
     }
+
+    @Test
+    fun `a corrupt registry is not reported as an empty registry`() {
+        registry.saveDevice(PairedDevice(deviceId = "dev_1", deviceToken = "t1"))
+        val confirmed = registry.getAllDevices()
+        prefs.edit().putString("paired_devices", "{not-json").commit()
+
+        val read = registry.refreshDevices()
+
+        assertTrue(read is PairedDeviceRead.Corrupt)
+        assertEquals(listOf("dev_1"), registry.getAllDevices().map { it.deviceId })
+        assertEquals(confirmed, registry.getAllDevices())
+        assertFalse(registry.saveDevice(PairedDevice(deviceId = "dev_2", deviceToken = "t2")))
+        assertEquals("{not-json", prefs.getString("paired_devices", null))
+    }
+
+    @Test
+    fun `concurrent saves through two instances keep both devices`() {
+        val second = PairedDeviceRegistry(context, legacyTokenStore, prefs)
+        val start = CountDownLatch(1)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val firstSave = executor.submit<Boolean> {
+                start.await(5, TimeUnit.SECONDS)
+                registry.saveDevice(PairedDevice(deviceId = "dev_a", deviceToken = "ta"))
+            }
+            val secondSave = executor.submit<Boolean> {
+                start.await(5, TimeUnit.SECONDS)
+                second.saveDevice(PairedDevice(deviceId = "dev_b", deviceToken = "tb"))
+            }
+            start.countDown()
+            assertTrue(firstSave.get(5, TimeUnit.SECONDS))
+            assertTrue(secondSave.get(5, TimeUnit.SECONDS))
+        } finally {
+            executor.shutdownNow()
+        }
+
+        val fresh = PairedDeviceRegistry(context, legacyTokenStore, prefs)
+        assertEquals(setOf("dev_a", "dev_b"), fresh.getAllDevices().map { it.deviceId }.toSet())
+    }
 }
 
 class FakeSharedPreferences : SharedPreferences {
-    private val map = mutableMapOf<String, Any>()
+    private val map = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    var commitSucceeds: Boolean = true
 
     override fun getAll(): MutableMap<String, *> = map
 
@@ -139,6 +224,7 @@ class FakeSharedPreferences : SharedPreferences {
         override fun clear(): SharedPreferences.Editor = apply { clear = true }
 
         override fun commit(): Boolean {
+            if (!commitSucceeds) return false
             apply()
             return true
         }

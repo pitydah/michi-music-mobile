@@ -12,6 +12,18 @@ sealed interface MembershipRead {
     data object StorageUnavailable : MembershipRead
 }
 
+/**
+ * C06/KR-05: the pending row read must keep the same absent/corrupt/unavailable
+ * distinction as the certificate read. `loadPending` remains the convenience
+ * API for callers that only need a value; recovery must use this typed read.
+ */
+sealed interface PendingRead {
+    data class Found(val pending: HomeMembershipStore.PendingEnrollment) : PendingRead
+    data object Absent : PendingRead
+    data object Corrupt : PendingRead
+    data object StorageUnavailable : PendingRead
+}
+
 enum class MembershipClearResult {
     /** The exact observed certificate and its pending/outcome rows were removed durably. */
     CLEARED,
@@ -41,6 +53,15 @@ interface HomeMembershipPersistence {
     fun savePendingAndResetOutcome(pending: HomeMembershipStore.PendingEnrollment): Boolean
 
     fun loadPending(homeId: String): HomeMembershipStore.PendingEnrollment?
+
+    /**
+     * Typed pending read for recovery. The default keeps existing test seams
+     * source-compatible; the production store overrides it to distinguish a
+     * corrupt or temporarily unreadable row from an absent one.
+     */
+    fun readPendingState(homeId: String): PendingRead =
+        loadPending(homeId)?.let { PendingRead.Found(it) } ?: PendingRead.Absent
+
     fun clearPending(homeId: String): Boolean
     fun clearPendingIf(homeId: String, expectedRequestId: String): Boolean
     fun saveMembership(record: HomeMembershipStore.MembershipRecord): Boolean

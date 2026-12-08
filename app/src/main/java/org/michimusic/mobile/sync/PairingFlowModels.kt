@@ -45,6 +45,8 @@ data class PairingPreparation(
     val homeId: String = "",
     val tlsReady: Boolean? = null,
     val message: String = "",
+    val pinCapability: ServerPinCapability? = null,
+    val pinAlternative: Boolean = false,
 )
 
 data class PairingFlowState(
@@ -56,4 +58,6 @@ data class PairingFlowState(
     val tlsReady: Boolean? = null,
     val action: PairingNextAction? = null,
     val message: String = "",
+    val pinCapability: ServerPinCapability? = null,
+    val pinAlternative: Boolean = false,
 )

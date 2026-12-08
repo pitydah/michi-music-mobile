@@ -132,6 +132,7 @@ import org.michimusic.mobile.ui.components.transferProgressPercent
 import org.michimusic.mobile.ui.components.linkOverviewSummary
 import org.michimusic.mobile.ui.components.ManualConnectionDialog
 import org.michimusic.mobile.ui.components.PinPairingDialog
+import org.michimusic.mobile.ui.components.ServerPinChoiceDialog
 import org.michimusic.mobile.ui.components.QrScannerDialog
 import org.michimusic.mobile.ui.components.ReceiverButtonPairingDialog
 import org.michimusic.mobile.ui.theme.AeroFinish
@@ -213,6 +214,7 @@ fun DevicesScreen(
     var pendingHomeRevocation by remember { mutableStateOf<AirCatEnrolledHomeSource?>(null) }
     var showHomeTrustManager by rememberSaveable { mutableStateOf(false) }
     var pendingPeerForPin by remember { mutableStateOf<Pair<org.michimusic.core.models.DiscoveredPeer, String>?>(null) }
+    var pendingPeerForPinChoice by remember { mutableStateOf<Pair<org.michimusic.core.models.DiscoveredPeer, String>?>(null) }
     var pendingPeerForReceiver by remember { mutableStateOf<Pair<org.michimusic.core.models.DiscoveredPeer, String>?>(null) }
     var pendingPeerForPassword by remember { mutableStateOf<Pair<org.michimusic.core.models.DiscoveredPeer, String>?>(null) }
     var selectedDeviceForDetails by remember { mutableStateOf<org.michimusic.mobile.ui.screens.devices.DeviceUiItem?>(null) }
@@ -317,17 +319,20 @@ fun DevicesScreen(
                             if (pairingBlockedAction()) return@preparePairing
                             when (strategy) {
                                 org.michimusic.link.dto.PairingStrategy.SERVER_CODE -> {
-                                    if (viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR) {
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                viewModel.pairingFlow.value.message.ifBlank {
-                                                    "Escaneá el QR legacy generado por el administrador."
-                                                },
-                                            )
+                                    when (viewModel.pairingFlow.value.action) {
+                                        PairingNextAction.SERVER_PIN ->
+                                            pendingPeerForPinChoice = peer to serverName
+                                        PairingNextAction.LEGACY_ADMIN_QR -> {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    viewModel.pairingFlow.value.message.ifBlank {
+                                                        "Escaneá el QR legacy generado por el administrador."
+                                                    },
+                                                )
+                                            }
+                                            showQrDialog = true
                                         }
-                                        showQrDialog = true
-                                    } else {
-                                        pendingPeerForPin = peer to serverName
+                                        else -> pendingPeerForPin = peer to serverName
                                     }
                                 }
                                 org.michimusic.link.dto.PairingStrategy.RECEIVER_BUTTON -> {
@@ -382,6 +387,14 @@ fun DevicesScreen(
                                                     "Home no disponible; revisá TLS o la membresía"
                                                 },
                                             )
+                                        }
+                                        PairingNextAction.HOME_ENROLLMENT_QR -> {
+                                            if (viewModel.pairingFlow.value.pinAlternative) {
+                                                pendingPeerForPinChoice = peer to serverName
+                                            } else {
+                                                homeAdminQrMode = true
+                                                showQrDialog = true
+                                            }
                                         }
                                         else -> {
                                             homeAdminQrMode = true
@@ -914,6 +927,39 @@ fun DevicesScreen(
             )
         }
 
+        if (pendingPeerForPinChoice != null) {
+            val (peer, serverName) = pendingPeerForPinChoice!!
+            ServerPinChoiceDialog(
+                deviceName = serverName,
+                onUsePin = {
+                    pendingPeerForPinChoice = null
+                    viewModel.beginServerPinPairing(peer) { ready, message ->
+                        if (ready) {
+                            pendingPeerForPin = peer to serverName
+                        } else {
+                            scope.launch { snackbarHostState.showSnackbar(message) }
+                        }
+                    }
+                },
+                onUseLegacyQr = {
+                    pendingPeerForPinChoice = null
+                    showQrDialog = true
+                },
+                onDismiss = { pendingPeerForPinChoice = null },
+                onUseHome = if (pairingFlow.pinAlternative) {
+                    {
+                        pendingPeerForPinChoice = null
+                        homeAdminQrMode = true
+                        showQrDialog = true
+                    }
+                } else {
+                    null
+                },
+                capabilityMessage = pairingFlow.message
+                    .takeIf { pairingFlow.pinAlternative },
+            )
+        }
+
         if (pendingPeerForPin != null) {
             val (peer, serverName) = pendingPeerForPin!!
             PinPairingDialog(
@@ -1088,18 +1134,21 @@ fun DevicesScreen(
                     viewModel.preparePairing(peer) { strategy, serverName ->
                         if (pairingBlockedAction()) return@preparePairing
                         when (strategy) {
-                            org.michimusic.link.dto.PairingStrategy.SERVER_CODE -> if (viewModel.pairingFlow.value.action == PairingNextAction.LEGACY_ADMIN_QR) {
-                                        scope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                viewModel.pairingFlow.value.message.ifBlank {
-                                                    "Escaneá el QR legacy generado por el administrador."
-                                                },
-                                            )
-                                        }
-                                        showQrDialog = true
-                                    } else {
-                                        pendingPeerForPin = peer to serverName
+                            org.michimusic.link.dto.PairingStrategy.SERVER_CODE -> when (viewModel.pairingFlow.value.action) {
+                                PairingNextAction.SERVER_PIN ->
+                                    pendingPeerForPinChoice = peer to serverName
+                                PairingNextAction.LEGACY_ADMIN_QR -> {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            viewModel.pairingFlow.value.message.ifBlank {
+                                                "Escaneá el QR legacy generado por el administrador."
+                                            },
+                                        )
                                     }
+                                    showQrDialog = true
+                                }
+                                else -> pendingPeerForPin = peer to serverName
+                            }
                             org.michimusic.link.dto.PairingStrategy.RECEIVER_BUTTON -> {
                                 when {
                                     isProvisionedMichiStream(peer.deviceType) -> scope.launch { snackbarHostState.showSnackbar(STREAM_PROVISIONING_GUIDANCE) }

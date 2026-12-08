@@ -525,7 +525,181 @@ class HomeEnrollmentCoordinatorTest {
         }
     }
 
+    @Test
+    fun `invalid anchor fails security validation before missing pending request`() = runTest {
+        val store = fake()
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.NotFound, headers())
+        }
+        val invalidAnchor = anchor.copy(tlsSpkiSha256 = "sha256/not-a-valid-pin")
+
+        val outcome = HomeEnrollmentCoordinator({ signer }, store) { _, _, _ -> client(engine) }
+            .refreshEnrollment(invalidAnchor)
+
+        assertTrue("unexpected $outcome", outcome is HomeEnrollmentCoordinator.Outcome.Failure)
+        assertEquals(
+            "INVALID_ANCHOR",
+            (outcome as HomeEnrollmentCoordinator.Outcome.Failure).code,
+        )
+        assertEquals(0, calls)
+        assertTrue(store.pending.isEmpty())
+    }
+
+    @Test
+    fun `live pending request is reused without a second network request`() = runTest {
+        val store = fake()
+        val pending = HomeMembershipStore.PendingEnrollment(
+            challengeId, "claim-token-0123456789abcdef", homeId, serverMichiId,
+            "Pixel", listOf("mobile_player", "remote_controller", "sync_client"),
+            "2026-11-18T12:10:00Z", 1L,
+        )
+        store.savePending(pending)
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.InternalServerError, headers())
+        }
+
+        val outcome = HomeEnrollmentCoordinator({ signer }, store, { 1_000L }) { _, _, _ ->
+            client(engine)
+        }.requestEnrollment(anchor, "Pixel")
+
+        assertTrue("unexpected $outcome", outcome is HomeEnrollmentCoordinator.Outcome.Pending)
+        assertEquals(challengeId, (outcome as HomeEnrollmentCoordinator.Outcome.Pending).requestId)
+        assertEquals(0, calls)
+        assertEquals(1, store.pending.size)
+        assertEquals(challengeId, store.pending[homeId]?.requestId)
+    }
+
+    @Test
+    fun `recovery keeps a corrupt certificate distinct from an absent one`() = runTest {
+        val store = fake()
+        store.membershipReadOverride = MembershipRead.Corrupt
+
+        val recovery = HomeEnrollmentCoordinator({ signer }, store).recoveryState(anchor)
+
+        assertTrue("unexpected $recovery", recovery is HomeEnrollmentRecovery.Corrupt)
+        assertTrue(store.memberships.isEmpty())
+        assertTrue(store.pending.isEmpty())
+    }
+
+    @Test
+    fun `recovery reports unavailable storage instead of recommending a re-link`() = runTest {
+        val store = fake()
+        store.membershipReadOverride = MembershipRead.StorageUnavailable
+
+        val recovery = HomeEnrollmentCoordinator({ signer }, store).recoveryState(anchor)
+
+        assertTrue("unexpected $recovery", recovery is HomeEnrollmentRecovery.StorageUnavailable)
+        assertTrue(store.memberships.isEmpty())
+        assertTrue(store.pending.isEmpty())
+    }
+
+    @Test
+    fun `recovery rejects a certificate issued to another device identity`() = runTest {
+        val store = fake()
+        val stored = HomeMembershipStore.MembershipRecord(
+            homeId = homeId,
+            sourceMichiId = serverMichiId,
+            membership = Json.decodeFromString<org.michimusic.link.home.HomeMembershipDto>(membership)
+                .copy(deviceMichiId = "Z".repeat(43)),
+            storedAtMillis = 1L,
+            enrollmentRequestId = challengeId,
+            sequence = 1L,
+        )
+        store.memberships[homeId] = stored
+
+        val recovery = HomeEnrollmentCoordinator({ signer }, store).recoveryState(anchor)
+
+        assertTrue("unexpected $recovery", recovery is HomeEnrollmentRecovery.IdentityMismatch)
+        assertEquals(stored, store.memberships[homeId])
+    }
+
+    @Test
+    fun `recovery reports a live pending request by id`() = runTest {
+        val store = fake()
+        store.pending[homeId] = HomeMembershipStore.PendingEnrollment(
+            challengeId, "claim-token-0123456789abcdef", homeId, serverMichiId,
+            "Pixel", listOf("mobile_player"), "2026-11-18T12:10:00Z", 1L,
+        )
+
+        val recovery = HomeEnrollmentCoordinator({ signer }, store, { 1_000L })
+            .recoveryState(anchor)
+
+        assertEquals(HomeEnrollmentRecovery.Pending(challengeId), recovery)
+    }
+
+    @Test
+    fun `an unreadable pending store fails closed before sending a request`() = runTest {
+        val store = fake()
+        store.pendingReadOverride = PendingRead.StorageUnavailable
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.InternalServerError, headers())
+        }
+
+        val outcome = HomeEnrollmentCoordinator({ signer }, store, { 1_000L }) { _, _, _ ->
+            client(engine)
+        }.requestEnrollment(anchor, "Pixel")
+
+        assertTrue("unexpected $outcome", outcome is HomeEnrollmentCoordinator.Outcome.Failure)
+        assertEquals(
+            "MEMBERSHIP_STORE_UNAVAILABLE",
+            (outcome as HomeEnrollmentCoordinator.Outcome.Failure).code,
+        )
+        assertEquals(0, calls)
+        assertTrue(store.pending.isEmpty())
+    }
+
+    @Test
+    fun `a corrupt pending store does not trigger a duplicate request on refresh`() = runTest {
+        val store = fake()
+        store.pendingReadOverride = PendingRead.Corrupt
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.InternalServerError, headers())
+        }
+
+        val outcome = HomeEnrollmentCoordinator({ signer }, store, { 1_000L }) { _, _, _ ->
+            client(engine)
+        }.refreshEnrollment(anchor)
+
+        assertTrue("unexpected $outcome", outcome is HomeEnrollmentCoordinator.Outcome.Failure)
+        assertEquals(
+            "MEMBERSHIP_STORE_CORRUPT",
+            (outcome as HomeEnrollmentCoordinator.Outcome.Failure).code,
+        )
+        assertEquals(0, calls)
+    }
+
+    @Test
+    fun `a corrupt membership store is not reported as not enrolled`() = runTest {
+        val store = fake()
+        store.membershipReadOverride = MembershipRead.Corrupt
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.InternalServerError, headers())
+        }
+
+        val outcome = HomeEnrollmentCoordinator({ signer }, store)
+            .authenticate(anchor, client(engine))
+
+        assertTrue("unexpected $outcome", outcome is HomeEnrollmentCoordinator.AuthOutcome.Failure)
+        assertEquals(
+            "MEMBERSHIP_STORE_CORRUPT",
+            (outcome as HomeEnrollmentCoordinator.AuthOutcome.Failure).code,
+        )
+        assertEquals(0, calls)
+    }
+
     private class FakePersistence : HomeMembershipPersistence {
+        var membershipReadOverride: MembershipRead? = null
+        var pendingReadOverride: PendingRead? = null
         val pending = mutableMapOf<String, HomeMembershipStore.PendingEnrollment>()
         val memberships = mutableMapOf<String, HomeMembershipStore.MembershipRecord>()
         val outcomes = mutableMapOf<String, HomeMembershipStore.LastEnrollmentOutcome>()
@@ -543,6 +717,9 @@ class HomeEnrollmentCoordinatorTest {
             true
         }
         override fun loadPending(homeId: String) = pending[homeId]
+        override fun readPendingState(homeId: String): PendingRead =
+            pendingReadOverride ?: pending[homeId]?.let { PendingRead.Found(it) }
+            ?: PendingRead.Absent
         override fun clearPending(homeId: String): Boolean { pending.remove(homeId); return true }
         override fun clearPendingIf(homeId: String, expectedRequestId: String): Boolean {
             val current = pending[homeId] ?: return false
@@ -588,7 +765,8 @@ class HomeEnrollmentCoordinatorTest {
         }
         override fun loadMembership(homeId: String) = memberships[homeId]
         override fun readMembershipState(homeId: String): MembershipRead =
-            memberships[homeId]?.let { MembershipRead.Found(it) } ?: MembershipRead.Absent
+            membershipReadOverride ?: memberships[homeId]?.let { MembershipRead.Found(it) }
+            ?: MembershipRead.Absent
         override fun saveLastOutcome(outcome: HomeMembershipStore.LastEnrollmentOutcome): Boolean {
             outcomes[outcome.homeId] = outcome; return true
         }

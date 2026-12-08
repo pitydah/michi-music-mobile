@@ -3,6 +3,7 @@
 package org.michimusic.link
 
 import io.ktor.client.HttpClient
+import io.ktor.client.request.get
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -12,7 +13,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -681,6 +684,37 @@ class LinkClientTest {
     }
 
     @Test
+    fun eventClient_doesNotFollowARedirectWithTheBearer() = runBlocking {
+        var calls = 0
+        val engine = MockEngine { request ->
+            calls++
+            if (calls != 1) throw AssertionError("SSE bearer reached a redirected request")
+            assertEquals(
+                "Bearer secret",
+                request.headers[HttpHeaders.Authorization],
+            )
+            respond(
+                content = "",
+                status = HttpStatusCode.Found,
+                headers = headersOf(HttpHeaders.Location, "https://attacker.example/sse"),
+            )
+        }
+        val client = LinkClient.createForTest(
+            baseUrl = "http://127.0.0.1:53318",
+            deviceToken = "secret",
+            httpClient = jsonClient(engine),
+        )
+        val events = client.createEventClient()
+        events.connect(this)
+        withTimeout(5_000) {
+            events.connectionState.first { it == EventConnectionState.ERROR }
+        }
+        assertEquals(1, calls)
+        events.disconnect()
+        client.close()
+    }
+
+    @Test
     fun airCatAuthorize_usesPinnedHttpsApiContractAndBearer() = runBlocking {
         var calls = 0
         val engine = MockEngine { request ->
@@ -898,6 +932,42 @@ class LinkClientTest {
             httpClient=jsonClient(engine),assumePinnedAirCatForTest=true)
         assertTrue(client.fetchAirCatManifest().isFailure)
         client.close()
+    }
+
+    @Test
+    fun closeRejectsNewSseTransportsAndKeepsAnInjectedEngineOpen() = runBlocking {
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.OK)
+        }
+        val probe = jsonClient(engine)
+        val client = LinkClient.createForTest(
+            baseUrl = "http://127.0.0.1:53318",
+            deviceToken = "secret",
+            httpClient = jsonClient(engine),
+        )
+        val events = client.createEventClient()
+
+        client.close()
+        client.close()
+        events.disconnect()
+
+        val rejected = runCatching { client.createEventClient() }.exceptionOrNull()
+        assertTrue(rejected is IllegalStateException)
+        val response = probe.get("http://127.0.0.1:53318/probe")
+        assertEquals(HttpStatusCode.OK, response.status)
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun anOwnedTransportCannotAllocateSseAfterBeingClosed() {
+        val client = LinkClient("http://127.0.0.1:53318")
+        client.close()
+        client.close()
+
+        val rejected = runCatching { client.createEventClient() }.exceptionOrNull()
+        assertTrue(rejected is IllegalStateException)
     }
 
 }

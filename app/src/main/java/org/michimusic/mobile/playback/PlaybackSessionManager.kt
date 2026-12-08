@@ -1654,11 +1654,18 @@ class PlaybackSessionManager(
             val client = currentClient(activeEp.id)
             if (activeEp.type == EndpointType.STREAM_RECEIVER || activeEp.capabilities.contains("AUDIO_OUTPUT")) {
                 val tok = activeReceiverSessionToken
+                // E02: a receiver command answered after the selected endpoint
+                // or session epoch changed must not mutate the new endpoint's
+                // playback truth.
+                val opEpoch = _sessionEpoch.get()
                 scope.launch {
                     val result = client?.patchReceiverLiteSession(
                         org.michimusic.link.dto.ReceiverSessionPatchRequest(paused = false),
                         sessionToken = tok
                     )
+                    if (opEpoch != _sessionEpoch.get() ||
+                        _sessionState.value.activeEndpoint.id != activeEp.id
+                    ) return@launch
                     if (result != null && result.isSuccess) {
                         val pcmFormat = activeReceiverEffective?.let { eff ->
                             org.michimusic.core.models.PcmFormat(
@@ -1705,11 +1712,15 @@ class PlaybackSessionManager(
             val client = currentClient(activeEp.id)
             if (activeEp.type == EndpointType.STREAM_RECEIVER || activeEp.capabilities.contains("AUDIO_OUTPUT")) {
                 val tok = activeReceiverSessionToken
+                val opEpoch = _sessionEpoch.get()
                 scope.launch {
                     val result = client?.patchReceiverLiteSession(
                         org.michimusic.link.dto.ReceiverSessionPatchRequest(paused = true),
                         sessionToken = tok
                     )
+                    if (opEpoch != _sessionEpoch.get() ||
+                        _sessionState.value.activeEndpoint.id != activeEp.id
+                    ) return@launch
                     if (result != null && result.isSuccess) {
                         org.michimusic.player.PlayerDependencies.pausePcmStreaming()
                         audioController?.pause()
@@ -1773,11 +1784,15 @@ class PlaybackSessionManager(
             val client = currentClient(activeEp.id)
             if (activeEp.type == EndpointType.STREAM_RECEIVER || activeEp.capabilities.contains("AUDIO_OUTPUT")) {
                 val tok = activeReceiverSessionToken
+                val opEpoch = _sessionEpoch.get()
                 scope.launch {
                     val result = client?.patchReceiverLiteSession(
                         org.michimusic.link.dto.ReceiverSessionPatchRequest(paused = true),
                         sessionToken = tok
                     )
+                    if (opEpoch != _sessionEpoch.get() ||
+                        _sessionState.value.activeEndpoint.id != activeEp.id
+                    ) return@launch
                     if (result != null && result.isSuccess) {
                         org.michimusic.player.PlayerDependencies.stopPcmStreaming()
                         audioController?.seekTo(0L)

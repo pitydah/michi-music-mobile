@@ -62,10 +62,38 @@ data class ServerInfoDto(
      * features and the cache must be cleared. Never collapse these two cases.
      */
     val verifiedFeatures: List<String>?
-        get() = features?.filter { parseBool(it.value) }?.keys?.toList()
+        get() = features
+            ?.filter { (key, value) ->
+                // KR-17: only a real JSON boolean can verify a canonical
+                // capability. Legacy string tolerance stays confined to
+                // `effectiveTokenRefresh`; a quoted "true" must never enter
+                // the effective feature set through a cache or fallback.
+                val primitive = value as? JsonPrimitive
+                primitive != null && !primitive.isString && primitive.booleanOrNull == true
+            }
+            ?.keys
+            ?.toList()
 
     val effectiveFeatures: List<String> get() = verifiedFeatures.orEmpty()
+
+    /**
+     * MP03: a tri-state reading of one advertised feature. A missing key is not
+     * a `false` declaration, and a malformed value must not be guessed.
+     */
+    fun featureDeclaration(key: String): FeatureDeclaration {
+        val element = features?.get(key) ?: return FeatureDeclaration.ABSENT
+        val primitive = element as? JsonPrimitive ?: return FeatureDeclaration.INVALID
+        // KR-17: the canonical capability contract is a JSON boolean. A string
+        // "true"/"false" is legacy metadata, not a canonical declaration, and
+        // must be a contract mismatch instead of silently enabling a feature.
+        if (primitive.isString) return FeatureDeclaration.INVALID
+        val declared = primitive.booleanOrNull ?: return FeatureDeclaration.INVALID
+        return if (declared) FeatureDeclaration.ENABLED else FeatureDeclaration.DISABLED
+    }
 }
+
+/** Whether a feature key was absent, explicitly enabled/disabled, or malformed. */
+enum class FeatureDeclaration { ABSENT, ENABLED, DISABLED, INVALID }
 
 @Serializable
 data class ServerDiscoverySummaryDto(
@@ -86,9 +114,12 @@ data class AuthInfoDto(
 )
 
 private fun parseBool(el: JsonElement): Boolean {
-    return when (el) {
-        is JsonPrimitive -> el.booleanOrNull ?: el.contentOrNull?.isNotEmpty() ?: true
-        else -> true
+    val primitive = el as? JsonPrimitive ?: return false
+    primitive.booleanOrNull?.let { return it }
+    return when (primitive.contentOrNull?.lowercase()) {
+        "true" -> true
+        "false" -> false
+        else -> false
     }
 }
 

@@ -23,6 +23,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.readAvailable
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.ensureActive
@@ -181,6 +182,7 @@ class LinkClient(
     @Volatile private var homeLeaseGuard: (() -> Boolean)? = null
     private val json = Json { ignoreUnknownKeys = true }
     private var ownsClient = true
+    private val closed = AtomicBoolean(false)
     private var pinnedAirCatMetadata = false
     /**
      * Test-only transport for the pinned raw-file phase. Production always
@@ -196,6 +198,15 @@ class LinkClient(
         client.config { followRedirects = false }
     }
     private val originalBytesHttpClient: HttpClient get() = lazyRawClient.value
+    /**
+     * D06: the SSE transport carries the Home bearer, so it uses a derived
+     * client that never follows redirects. `config` shares the engine and does
+     * not transfer engine ownership, so closing this client is safe.
+     */
+    private val lazyEventClient = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        check(!closed.get()) { "El transporte ya fue cerrado" }
+        client.config { followRedirects = false }
+    }
 
     private var client: HttpClient = HttpClient {
         install(HttpTimeout) {
@@ -239,6 +250,7 @@ class LinkClient(
         token: String = "",
         tokenProviderOverride: (() -> String)? = null,
     ): EventClient {
+        check(!closed.get()) { "El transporte ya fue cerrado" }
         // MIM04-06/09: a Home-anchored transport never downgrades its SSE bearer
         // to a legacy token. The provider re-reads the current lease on reconnect.
         val legacyFallback = if (homeAnchorRequired) "" else deviceToken.ifEmpty { sessionToken }
@@ -246,7 +258,7 @@ class LinkClient(
             baseUrl = baseUrl,
             token = token.ifBlank { homeSessionBearer() ?: legacyFallback },
             clientDeviceId = clientDeviceId,
-            client = client,
+            client = lazyEventClient.value,
             tokenProvider = tokenProviderOverride
                 ?: {
                     homeSessionBearer()
@@ -2364,9 +2376,12 @@ class LinkClient(
     }
 
     fun close() {
-        // Close only if it was instantiated; never allocate a network client
-        // simply to close a LinkClient that did no AirCat transfer.
-        if (lazyRawClient.isInitialized()) lazyRawClient.value.close()
+        // KR-18: derived clients (`config { ... }`) share this client's engine
+        // and do not own it. Closing a derived client closes the shared engine,
+        // which would break an injected engine that LinkClient does not own.
+        // The owning client is the single owner of the engine; closing it
+        // invalidates every derived transport at once. Repeated close is a no-op.
+        if (!closed.compareAndSet(false, true)) return
         if (ownsClient) client.close()
     }
 }

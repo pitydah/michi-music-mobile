@@ -1,6 +1,7 @@
 package org.michimusic.mobile.ui.components
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -13,19 +14,23 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.zxing.BinaryBitmap
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
 import com.google.zxing.qrcode.QRCodeReader
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * CameraX viewfinder paired with a ZXing QR decoder.
@@ -34,19 +39,29 @@ import java.util.concurrent.atomic.AtomicBoolean
  * F-Droid flavor decodes pairing codes with the same code path as the Play build. The
  * scanner reports the first decoded payload exactly once and only forwards strings;
  * validating that the payload is a real `michi://pair` link stays in the pairing flow.
+ *
+ * Every CameraX operation that the library restricts to the main thread is routed
+ * through [mainExecutor]. A decoded frame is only offered to [QrScannerDelivery];
+ * that gate republishes it on the main executor, unbinds this scanner's own use
+ * cases and rejects late frames after dismissal or recomposition.
  */
 @Composable
 fun QrCameraScanner(
     onQrDetected: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onCameraError: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val delivered = remember { AtomicBoolean(false) }
-    val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
+    val currentOnQrDetected = rememberUpdatedState(onQrDetected)
+    val currentOnCameraError = rememberUpdatedState(onCameraError)
+    val bindingRef = remember { AtomicReference<QrCameraBinding?>(null) }
 
     DisposableEffect(Unit) {
-        onDispose { analyzerExecutor.shutdown() }
+        onDispose {
+            bindingRef.getAndSet(null)?.close()
+        }
     }
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
@@ -57,47 +72,122 @@ fun QrCameraScanner(
                     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                     scaleType = PreviewView.ScaleType.FILL_CENTER
                 }
-                val providerFuture = ProcessCameraProvider.getInstance(viewContext)
-                providerFuture.addListener(
-                    {
-                        val provider = runCatching { providerFuture.get() }.getOrNull()
-                        if (provider == null) return@addListener
-                        val preview = Preview.Builder().build().also {
-                            it.setSurfaceProvider(previewView.surfaceProvider)
-                        }
-                        val analysis = ImageAnalysis.Builder()
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .build()
-                        analysis.setAnalyzer(analyzerExecutor) { image ->
-                            try {
-                                if (!delivered.get()) {
-                                    val payload = decodeQrPayload(image)
-                                    if (payload != null && delivered.compareAndSet(false, true)) {
-                                        provider.unbindAll()
-                                        previewView.post { onQrDetected(payload) }
-                                    }
-                                }
-                            } finally {
-                                image.close()
-                            }
-                        }
-                        // A device without a back camera, or a provider that is already
-                        // bound, must fall back to the manual field instead of crashing.
-                        runCatching {
-                            provider.unbindAll()
-                            provider.bindToLifecycle(
-                                lifecycleOwner,
-                                CameraSelector.DEFAULT_BACK_CAMERA,
-                                preview,
-                                analysis,
-                            )
-                        }
-                    },
-                    ContextCompat.getMainExecutor(viewContext),
+                val binding = QrCameraBinding(
+                    context = viewContext,
+                    lifecycleOwner = lifecycleOwner,
+                    previewView = previewView,
+                    mainExecutor = mainExecutor,
+                    onCameraError = { message -> currentOnCameraError.value(message) },
+                    onPayload = { payload -> currentOnQrDetected.value(payload) },
                 )
+                bindingRef.getAndSet(binding)?.close()
+                binding.bind()
                 previewView
             },
         )
+    }
+}
+
+/**
+ * Owns exactly one Preview, one ImageAnalysis and one analyzer executor.
+ *
+ * The binding uses `unbind(preview, analysis)` rather than `unbindAll()` so it
+ * cannot tear down another CameraX consumer in the same process. Every mutation
+ * of the provider, the analyzer and the surface runs on the main executor.
+ */
+internal class QrCameraBinding(
+    private val context: Context,
+    private val lifecycleOwner: LifecycleOwner,
+    private val previewView: PreviewView,
+    private val mainExecutor: Executor,
+    onCameraError: (String) -> Unit,
+    onPayload: (String) -> Unit,
+) {
+    private val analyzerExecutor = Executors.newSingleThreadExecutor()
+    private val released = AtomicBoolean(false)
+    private val providerRef = AtomicReference<ProcessCameraProvider?>(null)
+    private val previewRef = AtomicReference<Preview?>(null)
+    private val analysisRef = AtomicReference<ImageAnalysis?>(null)
+    private val onCameraError = onCameraError
+    private val delivery = QrScannerDelivery(
+        mainExecutor = mainExecutor,
+        beforeDeliver = { releaseOnMain() },
+        onDeliver = onPayload,
+    )
+
+    fun bind() {
+        val future = ProcessCameraProvider.getInstance(context)
+        future.addListener({
+            if (released.get() || delivery.isCancelled) return@addListener
+            val provider = runCatching { future.get() }.getOrNull()
+            if (provider == null) {
+                fail("No se pudo inicializar la cámara. Podés pegar el código manualmente.")
+                return@addListener
+            }
+            val preview = Preview.Builder().build().also {
+                it.setSurfaceProvider(previewView.surfaceProvider)
+            }
+            val analysis = ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+            providerRef.set(provider)
+            previewRef.set(preview)
+            analysisRef.set(analysis)
+
+            analysis.setAnalyzer(analyzerExecutor) { image ->
+                try {
+                    if (!delivery.isCancelled) {
+                        val payload = decodeQrPayload(image)
+                        if (payload != null) delivery.offer(payload)
+                    }
+                } finally {
+                    image.close()
+                }
+            }
+
+            runCatching { provider.unbind(preview, analysis) }
+            runCatching {
+                provider.bindToLifecycle(
+                    lifecycleOwner,
+                    CameraSelector.DEFAULT_BACK_CAMERA,
+                    preview,
+                    analysis,
+                )
+            }.onFailure {
+                fail("La cámara no está disponible. Podés pegar el código manualmente.")
+            }
+        }, mainExecutor)
+    }
+
+    /** Schedules a safe release from any thread. */
+    fun close() {
+        delivery.cancel()
+        mainExecutor.execute { releaseOnMain() }
+    }
+
+    /**
+     * Releases only this scanner's resources. Must run on the main executor.
+     * Idempotent: late initialisation callbacks and duplicate deliveries cannot
+     * unbind a newer scanner instance.
+     */
+    fun releaseOnMain() {
+        if (!released.compareAndSet(false, true)) return
+        val provider = providerRef.getAndSet(null)
+        val preview = previewRef.getAndSet(null)
+        val analysis = analysisRef.getAndSet(null)
+        runCatching { analysis?.clearAnalyzer() }
+        runCatching {
+            if (provider != null && preview != null && analysis != null) {
+                provider.unbind(preview, analysis)
+            }
+        }
+        analyzerExecutor.shutdown()
+    }
+
+    private fun fail(message: String) {
+        delivery.cancel()
+        releaseOnMain()
+        onCameraError(message)
     }
 }
 
@@ -113,7 +203,7 @@ fun canUseQrScanner(context: android.content.Context): Boolean =
  * rows are copied into a tightly packed buffer before ZXing sees them. Frames that need a
  * rotation are rotated here because the analysis pipeline is not allowed to rotate them.
  */
-private fun decodeQrPayload(image: ImageProxy): String? {
+internal fun decodeQrPayload(image: ImageProxy): String? {
     val plane = image.planes.firstOrNull() ?: return null
     val width = image.width
     val height = image.height

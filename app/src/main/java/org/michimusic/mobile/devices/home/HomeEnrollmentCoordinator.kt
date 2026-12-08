@@ -1,5 +1,6 @@
 package org.michimusic.mobile.devices.home
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -21,6 +22,8 @@ import org.michimusic.link.home.MichiBase64Url
 import org.michimusic.link.home.MichiIdentityHash
 import org.michimusic.link.identity.MichiSigner
 import org.michimusic.mobile.devices.aircat.AirCatHomeAnchor
+import org.michimusic.mobile.diagnostics.PairingDiagnostics
+import java.time.Instant
 import java.util.UUID
 
 /**
@@ -60,6 +63,13 @@ class HomeEnrollmentCoordinator(
 
     override fun storedMembership(anchor: AirCatHomeAnchor): HomeMembershipDto? {
         val record = membershipStore.loadMembership(anchor.homeId) ?: return null
+        return verifyMembership(record, anchor)
+    }
+
+    private fun verifyMembership(
+        record: HomeMembershipStore.MembershipRecord,
+        anchor: AirCatHomeAnchor,
+    ): HomeMembershipDto? {
         if (record.sourceMichiId != anchor.sourceMichiId) return null
         return record.membership.takeIf {
             HomeMembershipVerifier.verify(
@@ -70,6 +80,171 @@ class HomeEnrollmentCoordinator(
 
     override fun pendingRequest(anchor: AirCatHomeAnchor): HomeMembershipStore.PendingEnrollment? =
         membershipStore.loadPending(anchor.homeId)?.takeIf { it.sourceMichiId == anchor.sourceMichiId }
+
+    /**
+     * C06/KR-05: never collapse a storage failure into "no membership". The
+     * trust screen uses this to show corrupt/unavailable/identity-mismatch
+     * states without deleting the durable rows or recommending a re-link.
+     */
+    override suspend fun recoveryState(anchor: AirCatHomeAnchor): HomeEnrollmentRecovery {
+        val identity = try {
+            identityProvider()
+        } catch (error: Exception) {
+            null
+        } ?: return HomeEnrollmentRecovery.IdentityUnavailable(
+            "La identidad local no está disponible para verificar la membresía",
+        )
+        val membershipRead = try {
+            membershipStore.readMembershipState(anchor.homeId)
+        } catch (error: Exception) {
+            return HomeEnrollmentRecovery.StorageUnavailable(
+                error.message ?: error.javaClass.simpleName,
+            )
+        }
+        when (membershipRead) {
+            is MembershipRead.StorageUnavailable -> return HomeEnrollmentRecovery.StorageUnavailable(
+                "El almacenamiento seguro de membresías no está disponible",
+            )
+            MembershipRead.Corrupt -> return HomeEnrollmentRecovery.Corrupt(
+                "El registro de membresía está dañado",
+            )
+            is MembershipRead.Found -> {
+                val record = membershipRead.record
+                if (record.sourceMichiId != anchor.sourceMichiId ||
+                    record.membership.deviceMichiId != identity.michiId
+                ) {
+                    return HomeEnrollmentRecovery.IdentityMismatch(
+                        "La membresía guardada pertenece a otra identidad de dispositivo",
+                    )
+                }
+                val verified = try {
+                    verifyMembership(record, anchor)
+                } catch (error: Exception) {
+                    return HomeEnrollmentRecovery.StorageUnavailable(
+                        error.message ?: error.javaClass.simpleName,
+                    )
+                }
+                return if (verified != null) {
+                    HomeEnrollmentRecovery.Valid(verified)
+                } else {
+                    HomeEnrollmentRecovery.Corrupt(
+                        "La membresía guardada no verifica contra el ancla Home actual",
+                    )
+                }
+            }
+            MembershipRead.Absent -> Unit
+        }
+        val pendingRead = try {
+            membershipStore.readPendingState(anchor.homeId)
+        } catch (error: Exception) {
+            return HomeEnrollmentRecovery.StorageUnavailable(
+                error.message ?: error.javaClass.simpleName,
+            )
+        }
+        return when (pendingRead) {
+            is PendingRead.Found -> {
+                if (pendingRead.pending.sourceMichiId != anchor.sourceMichiId) {
+                    HomeEnrollmentRecovery.IdentityMismatch(
+                        "La solicitud pendiente pertenece a otra identidad de dispositivo",
+                    )
+                } else {
+                    HomeEnrollmentRecovery.Pending(pendingRead.pending.requestId)
+                }
+            }
+            PendingRead.StorageUnavailable -> HomeEnrollmentRecovery.StorageUnavailable(
+                "El almacenamiento seguro de la solicitud pendiente no está disponible",
+            )
+            PendingRead.Corrupt -> HomeEnrollmentRecovery.Corrupt(
+                "El registro de la solicitud pendiente está dañado",
+            )
+            PendingRead.Absent -> HomeEnrollmentRecovery.Absent
+        }
+    }
+
+    /**
+     * KR-07: an unexpected throw or cancellation still has to leave a terminal
+     * diagnostic event. Without this, logcat would show STARTED with no result
+     * and the first divergent transition would be invisible.
+     */
+    private fun emitTerminalDiagnostic(
+        operationId: String,
+        origin: String,
+        phase: PairingDiagnostics.Phase,
+        result: PairingDiagnostics.Result,
+        method: PairingDiagnostics.HttpMethod,
+        path: String,
+        code: String,
+        startedAt: Long,
+        persistence: PairingDiagnostics.Persistence? = null,
+    ) {
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = phase,
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = result,
+                origin = origin,
+                method = method,
+                path = path,
+                contractCode = code,
+                durationMs = (System.nanoTime() - startedAt) / 1_000_000,
+                persistence = persistence,
+            ),
+        )
+    }
+
+    /** A pending row with a malformed expiry is never treated as reusable. */
+    private fun pendingStillValid(pending: HomeMembershipStore.PendingEnrollment): Boolean =
+        runCatching { Instant.parse(pending.expiresAt).toEpochMilli() > clock() }.getOrDefault(false)
+
+    /**
+     * C06/KR-05: a request/refresh must not treat an unreadable pending row as
+     * "no pending" and send a duplicate remote request. The store exposes the
+     * typed read so this path can fail closed before the network call.
+     */
+    private sealed interface PendingLookup {
+        data class Found(val pending: HomeMembershipStore.PendingEnrollment) : PendingLookup
+        data object Absent : PendingLookup
+        data object Corrupt : PendingLookup
+        data object Foreign : PendingLookup
+        data class Unavailable(val detail: String) : PendingLookup
+    }
+
+    private fun readPendingFor(anchor: AirCatHomeAnchor): PendingLookup {
+        val read = try {
+            membershipStore.readPendingState(anchor.homeId)
+        } catch (error: Exception) {
+            return PendingLookup.Unavailable(error.message ?: error.javaClass.simpleName)
+        }
+        return when (read) {
+            is PendingRead.Found -> if (read.pending.sourceMichiId == anchor.sourceMichiId) {
+                PendingLookup.Found(read.pending)
+            } else {
+                PendingLookup.Foreign
+            }
+            PendingRead.Absent -> PendingLookup.Absent
+            PendingRead.Corrupt -> PendingLookup.Corrupt
+            PendingRead.StorageUnavailable -> PendingLookup.Unavailable(
+                "El almacenamiento seguro de solicitudes no está disponible",
+            )
+        }
+    }
+
+    private fun pendingLookupFailure(lookup: PendingLookup): Outcome.Failure? = when (lookup) {
+        is PendingLookup.Found, PendingLookup.Absent -> null
+        PendingLookup.Foreign -> Outcome.Failure(
+            "PENDING_IDENTITY_MISMATCH",
+            "Hay una solicitud pendiente guardada para otra identidad; no se envió una solicitud nueva",
+        )
+        PendingLookup.Corrupt -> Outcome.Failure(
+            "MEMBERSHIP_STORE_CORRUPT",
+            "El registro de solicitudes está dañado; no se envió una solicitud nueva",
+        )
+        is PendingLookup.Unavailable -> Outcome.Failure(
+            "MEMBERSHIP_STORE_UNAVAILABLE",
+            "${lookup.detail}; no se envió una solicitud nueva",
+        )
+    }
 
     suspend fun requestEnrollment(
         anchor: AirCatHomeAnchor,
@@ -82,11 +257,108 @@ class HomeEnrollmentCoordinator(
         deviceName: String,
         requestedRoles: List<String>,
     ): Outcome {
-        val identity = identityProvider()
-            ?: return Outcome.Failure("IDENTITY_UNAVAILABLE", "La identidad local no está disponible")
+        val operationId = PairingDiagnostics.newOperationId()
+        val startedAt = System.nanoTime()
+        val origin = PairingDiagnostics.originId(anchor.sourceMichiId)
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = PairingDiagnostics.Phase.HOME_REQUEST_STARTED,
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = PairingDiagnostics.Result.STARTED,
+                origin = origin,
+                method = PairingDiagnostics.HttpMethod.POST,
+                path = "/api/v1/home/enrollment/request",
+            ),
+        )
+        val outcome = try {
+            requestEnrollmentInternal(anchor, deviceName, requestedRoles)
+        } catch (cancelled: CancellationException) {
+            emitTerminalDiagnostic(
+                operationId,
+                origin,
+                PairingDiagnostics.Phase.CANCELLATION,
+                PairingDiagnostics.Result.CANCELLED,
+                PairingDiagnostics.HttpMethod.POST,
+                "/api/v1/home/enrollment/request",
+                "LOCAL_CANCELLATION",
+                startedAt,
+            )
+            throw cancelled
+        } catch (error: Exception) {
+            emitTerminalDiagnostic(
+                operationId,
+                origin,
+                PairingDiagnostics.Phase.ERROR,
+                PairingDiagnostics.Result.FAILED,
+                PairingDiagnostics.HttpMethod.POST,
+                "/api/v1/home/enrollment/request",
+                "LOCAL_EXCEPTION",
+                startedAt,
+                PairingDiagnostics.Persistence.FAILED,
+            )
+            throw error
+        }
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = when (outcome) {
+                    is Outcome.Pending -> PairingDiagnostics.Phase.HOME_REQUEST_SENT
+                    is Outcome.EnrolledOffline -> PairingDiagnostics.Phase.MEMBERSHIP_VERIFIED
+                    is Outcome.Rejected -> PairingDiagnostics.Phase.APPROVAL
+                    is Outcome.Failure -> PairingDiagnostics.Phase.ERROR
+                },
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = if (outcome is Outcome.Failure || outcome is Outcome.Rejected) {
+                    PairingDiagnostics.Result.FAILED
+                } else {
+                    PairingDiagnostics.Result.COMPLETED
+                },
+                origin = origin,
+                method = PairingDiagnostics.HttpMethod.POST,
+                path = "/api/v1/home/enrollment/request",
+                contractCode = (outcome as? Outcome.Failure)?.code,
+                durationMs = (System.nanoTime() - startedAt) / 1_000_000,
+                persistence = when (outcome) {
+                    is Outcome.Pending, is Outcome.EnrolledOffline ->
+                        PairingDiagnostics.Persistence.SAVED
+                    is Outcome.Failure -> PairingDiagnostics.Persistence.FAILED
+                    is Outcome.Rejected -> null
+                },
+                crypto = if (outcome is Outcome.Pending) PairingDiagnostics.Crypto.SIGNED else null,
+            ),
+        )
+        return outcome
+    }
+
+    private suspend fun requestEnrollmentInternal(
+        anchor: AirCatHomeAnchor,
+        deviceName: String,
+        requestedRoles: List<String>,
+    ): Outcome {
+        // D-003/A04: validation order is deterministic. An invalid anchor is
+        // reported as INVALID_ARGUMENT even when identity is unavailable or a
+        // pending row would otherwise short-circuit the call.
         val invalid = validateAnchor(anchor) ?: validateDeviceName(deviceName)
             ?: validateRoles(requestedRoles)
         if (invalid != null) return Outcome.Failure("INVALID_ARGUMENT", invalid)
+        val identity = identityProvider()
+            ?: return Outcome.Failure("IDENTITY_UNAVAILABLE", "La identidad local no está disponible")
+        // KR-11: a live pending row is already the remote request. Reuse it
+        // instead of creating a duplicate after a local cancellation or a
+        // repeated tap; only an expired or differently-shaped request is replaced.
+        // A corrupt/unavailable/foreign row fails closed: sending a new request
+        // while the durable truth is unknown could create a second enrollment.
+        val pendingLookup = readPendingFor(anchor)
+        pendingLookupFailure(pendingLookup)?.let { return it }
+        (pendingLookup as? PendingLookup.Found)
+            ?.pending
+            ?.takeIf {
+                it.deviceName == deviceName.trim() &&
+                    it.requestedRoles == requestedRoles.distinct() &&
+                    pendingStillValid(it)
+            }
+            ?.let { return Outcome.Pending(it.requestId, it.expiresAt) }
         val client = runCatching { newClient(anchor, identity) }.getOrElse {
             return Outcome.Failure("TLS_PIN_INVALID", it.message ?: "No se pudo crear el transporte Home")
         }
@@ -176,11 +448,102 @@ class HomeEnrollmentCoordinator(
 
     /** One idempotent status read; persists a verified membership on approval. */
     override suspend fun refreshEnrollment(anchor: AirCatHomeAnchor): Outcome {
+        val operationId = PairingDiagnostics.newOperationId()
+        val startedAt = System.nanoTime()
+        val origin = PairingDiagnostics.originId(anchor.sourceMichiId)
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = PairingDiagnostics.Phase.RECONCILIATION,
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = PairingDiagnostics.Result.STARTED,
+                origin = origin,
+                method = PairingDiagnostics.HttpMethod.GET,
+                path = "/api/v1/home/enrollment/{id}/status",
+            ),
+        )
+        val outcome = try {
+            refreshEnrollmentInternal(anchor)
+        } catch (cancelled: CancellationException) {
+            emitTerminalDiagnostic(
+                operationId,
+                origin,
+                PairingDiagnostics.Phase.CANCELLATION,
+                PairingDiagnostics.Result.CANCELLED,
+                PairingDiagnostics.HttpMethod.GET,
+                "/api/v1/home/enrollment/{id}/status",
+                "LOCAL_CANCELLATION",
+                startedAt,
+            )
+            throw cancelled
+        } catch (error: Exception) {
+            emitTerminalDiagnostic(
+                operationId,
+                origin,
+                PairingDiagnostics.Phase.ERROR,
+                PairingDiagnostics.Result.FAILED,
+                PairingDiagnostics.HttpMethod.GET,
+                "/api/v1/home/enrollment/{id}/status",
+                "LOCAL_EXCEPTION",
+                startedAt,
+                PairingDiagnostics.Persistence.FAILED,
+            )
+            throw error
+        }
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = when (outcome) {
+                    is Outcome.Pending -> PairingDiagnostics.Phase.RECONCILIATION
+                    is Outcome.EnrolledOffline -> PairingDiagnostics.Phase.MEMBERSHIP_VERIFIED
+                    is Outcome.Rejected -> PairingDiagnostics.Phase.APPROVAL
+                    is Outcome.Failure -> PairingDiagnostics.Phase.ERROR
+                },
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = when (outcome) {
+                    is Outcome.Pending, is Outcome.EnrolledOffline ->
+                        PairingDiagnostics.Result.COMPLETED
+                    is Outcome.Rejected, is Outcome.Failure -> PairingDiagnostics.Result.FAILED
+                },
+                origin = origin,
+                method = PairingDiagnostics.HttpMethod.GET,
+                path = "/api/v1/home/enrollment/{id}/status",
+                contractCode = when (outcome) {
+                    is Outcome.Failure -> outcome.code
+                    is Outcome.Rejected -> when (outcome.status.lowercase()) {
+                        "rejected" -> "ENROLLMENT_REJECTED"
+                        "expired" -> "ENROLLMENT_EXPIRED"
+                        else -> "ENROLLMENT_TERMINAL"
+                    }
+                    else -> null
+                },
+                durationMs = (System.nanoTime() - startedAt) / 1_000_000,
+                persistence = when (outcome) {
+                    is Outcome.EnrolledOffline, is Outcome.Rejected ->
+                        PairingDiagnostics.Persistence.SAVED
+                    is Outcome.Failure -> PairingDiagnostics.Persistence.FAILED
+                    is Outcome.Pending -> null
+                },
+                crypto = if (outcome is Outcome.EnrolledOffline) {
+                    PairingDiagnostics.Crypto.VERIFIED
+                } else {
+                    null
+                },
+            ),
+        )
+        return outcome
+    }
+
+    private suspend fun refreshEnrollmentInternal(anchor: AirCatHomeAnchor): Outcome {
+        // D-003: security validation precedes the pending-row lookup, so an
+        // invalid or replaced anchor is never reported as NO_PENDING_ENROLLMENT.
+        validateAnchor(anchor)?.let { return Outcome.Failure("INVALID_ANCHOR", it) }
         val identity = identityProvider()
             ?: return Outcome.Failure("IDENTITY_UNAVAILABLE", "La identidad local no está disponible")
-        val pending = pendingRequest(anchor)
+        val pendingLookup = readPendingFor(anchor)
+        pendingLookupFailure(pendingLookup)?.let { return it }
+        val pending = (pendingLookup as? PendingLookup.Found)?.pending
             ?: return Outcome.Failure("NO_PENDING_ENROLLMENT", "No hay una solicitud pendiente para este Home")
-        validateAnchor(anchor)?.let { return Outcome.Failure("INVALID_ANCHOR", it) }
         val client = runCatching { newClient(anchor, identity) }.getOrElse {
             return Outcome.Failure("TLS_PIN_INVALID", it.message ?: "No se pudo crear el transporte Home")
         }
@@ -254,15 +617,129 @@ class HomeEnrollmentCoordinator(
         anchor: AirCatHomeAnchor,
         client: LinkClient,
     ): AuthOutcome {
+        val operationId = PairingDiagnostics.newOperationId()
+        val startedAt = System.nanoTime()
+        val origin = PairingDiagnostics.originId(anchor.sourceMichiId)
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = PairingDiagnostics.Phase.AUTHENTICATION,
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = PairingDiagnostics.Result.STARTED,
+                origin = origin,
+                method = PairingDiagnostics.HttpMethod.POST,
+                path = "/api/v1/auth/session",
+            ),
+        )
+        val outcome = try {
+            authenticateInternal(anchor, client)
+        } catch (cancelled: CancellationException) {
+            emitTerminalDiagnostic(
+                operationId = operationId,
+                origin = origin,
+                phase = PairingDiagnostics.Phase.CANCELLATION,
+                result = PairingDiagnostics.Result.CANCELLED,
+                method = PairingDiagnostics.HttpMethod.POST,
+                path = "/api/v1/auth/session",
+                code = "LOCAL_CANCELLATION",
+                startedAt = startedAt,
+            )
+            throw cancelled
+        } catch (error: Exception) {
+            emitTerminalDiagnostic(
+                operationId = operationId,
+                origin = origin,
+                phase = PairingDiagnostics.Phase.ERROR,
+                result = PairingDiagnostics.Result.FAILED,
+                method = PairingDiagnostics.HttpMethod.POST,
+                path = "/api/v1/auth/session",
+                code = "LOCAL_EXCEPTION",
+                startedAt = startedAt,
+                persistence = PairingDiagnostics.Persistence.FAILED,
+            )
+            throw error
+        }
+        PairingDiagnostics.emit(
+            PairingDiagnostics.Event(
+                operationId = operationId,
+                phase = PairingDiagnostics.Phase.AUTHENTICATION,
+                modality = PairingDiagnostics.Modality.HOME_MEMBERSHIP,
+                result = if (outcome is AuthOutcome.Authenticated) {
+                    PairingDiagnostics.Result.COMPLETED
+                } else {
+                    PairingDiagnostics.Result.FAILED
+                },
+                origin = origin,
+                method = PairingDiagnostics.HttpMethod.POST,
+                path = "/api/v1/auth/session",
+                contractCode = (outcome as? AuthOutcome.Failure)?.code,
+                durationMs = (System.nanoTime() - startedAt) / 1_000_000,
+                crypto = when (outcome) {
+                    is AuthOutcome.Authenticated -> PairingDiagnostics.Crypto.VERIFIED
+                    is AuthOutcome.Failure -> when (outcome.code) {
+                        "SERVER_AUTH_REJECTED", "UNTRUSTED_CHALLENGE" ->
+                            PairingDiagnostics.Crypto.INVALID
+                        else -> null
+                    }
+                },
+            ),
+        )
+        return outcome
+    }
+
+    private suspend fun authenticateInternal(
+        anchor: AirCatHomeAnchor,
+        client: LinkClient,
+    ): AuthOutcome {
         val identity = identityProvider()
             ?: return AuthOutcome.Failure("IDENTITY_UNAVAILABLE", "La identidad local no está disponible")
         validateAnchor(anchor)?.let { return AuthOutcome.Failure("INVALID_ANCHOR", it) }
-        val membership = storedMembership(anchor)
-            ?: return AuthOutcome.Failure("NOT_ENROLLED", "No hay una membresía verificada para este Home")
-        if (membership.deviceMichiId != identity.michiId ||
-            membership.devicePublicKey != identity.publicKeyBase64Url) {
+        // C06/KR-05: authenticate must not report a corrupt/unreadable store as
+        // NOT_ENROLLED (which would invite a destructive re-link). Read the
+        // typed state and surface the real, non-destructive condition.
+        val membershipRead = try {
+            membershipStore.readMembershipState(anchor.homeId)
+        } catch (error: Exception) {
+            return AuthOutcome.Failure(
+                "MEMBERSHIP_STORE_UNAVAILABLE",
+                error.message ?: "El almacenamiento de membresías no está disponible",
+            )
+        }
+        val record = when (membershipRead) {
+            is MembershipRead.Found -> membershipRead.record
+            MembershipRead.Absent -> return AuthOutcome.Failure(
+                "NOT_ENROLLED",
+                "No hay una membresía verificada para este Home",
+            )
+            MembershipRead.Corrupt -> return AuthOutcome.Failure(
+                "MEMBERSHIP_STORE_CORRUPT",
+                "El registro de membresía está dañado; no se borró ningún dato",
+            )
+            MembershipRead.StorageUnavailable -> return AuthOutcome.Failure(
+                "MEMBERSHIP_STORE_UNAVAILABLE",
+                "El almacenamiento seguro de membresías no está disponible",
+            )
+        }
+        if (record.sourceMichiId != anchor.sourceMichiId) {
+            return AuthOutcome.Failure(
+                "MEMBERSHIP_SUPERSEDED",
+                "La membresía guardada pertenece a otro origen Home",
+            )
+        }
+        // A record for another device identity is a replaced membership, not a
+        // corrupt one: report the identity change before judging its signature.
+        if (record.membership.deviceMichiId != identity.michiId ||
+            record.membership.devicePublicKey != identity.publicKeyBase64Url) {
             return AuthOutcome.Failure("IDENTITY_CHANGED", "La membresía pertenece a otra identidad local")
         }
+        val membership = record.membership.takeIf {
+            HomeMembershipVerifier.verify(
+                it, anchor.authorityPublicKeyBase64Url, anchor.homeId,
+            ) == HomeVerification.Valid
+        } ?: return AuthOutcome.Failure(
+            "MEMBERSHIP_STORE_CORRUPT",
+            "La membresía guardada no verifica contra el ancla Home actual",
+        )
         val challenge = client.homeAuthChallenge(
             HomeDeviceAuthChallengeRequestDto(
                 clientMichiId = identity.michiId,

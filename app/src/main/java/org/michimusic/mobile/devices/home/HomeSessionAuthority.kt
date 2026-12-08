@@ -82,6 +82,18 @@ data class HomeSessionLease(
 class HomeSessionException(val code: String, message: String) : Exception(message)
 
 /**
+ * A02/KR-09: the authentication seam consumed by the trust screen, so a UI
+ * state holder can be exercised for cancellation and late-result fencing
+ * without constructing the production network stack. [HomeSessionAuthority]
+ * remains the only production implementation.
+ */
+interface HomeSessionAuthenticator {
+    suspend fun ensureAuthenticated(anchor: AirCatHomeAnchor): Result<HomeSessionLease>
+
+    fun clearRevocation(homeId: String)
+}
+
+/**
  * MIM-07: single authority for Home authentication.
  *
  * - One in-flight auth per authority (Mutex); concurrent callers reuse the
@@ -106,7 +118,7 @@ class HomeSessionAuthority(
     private val wallClock: () -> Long = System::currentTimeMillis,
     private val random: Random = Random.Default,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) {
+) : HomeSessionAuthenticator {
     private val authMutex = Mutex()
     /** Guards generation check + lease publication against invalidation/revocation. */
     private val stateLock = Any()
@@ -142,7 +154,7 @@ class HomeSessionAuthority(
      * the first auth and then observes the published lease; it does not issue a
      * duplicate challenge.
      */
-    suspend fun ensureAuthenticated(anchor: AirCatHomeAnchor): Result<HomeSessionLease> {
+    override suspend fun ensureAuthenticated(anchor: AirCatHomeAnchor): Result<HomeSessionLease> {
         validateAnchor(anchor)?.let { return failure("INVALID_ANCHOR", it) }
         if (anchor.homeId in revokedHomeIds) {
             return failure("MEMBER_REVOKED", "La membresía de este Home fue revocada")
@@ -313,8 +325,36 @@ class HomeSessionAuthority(
                         // the same serial and roles.
                         val certificateFingerprint =
                             membershipCertificateFingerprint(authenticatedMembership)
+                        val refreshedRead = try {
+                            membershipStore.readMembershipState(anchor.homeId)
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            MembershipRead.StorageUnavailable
+                        }
+                        // G03: an unreadable/corrupt store is not "no membership";
+                        // report the storage truth so the UI never recommends a
+                        // destructive re-link.
+                        when (refreshedRead) {
+                            is MembershipRead.Corrupt -> {
+                                client.close()
+                                return@withLock failGeneration(
+                                    requestGeneration, "MEMBERSHIP_STORE_CORRUPT",
+                                    "La membresía guardada está dañada; no se publicó el token",
+                                    HomeSessionPhase.MEMBERSHIP_STORE_CORRUPT, permanent = false,
+                                )
+                            }
+                            is MembershipRead.StorageUnavailable -> {
+                                client.close()
+                                return@withLock failGeneration(
+                                    requestGeneration, "MEMBERSHIP_STORE_UNAVAILABLE",
+                                    "El almacenamiento seguro de membresías no está disponible; no se publicó el token",
+                                    HomeSessionPhase.ERROR, permanent = false,
+                                )
+                            }
+                            else -> Unit
+                        }
                         val refreshedMembership =
-                            membershipStore.loadMembership(anchor.homeId)?.membership
+                            (refreshedRead as? MembershipRead.Found)?.record?.membership
                         if (refreshedMembership == null ||
                             membershipCertificateFingerprint(refreshedMembership) != certificateFingerprint
                         ) {
@@ -346,11 +386,14 @@ class HomeSessionAuthority(
                             // enrollment can land between the recheck above and
                             // this point, and the token must never be published
                             // under a certificate it did not authenticate.
-                            val stillCurrent = membershipStore.loadMembership(anchor.homeId)
-                                ?.membership
-                                ?.let {
-                                    membershipCertificateFingerprint(it) == certificateFingerprint
-                                } == true
+                            val stillCurrent =
+                                (membershipStore.readMembershipState(anchor.homeId)
+                                    as? MembershipRead.Found)
+                                    ?.record
+                                    ?.membership
+                                    ?.let {
+                                        membershipCertificateFingerprint(it) == certificateFingerprint
+                                    } == true
                             when {
                                 requestGeneration != generation.get() -> {
                                     rejection = "STALE_SESSION"
@@ -560,7 +603,7 @@ class HomeSessionAuthority(
 
     /** Re-enrollment starts a new authority lifecycle only after an explicit QR. */
     @Synchronized
-    fun clearRevocation(homeId: String) {
+    override fun clearRevocation(homeId: String) {
         revokedHomeIds = revokedHomeIds - homeId
         if (_state.value.homeId == homeId && _state.value.phase == HomeSessionPhase.REVOKED) {
             _state.value = _state.value.copy(
