@@ -109,3 +109,13 @@ export JAVA_HOME=/path/to/jdk-21
 **Traceability gate:** export `build/verification/michi-audio/skills-used.tsv` with exactly `phase<TAB>skill_id<TAB>state<TAB>evidence_reference`; evidence references must identify real OpenCode native skill calls/session logs, never a fabricated row or a sample placeholder. Run `bash scripts/verify_michi_opencode_skills.sh --inventory` to inspect local skills and plugin hints, then `--check` to validate declared required rows. Plugin-provided skills may NOT exist in standard `.opencode/skills` directories; filesystem-only discovery is not authoritative. The TSV check is only a manifest sanity check; an independent reviewer must inspect original OpenCode logs before `RELEASE_GO`.
 
 **NO-GO policy:** unavailable skill -> `BLOCKED_SKILL_CHRISBANES`, missing invocation evidence -> `BLOCKED_SKILL_EVIDENCE`, failed test -> `FAIL`, missing hardware -> `BLOCKED_HARDWARE`. Never silently change the source provider, equate a receipt with an observed tool call, or elevate `STATIC_GO` into Android/physical certification. Engram continues as the existing memory source; Serena/Context7 remain optional MCP complements, not Chris Banes skills.
+
+---
+
+## Master Bunker policy (effective 2026-12-08)
+
+`master` is the canonical development branch. Ordinary development, commits, pushes and CI happen directly on `master` after the applicable tests pass. Do not create development branches or one-off PRs without an exceptional technical need or explicit owner instruction. Do not ask routine confirmation for repository work, commits, pushes or CI fixes.
+
+The full policy is `docs/development/MASTER_BUNKER_POLICY.md`; state is `docs/development/MASTER_BUNKER_STATE.md`; branch decisions are in `BRANCH_CONSOLIDATION_MATRIX.md`; baseline hashes are in `MASTER_BASELINE_MANIFEST.md`; evidence is in `MASTER_BUNKER_EVIDENCE.md`.
+
+Mandatory properties: never force-push, rewrite published history, reset `master` destructively, publish secrets, disable protections, delete historical branches, or bypass CI gates. `master` is integration, not physical/production certification. Mega Wave (`feat/mega-wave-integration`, `feat/mega-wave-r28.18-baseline`, PR #35) is excluded and must never be merged, cherry-picked or copied indirectly. Preserve the protected workstreams listed in the policy. Every cycle ends `IMPLEMENT → LOCAL TEST → COMMIT → PUSH → CI → VERIFY`; a failed CI is fixed, never declared done.
