@@ -13,6 +13,8 @@ enum class MichiAuthPolicy {
     PUBLIC,
     LEGACY_DEVICE,
     HOME_SESSION,
+    /** UI9 queue mutations: a verified Home lease is mandatory; no legacy fallback. */
+    HOME_ONLY,
     ADMIN,
 }
 

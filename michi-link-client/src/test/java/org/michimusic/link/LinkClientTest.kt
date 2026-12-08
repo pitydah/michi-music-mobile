@@ -970,4 +970,28 @@ class LinkClientTest {
         assertTrue(rejected is IllegalStateException)
     }
 
+    @Test
+    fun aUi9QueueMutationWithoutHomeSessionMakesNoRequest() = runBlocking {
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.OK)
+        }
+        val client = LinkClient.createForTest(
+            baseUrl = "https://home.example",
+            deviceToken = "",
+            httpClient = jsonClient(engine),
+            assumePinnedAirCatForTest = true,
+        )
+        val revision = org.michimusic.link.dto.UI9QueueRevision(
+            "boot", "queue", 7, listOf("item1"), listOf("song"),
+        )
+
+        val result = client.ui9ClearQueueRevision(revision)
+
+        assertTrue(result.isFailure)
+        assertEquals(0, calls)
+        client.close()
+    }
+
 }

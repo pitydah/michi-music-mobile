@@ -384,6 +384,12 @@ class LinkClient(
             MichiAuthPolicy.ADMIN, MichiAuthPolicy.LEGACY_DEVICE ->
                 if (homeAnchorRequired) AuthAttachment.Refused(LinkException.TlsRequired)
                 else legacy()
+            MichiAuthPolicy.HOME_ONLY -> when {
+                homeLeaseGuard?.invoke() == false -> AuthAttachment.Refused(LinkException.HomeSessionRequired)
+                !baseUrl.startsWith("https://") -> AuthAttachment.Refused(LinkException.TlsRequired)
+                !isHomeSessionValid() -> AuthAttachment.Refused(LinkException.HomeSessionRequired)
+                else -> AuthAttachment.Bearer(homeAuthHeader())
+            }
             MichiAuthPolicy.HOME_SESSION -> {
                 val homeContext = homeAnchorRequired || homeSessionToken.isNotEmpty()
                 when {
@@ -510,10 +516,6 @@ class LinkClient(
             Result.failure(e)
         }
     }
-
-    // UI9-46 queue mutations use the verified Home bearer first.
-    private fun authHeader(): String = "Bearer " +
-        (homeSessionBearer() ?: deviceToken.ifEmpty { sessionToken })
 
     private fun encodeQueryValue(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.name())
@@ -1928,7 +1930,7 @@ class LinkClient(
                     revision.itemIds[index], revision.queueId, revision.version, revision.bootId, positionMs)
                 val response = client.post("$baseUrl/api/v1/queue/jump") {
                     contentType(ContentType.Application.Json)
-                    header("Authorization", authHeader())
+                    michiAuthorization(MichiAuthPolicy.HOME_ONLY)
                     val devId = effectiveDeviceId()
                     if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                     setBody(request)
@@ -1955,7 +1957,7 @@ class LinkClient(
                 val request = org.michimusic.link.dto.UI9ExplicitHostPlay("play", trackId, positionMs)
                 val response = client.post("$baseUrl/api/v1/playback/control") {
                     contentType(ContentType.Application.Json)
-                    header("Authorization", authHeader())
+                    michiAuthorization(MichiAuthPolicy.HOME_ONLY)
                     val devId = effectiveDeviceId()
                     if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                     setBody(request)
@@ -1977,7 +1979,7 @@ class LinkClient(
                 val query = "queue_id=${encodeQueryValue(revision.queueId)}&expected_queue_version=${revision.version}" +
                     "&server_boot_id=${encodeQueryValue(revision.bootId)}"
                 val response = client.delete("$baseUrl/api/v1/queue/${encodePathSegment(revision.queueId)}?$query") {
-                    header("Authorization", authHeader())
+                    michiAuthorization(MichiAuthPolicy.HOME_ONLY)
                     val devId = effectiveDeviceId()
                     if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 }
@@ -1996,7 +1998,7 @@ class LinkClient(
             val query = "queue_id=${encodeQueryValue(revision.queueId)}&expected_queue_version=${revision.version}" +
                 "&server_boot_id=${encodeQueryValue(revision.bootId)}"
             val response = client.delete("$baseUrl/api/v1/queue/items/${encodePathSegment(revision.itemIds[index])}?$query") {
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_ONLY)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
             }
@@ -2015,7 +2017,7 @@ class LinkClient(
             val request = org.michimusic.link.dto.UI9VersionedReorderRequest(ids, revision.queueId, revision.version, revision.bootId)
             val response = client.put("$baseUrl/api/v1/queue/reorder") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_ONLY)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 setBody(request)
@@ -2038,7 +2040,7 @@ class LinkClient(
                 if (next) "next" else "end", revision.queueId, revision.version, revision.bootId, afterItemId)
             val response = client.post("$baseUrl/api/v1/queue/items") {
                 contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
+                michiAuthorization(MichiAuthPolicy.HOME_ONLY)
                 val devId = effectiveDeviceId()
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
                 setBody(request)
