@@ -58,6 +58,8 @@ data class Track(
     @Transient val observedReleaseMbids: List<String> = emptyList(),
     /** True only for a successfully parsed existing tag read; a cache hit is not fresh evidence. */
     @Transient val observedTagsParsed: Boolean = false,
+    /** UI9-46 local catalog revision attached at read time; never serialized. */
+    @Transient val playbackCatalogRevision: Long? = null,
 ) {
     /**
      * Normalized metadata signature fallback: "title|artist|album|duration_secs".
