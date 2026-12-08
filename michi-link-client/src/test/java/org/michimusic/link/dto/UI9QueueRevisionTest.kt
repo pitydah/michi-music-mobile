@@ -34,6 +34,17 @@ class UI9QueueRevisionTest {
         assertFalse(a.copy(version = -1).valid())
         assertFalse(a.copy(trackIds = listOf("song", "")).valid())
     }
+    @Test fun mutableCallerListsCannotChangeTheCapturedRevision() {
+        val items = mutableListOf("item1", "item2")
+        val tracks = mutableListOf("song", "song")
+        val revision = UI9QueueRevision("boot", "queue", 7, items, tracks)
+        items[1] = "other"
+        tracks.clear()
+        assertEquals(listOf("item1", "item2"), revision.itemIds)
+        assertEquals(listOf("song", "song"), revision.trackIds)
+        assertTrue(revision.valid())
+    }
+
     @Test fun versionedObservationCannotDowngradeToLegacyOrContradictSameVersion() {
         assertFalse(a.acceptsObservation(null))
         assertFalse(a.acceptsObservation(a.copy(version = 6)))
