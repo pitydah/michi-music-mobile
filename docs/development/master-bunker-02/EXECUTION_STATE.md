@@ -70,3 +70,11 @@ Not applied yet. Preferred route is a controlled merge of `origin/feat/mega-wave
 - Keep all Gradle work through the `gradle-run` lifecycle.
 
 The next executable action is completing `PlaybackSessionManager.kt` and `PlaylistNoopRegressionTest.kt` in the UI9 temp worktree.
+
+## 2026-12-08 — UI9 reconstruction attempt and rollback
+
+- All 403 UI9 paths were reconstructed in detached commit `55a214ea` and preserved by annotated/public tag `backup/ui9-reconstruction-55a214ea`. The reconstruction is **not** integrated.
+- A merge into master was attempted locally (`769cf716`), then rolled back. Remote `master` remains the healthy checkpoint `c31241c0`.
+- Root cause of the failed integration: the two rejected `PlaybackSessionManager.kt` hunks were reconstructed mechanically from `.rej`. The large `:2216` replacement lost function headers/braces (`cycleRepeatMode`, `setShuffleMode`, `handleDynamicReceiverFormatChange`) and produced unresolved `toDomainTrack`, `ui9BindReceiverRtpError` and `ui9Fields`. Restoring the modern `LinkClient` also requires re-adding UI9's owned receiver/queue APIs and Home session APIs.
+- No broken commit was pushed. No Mega Wave branch was changed.
+- Next exact action: reconstruct `PlaybackSessionManager.kt` from the original patch by applying the full postimage for the `setRepeatMode`/`setShuffleMode`/`handleDynamicReceiverFormatChange` region while retaining modern Home authority and MS-PH10.5 fencing; then merge `55a214ea`-equivalent UI9 into master and compile.
