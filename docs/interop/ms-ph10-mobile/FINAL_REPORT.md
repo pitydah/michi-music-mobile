@@ -190,3 +190,73 @@ release publication was performed.
 reconciliation and the physical request trace.
 `MS_PH104_PHYSICAL_CERTIFICATION_BLOCKED` and `INTEROPERABILITY_H20_NO_GO`
 remain in force until a real device and server evidence are available.
+
+---
+
+# MS-PH10.5 / Master Bunker 01 — incremental report
+
+Updated 2026-12-08. This section supersedes the MS-PH10.4 delivery claim only for
+the changes listed here; the earlier report remains historical evidence.
+
+## A. Consolidation
+
+- Master baseline: `983a28c5`; backup tag `backup/master-before-bunker-01`.
+- PR #36 integrated with a normal merge `be8bd6c5` (42 commits, 64 files).
+- UI8 docs cherry-picked `cc81b3e4`.
+- Master Bunker policy/state/matrix/manifest/evidence and capture automation
+  committed in `370d4b3e`.
+- Historical Playlists branches are `EQUIVALENT_ALREADY_INTEGRATED`; the audio
+  import change is superseded by the modern playlist/replay-gain code.
+- Local exclusive refs audited; no unique patch remained (`--cherry-pick` empty).
+- No historical branch deleted.
+
+## B. Mega Wave
+
+`feat/mega-wave-integration` remains `50e046ac…`; `feat/mega-wave-r28.18-baseline`
+remains `fa1497f4…`; PR #35 untouched. No Mega Wave commit or file is present in
+the `983a28c5..HEAD` diff.
+
+## C. Corrections KR-25–KR-32
+
+| Finding | State | Evidence |
+|---|---|---|
+| KR-25 late credential revision | DONE | per-server revision + CAS; PIN/QR/legacy paths; `6fa90ddc` |
+| KR-26 durable SharedPreferences truth | DONE | failed commit never reports success; memory-mutation model; `6fa90ddc` |
+| KR-27 authorization truth | DONE | `getAuthorizedDevice`; historical snapshots cannot authorize; `b423b80c` |
+| KR-28 transport jobs | DONE_LOCAL | live EventClients disconnected before close; injected engine untouched; `6fa90ddc` |
+| KR-29 observability | DONE | `HOME_REQUEST_REUSED`; no SIGNED event for reuse; `01de1a32` |
+| KR-30 exact-head labs | DONE | K20.1 and K20.2 real PIN + Home membership passed on master |
+| KR-31 reproducible labs | PARTIAL | isolated labs used; broad rate-limit-isolating runner still open |
+| KR-32 canonical docs | IN_PROGRESS | master policy/state/WBS/APK docs updated; final CI/APK triple pending |
+
+## D. Verification
+
+- Targeted KR-25/26/27/28/29 suites: exit 0.
+- K20.1: real PIN 1/1 and Home membership 2/2.
+- K20.2: real PIN 1/1 and Home membership 2/2.
+- Master CI exact head: pending verification for `01de1a32` at the time of this
+  section.
+- APK 985: four variants, versionCode 985, signer `ffc9339e…`, Normal/F-Droid
+  contain no lab CA.
+
+## E. Security
+
+TLS/SPKI/Ed25519 were not weakened. Late credentials cannot overwrite a newer or
+revoked revision; unreadable/corrupt storage fails closed for authorization;
+diagnostics do not log PIN, tokens, QR payloads or secret exceptions.
+
+## F. Delivery
+
+APK 985 is in `build/verification/ms-ph105-985/` with hashes in
+`APK_DELIVERY.md`; 945/952/967/976 remain preserved. Install Normal with
+`adb install -r` to preserve data.
+
+## G. Verdicts
+
+- `MASTER_BUNKER_CONSOLIDATION_IN_PROGRESS` (F05/H01 not fully closed)
+- `MEGA_WAVE_EXCLUDED_AND_PRESERVED`
+- `MS_PH105_DEVELOPMENT_IN_PROGRESS`
+- `INTEROPERABILITY_H20_NO_GO`
+
+`MS_PH105_AUTOMATED_CERTIFICATION_PASS` is not claimed until the exact-HEAD
+master CI is verified. H20 is not claimed without physical evidence.

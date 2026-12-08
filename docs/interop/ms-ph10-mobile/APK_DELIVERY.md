@@ -1,11 +1,33 @@
 # MS-PH10 Mobile — APK Delivery
 
-The current sprint candidate is versionCode 976, built from MS-PH10.4 HEAD
-`27e479ab` (functional code through `2e6cce12`). APK 967 remains the previous
-MS-PH10.3 reference; 952 is the earlier functional reference (D-011); 950, 947,
-945, 943 and 941 are historical and are preserved untouched.
+The current canonical candidate is versionCode 985, built from `master` at
+`01de1a32` (functional through the KR-25–KR-29 corrections). APK 976 is the
+previous MS-PH10.4 reference; 967 is the MS-PH10.3 reference; 952 is the earlier
+functional reference (D-011); 950, 947, 945, 943 and 941 are historical and
+remain preserved untouched.
 
-## Current reference: versionCode 976
+## Current canonical reference: versionCode 985
+
+- Source HEAD: `01de1a32` (`master`, KR-25–KR-29)
+- Package: `org.michimusic.mobile.debug`
+- versionName: `0.1.0-alpha` (Normal/ZimaOS/lab), `0.1.0-alpha-fdroid`
+- Signer SHA-256: `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`
+- Directory: `build/verification/ms-ph105-985/`
+- Upgrade: versionCode 985 > 976 > 967 > 952, same package/signer; `adb install -r`
+  preserves user data. Normal/F-Droid embed no lab CA.
+
+| Variant | File | Bytes | SHA-256 | Embedded CA |
+|---|---|---|---|---|
+| Normal | `app-normal-debug-985.apk` | 264,290,726 | `cc8a5d9cdbcf5b8dc6eb359df776d6a7a0bc565b2dd9685cc65bbb2575dd8e1f` | none |
+| F-Droid | `app-fdroid-debug-985.apk` | 259,435,808 | `04a1be04e151249efecc552c6920e8563b76dad9e4388ff9675d9a9c8c8f5d72` | none |
+| Normal + ZimaOS CA | `app-normal-debug-zimaos-ca-985.apk` | 264,290,796 | `d2111dfb880b1c348b18942fc1a5d5f0c6a1afc3d31398985b6bd732861e6b4b` | `43f51795…1438` |
+| Normal + frozen lab CA | `app-normal-debug-frozen-lab-ca-985.apk` | 264,290,796 | `a325904cad00b7379e0882616b19948a75766258ec28a725f9ec69d33a8ba759` | `71cb5fef…1164` |
+
+All four report versionCode 985 and the same debug signer. Extracted CA hashes
+match ZimaOS `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438`
+and frozen lab `71cb5fefef9a469f08b8b2a9ea2ee81294e9ffe23365c6aa5b9526c3cd721164`.
+
+## Previous reference: versionCode 976
 
 - Source HEAD: `27e479ab` (functional code `2e6cce12`)
 - Package: `org.michimusic.mobile.debug`

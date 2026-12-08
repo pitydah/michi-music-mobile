@@ -172,3 +172,14 @@ Version 3 denominator: 43.0 previous + 3.0 new rows (F05, H01, and the
 credential-revision acceptance surface) = 46.0. Realizable: 45.0; H03 remains
 physical-only. Reopened rows do not double-count their MS-PH10.4 weight.
 Realizable completion is not claimed while F05 and H01 are open.
+
+### Version 3 delivery update
+
+- H12: APK 985 built from `master` `01de1a32`, all four variants, versionCode 985,
+  same signer; hashes in `APK_DELIVERY.md`. This is a development candidate, not
+  physical certification.
+- H01 remains IN_PROGRESS until the final exact-HEAD CI, APK and documentation
+  triple are recorded together.
+- F05 remains PARTIAL: the two isolated K20 labs passed, but a dedicated broad
+  runner that prevents cross-variant rate-limit contamination is not committed.
+- H03 remains BLOCKED_DEVICE. H20 remains NO-GO.

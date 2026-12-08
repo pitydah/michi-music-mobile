@@ -12,7 +12,8 @@ Updated: 2026-12-08 (Master Bunker 01 / MS-PH10.5 in progress)
 - Master Bunker policy/automation commit: `370d4b3e`
 - KR-25/26/28/29 commit: `6fa90ddc`
 - KR-27 commit: `b423b80c`
-- Current functional HEAD is the tip after the KR-25–KR-29 commits; the exact SHA is recorded by `git rev-parse HEAD` and in the final evidence table.
+- KR-29 test/documentation commit: `01de1a32`
+- Current functional HEAD `01de1a32`; canonical APK 985 built from it.
 
 ## Integrated
 
@@ -57,7 +58,8 @@ The six local refs with exclusive commits (`fix/mf-p1-recovery-resume`, `fix/mf0
 - KR-27 registry/ConnectionManager tests: exit 0.
 - K20.1: `R1732PinLabTest` + `R1732HomeMembershipLabTest` exit 0 (real lab).
 - K20.2: `R1732PinLabTest` + `R1732HomeMembershipLabTest` exit 0 (real lab).
-- Master CI: exact-HEAD run for `b423b80c` was in progress at the last check. Verify the final tip before claiming master CI.
+- Master CI: exact-HEAD run for `01de1a32` was in progress at the last check. Verify the final tip before claiming master CI.
+- APK 985 built from `01de1a32`: Normal, F-Droid, ZimaOS CA and frozen-lab CA; all share signer `ffc9339e…`, versionCode 985, package `org.michimusic.mobile.debug`; Normal/F-Droid contain no lab CA. Hashes in `docs/interop/ms-ph10-mobile/APK_DELIVERY.md`.
 
 ## External dependencies
 
