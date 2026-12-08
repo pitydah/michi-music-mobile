@@ -511,6 +511,10 @@ class LinkClient(
         }
     }
 
+    // UI9-46 queue mutations use the verified Home bearer first.
+    private fun authHeader(): String = "Bearer " +
+        (homeSessionBearer() ?: deviceToken.ifEmpty { sessionToken })
+
     private fun encodeQueryValue(value: String): String =
         URLEncoder.encode(value, StandardCharsets.UTF_8.name())
 
@@ -1913,6 +1917,139 @@ class LinkClient(
         serverBootId = serverBootId,
     )
 
+    /** One R1.5 atomic jump; never retry as a positional legacy command. */
+    suspend fun ui9JumpQueueRevision(revision: org.michimusic.link.dto.UI9QueueRevision, index: Int,
+        positionMs: Long = 0L): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (!revision.valid() || index !in revision.itemIds.indices || positionMs < 0L)
+                return@withContext Result.failure(IllegalArgumentException("Queue occurrence required"))
+            try {
+                val request = org.michimusic.link.dto.UI9VersionedJumpRequest(
+                    revision.itemIds[index], revision.queueId, revision.version, revision.bootId, positionMs)
+                val response = client.post("$baseUrl/api/v1/queue/jump") {
+                    contentType(ContentType.Application.Json)
+                    header("Authorization", authHeader())
+                    val devId = effectiveDeviceId()
+                    if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                    setBody(request)
+                }
+                response.status.checkError()?.let { return@withContext Result.failure(it) }
+                val raw = response.bodyAsText()
+                val receipt = json.decodeFromString<org.michimusic.link.dto.UI9VersionedJumpReceipt>(raw)
+                if (!receipt.matches(revision, index, positionMs))
+                    return@withContext Result.failure(IllegalStateException("Queue jump receipt not verified"))
+                Result.success(raw)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    /** Canonical explicit play is NOT occurrence CAS. The caller must enforce
+     * unique track identity and revalidate the revision before dispatch/readback. */
+    suspend fun ui9PlayExplicitHostTrack(trackId: String, positionMs: Long): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (trackId.isBlank() || positionMs < 0L) return@withContext Result.failure(IllegalArgumentException("Explicit track required"))
+            try {
+                val request = org.michimusic.link.dto.UI9ExplicitHostPlay("play", trackId, positionMs)
+                val response = client.post("$baseUrl/api/v1/playback/control") {
+                    contentType(ContentType.Application.Json)
+                    header("Authorization", authHeader())
+                    val devId = effectiveDeviceId()
+                    if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                    setBody(request)
+                }
+                response.status.checkError()?.let { return@withContext Result.failure(it) }
+                val raw = response.bodyAsText()
+                val receipt = json.decodeFromString<org.michimusic.link.dto.UI9ExplicitHostPlayReceipt>(raw)
+                if (receipt.status != "accepted") return@withContext Result.failure(IllegalStateException("Play acceptance not observed"))
+                Result.success(raw)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (e: Exception) { Result.failure(e) }
+        }
+
+    /** The verified producer implements a single CAS delete of the active queue. */
+    suspend fun ui9ClearQueueRevision(revision: org.michimusic.link.dto.UI9QueueRevision): Result<org.michimusic.link.dto.UI9AtomicClearReceipt> =
+        withContext(Dispatchers.IO) {
+            if (!revision.valid()) return@withContext Result.failure(IllegalArgumentException("Queue revision required"))
+            try {
+                val query = "queue_id=${encodeQueryValue(revision.queueId)}&expected_queue_version=${revision.version}" +
+                    "&server_boot_id=${encodeQueryValue(revision.bootId)}"
+                val response = client.delete("$baseUrl/api/v1/queue/${encodePathSegment(revision.queueId)}?$query") {
+                    header("Authorization", authHeader())
+                    val devId = effectiveDeviceId()
+                    if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                }
+                response.status.checkError()?.let { return@withContext Result.failure(it) }
+                Result.success(response.body())
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (e: Exception) { Result.failure(e) }
+        }
+
+    /** Versioned operations never fall back to a track ID or an index after conflict. */
+    suspend fun ui9RemoveQueueOccurrence(revision: org.michimusic.link.dto.UI9QueueRevision,
+        index: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!revision.valid() || index !in revision.itemIds.indices)
+            return@withContext Result.failure(IllegalArgumentException("Queue occurrence required"))
+        try {
+            val query = "queue_id=${encodeQueryValue(revision.queueId)}&expected_queue_version=${revision.version}" +
+                "&server_boot_id=${encodeQueryValue(revision.bootId)}"
+            val response = client.delete("$baseUrl/api/v1/queue/items/${encodePathSegment(revision.itemIds[index])}?$query") {
+                header("Authorization", authHeader())
+                val devId = effectiveDeviceId()
+                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+            }
+            response.status.checkError()?.let { return@withContext Result.failure(it) }
+            Result.success(Unit)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    suspend fun ui9ReorderQueueOccurrences(revision: org.michimusic.link.dto.UI9QueueRevision,
+        ids: List<String>): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!revision.valid() || ids.size != revision.itemIds.size || ids.toSet() != revision.itemIds.toSet() || ids.isEmpty())
+            return@withContext Result.failure(IllegalArgumentException("Queue permutation required"))
+        try {
+            val request = org.michimusic.link.dto.UI9VersionedReorderRequest(ids, revision.queueId, revision.version, revision.bootId)
+            val response = client.put("$baseUrl/api/v1/queue/reorder") {
+                contentType(ContentType.Application.Json)
+                header("Authorization", authHeader())
+                val devId = effectiveDeviceId()
+                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                setBody(request)
+            }
+            response.status.checkError()?.let { return@withContext Result.failure(it) }
+            Result.success(Unit)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    suspend fun ui9InsertQueueOccurrences(revision: org.michimusic.link.dto.UI9QueueRevision,
+        trackIds: List<String>, next: Boolean, afterItemId: String? = null): Result<org.michimusic.link.dto.UI9VersionedAddReceipt> = withContext(Dispatchers.IO) {
+        if (!revision.valid() || trackIds.isEmpty() || trackIds.any { it.isBlank() } ||
+            (afterItemId != null && (!next || afterItemId !in revision.itemIds)) ||
+            (next && revision.itemIds.isNotEmpty() && afterItemId == null))
+            return@withContext Result.failure(IllegalArgumentException("Queue revision and tracks required"))
+        try {
+            val request = org.michimusic.link.dto.UI9VersionedAddRequest(trackIds.toList(),
+                if (next) "next" else "end", revision.queueId, revision.version, revision.bootId, afterItemId)
+            val response = client.post("$baseUrl/api/v1/queue/items") {
+                contentType(ContentType.Application.Json)
+                header("Authorization", authHeader())
+                val devId = effectiveDeviceId()
+                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                setBody(request)
+            }
+            response.status.checkError()?.let { return@withContext Result.failure(it) }
+            Result.success(response.body())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
     suspend fun setQueueRepeatMode(
         mode: String,
         expectedQueueVersion: Long? = null,
@@ -2213,6 +2350,20 @@ class LinkClient(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /**
+     * UI9-46 ownership-aware receiver creation. The caller predicate is checked
+     * before dispatch and before the response is returned.
+     */
+    suspend fun createReceiverLiteSessionOwned(
+        request: ReceiverSessionCreateRequest,
+        ownerCurrent: () -> Boolean,
+    ): Result<ReceiverSessionCreateResponse> {
+        if (!ownerCurrent()) return Result.failure(IllegalStateException("Receiver owner retired"))
+        val result = createReceiverLiteSession(request)
+        if (!ownerCurrent()) return Result.failure(IllegalStateException("Receiver owner retired"))
+        return result
     }
 
     suspend fun getReceiverLiteSession(
