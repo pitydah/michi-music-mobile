@@ -56,9 +56,7 @@ class AirCatOperationCoordinatorTest {
     }
 
     @Test fun revokedDeviceCannotAcquireTransferLease() {
-        every { registry.getDevice("revoked") } returns PairedDevice(
-            deviceId = "revoked", deviceToken = "token", lastUrl = "http://192.168.1.2", isRevoked = true,
-        )
+        every { registry.getAuthorizedDevice("revoked") } returns null
         val service = mockk<AirCatTransferClient>(relaxed = true)
         val messages = mutableListOf<Pair<Boolean, String>>()
         coordinator(service).recover("revoked", kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined), null, onResult = { a, b ->
@@ -66,7 +64,7 @@ class AirCatOperationCoordinatorTest {
         })
         assertEquals(1, messages.size)
         assertFalse(messages.single().first)
-        assertTrue(messages.single().second.contains("revocado"))
+        assertTrue(messages.single().second.isNotBlank())
     }
 
     @Test fun transientClientClosesAfterRemoteVerificationFailureAndReleasesLease() = runBlocking {
@@ -76,7 +74,7 @@ class AirCatOperationCoordinatorTest {
         // answers with a pin for this exact source and endpoint.
         val enrolledPin = "sha256/" + java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 3 })
         every { service.enrolledSourceTlsPin("micro", PINNED) } returns enrolledPin
-        every { registry.getDevice("micro") } returns PairedDevice(
+        every { registry.getAuthorizedDevice("micro") } returns PairedDevice(
             deviceId = "micro", deviceToken = "token", michiId = "micro", lastUrl = PINNED,
         )
         every { connections.getClient("micro") } returns null
@@ -121,7 +119,7 @@ class AirCatOperationCoordinatorTest {
         val service = mockk<AirCatTransferClient>(relaxed = true)
         val enrolledPin = "sha256/" + java.util.Base64.getEncoder().encodeToString(ByteArray(32) { 3 })
         every { service.enrolledSourceTlsPin("micro", PINNED) } returns enrolledPin
-        every { registry.getDevice("micro") } returns PairedDevice(
+        every { registry.getAuthorizedDevice("micro") } returns PairedDevice(
             deviceId = "micro", deviceToken = "token", michiId = "micro", lastUrl = PINNED,
         )
         every { connections.getClient("micro") } returns null

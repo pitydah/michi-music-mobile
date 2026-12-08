@@ -170,7 +170,7 @@ internal class AirCatOperationCoordinator(
     ) {
         val terminal = TerminalResult(onResult)
         val transfer = airCatClient ?: return terminal.send(false, "Servicio AirCat no disponible")
-        val device = registry.getDevice(targetDeviceId)
+        val device = registry.getAuthorizedDevice(targetDeviceId)
             ?: return terminal.send(false, "Dispositivo no encontrado o revocado")
         if (device.isRevoked) return terminal.send(false, "Dispositivo no encontrado o revocado")
         if (!lease.tryEnter()) return terminal.send(false, "AirCat está ocupado; no se puede recuperar ahora")
@@ -232,7 +232,7 @@ internal class AirCatOperationCoordinator(
     ): Result<CataloguePreview> {
         val transfer = airCatClient
             ?: return Result.failure(IllegalStateException("Servicio AirCat no disponible"))
-        val device = registry.getDevice(targetDeviceId)
+        val device = registry.getAuthorizedDevice(targetDeviceId)
             ?: return Result.failure(IllegalStateException("Dispositivo no encontrado"))
         if (device.isRevoked) {
             return Result.failure(IllegalStateException("El dispositivo $targetDeviceId ha sido revocado"))
@@ -316,7 +316,7 @@ internal class AirCatOperationCoordinator(
     ) {
         val terminal = TerminalResult(onResult)
         val transfer = airCatClient ?: return terminal.send(false, "Servicio AirCat no disponible")
-        val device = registry.getDevice(targetDeviceId)
+        val device = registry.getAuthorizedDevice(targetDeviceId)
             ?: return terminal.send(false, "Dispositivo no encontrado")
         if (device.isRevoked) return terminal.send(false, "El dispositivo $targetDeviceId ha sido revocado")
         val canonicalSourceId = device.effectiveMichiId
