@@ -78,3 +78,14 @@ The next executable action is completing `PlaybackSessionManager.kt` and `Playli
 - Root cause of the failed integration: the two rejected `PlaybackSessionManager.kt` hunks were reconstructed mechanically from `.rej`. The large `:2216` replacement lost function headers/braces (`cycleRepeatMode`, `setShuffleMode`, `handleDynamicReceiverFormatChange`) and produced unresolved `toDomainTrack`, `ui9BindReceiverRtpError` and `ui9Fields`. Restoring the modern `LinkClient` also requires re-adding UI9's owned receiver/queue APIs and Home session APIs.
 - No broken commit was pushed. No Mega Wave branch was changed.
 - Next exact action: reconstruct `PlaybackSessionManager.kt` from the original patch by applying the full postimage for the `setRepeatMode`/`setShuffleMode`/`handleDynamicReceiverFormatChange` region while retaining modern Home authority and MS-PH10.5 fencing; then merge `55a214ea`-equivalent UI9 into master and compile.
+
+## 2026-12-08 — Exact postimage repair; merge still not publishable
+
+- The independent postimage was verified: `/home/cristian/Descargas/UI9_46_PlaybackSessionManager_postimage_2211.txt`, 266 lines, SHA-256 `7591d94d0aed6a995267c29b71856b0714402ce8066c487398cd62ac0e66f528`.
+- The repaired historical reconstruction is commit `0ccd8506`, preserved by annotated/public tag `backup/ui9-postimage-repair-0ccd8506`. All fourteen UI9 declarations plus `getRtpMetrics` remain in class scope; `git diff --check` is clean.
+- A second merge into master was attempted and abandoned after compile errors:
+  - UI9's `PlaybackSessionManager` lacks modern Home authority and MS-PH10.5 methods (`currentTransportPresentation` was present in UI9, but modern UI screens expect modern methods such as `setRemoteVolume`, `skipToQueueItem`, `reconcileRemoteQueue`).
+  - Choosing modern conflict files reproduced missing UI9 queue APIs and UI9 PSM/UI surfaces mismatch.
+  - Mixed merge produced duplicate-type errors in `RemoteViewModel` (`RemoteSourceMode`, `PlaybackStateDto`, `QueueDto`, `UI9SeekTarget`) consistent with inconsistent source/classpath selection.
+- No merge was committed or pushed. `master` remains healthy at `741d7bed`; worktree clean. Mega Wave untouched.
+- Next architecture: do not merge the historical UI9 commit wholesale. Build a file-by-file semantic integration matrix over master: keep modern `PlaybackSessionManager` and its Home/fencing authority, then port UI9 transport methods/state only where they preserve those guarantees; keep modern UI files and adapt UI9 call sites to current APIs. Compile incrementally.
