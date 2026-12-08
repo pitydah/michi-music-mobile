@@ -113,7 +113,7 @@ class EndToEndOfflineSyncTest {
             )
         )
 
-        every { pairedRegistry.getAuthorizedDevice(serverId) } returns PairedDevice(
+        every { pairedRegistry.getDevice(serverId) } returns PairedDevice(
             deviceId = serverId,
             deviceName = "Desktop Master Hub",
             deviceToken = "tok_master_999",
@@ -309,7 +309,7 @@ class EndToEndOfflineSyncTest {
         val serverId = authority.mid("trusted_desktop_failing")
         val destLibId = "lib_phone_failing"
 
-        every { pairedRegistry.getAuthorizedDevice(serverId) } returns PairedDevice(
+        every { pairedRegistry.getDevice(serverId) } returns PairedDevice(
             deviceId = serverId,
             deviceName = "Desktop Master Hub",
             deviceToken = "tok_master_999",
@@ -481,7 +481,7 @@ class EndToEndOfflineSyncTest {
         val serverId = authority.mid("desktop_node_aircat")
         val destLibId = "lib_phone_aircat"
 
-        every { pairedRegistry.getAuthorizedDevice(serverId) } returns PairedDevice(
+        every { pairedRegistry.getDevice(serverId) } returns PairedDevice(
             deviceId = serverId,
             deviceName = "Desktop Master Hub",
             deviceToken = "tok_master_aircat",
@@ -634,7 +634,7 @@ class EndToEndOfflineSyncTest {
             throw kotlinx.coroutines.CancellationException("Transfer streaming cooperatively cancelled")
         }
 
-        every { pairedRegistry.getAuthorizedDevice(serverId) } returns PairedDevice(
+        every { pairedRegistry.getDevice(serverId) } returns PairedDevice(
             deviceId = serverId,
             deviceName = "Stream Server",
             deviceToken = "tok_stream_123",
@@ -732,7 +732,7 @@ class EndToEndOfflineSyncTest {
             )
         )
 
-        every { pairedRegistry.getAuthorizedDevice(serverId) } returns PairedDevice(
+        every { pairedRegistry.getDevice(serverId) } returns PairedDevice(
             deviceId = serverId,
             deviceName = "Resume Server Node",
             deviceToken = "tok_resume_123",
