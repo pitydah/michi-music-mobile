@@ -38,4 +38,13 @@ data class QueueTransferRequest(
 data class QueueTransferResponse(
     val success: Boolean = false,
     @SerialName("session_id") val sessionId: String = "",
+    // UI9-46 optional occurrence evidence. Absent fields stay unknown; they are
+    // never inferred from the legacy success/session fields.
+    val accepted: Boolean? = null,
+    @SerialName("queue_id") val queueId: String? = null,
+    @SerialName("queue_version") val queueVersion: Long? = null,
+    @SerialName("server_boot_id") val serverBootId: String? = null,
+    @SerialName("item_ids") val itemIds: List<String> = emptyList(),
+    @SerialName("current_index") val currentIndex: Int? = null,
+    @SerialName("position_ms") val positionMs: Long? = null,
 )

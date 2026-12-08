@@ -43,6 +43,29 @@ class UI9QueueRevisionTest {
         assertEquals(listOf("item1", "item2"), revision.itemIds)
         assertEquals(listOf("song", "song"), revision.trackIds)
         assertTrue(revision.valid())
+        @Suppress("UNCHECKED_CAST")
+        assertTrue(runCatching {
+            (revision.itemIds as MutableList<String>).add("injected")
+        }.isFailure)
+    }
+
+    @Test fun canonicalWireProjectsRepeatedTracksAndPreservesModernQueueFields() {
+        val wire = UI9VersionedQueueWire("boot", "queue", 7, currentIndex = 1,
+            currentItemId = "item2", items = listOf(UI9VersionedQueueItem("item1", "song", 0),
+                UI9VersionedQueueItem("item2", "song", 1)))
+        val projected = requireNotNull(wire.project())
+        assertEquals(a, projected.ui9Revision)
+        assertEquals("item2", projected.ui9CurrentItemId)
+        assertEquals("item2", projected.currentItemId)
+        assertEquals(7L, projected.queueVersion)
+        assertEquals("boot", projected.serverBootId)
+        assertEquals(listOf("item1", "item2"), projected.itemIds)
+        assertEquals(listOf(0, 1), projected.itemPositions)
+        assertEquals("song", projected.currentTrackId)
+        assertNull(wire.copy(currentItemId = "item1").project())
+        assertNull(wire.copy(items = wire.items?.reversed()).project())
+        assertNull(wire.copy(degraded = true).project())
+        assertNull(wire.copy(items = listOf(UI9VersionedQueueItem("item1", "", 0))).project())
     }
 
     @Test fun versionedObservationCannotDowngradeToLegacyOrContradictSameVersion() {

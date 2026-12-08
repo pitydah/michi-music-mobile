@@ -11,8 +11,10 @@ class UI9QueueRevision(
     itemIds: List<String>,
     trackIds: List<String>,
 ) {
-    private val itemSnapshot: List<String> = itemIds.toList()
-    private val trackSnapshot: List<String> = trackIds.toList()
+    private val itemSnapshot: List<String> =
+        java.util.Collections.unmodifiableList(java.util.ArrayList(itemIds))
+    private val trackSnapshot: List<String> =
+        java.util.Collections.unmodifiableList(java.util.ArrayList(trackIds))
 
     val itemIds: List<String> get() = itemSnapshot
     val trackIds: List<String> get() = trackSnapshot
