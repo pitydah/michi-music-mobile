@@ -187,6 +187,9 @@ class LinkClient(
     // KR-28: every EventClient owns reconnect/connection jobs. Closing the
     // transport must cancel them, not only reject new SSE creation.
     private val liveEventClients = ConcurrentHashMap.newKeySet<EventClient>()
+    // K07: owned receiver creations are admitted by a monotonically increasing
+    // claim; a late response can never install over a newer session.
+    private val receiverSessionClaim = java.util.concurrent.atomic.AtomicLong(0L)
     private var pinnedAirCatMetadata = false
     /**
      * Test-only transport for the pinned raw-file phase. Production always
@@ -2361,11 +2364,30 @@ class LinkClient(
     suspend fun createReceiverLiteSessionOwned(
         request: ReceiverSessionCreateRequest,
         ownerCurrent: () -> Boolean,
-    ): Result<ReceiverSessionCreateResponse> {
-        if (!ownerCurrent()) return Result.failure(IllegalStateException("Receiver owner retired"))
-        val result = createReceiverLiteSession(request)
-        if (!ownerCurrent()) return Result.failure(IllegalStateException("Receiver owner retired"))
-        return result
+    ): Result<ReceiverSessionCreateResponse> = withContext(Dispatchers.IO) {
+        if (!ownerCurrent()) return@withContext Result.failure(IllegalStateException("Receiver owner retired"))
+        val claim = receiverSessionClaim.incrementAndGet()
+        try {
+            val response = client.post("$baseUrl/api/v1/receiver-lite/session") {
+                contentType(ContentType.Application.Json)
+                michiAuthorization(MichiAuthPolicy.LEGACY_DEVICE)
+                val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
+                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                setBody(request)
+            }
+            response.errorOrNull()?.let { return@withContext Result.failure(it) }
+            val resp: ReceiverSessionCreateResponse = response.body()
+            // Do not install a stale token. A later creation owns the transport.
+            if (!ownerCurrent() || receiverSessionClaim.get() != claim) {
+                return@withContext Result.failure(IllegalStateException("Receiver session superseded"))
+            }
+            currentReceiverSessionToken = resp.sessionToken
+            Result.success(resp)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     suspend fun getReceiverLiteSession(
