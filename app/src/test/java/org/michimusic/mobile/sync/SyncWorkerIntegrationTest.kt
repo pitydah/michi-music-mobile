@@ -90,7 +90,7 @@ class SyncWorkerIntegrationTest {
             lastUrl = "http://127.0.0.1:8400",
             isRevoked = false,
         )
-        every { mockPairedRegistry.getDevice(testDeviceId) } returns pairedDevice
+        every { mockPairedRegistry.getAuthorizedDevice(testDeviceId) } returns pairedDevice
 
         val musicLibraryRepo = DefaultMusicLibraryRepository(
             libraryDao = db.libraryDao(),

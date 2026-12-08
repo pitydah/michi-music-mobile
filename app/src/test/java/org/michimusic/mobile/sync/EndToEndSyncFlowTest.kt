@@ -137,7 +137,7 @@ class EndToEndSyncFlowTest {
             lastUrl = "http://192.168.1.100:8400",
             features = listOf("SYNC_V1", "TRANSCODING"),
         )
-        every { registry.getDevice(serverId) } returns pairedDevice
+        every { registry.getAuthorizedDevice(serverId) } returns pairedDevice
         every { registry.getAllDevices() } returns listOf(pairedDevice)
         every { connectionManager.getClient(serverId) } returns mockClient
 

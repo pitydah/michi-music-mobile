@@ -78,7 +78,7 @@ class FilesystemFailureIntegrationTest {
             deviceToken = testDeviceToken,
             isRevoked = false,
         )
-        io.mockk.every { mockPairedRegistry.getDevice(testDeviceId) } returns fakePairedDevice
+        io.mockk.every { mockPairedRegistry.getAuthorizedDevice(testDeviceId) } returns fakePairedDevice
         io.mockk.every { mockPairedRegistry.getAllDevices() } returns listOf(fakePairedDevice)
 
         stopKoin()
