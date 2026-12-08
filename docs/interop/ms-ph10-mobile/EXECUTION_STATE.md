@@ -14,22 +14,22 @@ regression on `95cd7491` and the full app-normal revalidation on the strict
 `verifiedFeatures` head (`2e6cce12`) both failed only the real frozen-lab
 `R1732PinLabTest` 60-second rate limit at `pairStart`; every other executed
 suite passed. Exact-HEAD CI `47948051366` passed 9/9 on `27e479ab`; APK 976 is
-built and hash-verified. The final documentation commit remains to be pushed.
+built and hash-verified. The branch tip carries the certification documents;
+its own CI run is `47951557951`.
 
 ## Git
 
 - Branch: `fix/r1732-physical-pairing-recovery`
-- Local HEAD: `27e479ab` (CI `47948051366` 9/9; APK 976)
-- Code head: `2e6cce12` (strict verifiedFeatures)
+- Delivery tip: the certification-documentation commit after `27e479ab`
+- Code head: `2e6cce12` (strict verifiedFeatures; exact-HEAD CI `47948051366`)
 - Functional commit: `5d55996b` (KR-15–21 + KR-23)
-- Remote HEAD: `27e479ab` (MS-PH10.4 pushed; final docs commit pending)
+- Remote branch: `fix/r1732-physical-pairing-recovery`, draft PR #36
 - Base master: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
-- PR #36: OPEN, draft, not merged
-- Working tree: final documentation update in progress
+- Working tree: clean before the certification-documentation commit
 - MS-PH10.4 commits: `5d55996b` (production), `31d4c5ce` (tests/KR-22
   evidence/WBS v2), `dffdd24d` (docs), `95cd7491` (G03 legacy/QR/roster),
   `8b64b126` (G03 docs), `2e6cce12` (strict verifiedFeatures + docs),
-  `27e479ab` (regression evidence + WBS)
+  `27e479ab` (regression evidence + WBS), plus the certification-docs tip
 
 ## Completed this sprint
 
