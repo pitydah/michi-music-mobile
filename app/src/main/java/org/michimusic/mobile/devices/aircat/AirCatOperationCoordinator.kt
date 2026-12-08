@@ -133,8 +133,8 @@ internal class AirCatOperationCoordinator(
         device: PairedDevice,
         client: LinkClient,
     ): String? {
-        if (registry.getDevice(targetDeviceId)?.isRevoked != false) {
-            return "El dispositivo $targetDeviceId ha sido revocado"
+        if (registry.getAuthorizedDevice(targetDeviceId) == null) {
+            return "El dispositivo $targetDeviceId no tiene una autorización verificable"
         }
         val info = client.getServerInfo().getOrElse {
             return "No se pudo verificar la sesión remota con $targetDeviceId: ${it.message}"

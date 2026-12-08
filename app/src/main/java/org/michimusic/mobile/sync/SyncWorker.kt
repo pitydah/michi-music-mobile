@@ -104,7 +104,8 @@ class SyncWorker(
         val expectedBytes = inputData.getLong("expectedBytes", 0L)
 
         // Security: resolve credentials strictly for target device from encrypted registry
-        val pairedDevice = org.michimusic.mobile.di.pairedDeviceRegistry?.getDevice(deviceId)
+        // KR-27: background work must not run on an unverifiable historical snapshot.
+        val pairedDevice = org.michimusic.mobile.di.pairedDeviceRegistry?.getAuthorizedDevice(deviceId)
         if (pairedDevice == null || pairedDevice.isRevoked) {
             // Unregistered or explicitly revoked device: reject immediately
             return Result.failure(workDataOf(RESULT_ERROR to 1, RESULT_DOWNLOADED to 0))

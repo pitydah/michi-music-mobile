@@ -161,6 +161,8 @@ class PairedDeviceRegistryTest {
         assertTrue(read is PairedDeviceRead.Corrupt)
         assertEquals(listOf("dev_1"), registry.getAllDevices().map { it.deviceId })
         assertEquals(confirmed, registry.getAllDevices())
+        // KR-27: the historical snapshot remains visible but cannot authorize.
+        assertNull(registry.getAuthorizedDevice("dev_1"))
         assertFalse(registry.saveDevice(PairedDevice(deviceId = "dev_2", deviceToken = "t2")))
         assertEquals("{not-json", prefs.getString("paired_devices", null))
     }

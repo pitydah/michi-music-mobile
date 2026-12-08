@@ -48,7 +48,8 @@ open class ConnectionManager(
     fun connect(deviceId: String) {
         val epoch = nextEpoch(deviceId)
         connectionJobs.remove(deviceId)?.cancel()
-        val device = registry.getDevice(deviceId) ?: return
+        // KR-27: a historical snapshot cannot authorize a new connection.
+        val device = registry.getAuthorizedDevice(deviceId) ?: return
         if (device.lastUrl.isEmpty()) {
             updateState(deviceId, SyncConnectionState.OFFLINE)
             return

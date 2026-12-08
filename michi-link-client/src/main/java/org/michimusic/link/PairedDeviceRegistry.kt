@@ -283,6 +283,22 @@ class PairedDeviceRegistry(
     }
 
     /**
+     * KR-27: authorization-critical lookup. A historical snapshot may still be
+     * shown, but it must not authorize a new connection unless the durable
+     * registry was read successfully and the matching credential is not revoked.
+     */
+    fun getAuthorizedDevice(deviceId: String): PairedDevice? {
+        val read = refreshDevices()
+        if (read !is PairedDeviceRead.Ready) return null
+        return read.devices.find {
+            !it.isRevoked &&
+                (it.effectiveServerId == deviceId ||
+                    it.deviceId == deviceId ||
+                    (it.remoteMichiId.isNotEmpty() && it.remoteMichiId == deviceId))
+        }
+    }
+
+    /**
      * D07: returns false when the registry could not be read or committed.
      * Callers must treat false as a persistence failure instead of assuming
      * the credential is durable.
