@@ -146,7 +146,7 @@ class R1732PairingViewModelLabTest {
             assertTrue(confirmed!!.first)
 
             val saved = slot<org.michimusic.link.PairedDevice>()
-            verify(exactly = 1) { harness.registry.saveDevice(capture(saved)) }
+            verify(exactly = 1) { harness.registry.saveDeviceIfCurrent(capture(saved), any()) }
             val device = saved.captured
             assertEquals(info.michiId, device.michiId)
             assertEquals(info.publicKey, device.publicKey)
@@ -173,7 +173,7 @@ class R1732PairingViewModelLabTest {
                     afterRevoke is LinkException.MemberRevoked ||
                     afterRevoke is LinkException.Revoked,
             )
-            verify(exactly = 1) { harness.registry.saveDevice(any()) }
+            verify(exactly = 1) { harness.registry.saveDeviceIfCurrent(any(), any()) }
         } finally {
             harness.clientRef.get()?.close()
             http.close()
@@ -212,7 +212,7 @@ class R1732PairingViewModelLabTest {
             awaitCondition { confirmed != null }
             assertFalse(confirmed!!.first)
             assertTrue(harness.viewModel.pairingFlow.value.message.contains("expiró"))
-            verify(exactly = 0) { harness.registry.saveDevice(any()) }
+            verify(exactly = 0) { harness.registry.saveDeviceIfCurrent(any(), any()) }
 
             // The cancelled session cannot spend its remaining attempts.
             var retried: Pair<Boolean, String>? = null
@@ -333,8 +333,8 @@ class R1732PairingViewModelLabTest {
 
             val savedA = slot<org.michimusic.link.PairedDevice>()
             val savedB = slot<org.michimusic.link.PairedDevice>()
-            verify(exactly = 1) { harnessA.registry.saveDevice(capture(savedA)) }
-            verify(exactly = 1) { harnessB.registry.saveDevice(capture(savedB)) }
+            verify(exactly = 1) { harnessA.registry.saveDeviceIfCurrent(capture(savedA), any()) }
+            verify(exactly = 1) { harnessB.registry.saveDeviceIfCurrent(capture(savedB), any()) }
             assertEquals(info.michiId, savedA.captured.michiId)
             assertEquals(info.michiId, savedB.captured.michiId)
             assertTrue(savedA.captured.pairedClientDeviceId != savedB.captured.pairedClientDeviceId)
@@ -378,7 +378,7 @@ class R1732PairingViewModelLabTest {
             recordPairingOperation()
             awaitCondition { confirmed != null }
             assertFalse(confirmed!!.first)
-            verify(exactly = 0) { harness.registry.saveDevice(any()) }
+            verify(exactly = 0) { harness.registry.saveDeviceIfCurrent(any(), any()) }
 
             var retried: Pair<Boolean, String>? = null
             harness.viewModel.confirmReceiverPairing(pin) { ok, message -> retried = ok to message }
@@ -473,7 +473,7 @@ class R1732PairingViewModelLabTest {
         every { discovery.peers } returns MutableStateFlow(emptyMap())
         val registry = mockk<PairedDeviceRegistry>(relaxed = true)
         every { registry.getAllDevices() } returns emptyList()
-        every { registry.saveDevice(any()) } returns true
+        every { registry.saveDeviceIfCurrent(any(), any()) } returns true
         val connections = mockk<ConnectionManager>(relaxed = true)
         every { connections.connectionStates } returns MutableStateFlow(emptyMap())
         val tracks = mockk<SyncedTrackRepository>(relaxed = true)

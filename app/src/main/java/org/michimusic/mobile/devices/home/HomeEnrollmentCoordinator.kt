@@ -50,7 +50,12 @@ class HomeEnrollmentCoordinator(
 ) : HomeEnrollmentService {
 
     sealed interface Outcome {
-        data class Pending(val requestId: String, val expiresAt: String) : Outcome
+        data class Pending(
+            val requestId: String,
+            val expiresAt: String,
+            /** KR-29: true when this result came from the durable pending row, not a new POST. */
+            val reused: Boolean = false,
+        ) : Outcome
         data class EnrolledOffline(val membership: HomeMembershipDto) : Outcome
         data class Rejected(val status: String) : Outcome
         data class Failure(val code: String, val message: String) : Outcome
@@ -303,7 +308,11 @@ class HomeEnrollmentCoordinator(
             PairingDiagnostics.Event(
                 operationId = operationId,
                 phase = when (outcome) {
-                    is Outcome.Pending -> PairingDiagnostics.Phase.HOME_REQUEST_SENT
+                    is Outcome.Pending -> if (outcome.reused) {
+                        PairingDiagnostics.Phase.HOME_REQUEST_REUSED
+                    } else {
+                        PairingDiagnostics.Phase.HOME_REQUEST_SENT
+                    }
                     is Outcome.EnrolledOffline -> PairingDiagnostics.Phase.MEMBERSHIP_VERIFIED
                     is Outcome.Rejected -> PairingDiagnostics.Phase.APPROVAL
                     is Outcome.Failure -> PairingDiagnostics.Phase.ERROR
@@ -325,7 +334,11 @@ class HomeEnrollmentCoordinator(
                     is Outcome.Failure -> PairingDiagnostics.Persistence.FAILED
                     is Outcome.Rejected -> null
                 },
-                crypto = if (outcome is Outcome.Pending) PairingDiagnostics.Crypto.SIGNED else null,
+                crypto = if (outcome is Outcome.Pending && !outcome.reused) {
+                    PairingDiagnostics.Crypto.SIGNED
+                } else {
+                    null
+                },
             ),
         )
         return outcome
@@ -358,7 +371,7 @@ class HomeEnrollmentCoordinator(
                     it.requestedRoles == requestedRoles.distinct() &&
                     pendingStillValid(it)
             }
-            ?.let { return Outcome.Pending(it.requestId, it.expiresAt) }
+            ?.let { return Outcome.Pending(it.requestId, it.expiresAt, reused = true) }
         val client = runCatching { newClient(anchor, identity) }.getOrElse {
             return Outcome.Failure("TLS_PIN_INVALID", it.message ?: "No se pudo crear el transporte Home")
         }

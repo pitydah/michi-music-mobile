@@ -23,6 +23,7 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import io.ktor.utils.io.readAvailable
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -183,6 +184,9 @@ class LinkClient(
     private val json = Json { ignoreUnknownKeys = true }
     private var ownsClient = true
     private val closed = AtomicBoolean(false)
+    // KR-28: every EventClient owns reconnect/connection jobs. Closing the
+    // transport must cancel them, not only reject new SSE creation.
+    private val liveEventClients = ConcurrentHashMap.newKeySet<EventClient>()
     private var pinnedAirCatMetadata = false
     /**
      * Test-only transport for the pinned raw-file phase. Production always
@@ -264,7 +268,7 @@ class LinkClient(
                     homeSessionBearer()
                         ?: if (homeAnchorRequired) "" else deviceToken.ifEmpty { sessionToken }
                 },
-        )
+        ).also { liveEventClients.add(it) }
     }
 
     // --- Michi Home membership enrollment + mutual authentication (MIM-05/06) ---
@@ -2382,6 +2386,11 @@ class LinkClient(
         // The owning client is the single owner of the engine; closing it
         // invalidates every derived transport at once. Repeated close is a no-op.
         if (!closed.compareAndSet(false, true)) return
+        // KR-28: cancel every SSE reconnect/stream job before the owning engine
+        // is invalidated. A derived client shares the engine and cannot be
+        // closed independently when the engine is injected.
+        liveEventClients.forEach { it.disconnect() }
+        liveEventClients.clear()
         if (ownsClient) client.close()
     }
 }

@@ -122,6 +122,7 @@ object PairingDiagnostics {
         ANCHOR_REGISTERED,
         HOME_REQUEST_STARTED,
         HOME_REQUEST_SENT,
+        HOME_REQUEST_REUSED,
         HOME_RESPONSE,
         HOME_PERSISTED,
         APPROVAL,

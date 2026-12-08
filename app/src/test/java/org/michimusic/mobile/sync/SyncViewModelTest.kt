@@ -73,7 +73,7 @@ class SyncViewModelTest {
         every { linkDiscovery.peers } returns peersFlow
         every { connectionManager.connectionStates } returns MutableStateFlow(emptyMap())
         every { registry.getAllDevices() } returns emptyList()
-        every { registry.saveDevice(any()) } returns true
+        every { registry.saveDeviceIfCurrent(any(), any()) } returns true
 
         viewModel = SyncViewModel(
             context = context,
@@ -633,7 +633,7 @@ class SyncViewModelTest {
                 // confirmed credential is still being persisted.
                 waitForPairing { server.infoRequests.get() >= 1 }
                 viewModel.cancelPairing()
-                waitForPairing { runCatching { verify { registry.saveDevice(any()) } }.isSuccess }
+                waitForPairing { runCatching { verify { registry.saveDeviceIfCurrent(any(), any()) } }.isSuccess }
 
                 // KR-15/KR-16: the durable credential is kept, but the cancelled
                 // operation cannot activate a server, publish PAIRED or call back
@@ -643,7 +643,7 @@ class SyncViewModelTest {
                 assertEquals(PairingFlowPhase.CANCELLED, viewModel.pairingFlow.value.phase)
                 assertEquals(SyncConnectionState.DISCONNECTED, viewModel.uiState.value.state)
                 assertNull(viewModel.uiState.value.connectedPeer)
-                verify { registry.saveDevice(match { it.deviceToken == "dev-token" }) }
+                verify { registry.saveDeviceIfCurrent(match { it.deviceToken == "dev-token" }, any()) }
             } finally {
                 server.close()
             }
@@ -679,11 +679,11 @@ class SyncViewModelTest {
                 assertEquals(PairingFlowPhase.WAITING_FOR_PIN, viewModel.pairingFlow.value.phase)
 
                 // A's delayed reconciliation finishes only after B is active.
-                waitForPairing { runCatching { verify { registry.saveDevice(any()) } }.isSuccess }
+                waitForPairing { runCatching { verify { registry.saveDeviceIfCurrent(any(), any()) } }.isSuccess }
                 assertEquals(PairingFlowPhase.WAITING_FOR_PIN, viewModel.pairingFlow.value.phase)
                 assertEquals(SyncConnectionState.PAIRING, viewModel.uiState.value.state)
                 assertNull(lateResult)
-                verify { registry.saveDevice(match { it.deviceToken == "dev-token" }) }
+                verify { registry.saveDeviceIfCurrent(match { it.deviceToken == "dev-token" }, any()) }
             } finally {
                 serverA.close()
                 serverB.close()
@@ -705,7 +705,7 @@ class SyncViewModelTest {
                 viewModel.beginServerPinPairing(peer) { success, _ -> ready = success }
                 waitForPairing { ready }
                 var persistAttempted = false
-                every { registry.saveDevice(any()) } answers {
+                every { registry.saveDeviceIfCurrent(any(), any()) } answers {
                     persistAttempted = true
                     throw IllegalStateException("secure storage unavailable")
                 }
@@ -758,7 +758,7 @@ class SyncViewModelTest {
                 assertEquals(PairingFlowPhase.ERROR, viewModel.pairingFlow.value.phase)
                 assertTrue(message.contains("No se pudo completar"))
                 assertTrue(!message.contains("expiró"))
-                io.mockk.verify(exactly = 0) { registry.saveDevice(any()) }
+                io.mockk.verify(exactly = 0) { registry.saveDeviceIfCurrent(any(), any()) }
             } finally {
                 server.close()
             }
@@ -1054,7 +1054,7 @@ class SyncViewModelTest {
                 assertEquals(1, server.qrClaims.get())
                 assertEquals(0, server.pairStarts.get())
                 assertEquals(0, server.pairConfirms.get())
-                verify { registry.saveDevice(match { it.deviceToken == "claim-token" }) }
+                verify { registry.saveDeviceIfCurrent(match { it.deviceToken == "claim-token" }, any()) }
             } finally {
                 server.close()
             }
@@ -1147,7 +1147,7 @@ class SyncViewModelTest {
                 assertEquals(false, confirmed)
                 assertEquals(PairingFlowPhase.EXPIRED, viewModel.pairingFlow.value.phase)
                 assertTrue(viewModel.pairingFlow.value.message.contains("expiró"))
-                io.mockk.verify(exactly = 0) { registry.saveDevice(any()) }
+                io.mockk.verify(exactly = 0) { registry.saveDeviceIfCurrent(any(), any()) }
 
                 // The cancelled session is dropped instead of offering the
                 // remaining attempts of a session the server already closed.
@@ -1171,7 +1171,7 @@ class SyncViewModelTest {
             val server = TestHttpServer(homeId = "", playbackStatus = 200)
             try {
                 every { identity.verifyServerIdentity(any(), any()) } returns true
-                every { registry.saveDevice(any()) } throws
+                every { registry.saveDeviceIfCurrent(any(), any()) } throws
                     IllegalStateException("encrypted preferences unavailable")
                 val peer = DiscoveredPeer(
                     alias = "Lab Server", ip = "127.0.0.1", port = server.port,

@@ -1195,6 +1195,11 @@ class SyncViewModel(
         // the canonical confirm. Capture the operation epoch before the first
         // network call and fence every activation below.
         val operationEpoch = pairingEpoch.get()
+        val expectedRevision = peer?.michiId?.takeIf { it.isNotBlank() }?.let { michiId ->
+            registry.getAllDevices().firstOrNull {
+                it.effectiveMichiId == michiId || it.effectiveServerId == michiId
+            }?.revision
+        }
         viewModelScope.launch {
             client.pairStartLegacy(
                 alias = android.os.Build.MODEL,
@@ -1246,11 +1251,11 @@ class SyncViewModel(
                         identityScheme = serverInfo?.identityScheme ?: "legacy",
                         pairedClientDeviceId = assignedClientId,
                     )
-                    if (!registry.saveDevice(device)) {
+                    if (!registry.saveDeviceIfCurrent(device, expectedRevision)) {
                         if (operationEpoch == pairingEpoch.get()) {
                             _error.value = "El servidor confirmó la vinculación, pero la credencial " +
-                                "no se pudo guardar en el almacenamiento seguro. No se reintentó " +
-                                "automáticamente."
+                                "no se pudo guardar sin sobrescribir una más reciente. No se " +
+                                "reintentó automáticamente."
                             _connectionState.value = SyncConnectionState.ERROR
                         }
                         return@confirm
@@ -1579,6 +1584,14 @@ class SyncViewModel(
         val diagnosticsOrigin = session.serverMichiId.takeIf { it.isNotBlank() }
             ?.let(PairingDiagnostics::originId)
         val diagnosticsEpoch = confirmEpoch
+        // KR-25: capture the credential revision this attempt observed before the
+        // non-idempotent confirm. A late response may add a first credential, but
+        // it may not replace a newer one for the same server.
+        val expectedRevision = registry.getAllDevices().firstOrNull {
+            it.effectiveServerId == session.serverMichiId ||
+                it.effectiveMichiId == session.serverMichiId ||
+                it.deviceId == session.serverMichiId
+        }?.revision
         val diagnosticsStartedAt = System.nanoTime()
         fun diagnostics(
             result: PairingDiagnostics.Result,
@@ -1643,6 +1656,7 @@ class SyncViewModel(
                             serverMichiId = session.serverMichiId,
                             serverPublicKey = session.serverPublicKey,
                             confirmResp = confirmResp,
+                            expectedRevision = expectedRevision,
                         )
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
@@ -1805,6 +1819,7 @@ class SyncViewModel(
         serverMichiId: String,
         serverPublicKey: String,
         confirmResp: org.michimusic.link.dto.PairConfirmResponseDto,
+        expectedRevision: Long?,
     ): org.michimusic.link.PairedDevice {
         val effectiveToken = confirmResp.token
         val serverInfo = client.getServerInfo().getOrNull()
@@ -1834,8 +1849,9 @@ class SyncViewModel(
             remotePublicKey = serverPublicKey,
             pairedClientDeviceId = assignedClientId,
         )
-        check(registry.saveDevice(device)) {
-            "El registro seguro no pudo persistir la credencial del dispositivo"
+        check(registry.saveDeviceIfCurrent(device, expectedRevision)) {
+            "El registro seguro no pudo persistir la credencial del dispositivo " +
+                "sin sobrescribir una credencial más reciente"
         }
         return device
     }
@@ -2481,6 +2497,12 @@ class SyncViewModel(
         // operation. Capture its epoch before the request and only activate the
         // server when this attempt is still the current one.
         val operationEpoch = pairingEpoch.get()
+        // KR-25: a late QR confirmation may add the first credential, but it
+        // must never replace a newer credential for the same server.
+        val expectedRevision = registry.getAllDevices().firstOrNull {
+            it.effectiveMichiId == canonicalQr.serverMichiId ||
+                it.effectiveServerId == canonicalQr.serverMichiId
+        }?.revision
         var qrClient: LinkClient? = null
         viewModelScope.launch {
             try {
@@ -2526,16 +2548,17 @@ class SyncViewModel(
                         remotePublicKey = canonicalQr.serverPublicKey,
                         pairedClientDeviceId = assignedClientId,
                     )
-                    if (!registry.saveDevice(device)) {
+                    if (!registry.saveDeviceIfCurrent(device, expectedRevision)) {
                         // The server confirmed and the credential exists remotely,
-                        // but this device could not store it. A stale attempt must
-                        // not surface an error over a newer pairing context.
+                        // but this device could not store it without replacing a
+                        // newer credential. A stale attempt must not surface an
+                        // error over a newer pairing context.
                         if (operationEpoch == pairingEpoch.get()) {
                             onResult(
                                 false,
                                 "El servidor confirmó la vinculación, pero la credencial no se " +
-                                    "pudo guardar en el almacenamiento seguro. No se reintentó " +
-                                    "automáticamente.",
+                                    "pudo guardar sin sobrescribir una más reciente. No se " +
+                                    "reintentó automáticamente.",
                             )
                         }
                         return@onSuccess
@@ -2654,6 +2677,11 @@ class SyncViewModel(
             } else {
                 "${peer.transport.ifBlank { "http" }}://${formatPairingHost(peer.ip)}:${peer.port}"
             }
+            val expectedRevision = registry.getAllDevices().firstOrNull {
+                it.effectiveServerId == peer.deviceId ||
+                    it.effectiveMichiId == peer.michiId ||
+                    it.deviceId == peer.deviceId
+            }?.revision
             val client = LinkClient(baseUrl = base, clientDeviceId = identity.michiId)
             try {
                 val info = client.getServerInfo().getOrNull()
@@ -2746,11 +2774,11 @@ class SyncViewModel(
                     remotePublicKey = infoKey,
                     pairedClientDeviceId = assignedClientId,
                 )
-                if (!registry.saveDevice(device)) {
+                if (!registry.saveDeviceIfCurrent(device, expectedRevision)) {
                     report(
                         false,
-                        "El QR fue reclamado, pero la credencial no se pudo guardar en el " +
-                            "almacenamiento seguro. No se reintentó automáticamente.",
+                        "El QR fue reclamado, pero la credencial no se pudo guardar sin " +
+                            "sobrescribir una más reciente. No se reintentó automáticamente.",
                     )
                     return@launch
                 }

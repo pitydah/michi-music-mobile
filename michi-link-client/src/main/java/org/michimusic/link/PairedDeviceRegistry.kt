@@ -40,6 +40,9 @@ data class PairedDevice(
     val pairedClientDeviceId: String = "",
     val isRevoked: Boolean = false,
     val featuresMap: Map<String, kotlinx.serialization.json.JsonElement> = emptyMap(),
+    // KR-25: monotonic per-server revision. A credential produced by an older
+    // operation must not overwrite a newer one for the same server.
+    val revision: Long = 0L,
 ) {
     val effectiveServerId: String get() = remoteServerId.ifEmpty { serverId.ifEmpty { deviceId } }
     val effectiveMichiId: String get() = remoteMichiId.ifEmpty { michiId }
@@ -292,10 +295,51 @@ class PairedDeviceRegistry(
                 PairedDeviceRead.Unavailable -> return false
             }
             val targetKey = device.effectiveServerId
+            val previous = existing.firstOrNull {
+                it.effectiveServerId == targetKey || it.deviceId == device.deviceId
+            }
             val current = existing.filter {
                 it.effectiveServerId != targetKey && it.deviceId != device.deviceId
             }.toMutableList()
-            current.add(device)
+            current.add(device.copy(revision = (previous?.revision ?: 0L) + 1L))
+            return writeDevices(current, prefs, publish = prefs === securePrefs)
+        }
+    }
+
+    /**
+     * KR-25: compare-and-set for a server-confirmed credential. [expectedRevision]
+     * is the revision the operation observed before it started; null means it
+     * observed no credential. A newer, different or revoked credential makes the
+     * late result lose without overwriting it. A late result must never revive a
+     * revoked identity.
+     */
+    fun saveDeviceIfCurrent(
+        device: PairedDevice,
+        expectedRevision: Long?,
+        prefs: SharedPreferences = securePrefs,
+    ): Boolean {
+        synchronized(mutationLock) {
+            val existing = when (val read = readDevicesState(prefs)) {
+                is PairedDeviceRead.Ready -> read.devices
+                is PairedDeviceRead.Corrupt,
+                PairedDeviceRead.Unavailable -> return false
+            }
+            val targetKey = device.effectiveServerId
+            val previous = existing.firstOrNull {
+                it.effectiveServerId == targetKey || it.deviceId == device.deviceId
+            }
+            if (expectedRevision == null) {
+                if (previous != null) return false
+            } else if (previous == null ||
+                previous.revision != expectedRevision ||
+                previous.isRevoked
+            ) {
+                return false
+            }
+            val current = existing.filter {
+                it.effectiveServerId != targetKey && it.deviceId != device.deviceId
+            }.toMutableList()
+            current.add(device.copy(revision = (previous?.revision ?: 0L) + 1L))
             return writeDevices(current, prefs, publish = prefs === securePrefs)
         }
     }

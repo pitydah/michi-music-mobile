@@ -189,11 +189,65 @@ class PairedDeviceRegistryTest {
         val fresh = PairedDeviceRegistry(context, legacyTokenStore, prefs)
         assertEquals(setOf("dev_a", "dev_b"), fresh.getAllDevices().map { it.deviceId }.toSet())
     }
+
+    @Test
+    fun `a failed durable commit never reports a successful pairing even if memory changed`() {
+        val registry = PairedDeviceRegistry(context, legacyTokenStore, prefs)
+        prefs.mutateMemoryOnFailedCommit = true
+        prefs.commitSucceeds = false
+
+        assertFalse(registry.saveDevice(PairedDevice(deviceId = "dev_1", deviceToken = "not-durable")))
+    }
+
+    @Test
+    fun `a late credential cannot overwrite a newer revision for the same server`() {
+        val registry = PairedDeviceRegistry(context, legacyTokenStore, prefs)
+        val first = PairedDevice(deviceId = "dev_1", deviceToken = "first")
+        assertTrue(registry.saveDevice(first))
+        val observed = registry.getDevice("dev_1")!!.revision
+        val second = PairedDevice(deviceId = "dev_1", deviceToken = "second")
+        assertTrue(registry.saveDevice(second))
+        val current = registry.getDevice("dev_1")!!
+
+        assertFalse(
+            registry.saveDeviceIfCurrent(
+                PairedDevice(deviceId = "dev_1", deviceToken = "late"),
+                expectedRevision = observed,
+            ),
+        )
+        assertEquals("second", registry.getDevice("dev_1")!!.deviceToken)
+        assertTrue(current.revision > observed)
+    }
+
+    @Test
+    fun `a late confirmation cannot revive a revoked credential or create a duplicate`() {
+        val registry = PairedDeviceRegistry(context, legacyTokenStore, prefs)
+        assertTrue(registry.saveDevice(PairedDevice(deviceId = "dev_1", deviceToken = "revoked", isRevoked = true)))
+        val revoked = registry.getDevice("dev_1")!!
+
+        assertFalse(
+            registry.saveDeviceIfCurrent(
+                PairedDevice(deviceId = "dev_1", deviceToken = "late"),
+                expectedRevision = revoked.revision,
+            ),
+        )
+        assertFalse(
+            registry.saveDeviceIfCurrent(
+                PairedDevice(deviceId = "dev_1", deviceToken = "late-null"),
+                expectedRevision = null,
+            ),
+        )
+        assertEquals("revoked", registry.getDevice("dev_1")!!.deviceToken)
+        assertEquals(1, registry.getAllDevices().size)
+    }
 }
 
 class FakeSharedPreferences : SharedPreferences {
     private val map = java.util.concurrent.ConcurrentHashMap<String, Any>()
     var commitSucceeds: Boolean = true
+    // KR-26: real SharedPreferences may update the in-memory map even when the
+    // durable commit reports failure. Model that separately from a clean failure.
+    var mutateMemoryOnFailedCommit: Boolean = false
 
     override fun getAll(): MutableMap<String, *> = map
 
@@ -224,7 +278,10 @@ class FakeSharedPreferences : SharedPreferences {
         override fun clear(): SharedPreferences.Editor = apply { clear = true }
 
         override fun commit(): Boolean {
-            if (!commitSucceeds) return false
+            if (!commitSucceeds) {
+                if (mutateMemoryOnFailedCommit) apply()
+                return false
+            }
             apply()
             return true
         }
