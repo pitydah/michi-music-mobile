@@ -13,21 +13,23 @@ paths (legacy PIN, canonical QR) and the corrupt-registry roster. The broad
 regression on `95cd7491` and the full app-normal revalidation on the strict
 `verifiedFeatures` head (`2e6cce12`) both failed only the real frozen-lab
 `R1732PinLabTest` 60-second rate limit at `pairStart`; every other executed
-suite passed. Exact-HEAD CI and the consolidated APK remain pending.
+suite passed. Exact-HEAD CI `47948051366` passed 9/9 on `27e479ab`; APK 976 is
+built and hash-verified. The final documentation commit remains to be pushed.
 
 ## Git
 
 - Branch: `fix/r1732-physical-pairing-recovery`
-- Local HEAD: `2e6cce12` (strict verifiedFeatures; docs consistent)
-- Code head: `95cd7491` (G03 legacy/QR fencing + corrupt-roster suppression)
+- Local HEAD: `27e479ab` (CI `47948051366` 9/9; APK 976)
+- Code head: `2e6cce12` (strict verifiedFeatures)
 - Functional commit: `5d55996b` (KR-15–21 + KR-23)
-- Remote HEAD: `7f98a046` (MS-PH10.3 documentation; MS-PH10.4 not pushed yet)
+- Remote HEAD: `27e479ab` (MS-PH10.4 pushed; final docs commit pending)
 - Base master: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
 - PR #36: OPEN, draft, not merged
-- Working tree: clean after `2e6cce12`
+- Working tree: final documentation update in progress
 - MS-PH10.4 commits: `5d55996b` (production), `31d4c5ce` (tests/KR-22
   evidence/WBS v2), `dffdd24d` (docs), `95cd7491` (G03 legacy/QR/roster),
-  `8b64b126` (G03 docs), `2e6cce12` (strict verifiedFeatures + docs)
+  `8b64b126` (G03 docs), `2e6cce12` (strict verifiedFeatures + docs),
+  `27e479ab` (regression evidence + WBS)
 
 ## Completed this sprint
 

@@ -1,32 +1,37 @@
 # MS-PH10 Mobile — APK Delivery
 
-The current sprint candidate is versionCode 967, built from MS-PH10.3 HEAD
-`4257549c` (functional code through `2cc0f07d`). APK 952 remains the previous
-functional reference (D-011); 950, 947, 945, 943 and 941 are historical and are
-preserved untouched.
+The current sprint candidate is versionCode 976, built from MS-PH10.4 HEAD
+`27e479ab` (functional code through `2e6cce12`). APK 967 remains the previous
+MS-PH10.3 reference; 952 is the earlier functional reference (D-011); 950, 947,
+945, 943 and 941 are historical and are preserved untouched.
 
-## Current reference: versionCode 967
+## Current reference: versionCode 976
 
-- Source HEAD: `4257549c` (functional code `2cc0f07d`)
+- Source HEAD: `27e479ab` (functional code `2e6cce12`)
 - Package: `org.michimusic.mobile.debug`
 - versionName: `0.1.0-alpha` (Normal/ZimaOS/lab), `0.1.0-alpha-fdroid`
 - Signer SHA-256: `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`
-- Directory: `build/verification/ms-ph103-967/`
-- Upgrade: versionCode 967 > 952, same package and signer; `adb install -r`
+- Directory: `build/verification/ms-ph104-976/`
+- Upgrade: versionCode 976 > 967 > 952, same package and signer; `adb install -r`
   preserves user data. No lab CA is embedded in Normal or F-Droid.
 
 | Variant | File | Bytes | SHA-256 | Embedded CA |
 |---|---|---|---|---|
-| Normal | `app-normal-debug-967.apk` | 264,257,958 | `aa5f75cafc2dee0f219db26658f5193e2a494a19ebe571a247851f8678993d3a` | none |
-| F-Droid | `app-fdroid-debug-967.apk` | 259,419,424 | `9bfbeba3cea53fc2f5d2e07ab2e4b3dc95a13946d5487b633c9a8ca79b345279` | none |
-| Normal + ZimaOS CA | `app-normal-debug-zimaos-ca-967.apk` | 264,258,028 | `2cf017e790478f5827d2f5c1c1fe1bd3a5e28f48d9853d8aa04edc884660bbeb` | `43f51795…1438` |
-| Normal + frozen lab CA | `app-normal-debug-frozen-lab-ca-967.apk` | 264,258,028 | `50241b5d7b847a86983666325a6688fa323fd87bb1b2e233664c3a335d6f170b` | `71cb5fef…1164` |
+| Normal | `app-normal-debug-976.apk` | 264,274,342 | `0ba684b4c3e3a2c377796a76a47a09afe2162b069495b78fc49f63fb8aacfe19` | none |
+| F-Droid | `app-fdroid-debug-976.apk` | 259,419,424 | `c4b7e0384bd7d744d0c53a3f2a0bbc0d97f593ca54d7b54b6cbaadde4a5a9dc7` | none |
+| Normal + ZimaOS CA | `app-normal-debug-zimaos-ca-976.apk` | 264,274,412 | `d5362861f88a989c3a367caa0f09f828179b7e4aa6bda7f047762ef5d0d541b9` | `43f51795…1438` |
+| Normal + frozen lab CA | `app-normal-debug-frozen-lab-ca-976.apk` | 264,274,412 | `6f3ced4b8da935d4f2d9b92185f43b9d6d457a61e609eec00de463e1eeb59d44` | `71cb5fef…1164` |
 
-All four report versionCode 967 through `aapt dump badging` and verify with the
+All four report versionCode 976 through `aapt dump badging` and verify with the
 same debug signer. The embedded CA files were extracted from the APKs and hashed:
 ZimaOS `43f51795d079d28788a7e597acbfdfb5c29f118b14d041f83ce86daeec931438`,
 frozen lab `71cb5fefef9a469f08b8b2a9ea2ee81294e9ffe23365c6aa5b9526c3cd721164`.
 Normal and F-Droid contain no `res/raw/michi_lab_ca.pem`.
+
+## Previous reference: versionCode 967
+
+Built from MS-PH10.3 HEAD `4257549c` (functional `2cc0f07d`); hashes and CA
+details remain in `EVIDENCE_INDEX.md`.
 
 ## Previous reference: versionCode 952
 

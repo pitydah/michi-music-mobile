@@ -43,8 +43,9 @@ history and is not erased.
 | B01, B03, B05 (KR-23) | `5d55996b`: semantic path/code allowlists, canonical `op_` ids, terminal-event guard, adversarial tests 8/8 | DONE |
 | G02 | Broad and full app-normal runs on the MS-PH10.4 revision: every executed suite passed; only the real frozen-lab `R1732PinLabTest` failed at `pairStart` with its 60-second `RateLimited` (environment, not code) | DONE |
 | G03 | Second adversarial audit: equivalent stale activation in legacy PIN and canonical QR fixed, plus corrupt-registry roster suppression; D-036; `SyncViewModelTest` 50/50, projector 20/20 | DONE |
-| G04 | Exact-HEAD CI pending on the final MS-PH10.4 head | IN_PROGRESS |
-| H01, H02 | New consolidated APK and doc triple not produced yet; APK 967 remains the prior candidate | IN_PROGRESS |
+| G04 | Exact-HEAD CI `47948051366` on `27e479ab`: Lint, Unit Normal, Unit F-Droid, Room Migrations, Build Normal, Build F-Droid, Instrumented API 36, UI7 Release Gate and Quality Gate all success | DONE |
+| H02 | APK 976 in `build/verification/ms-ph104-976/`: four variants, versionCode 976, same signer, CA files verified, Normal/F-Droid without CA; APK 967 preserved | DONE |
+| H01 | Final doc triple updated to the `27e479ab` / APK 976 / CI `47948051366` delivery; PR #36 remains open draft | DONE |
 | H03 | Physical device still unavailable | BLOCKED_DEVICE |
 
 
@@ -125,9 +126,9 @@ KR-11→A04, KR-12→A05, KR-13→A06, KR-14→H01.
 | G01 | First adversarial audit of the changed set | A–F | 1.0 | DONE | Audit log in `EVIDENCE_INDEX.md`; fix `6bd54d4c` | New races/exceptions/late effects/leaks reviewed; reproduced defects fixed | — |
 | G02 | Exhaustive regressions across modules | A–F | 1.0 | DONE | Broad 0023 on final `4257549c`: normal variant with no failing suite; only `R1732PinLabTest` on F-Droid hit the real lab's `RateLimited(60s)` (environment; isolated retry 0019 passed). Targeted 0022 green (SyncViewModel 46, authority 27, decision 7, AirCat UI 18, coordinator 23, controller 33, diagnostics 5) | All executed suites pass on the sprint diff; skips justified | — |
 | G03 | Second adversarial audit after regressions | G02 | 1.0 | DONE | `6a586c48` + `2cc0f07d`; D-024/D-025; consumer typed reads and authority rechecks | New realizable defects fixed; no unfixed P0/P1 | — |
-| G04 | Exact-HEAD CI 9/9 on the existing branch | G02 | 1.0 | DONE | Run `47725625167` on `4257549c`: Lint, Unit Normal, Unit F-Droid, Room Migrations, Build Normal, Build F-Droid, Instrumented API 36, UI7 Release Gate and Quality Gate all success | All nine jobs green on the exact functional head | — |
-| H01 | Coherent docs/WBS/checkpoint | G | 1.0 | DONE | This WBS, checkpoint, register, evidence index and final report updated to the `4257549c` / APK 967 / CI `47725625167` triple; docs-only commits are identified separately from the functional head | No contradiction between functional HEAD, APK, CI, tests, defects and handoffs | — |
-| H02 | Consolidated APK after verified corrections | G02, H01 | 1.0 | DONE | APK 967 in `build/verification/ms-ph103-967/`: normal, F-Droid, ZimaOS-CA, frozen-lab-CA; versionCode 967; same signer; CA extracted and hashed; APK 952 preserved | Natural versionCode; four variants; SHA/signature/CA/upgrade verified | — |
+| G04 | Exact-HEAD CI 9/9 on the existing branch | G02 | 1.0 | DONE | Run `47948051366` on `27e479ab`: Lint, Unit Normal, Unit F-Droid, Room Migrations, Build Normal, Build F-Droid, Instrumented API 36, UI7 Release Gate and Quality Gate all success | All nine jobs green on the exact MS-PH10.4 head | — |
+| H01 | Coherent docs/WBS/checkpoint | G | 1.0 | DONE | This WBS, checkpoint, register, evidence index, APK delivery and final report updated to the `27e479ab` / APK 976 / CI `47948051366` triple; docs-only commits are identified separately from the functional head | No contradiction between functional HEAD, APK, CI, tests, defects and handoffs | — |
+| H02 | Consolidated APK after verified corrections | G02, H01 | 1.0 | DONE | APK 976 in `build/verification/ms-ph104-976/`: normal, F-Droid, ZimaOS-CA, frozen-lab-CA; versionCode 976; same signer; CA extracted and hashed; APK 967 preserved | Natural versionCode; four variants; SHA/signature/CA/upgrade verified | — |
 | H03 | Physical matrix and H20 | H02, device | 1.0 | BLOCKED_DEVICE | `adb devices` empty on 2026-12-06 | Physical certification only with device + server evidence | Repeat when phone present |
 
 ## Progress snapshot — version 2 (not a reweight)

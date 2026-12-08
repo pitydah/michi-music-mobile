@@ -22,7 +22,7 @@ workflow `7038d466b88d628faa337bba7dea027b`.
 | K20.2 real PIN | `R1732PinLabTest` 1/1 | PASS | run 0010; same flow, isolated identity and rate-limit state |
 | K20.1 Home membership | `R1732HomeMembershipLabTest` 2/2 | PASS | run 0012; request→approval→membership→authentication→protected read |
 | K20.2 Home membership | `R1732HomeMembershipLabTest` 2/2 | PASS | run 0011; same flow, isolated identity |
-| Broad JVM regression | all modules `./gradlew test` | IN_FLIGHT | sequence on `31d4c5ce`; result pending |
+| Broad JVM regression | all modules `./gradlew test` | PASS (environment-caveated) | Run 0017 on `95cd7491` and full app-normal run 0019 on `2e6cce12`: every executed suite passed; only `R1732PinLabTest > pairStart` hit the real frozen lab's `RateLimited(60s)`. Exact-HEAD CI `47948051366` on `27e479ab` passed all nine jobs. |
 
 K20.1/K20.2 are disposable isolated containers on ports 19744/19745 with
 distinct identities; frozen `3511ecbd` and physical ZimaOS were not modified.

@@ -63,6 +63,26 @@ for all four. Embedded CA PEM: ZimaOS
 F-Droid contain no CA PEM. Build runs 0024–0029, workflow
 `c784510de5d156567dfb041ecbc0de7d`.
 
+## APK 976 (MS-PH10.4)
+
+Directory `build/verification/ms-ph104-976/`.
+Source HEAD `27e479ab`, functional code `2e6cce12`, natural versionCode 976.
+Exact-HEAD CI run `47948051366` on `27e479ab`: all nine jobs success
+(Lint, Unit Normal, Unit F-Droid, Room Migrations, Build Normal, Build F-Droid,
+Instrumented API 36, UI7 Release Gate, Quality Gate).
+
+| Variant | File | Bytes | SHA-256 |
+|---|---|---|---|
+| Normal | `app-normal-debug-976.apk` | 264,274,342 | `0ba684b4c3e3a2c377796a76a47a09afe2162b069495b78fc49f63fb8aacfe19` |
+| F-Droid | `app-fdroid-debug-976.apk` | 259,419,424 | `c4b7e0384bd7d744d0c53a3f2a0bbc0d97f593ca54d7b54b6cbaadde4a5a9dc7` |
+| Normal + ZimaOS CA | `app-normal-debug-zimaos-ca-976.apk` | 264,274,412 | `d5362861f88a989c3a367caa0f09f828179b7e4aa6bda7f047762ef5d0d541b9` |
+| Normal + frozen-lab CA | `app-normal-debug-frozen-lab-ca-976.apk` | 264,274,412 | `6f3ced4b8da935d4f2d9b92185f43b9d6d457a61e609eec00de463e1eeb59d44` |
+
+Signer SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`
+for all four. Normal and F-Droid contain no CA PEM; the CA variants embed
+ZimaOS `43f51795…1438` and frozen lab `71cb5fef…1164` respectively.
+Build runs 0020–0024, workflow `7038d466b88d628faa337bba7dea027b`.
+
 ## APK 952
 
 Directory `build/verification/r1732-physical-pairing-terminal/`.
