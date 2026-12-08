@@ -14,14 +14,15 @@ regression on `95cd7491` and the full app-normal revalidation on the strict
 `verifiedFeatures` head (`2e6cce12`) both failed only the real frozen-lab
 `R1732PinLabTest` 60-second rate limit at `pairStart`; every other executed
 suite passed. Exact-HEAD CI `47948051366` passed 9/9 on `27e479ab`; APK 976 is
-built and hash-verified. The branch tip carries the certification documents;
-its own CI run is `47951557951`.
+built and hash-verified. The certification-documentation tip `f755f26b` also
+passed 9/9 in CI `47951636782`; any later state-only correction changes no
+code and no APK.
 
 ## Git
 
 - Branch: `fix/r1732-physical-pairing-recovery`
-- Delivery tip: the certification-documentation commit after `27e479ab`
-- Code head: `2e6cce12` (strict verifiedFeatures; exact-HEAD CI `47948051366`)
+- Certified delivery tip: `f755f26b` (9/9 in CI `47951636782`)
+- Code head: `2e6cce12` (strict verifiedFeatures; 9/9 in CI `47948051366`)
 - Functional commit: `5d55996b` (KR-15–21 + KR-23)
 - Remote branch: `fix/r1732-physical-pairing-recovery`, draft PR #36
 - Base master: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
