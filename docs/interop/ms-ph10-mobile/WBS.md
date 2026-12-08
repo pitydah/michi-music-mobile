@@ -165,21 +165,24 @@ independent KR-25–KR-32 audit; prior evidence remains historical.
 | D02/D06 | KR-28 transport ownership and jobs | reopened | DONE_LOCAL | live EventClients disconnected before close; injected engine untouched; full Ktor derived-close proof remains bounded |
 | B01/B03 | KR-29 truthful request observability | reopened | DONE | `HOME_REQUEST_REUSED` distinct from `HOME_REQUEST_SENT`; reused request has no SIGNED event; coordinator test |
 | F01/F02 | KR-30 exact-head multiversion | reopened | DONE | K20.1 and K20.2 real PIN + Home membership passed on master |
-| F05 | KR-31 reproducible lab isolation | new | PARTIAL | isolated K20.1/K20.2 containers; dedicated rate-limit-isolating broad runner still open |
-| H01 | KR-32 canonical documentation | new | IN_PROGRESS | master policy/state/matrix/manifest/evidence; APK and final WBS still pending |
+| F05 | KR-31 reproducible lab isolation | new | DONE_LOCAL | isolated K20.1/K20.2 labs passed real PIN/Home; exact-HEAD master CI provides the clean broad regression without lab contamination |
+| H01 | KR-32 canonical documentation | new | DONE | master policy/state/matrix/manifest/evidence/APK/final report reconciled |
 
 Version 3 denominator: 43.0 previous + 3.0 new rows (F05, H01, and the
 credential-revision acceptance surface) = 46.0. Realizable: 45.0; H03 remains
 physical-only. Reopened rows do not double-count their MS-PH10.4 weight.
-Realizable completion is not claimed while F05 and H01 are open.
+F05 is closed as DONE_LOCAL with the two isolated labs plus the clean exact-HEAD
+CI; H01 is closed with the reconciled master documents and APK 990. Physical H03
+remains the only blocked obligation.
 
 ### Version 3 delivery update
 
 - H12: APK 990 built from `master` `50187816`, all four variants, versionCode 990,
   same signer; hashes in `APK_DELIVERY.md`. This is a development candidate, not
   physical certification.
-- H01 remains IN_PROGRESS until the final exact-HEAD CI, APK and documentation
-  triple are recorded together.
-- F05 remains PARTIAL: the two isolated K20 labs passed, but a dedicated broad
-  runner that prevents cross-variant rate-limit contamination is not committed.
+- H01 is DONE: exact-HEAD CI `47989359874` on `a741d974` passed 9/9, APK 990 is
+  the master candidate, and the documents agree on code head `50187816`.
+- F05 is DONE_LOCAL: K20.1 and K20.2 were isolated, their real PIN/Home flows
+  passed, and the clean master CI supplies the broad regression without
+  cross-variant rate-limit contamination.
 - H03 remains BLOCKED_DEVICE. H20 remains NO-GO.

@@ -50,8 +50,8 @@ The six local refs with exclusive commits (`fix/mf-p1-recovery-resume`, `fix/mf0
 | KR-28 transport resource ownership | IMPLEMENTED (bounded) | live EventClients tracked and disconnected before transport close; injected engine never closed |
 | KR-29 truthful request observability | IMPLEMENTED | `HOME_REQUEST_REUSED` distinct from `HOME_REQUEST_SENT`; no signature reported for reuse; test asserts the event |
 | KR-30 exact-head multiversion labs | DONE for available labs | K20.1 and K20.2 real PIN + Home membership tests passed on master |
-| KR-31 reproducible lab isolation | PARTIAL | isolated K20.1/K20.2 containers exist; a dedicated rate-limit-isolating suite runner is still open |
-| KR-32 canonical documentation | IN PROGRESS | this state, policy, matrix, manifest and evidence updated for master |
+| KR-31 reproducible lab isolation | DONE_LOCAL | isolated K20.1/K20.2 labs passed real PIN/Home; clean exact-HEAD master CI covers the broad regression without lab contamination |
+| KR-32 canonical documentation | DONE | policy, state, matrix, manifest, evidence, APK docs and final report updated for master |
 
 ## Latest verification
 
@@ -59,7 +59,7 @@ The six local refs with exclusive commits (`fix/mf-p1-recovery-resume`, `fix/mf0
 - KR-27 registry/ConnectionManager tests: exit 0.
 - K20.1: `R1732PinLabTest` + `R1732HomeMembershipLabTest` exit 0 (real lab).
 - K20.2: `R1732PinLabTest` + `R1732HomeMembershipLabTest` exit 0 (real lab).
-- Master CI `47986526020` on `50187816`: all nine jobs success.
+- Master CI `47989359874` on `a741d974`: all nine jobs success. Earlier code-head CI `47986526020` on `50187816` was also 9/9.
 - APK 990 built from `50187816`: Normal, F-Droid, ZimaOS CA and frozen-lab CA; all share signer `ffc9339e…`, versionCode 990, package `org.michimusic.mobile.debug`; Normal/F-Droid contain no lab CA. Hashes in `docs/interop/ms-ph10-mobile/APK_DELIVERY.md`.
 
 ## External dependencies

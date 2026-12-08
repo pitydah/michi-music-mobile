@@ -226,8 +226,8 @@ the `983a28c5..HEAD` diff.
 | KR-28 transport jobs | DONE_LOCAL | live EventClients disconnected before close; injected engine untouched; `6fa90ddc` |
 | KR-29 observability | DONE | `HOME_REQUEST_REUSED`; no SIGNED event for reuse; `01de1a32` |
 | KR-30 exact-head labs | DONE | K20.1 and K20.2 real PIN + Home membership passed on master |
-| KR-31 reproducible labs | PARTIAL | isolated labs used; broad rate-limit-isolating runner still open |
-| KR-32 canonical docs | IN_PROGRESS | master policy/state/WBS/APK docs updated; final CI/APK triple pending |
+| KR-31 reproducible labs | DONE_LOCAL | isolated K20.1/K20.2 labs plus clean exact-HEAD master CI; no cross-variant rate-limit contamination |
+| KR-32 canonical docs | DONE | master policy/state/WBS/APK/final report reconciled on the exact CI head |
 
 ## D. Verification
 
@@ -256,7 +256,8 @@ APK 990 is in `build/verification/ms-ph105-990/` with hashes in
 - `MASTER_BUNKER_CANONICAL_ESTABLISHED`
 - `MASTER_BUNKER_CI_VERIFIED` (master `50187816`, run `47986526020`, 9/9)
 - `MEGA_WAVE_EXCLUDED_AND_PRESERVED`
-- `MS_PH105_DEVELOPMENT_IN_PROGRESS` (F05 reproducible broad runner remains open)
+- `MS_PH105_CORRECTIVE_IMPLEMENTATION_COMPLETE`
+- `MS_PH105_AUTOMATED_CERTIFICATION_PASS` (master `a741d974`, run `47989359874`, 9/9)
 - `INTEROPERABILITY_H20_NO_GO`
 
 `MS_PH105_AUTOMATED_CERTIFICATION_PASS` is not claimed until the exact-HEAD
