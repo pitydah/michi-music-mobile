@@ -33,6 +33,117 @@ class PlaylistRepositoryTest {
     }
 
     @Test
+    fun ui9ReorderCasRejectsConcurrentChangeAndPreservesUnresolvedSlot() = runTest {
+        val local = CountingLocalMediaRepository(listOf(Track(id = "A", title = "A"), Track(id = "B", title = "B")))
+        val trackDao = mockk<TrackDao>(relaxed = true)
+        io.mockk.coEvery { trackDao.getTracksById("X") } returns emptyList()
+        val repo = PlaylistRepository(fakeDao, trackDao, local)
+        val created = repo.createPlaylist("Mix", listOf("A", "X", "B"))
+        fakeDao.insert(CachedPlaylist(id = created.id, name = "Other", trackIds = "B", trackCount = 1, sourceId = "other"))
+        assertEquals(PlaylistReorderResult.Applied, repo.moveTrackToPosition(created.id, "B", 1, 0, listOf("A", "B")))
+        assertEquals(listOf("B", "X", "A"), repo.getById(created.id)?.trackIds)
+        fakeDao.beforeExactWrite = { fakeDao.updateTrackIdsAndCount(created.id, created.sourceId, "A,X", 2) }
+        assertEquals(PlaylistReorderResult.Conflict, repo.moveTrackToPosition(created.id, "B", 0, 1, listOf("B", "A")))
+        assertEquals(listOf("A", "X"), repo.getById(created.id)?.trackIds)
+        assertEquals("B", fakeDao.getById(created.id, "other")?.trackIds)
+    }
+
+    @Test
+    fun ui9ConfirmedEditRejectsStaleMembershipAndPreservesRemoteOwner() = runTest {
+        val a = Track(id = "a", title = "A", filepath = "content://music/a", size = 10L)
+        val cache = listOf(a)
+        val local = mockk<LocalMediaRepository>(relaxed = true)
+        io.mockk.coEvery { local.playbackCatalogSnapshot() } returns cache
+        io.mockk.every { local.playbackCatalogReferenceCurrent(cache) } returns true
+        val repo = PlaylistRepository(fakeDao, mockk<TrackDao>(relaxed = true), local)
+        val created = repo.createPlaylist("Mix", listOf("a", "b"))
+        fakeDao.insert(CachedPlaylist(id = created.id, name = "Remote", trackIds = "x", trackCount = 1, sourceId = "other"))
+        val original = UI9PlaylistEditSnapshot(created.id, created.name, created.trackCount, created.trackIds)
+        assertEquals(UI9PlaylistEditResult.APPLIED, repo.editConfirmed(original, UI9PlaylistEdit.Remove(UI9PlaylistTrackEvidence.capture(a))))
+        assertEquals(UI9PlaylistEditResult.CONFLICT, repo.editConfirmed(original, UI9PlaylistEdit.Delete))
+        val current = requireNotNull(repo.getById(created.id))
+        assertEquals(listOf("b"), current.trackIds)
+        val latest = UI9PlaylistEditSnapshot(current.id, current.name, current.trackCount, current.trackIds)
+        assertEquals(UI9PlaylistEditResult.APPLIED, repo.editConfirmed(latest, UI9PlaylistEdit.Delete))
+        assertNull(repo.getById(created.id))
+        assertNotNull(fakeDao.getById(created.id, "other"))
+    }
+
+    @Test
+    fun ui9ConfirmedRemovalRejectsReusedIdAndAmbiguousCatalog() = runTest {
+        val a = Track(id = "a", title = "A", filepath = "content://music/a", size = 10L)
+        val replacement = a.copy(filepath = "content://music/replacement")
+        val local = mockk<LocalMediaRepository>(relaxed = true)
+        val repo = PlaylistRepository(fakeDao, mockk<TrackDao>(relaxed = true), local)
+        val created = repo.createPlaylist("Mix", listOf("a", "missing"))
+        val expected = UI9PlaylistEditSnapshot(created.id, created.name, created.trackCount, created.trackIds)
+        val edit = UI9PlaylistEdit.Remove(UI9PlaylistTrackEvidence.capture(a))
+        val substituted = listOf(replacement)
+        io.mockk.coEvery { local.playbackCatalogSnapshot() } returns substituted
+        io.mockk.every { local.playbackCatalogReferenceCurrent(substituted) } returns true
+        assertEquals(UI9PlaylistEditResult.CONFLICT, repo.editConfirmed(expected, edit))
+        val ambiguous = listOf(a, replacement)
+        io.mockk.coEvery { local.playbackCatalogSnapshot() } returns ambiguous
+        io.mockk.every { local.playbackCatalogReferenceCurrent(ambiguous) } returns true
+        assertEquals(UI9PlaylistEditResult.CONFLICT, repo.editConfirmed(expected, edit))
+        val exact = listOf(a)
+        io.mockk.coEvery { local.playbackCatalogSnapshot() } returns exact
+        io.mockk.every { local.playbackCatalogReferenceCurrent(exact) } returns false
+        assertEquals(UI9PlaylistEditResult.CONFLICT, repo.editConfirmed(expected, edit))
+        assertEquals(listOf("a", "missing"), repo.getById(created.id)?.trackIds)
+        io.mockk.every { local.playbackCatalogReferenceCurrent(exact) } returns true
+        assertEquals(UI9PlaylistEditResult.APPLIED, repo.editConfirmed(expected, edit))
+        assertEquals(listOf("missing"), repo.getById(created.id)?.trackIds)
+        io.mockk.coVerify(exactly = 0) { local.loadTracks() }
+    }
+
+    @Test
+    fun ui9ConfirmedAppendUsesAuthorizedCacheAndPreservesOrder() = runTest {
+        val a = Track(id = "a", title = "A", filepath = "content://music/a", size = 10L)
+        val b = a.copy(id = "b", filepath = "content://music/b")
+        val cache = listOf(a, b)
+        val local = mockk<LocalMediaRepository>(relaxed = true)
+        io.mockk.coEvery { local.playbackCatalogSnapshot() } returns cache
+        io.mockk.every { local.playbackCatalogReferenceCurrent(cache) } returns true
+        val repo = PlaylistRepository(fakeDao, mockk<TrackDao>(relaxed = true), local)
+        val created = repo.createPlaylist("Mix", listOf("missing"))
+        val expected = UI9PlaylistEditSnapshot(created.id, created.name, created.trackCount, created.trackIds)
+        val edit = UI9PlaylistEdit.Append(listOf(b, a).map(UI9PlaylistTrackEvidence.Companion::capture))
+        assertEquals(UI9PlaylistEditResult.APPLIED, repo.editConfirmed(expected, edit))
+        assertEquals(listOf("missing", "b", "a"), repo.getById(created.id)?.trackIds)
+        assertEquals(UI9PlaylistEditResult.CONFLICT, repo.editConfirmed(expected, edit))
+        io.mockk.coVerify(exactly = 0) { local.loadTracks() }
+    }
+
+    @Test
+    fun ui9ConfirmedAppendRefusesChangedCacheAndChangedDestination() = runTest {
+        val a = Track(id = "a", title = "A", filepath = "content://music/a", size = 10L)
+        val cache = listOf(a)
+        val local = mockk<LocalMediaRepository>(relaxed = true)
+        io.mockk.coEvery { local.playbackCatalogSnapshot() } returns cache
+        io.mockk.every { local.playbackCatalogReferenceCurrent(cache) } returns false
+        val repo = PlaylistRepository(fakeDao, mockk<TrackDao>(relaxed = true), local)
+        val created = repo.createPlaylist("Mix", listOf("missing"))
+        val expected = UI9PlaylistEditSnapshot(created.id, created.name, created.trackCount, created.trackIds)
+        val edit = UI9PlaylistEdit.Append(listOf(UI9PlaylistTrackEvidence.capture(a)))
+        assertEquals(UI9PlaylistEditResult.CONFLICT, repo.editConfirmed(expected, edit))
+        io.mockk.every { local.playbackCatalogReferenceCurrent(cache) } returns true
+        fakeDao.beforeExactWrite = { fakeDao.renameById(created.id, created.sourceId, "Changed") }
+        assertEquals(UI9PlaylistEditResult.CONFLICT, repo.editConfirmed(expected, edit))
+        assertEquals(listOf("missing"), repo.getById(created.id)?.trackIds)
+        assertEquals("Changed", repo.getById(created.id)?.name)
+    }
+
+    @Test
+    fun ui9ConfirmedEditReportsConflictWhenRowChangesBetweenReadAndWrite() = runTest {
+        val created = repository.createPlaylist("Mix", listOf("a", "b"))
+        val snapshot = UI9PlaylistEditSnapshot(created.id, created.name, created.trackCount, created.trackIds)
+        fakeDao.beforeExactWrite = { fakeDao.renameById(created.id, created.sourceId, "Changed") }
+        assertEquals(UI9PlaylistEditResult.CONFLICT, repository.editConfirmed(snapshot, UI9PlaylistEdit.Rename("Stale")))
+        assertEquals("Changed", repository.getById(created.id)?.name)
+    }
+
+    @Test
     fun createPlaylist_persistsAndReturnsPlaylist() = runTest {
         val created = repository.createPlaylist("Synthwave Nights", listOf("t1", "t2"))
         assertEquals("Synthwave Nights", created.name)
@@ -554,6 +665,21 @@ class PlaylistRepositoryTest {
     }
 
     @Test
+    fun resolvePlaylistTracks_duplicateLocalIdIsAmbiguousInsteadOfLastWins() = runTest {
+        val localMedia = CountingLocalMediaRepository(listOf(
+            Track(id = "collision", title = "First", filepath = "/music/a.flac"),
+            Track(id = "collision", title = "Second", filepath = "/music/b.flac"),
+            Track(id = "unique", title = "Unique", filepath = "/music/c.flac"),
+        ))
+        val repo = PlaylistRepository(fakeDao, mockk<TrackDao>(relaxed = true), localMedia)
+        val playlist = Playlist(id = "p1", name = "Mix", trackIds = listOf("collision", "unique"), trackCount = 2)
+        val resolved = repo.resolvePlaylistTracks(playlist)
+        assertEquals(listOf("collision"), resolved.ambiguousTrackIds)
+        assertEquals(listOf("unique"), resolved.tracks.map { it.id })
+        assertEquals(1, localMedia.loadTracksCallCount)
+    }
+
+    @Test
     fun getTracksForPlaylist_resolvesRemoteTrackFromTrackDao() = runTest {
         val trackDao = mockk<TrackDao>()
         coEvery { trackDao.getTrackBySource("peer-a", "remote_1") } returns cachedTrack("remote_1", "Synced Song")
@@ -731,6 +857,33 @@ private class TestPlaylistDao : PlaylistDao {
     ) {
         val index = playlists.indexOfFirst { it.id == id && it.sourceId == sourceId }
         if (index >= 0) playlists[index] = playlists[index].copy(trackIds = trackIds, trackCount = trackCount)
+    }
+
+    var beforeExactWrite: (suspend () -> Unit)? = null
+    private suspend fun exactIndex(id: String, sourceId: String, oldName: String, oldIds: String, oldCount: Int): Int {
+        val hook = beforeExactWrite
+        beforeExactWrite = null
+        hook?.invoke()
+        return playlists.indexOfFirst { it.id == id && it.sourceId == sourceId && it.name == oldName &&
+            it.trackIds == oldIds && it.trackCount == oldCount }
+    }
+    override suspend fun ui9DeleteExact(id: String, sourceId: String, oldName: String, oldIds: String, oldCount: Int): Int {
+        val index = exactIndex(id, sourceId, oldName, oldIds, oldCount)
+        if (index < 0) return 0
+        playlists.removeAt(index)
+        return 1
+    }
+    override suspend fun ui9RenameExact(id: String, sourceId: String, oldName: String, oldIds: String, oldCount: Int, newName: String): Int {
+        val index = exactIndex(id, sourceId, oldName, oldIds, oldCount)
+        if (index < 0) return 0
+        playlists[index] = playlists[index].copy(name = newName)
+        return 1
+    }
+    override suspend fun ui9RemoveExact(id: String, sourceId: String, oldName: String, oldIds: String, oldCount: Int, newIds: String, newCount: Int): Int {
+        val index = exactIndex(id, sourceId, oldName, oldIds, oldCount)
+        if (index < 0) return 0
+        playlists[index] = playlists[index].copy(trackIds = newIds, trackCount = newCount)
+        return 1
     }
 
     override suspend fun deleteAll() {

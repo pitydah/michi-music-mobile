@@ -30,9 +30,7 @@ fun navigationPresentationFor(route: String?): MichiNavigationPresentation {
         route == "settings" || route == "diagnostics" -> null
         route == "playlist/{playlistId}" || route?.startsWith("playlist/") == true -> "playlist"
         route == "queue" || route == "album/{albumId}" || route?.startsWith("album/") == true ||
-            route == "artist/{artistKey}" || route?.startsWith("artist/") == true ||
-            route == "artist-review/{ticketId}" || route?.startsWith("artist-review/") == true ||
-            route == "artist-membership/{ticketId}" || route?.startsWith("artist-membership/") == true -> "library"
+            route == "artist/{artistKey}" || route?.startsWith("artist/") == true -> "library"
         route == "synced" || route == "remote" || route == "sync" ||
             route == "audio-route" || route == "sync_wizard/{deviceId}" ||
             route?.startsWith("sync_wizard/") == true -> "devices"
@@ -48,3 +46,8 @@ fun navigationPresentationFor(route: String?): MichiNavigationPresentation {
 
 /** The queue owns Track IDs, never a specific playlist provenance. */
 fun queuePlaylistsDestination(): String = "playlist"
+
+/** A second tap from a previous entry may not push another player destination. */
+internal fun ui9MayOpenNowPlaying(expectedEntry: Any?, currentEntry: Any?, route: String?, hasTrack: Boolean): Boolean =
+    expectedEntry != null && expectedEntry === currentEntry && route != null && hasTrack &&
+        navigationPresentationFor(route).showMiniPlayer

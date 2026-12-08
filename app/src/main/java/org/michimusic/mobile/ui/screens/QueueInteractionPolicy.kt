@@ -8,6 +8,7 @@ internal data class QueueActionSelection(
     val localEntryId: String?,
     val endpointId: String,
     val remote: Boolean,
+    val stamp: org.michimusic.mobile.playback.UI9QueueActionStamp? = null,
 )
 
 /**
@@ -50,6 +51,7 @@ internal data class QueueClearRequest(
     val remote: Boolean,
     val orderedTrackIds: List<String>,
     val localEntryIds: List<String>,
+    val stamp: org.michimusic.mobile.playback.UI9QueueActionStamp? = null,
 )
 
 internal fun queueClearRequestIsCurrent(

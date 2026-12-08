@@ -11,6 +11,10 @@ object PlayerDependencies {
     @JvmStatic
     var trackDao: org.michimusic.data.cache.TrackDao? = null
     @JvmStatic
+    var localMediaRepository: org.michimusic.data.repository.LocalMediaRepository? = null
+    @JvmStatic
+    var historyDatabase: org.michimusic.data.cache.MichiDatabase? = null
+    @JvmStatic
     var replayGainDao: ReplayGainDao? = null
     @JvmStatic
     var appDao: AppDao? = null

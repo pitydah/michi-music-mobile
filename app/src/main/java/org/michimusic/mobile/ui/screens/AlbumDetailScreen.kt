@@ -1,5 +1,7 @@
 package org.michimusic.mobile.ui.screens
 
+import org.michimusic.mobile.ui.components.UI9AnchoredLazyColumn
+import org.michimusic.mobile.ui.components.rememberUI9ScrollMemory
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -127,8 +129,10 @@ fun AlbumDetailScreen(
     LaunchedEffect(albumId, activeScope, album?.album?.id) {
         if (album != null) albumHeroVisible = true
     }
-    val tracks = remember(album) { album?.tracks.orEmpty().distinctBy { it.id } }
+    val rawTracks = album?.tracks.orEmpty()
+    val tracks = remember(rawTracks) { rawTracks.distinctBy { it.id } }
     val trackPresentation = remember(tracks) { albumTrackPresentation(tracks) }
+    val detailScrollMemory = rememberUI9ScrollMemory("album-detail:$activeScope:$albumId")
     val orderedTracks = remember(tracks) { canonicalAlbumTracks(tracks) }
     // The batch workbench only stages private candidates for local provider-backed
     // tracks; peer or remote rows stay out of the selection instead of failing later.
@@ -149,13 +153,10 @@ fun AlbumDetailScreen(
     val favorites: FavoritesRepository = koinInject()
     val rootAuthority: org.michimusic.mobile.library.MusicRootAuthority = koinInject()
     val editorLauncher = org.michimusic.mobile.ui.metadata.LocalMetadataEditorLauncher.current
-    var showAlbumHideConfirm by remember(albumId, activeScope) { mutableStateOf(false) }
-    var albumHideBusy by remember(albumId, activeScope) { mutableStateOf(false) }
-    var albumHideError by remember(albumId, activeScope) { mutableStateOf<String?>(null) }
-    var albumHideSource by remember(albumId, activeScope) { mutableStateOf("") }
-    var albumHideSnapshot by remember(albumId, activeScope) {
-        mutableStateOf<List<org.michimusic.data.repository.LocalVisibilitySelection>>(emptyList())
+    var albumHideRequest by remember(albumId, activeScope) {
+        mutableStateOf<org.michimusic.mobile.ui.components.UI9CollectionHideRequest?>(null)
     }
+    var albumHideRunning by remember(albumId, activeScope) { mutableStateOf(false) }
     val favoriteIds by favorites.observeFavoriteTrackIds().collectAsStateWithLifecycle(initialValue = emptySet())
     val coroutineScope = rememberCoroutineScope()
     val allFavorite = tracks.isNotEmpty() && tracks.all { it.id in favoriteIds }
@@ -163,29 +164,43 @@ fun AlbumDetailScreen(
     var activeModal by remember(albumId, activeScope) { mutableStateOf<AlbumDetailModal?>(null) }
     val configuration = LocalConfiguration.current
     val heroLayout = albumHeroLayout(configuration.screenWidthDp, configuration.fontScale)
-    // Menu identity, not a captured Track/URI: a rescan may update preferred location.
-    var selectedTrackMenuId by remember(albumId, activeScope) { mutableStateOf<String?>(null) }
-    var trackToAddToPlaylistId by remember(albumId, activeScope) { mutableStateOf<String?>(null) }
-    var savingPlaylist by remember(albumId, activeScope) { mutableStateOf(false) }
-    LaunchedEffect(albumId, activeScope, scoped.ready, album, tracks) {
-        if (album == null || tracks.none { it.id == selectedTrackMenuId }) selectedTrackMenuId = null
-        if (album == null || tracks.none { it.id == trackToAddToPlaylistId }) trackToAddToPlaylistId = null
-        if (album == null) {
+    // Pin the original file; a rescan must not silently retarget the menu.
+    var selectedTrackMenuId by remember(albumId, activeScope) { mutableStateOf<org.michimusic.mobile.ui.components.UI9MenuLease<Track>?>(null) }
+    var trackToAddToPlaylistId by remember(albumId, activeScope) { mutableStateOf<org.michimusic.mobile.ui.components.UI9MenuLease<Track>?>(null) }
+    var albumAppend by remember(albumId, activeScope) { mutableStateOf<UI9AlbumAppendRequest?>(null) }
+    val liveRaw by androidx.compose.runtime.rememberUpdatedState(rawTracks)
+    val liveTracks by androidx.compose.runtime.rememberUpdatedState(tracks)
+    val liveOrdered by androidx.compose.runtime.rememberUpdatedState(orderedTracks)
+    val livePlayableIds by androidx.compose.runtime.rememberUpdatedState(scoped.playableTrackIds)
+    val liveEligible by androidx.compose.runtime.rememberUpdatedState(eligibleTracks)
+    val livePlaylistEnabled by androidx.compose.runtime.rememberUpdatedState(playlistActionState.enabled)
+    fun albumAppendCurrent(request: UI9AlbumAppendRequest): Boolean = livePlaylistEnabled &&
+        scopeStore.activeScope.value == activeScope && request.scopeGeneration == rootAuthority.revision.value &&
+        request.matches(albumId, liveEligible)
+    fun currentTrack(selected: Track, playable: Boolean = false): Track? =
+        org.michimusic.mobile.playback.ui9ExactActionTrack(liveRaw,
+            if (playable) liveEligible else liveTracks, selected)
+    LaunchedEffect(albumId, activeScope, scoped.ready, album, rawTracks) {
+        if (album == null || selectedTrackMenuId?.let { currentTrack(it.identity) } == null) selectedTrackMenuId = null
+        if (album == null || trackToAddToPlaylistId?.let { currentTrack(it.identity) } == null) trackToAddToPlaylistId = null
+        if (album == null && activeModal != AlbumDetailModal.PLAYLIST) {
             activeModal = null
         }
     }
-    LaunchedEffect(activeModal, playlistActionState.enabled) {
-        if (activeModal == AlbumDetailModal.PLAYLIST && !playlistActionState.enabled) {
-            activeModal = null
-        }
+    LaunchedEffect(activeModal, albumAppend) {
+        // A visible picker owns its frozen selection; stale data is reported by the picker.
+        if (activeModal == AlbumDetailModal.PLAYLIST && albumAppend == null) activeModal = null
+        if (activeModal != AlbumDetailModal.PLAYLIST) albumAppend = null
     }
 
     LaunchedEffect(albumId) { viewModel.loadMedia() }
 
-    fun playSelection(requestedTrackId: String? = null, shuffle: Boolean = false) {
-        // Playback follows the same stable disc/track order presented on screen.
-        val selection = albumQueueSelection(orderedTracks, scoped.playableTrackIds, requestedTrackId, shuffle)
-        if (selection == null) {
+    fun playSelection(requestedTrack: Track? = null, shuffle: Boolean = false) {
+        // Explicit rows must survive resolution as the exact file, not just its canonical ID.
+        val selected = requestedTrack?.let { currentTrack(it, playable = true) }
+        val selection = if (requestedTrack != null && selected == null) null else
+            albumQueueSelection(liveOrdered, livePlayableIds, selected?.id, shuffle)
+        if (selection == null || (selected != null && !sameSearchTrackIdentity(selected, selection.tracks[selection.startIndex]))) {
             feedback = "Esta selección no tiene pistas disponibles en la biblioteca actual."
             return
         }
@@ -263,7 +278,8 @@ fun AlbumDetailScreen(
                     }
                 }
             } else {
-                LazyColumn(
+                UI9AnchoredLazyColumn(
+                    memory = detailScrollMemory,
                     modifier = Modifier.fillMaxSize().testTag("album_detail_screen"),
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -342,7 +358,15 @@ fun AlbumDetailScreen(
                             AeroAlbumMicroActions(
                                 onPlay = { playSelection() },
                                 onShuffle = { playSelection(shuffle = true) },
-                                onAddToPlaylist = { activeModal = AlbumDetailModal.PLAYLIST },
+                                onAddToPlaylist = {
+                                    if (activeModal == null && albumAppend == null) {
+                                        val request = UI9AlbumAppendRequest(albumId, eligibleTracks, rootAuthority.revision.value)
+                                        if (albumAppendCurrent(request)) {
+                                            albumAppend = request
+                                            activeModal = AlbumDetailModal.PLAYLIST
+                                        } else feedback = "El álbum cambió o no se puede verificar"
+                                    }
+                                },
                                 playEnabled = eligibleTracks.isNotEmpty(),
                                 shuffleEnabled = eligibleTracks.isNotEmpty(),
                                 addToPlaylistEnabled = playlistActionState.enabled,
@@ -366,7 +390,7 @@ fun AlbumDetailScreen(
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
                         )
                     }
-                    itemsIndexed(trackPresentation.tracks, key = { _, presented -> presented.track.id }) { index, presented ->
+                    itemsIndexed(trackPresentation.tracks, key = { _, presented -> org.michimusic.mobile.playback.ui9ActionIdentity(presented.track).stableKey() }) { index, presented ->
                         val track = presented.track
                         val available = track.id in scoped.playableTrackIds
                         Column(
@@ -387,10 +411,13 @@ fun AlbumDetailScreen(
                                         .testTag("album_disc_$disc"),
                                 )
                             }
+                            val rowGuard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(
+                                listOf(activeScope, albumId, ui9RenderedTrackEvidence(track)), available,
+                            )
                             AeroCard(
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().then(if (available) Modifier else rowGuard.modifier)
                                     .testTag("album_detail_track_${track.id}"),
-                                onClick = if (available) ({ playSelection(requestedTrackId = track.id) }) else null,
+                                onClick = if (available) rowGuard.bind { playSelection(requestedTrack = track) } else null,
                             ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
@@ -403,7 +430,7 @@ fun AlbumDetailScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        track.title, color = if (playing.currentTrack?.id == track.id)
+                                        track.title, color = if (sameSearchTrackIdentity(playing.currentTrack, track))
                                             PrimaryPinkContainer else PureWhite,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -431,7 +458,9 @@ fun AlbumDetailScreen(
                                 )
                                 MichiIconAction(
                                     Icons.Filled.MoreVert, "Opciones de ${track.title}",
-                                    onClick = { selectedTrackMenuId = track.id },
+                                    gestureIdentity = listOf(activeScope, albumId, ui9RenderedTrackEvidence(track)),
+                                    metadataFocusKey = org.michimusic.mobile.navigation.ui9MetadataFocusKey(track, listOf("album", activeScope, albumId)),
+                                    onClick = { currentTrack(track)?.let { selectedTrackMenuId = org.michimusic.mobile.ui.components.ui9OpenMenu(selectedTrackMenuId, it) } },
                                     testTag = "album_track_more_${track.id}",
                                 )
                             }
@@ -442,33 +471,38 @@ fun AlbumDetailScreen(
                 }
             }
         }
-        selectedTrackMenuId?.let { menuTrackId ->
-            // Resolve from live album snapshot each recomposition; no stale URI or tags.
-            val track = tracks.singleOrNull { it.id == menuTrackId }
+        selectedTrackMenuId?.let { menuTrack ->
+            val track = currentTrack(menuTrack.identity)
             if (track != null) TrackActionBottomSheet(
                 track = track,
                 isFavorite = track.id in favoriteIds,
-                onDismiss = { selectedTrackMenuId = null },
+                owner = menuTrack,
+                isCurrentOwner = { selectedTrackMenuId === menuTrack && currentTrack(menuTrack.identity) != null },
+                onDismiss = { if (selectedTrackMenuId === menuTrack) selectedTrackMenuId = null },
                 onPlayNow = {
-                    playSelection(requestedTrackId = track.id)
+                    playSelection(requestedTrack = track)
                     selectedTrackMenuId = null
                 },
                 onPlayNext = {
-                    // Use the current, scoped URI rather than a stale Track saved when the menu opened.
-                    val current = eligibleTracks.singleOrNull { it.id == track.id }
+                    val current = currentTrack(track, playable = true)
                     if (current == null) feedback = "Esta pista no está disponible en la biblioteca seleccionada."
                     else try { sessionManager.playNext(current) }
                     catch (_: Exception) { feedback = "No se pudo añadir la pista como siguiente." }
                     selectedTrackMenuId = null
                 },
                 onAddToQueue = {
-                    val current = eligibleTracks.singleOrNull { it.id == track.id }
+                    val current = currentTrack(track, playable = true)
                     if (current == null) feedback = "Esta pista no está disponible en la biblioteca seleccionada."
                     else try { sessionManager.addToQueue(current) }
                     catch (_: Exception) { feedback = "No se pudo añadir la pista a la cola." }
                     selectedTrackMenuId = null
                 },
-                onAddToPlaylist = { selectedTrackMenuId = null; trackToAddToPlaylistId = track.id },
+                onAddToPlaylist = {
+                    if (selectedTrackMenuId === menuTrack) {
+                        currentTrack(track)?.let { trackToAddToPlaylistId = org.michimusic.mobile.ui.components.ui9OpenMenu(trackToAddToPlaylistId, it) }
+                        selectedTrackMenuId = null
+                    }
+                },
                 onHideFromLibrary = if (track.id.startsWith("local_") || track.id.startsWith("safroot_")) ({
                     rootAuthority.hideLocalTrack(
                         track.id,
@@ -487,10 +521,12 @@ fun AlbumDetailScreen(
             )
         }
         trackToAddToPlaylistId?.let { playlistTrackId ->
-            val track = tracks.singleOrNull { it.id == playlistTrackId }
+            val track = currentTrack(playlistTrackId.identity)
             if (track != null) AddToPlaylistDialog(
                 tracks = listOf(track),
-                onDismiss = { trackToAddToPlaylistId = null },
+                owner = playlistTrackId,
+                isCurrentOwner = { trackToAddToPlaylistId === playlistTrackId && currentTrack(playlistTrackId.identity) != null },
+                onDismiss = { if (trackToAddToPlaylistId === playlistTrackId) trackToAddToPlaylistId = null },
             )
         }
         AlbumDetailMenuSheets(
@@ -501,13 +537,14 @@ fun AlbumDetailScreen(
             onHideAlbum = if (tracks.isNotEmpty() && tracks.all {
                 it.source == org.michimusic.core.models.TrackSource.LOCAL && it.filepath.isNotBlank()
             }) ({
-                albumHideSnapshot = tracks.map(
-                    org.michimusic.data.repository.LocalVisibilitySelection::capture,
-                )
-                albumHideSource = rootAuthority.currentLocalVisibilitySource()
-                albumHideError = null
+                if (albumHideRequest == null && !albumHideRunning) {
+                    albumHideRequest = org.michimusic.mobile.ui.components.UI9CollectionHideRequest(
+                        tracks.map(org.michimusic.data.repository.LocalVisibilitySelection::capture),
+                        rootAuthority.currentLocalVisibilitySource(),
+                        rootAuthority.revision.value,
+                    )
+                } else if (albumHideRunning) feedback = "Hay una ocultación en curso; revisa la biblioteca cuando termine."
                 activeModal = null
-                showAlbumHideConfirm = true
             }) else null,
             onEditAlbumMetadata = metadataEditableTracks.takeIf { it.isNotEmpty() }?.let { editable ->
                 {
@@ -524,40 +561,19 @@ fun AlbumDetailScreen(
                 }
             },
         )
-        if (showAlbumHideConfirm) {
-            org.michimusic.mobile.ui.components.LibraryHideConfirmationSheet(
-                collectionLabel = "álbum",
-                trackCount = albumHideSnapshot.size,
-                busy = albumHideBusy,
-                error = albumHideError,
-                onDismiss = { if (!albumHideBusy) showAlbumHideConfirm = false },
-                onConfirm = {
-                    if (!albumHideBusy) {
-                        albumHideBusy = true
-                        coroutineScope.launch {
-                            try {
-                                when (
-                                    val result = rootAuthority.hideLocalSelection(
-                                        albumHideSnapshot,
-                                        albumHideSource,
-                                    )
-                                ) {
-                                    is org.michimusic.data.repository.LocalVisibilityBatchResult.Hidden -> {
-                                        showAlbumHideConfirm = false
-                                        viewModel.loadMedia(forceRefresh = true)
-                                        onBack()
-                                    }
-                                    is org.michimusic.data.repository.LocalVisibilityBatchResult.Rejected ->
-                                        albumHideError = result.message
-                                }
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                albumHideError = "No se pudo ocultar el álbum."
-                            } finally {
-                                albumHideBusy = false
-                            }
-                        }
+        albumHideRequest?.let { request ->
+            org.michimusic.mobile.ui.components.UI9OwnedLibraryHideConfirmationSheet(
+                request = request, collectionLabel = "álbum", scope = coroutineScope,
+                isCurrentOwner = { albumHideRequest === request },
+                running = { albumHideRunning },
+                onRunningChanged = { albumHideRunning = it },
+                hide = { rootAuthority.hideLocalSelection(request.selection, request.source) },
+                onDismiss = { if (albumHideRequest === request) albumHideRequest = null },
+                onSuccess = {
+                    if (albumHideRequest === request) {
+                        albumHideRequest = null
+                        viewModel.loadMedia(forceRefresh = true)
+                        onBack()
                     }
                 },
             )
@@ -572,34 +588,21 @@ fun AlbumDetailScreen(
                 onDismiss = { activeModal = null },
             )
         }
-        if (activeModal == AlbumDetailModal.PLAYLIST) {
-            MichiBottomSheet(onDismissRequest = { if (!savingPlaylist) activeModal = null }) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)
-                        .testTag("album_playlist_popup"),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("Añadir álbum a lista", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = PureWhite)
-                    if (playlists.isEmpty()) Text("No hay listas disponibles. Puedes crear una desde Biblioteca > Listas.", color = TextSecondary)
-                    else playlists.forEach { playlist ->
-                        TextButton(
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !savingPlaylist,
-                            onClick = {
-                                savingPlaylist = true
-                                viewModel.addAlbumToPlaylist(playlist.id, eligibleTracks) { success ->
-                                    savingPlaylist = false
-                                    if (success) activeModal = null
-                                    feedback = if (success) "Álbum añadido a ${playlist.name}" else "No se pudo añadir el álbum."
-                                }
-                            },
-                        ) { Text(playlist.name, color = PureWhite) }
+        albumAppend?.let { request ->
+            if (activeModal == AlbumDetailModal.PLAYLIST) AddToPlaylistDialog(
+                tracks = request.tracks,
+                owner = request,
+                dialogTag = "album_playlist_popup",
+                isCurrentOwner = { albumAppend === request && activeModal == AlbumDetailModal.PLAYLIST },
+                isSelectionCurrent = { albumAppendCurrent(request) },
+                onSuccess = { feedback = "Álbum añadido a playlist" },
+                onDismiss = {
+                    if (albumAppend === request) {
+                        albumAppend = null
+                        if (activeModal == AlbumDetailModal.PLAYLIST) activeModal = null
                     }
-                    TextButton(onClick = { activeModal = null }, enabled = !savingPlaylist) {
-                        Text("Cancelar", color = TextSecondary)
-                    }
-                }
-            }
+                },
+            )
         }
     }
 }

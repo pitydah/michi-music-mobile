@@ -2,6 +2,7 @@ package org.michimusic.mobile.playback
 
 import org.michimusic.core.models.Track
 import org.michimusic.player.PlayerState
+import org.michimusic.player.PlaybackStatus
 
 data class ActivePlaybackPresentation(
     val currentTrack: Track?,
@@ -17,96 +18,85 @@ data class ActivePlaybackPresentation(
     val isStreamReceiver: Boolean,
     val endpointDescription: String,
     val statusMessage: String? = null,
+    val transportLoading: Boolean = false,
+    val occurrenceId: String? = null,
+    val transportAuthorityReady: Boolean = true,
+    val transportNotice: String? = null,
 ) {
     val hasActiveTrack: Boolean get() = currentTrack != null
+    val canControlTransport: Boolean get() = hasActiveTrack && transportAuthorityReady &&
+        !transportLoading && (!isRemoteActive || endpoint.isConnected)
 
     val progressFraction: Float
         get() = if (duration > 0) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
-/**
- * Pure, canonical mapper: establishes the Single Source of Truth for playback presentation (K46D-49).
- *
- * Rules:
- * 1. Authority 1: Remote Host (`isRemoteActive` && not STREAM_RECEIVER):
- *    - Strictly consume remote track and state from [sessionState].
- *    - NEVER fall back to [localState.currentTrack] or phone player state.
- *    - If remote host is not playing or has no track, reports `currentTrack = sessionState.currentTrack` (which may be null).
- * 2. Authority 2: Michi Stream (`isRemoteActive` && STREAM_RECEIVER):
- *    - Mobile decoder is the audio source, phone speaker muted.
- *    - Consume local player engine state ([localState]), but destination is explicitly labeled with receiver name.
- * 3. Authority 3: Local Phone:
- *    - Consume [sessionState] or [localState] directly.
- */
+/** The phone decoder owns local/receiver media; a remote host owns its own media.
+ * Never fill individual null/zero/empty fields from a different snapshot. */
 fun resolvePlaybackPresentation(
     sessionState: PlaybackSessionState,
-    localState: PlayerState?
+    localState: PlayerState?,
+    selectionPending: Boolean = false,
 ): ActivePlaybackPresentation {
     val activeEp = sessionState.activeEndpoint
-    val isStream = sessionState.isRemoteActive &&
-        !activeEp.isLocal &&
+    val isStream = sessionState.isRemoteActive && !activeEp.isLocal &&
         (activeEp.type == EndpointType.STREAM_RECEIVER || activeEp.capabilities.contains("AUDIO_OUTPUT"))
-
-    return when {
-        isStream -> {
-            // Michi Stream ReceiverLite
-            val track = sessionState.currentTrack ?: localState?.currentTrack
-            ActivePlaybackPresentation(
-                currentTrack = track,
-                isPlaying = sessionState.isPlaying || (localState?.isPlaying == true),
-                position = sessionState.position.takeIf { it > 0 } ?: (localState?.position ?: 0L),
-                duration = sessionState.duration.takeIf { it > 0 } ?: (localState?.duration ?: 0L),
-                queue = if (sessionState.queue.isNotEmpty()) sessionState.queue else (localState?.queue ?: emptyList()),
-                queueIndex = if (sessionState.queueIndex >= 0) sessionState.queueIndex else (localState?.queueIndex ?: -1),
-                repeatMode = sessionState.repeatMode,
-                shuffleMode = sessionState.shuffleMode,
-                endpoint = activeEp,
-                isRemoteActive = true,
-                isStreamReceiver = true,
-                endpointDescription = activeEp.name,
-                statusMessage = sessionState.statusMessage ?: "Transmitiendo a ${activeEp.name} (altavoz local silenciado)"
-            )
-        }
-        sessionState.isRemoteActive -> {
-            // Remote Playback Host (Desktop Player / Server) - STRICT REMOTE AUTHORITY (no fallback to phone track)
-            ActivePlaybackPresentation(
-                currentTrack = sessionState.currentTrack,
-                isPlaying = sessionState.isPlaying,
-                position = sessionState.position,
-                duration = sessionState.duration,
-                queue = sessionState.queue,
-                queueIndex = sessionState.queueIndex,
-                repeatMode = sessionState.repeatMode,
-                shuffleMode = sessionState.shuffleMode,
-                endpoint = activeEp,
-                isRemoteActive = true,
-                isStreamReceiver = false,
-                endpointDescription = activeEp.name,
-                statusMessage = sessionState.statusMessage ?: "Controlando ${activeEp.name}"
-            )
-        }
-        else -> {
-            // Local Phone: the on-device engine is authoritative. Session state is
-            // only a mirror, so a delayed mirror update must never present an old
-            // track, duration or 0:00 position while the engine already advanced.
-            val track = localState?.currentTrack ?: sessionState.currentTrack
-            ActivePlaybackPresentation(
-                currentTrack = track,
-                isPlaying = localState?.isPlaying ?: sessionState.isPlaying,
-                position = localState?.position ?: sessionState.position,
-                duration = localState?.duration?.takeIf { it > 0 }
-                    ?: track?.duration?.takeIf { it > 0 }
-                    ?: sessionState.duration,
-                queue = localState?.queue?.takeIf { it.isNotEmpty() } ?: sessionState.queue,
-                queueIndex = localState?.queueIndex?.takeIf { it >= 0 } ?: sessionState.queueIndex,
-                repeatMode = localState?.repeatMode ?: sessionState.repeatMode,
-                shuffleMode = localState?.let { if (it.shuffleMode) 1 else 0 } ?: sessionState.shuffleMode,
-                endpoint = PlaybackEndpoint.LocalPhone,
-                isRemoteActive = false,
-                isStreamReceiver = false,
-                endpointDescription = "Este teléfono",
-                statusMessage = sessionState.statusMessage
-            )
-        }
+    val remoteHost = sessionState.isRemoteActive && !isStream
+    val commandPending = sessionState.isRemoteActive &&
+        sessionState.lastRemoteCommand?.let { it.status == RemoteCommandStatus.PENDING && it.endpointId == activeEp.id } == true
+    val remotePending = commandPending && sessionState.lastRemoteCommand?.action?.startsWith("ui9_transport_") != true
+    val handoffPending = sessionState.handoffState == HandoffState.REMOTE_PREPARING ||
+        sessionState.handoffState == HandoffState.REMOTE_READY
+    if (remoteHost) {
+        return ActivePlaybackPresentation(
+            currentTrack = sessionState.currentTrack,
+            isPlaying = sessionState.isPlaying && sessionState.currentTrack != null,
+            position = if (sessionState.currentTrack == null) 0L else sessionState.position,
+            duration = if (sessionState.currentTrack == null) 0L else sessionState.duration,
+            queue = sessionState.queue,
+            queueIndex = sessionState.queueIndex,
+            repeatMode = sessionState.repeatMode,
+            shuffleMode = sessionState.shuffleMode,
+            endpoint = activeEp,
+            isRemoteActive = true,
+            isStreamReceiver = false,
+            endpointDescription = activeEp.name,
+            statusMessage = sessionState.statusMessage ?: "Controlando ${activeEp.name}",
+            transportNotice = ui9TransportNotice(false, handoffPending, false, commandPending, sessionState.statusMessage),
+            transportLoading = remotePending || handoffPending,
+            transportAuthorityReady = !activeEp.isLocal &&
+                (activeEp.type in setOf(EndpointType.SERVER, EndpointType.DESKTOP_PLAYER) ||
+                    activeEp.capabilities.contains("REMOTE_CONTROL")),
+        )
     }
+    // When an engine snapshot exists, even its empty queue, null track and 0:00
+    // are authoritative. The mirror is a presentation-only fallback if absent.
+    val track = if (localState != null) localState.currentTrack else sessionState.currentTrack
+    val duration = if (localState != null) localState.duration else sessionState.duration
+    val index = if (localState != null) localState.queueIndex else sessionState.queueIndex
+    val entry = localState?.queueEntries?.getOrNull(index)
+    val occurrence = entry?.takeIf { track != null && ui9ActionFileEvidence(it.track) == ui9ActionFileEvidence(track) }?.entryId
+    val buffering = localState?.playbackStatus == PlaybackStatus.Buffering || localState?.playbackStatus == PlaybackStatus.Preparing
+    val loading = selectionPending || remotePending || handoffPending || buffering
+    return ActivePlaybackPresentation(
+        currentTrack = track,
+        isPlaying = track != null && (localState?.isPlaying ?: sessionState.isPlaying),
+        position = if (track == null) 0L else localState?.position ?: sessionState.position,
+        duration = if (track == null) 0L else duration.takeIf { it > 0L } ?: track.duration.coerceAtLeast(0L),
+        queue = localState?.queue ?: sessionState.queue,
+        queueIndex = index,
+        repeatMode = localState?.repeatMode ?: sessionState.repeatMode,
+        shuffleMode = localState?.let { if (it.shuffleMode) 1 else 0 } ?: sessionState.shuffleMode,
+        endpoint = if (isStream) activeEp else PlaybackEndpoint.LocalPhone,
+        isRemoteActive = isStream,
+        isStreamReceiver = isStream,
+        endpointDescription = if (isStream) activeEp.name else "Este teléfono",
+        transportNotice = ui9TransportNotice(selectionPending, handoffPending, buffering, commandPending,
+            (localState?.playbackStatus as? PlaybackStatus.Error)?.message ?: sessionState.statusMessage),
+        statusMessage = sessionState.statusMessage ?: if (isStream)
+            "Transmitiendo a ${activeEp.name} (altavoz local silenciado)" else null,
+        transportLoading = loading,
+        occurrenceId = occurrence,
+        transportAuthorityReady = localState != null && (isStream || activeEp.isLocal),
+    )
 }

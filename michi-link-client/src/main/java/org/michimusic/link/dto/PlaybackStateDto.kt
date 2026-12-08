@@ -40,6 +40,11 @@ data class PlaybackStateDto(
     @SerialName("queue_id") val queueId: String = "",
     @SerialName("queue_version") val queueVersion: Long = 0L,
     @SerialName("server_boot_id") val serverBootId: String = "",
+    @kotlinx.serialization.Transient val ui9Fields: UI9PlaybackFieldEvidence? = null,
+    @kotlinx.serialization.Transient val ui9QueueVersion: Long? = null,
+    @kotlinx.serialization.Transient val ui9ServerBootId: String? = null,
+    @kotlinx.serialization.Transient val ui9CurrentItemId: String? = null,
+    @kotlinx.serialization.Transient val ui9CurrentIndex: Int? = null,
     @SerialName("last_error") val lastError: String? = null,
     val restored: Boolean = false,
 ) {

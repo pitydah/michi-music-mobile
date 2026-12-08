@@ -18,6 +18,9 @@ internal object PlaybackMediaMetadata {
     const val EXTRA_TRACK_ID = "michi_track_id"
     const val EXTRA_SOURCE_ID = "michi_source_id"
     const val EXTRA_ORIGIN = "michi_origin"
+    const val EXTRA_COVER_MODEL = "michi_cover_model"
+    const val EXTRA_CATALOG_REVISION = "michi_catalog_revision"
+    const val EXTRA_INDEX_REVISION = "michi_index_revision"
 
     fun build(track: Track, artworkBytes: ByteArray? = null): MediaMetadata {
         val builder = MediaMetadata.Builder()
@@ -33,6 +36,13 @@ internal object PlaybackMediaMetadata {
                     putString(EXTRA_TRACK_ID, track.id)
                     putString(EXTRA_SOURCE_ID, track.sourceId)
                     putString(EXTRA_ORIGIN, track.source.name)
+                    putString(EXTRA_CATALOG_REVISION,
+                        UI9CatalogRevision.process.token(track.size, track.contentHash))
+                    putLong(EXTRA_INDEX_REVISION, ui9IndexRevisionValue(track.playbackCatalogRevision))
+                    // Canonical MediaItem construction owns the presentation model.
+                    // No prior queue candidate can reintroduce a stale cover.
+                    putString(EXTRA_COVER_MODEL, artworkUriFor(track)?.toString()
+                        ?: track.coverId.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }.orEmpty())
                 },
             )
             .apply {
@@ -56,7 +66,7 @@ internal object PlaybackMediaMetadata {
      */
     fun artworkUriFor(track: Track): Uri? {
         val cover = track.coverId.trim()
-        if (cover.isEmpty()) return null
+        if (cover.isEmpty() || track.source == org.michimusic.core.models.TrackSource.STREAMING) return null
         if (cover.startsWith("content://") || cover.startsWith("file://")) {
             return Uri.parse(cover)
         }

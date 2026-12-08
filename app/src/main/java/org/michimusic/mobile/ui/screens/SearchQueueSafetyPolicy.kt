@@ -42,7 +42,7 @@ internal fun safeSearchQueueTrackIndex(tracks: List<Track>, candidate: Track): I
     var resolved = -1
     tracks.forEachIndexed { index, track ->
         if (searchTrackIdentity(track) == wanted) {
-            if (resolved >= 0) return null
+            if (resolved >= 0 || ui9RenderedTrackEvidence(track) != ui9RenderedTrackEvidence(candidate)) return null
             resolved = index
         }
     }

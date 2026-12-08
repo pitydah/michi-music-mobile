@@ -17,10 +17,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.michimusic.data.cache.HistoryEntity
 import org.michimusic.core.models.Track
 
 private const val TAG = "MichiAudio"
@@ -38,34 +38,27 @@ class AudioController(
     override val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
     private var positionJob: Job? = null
     private var sleepTimerJob: Job? = null
-    private var lastRecordedTrackId: String? = null
-    private var lastRecordedAt: Long = 0L
     // MI-03 consumes the same Media3 listener, without another observer.
     private val intelligenceBridge by lazy { MichiIntelligencePlaybackBridge(context, scope) }
 
-    private var pendingQueueTracks: List<Track>? = null
-    private var pendingStartIndex: Int = 0
-    private var pendingAutoPlay: Boolean = false
+    private val selectionEpoch = UI9QueueRequestEpoch()
+    private val resumeFence = UI9ResumeFence()
+    private var selectionJob: Job? = null
+    private var selectionFeedbackJob: Job? = null
+    private var pendingSelection: Long? = null
+    private var selectionServiceStamp: Pair<UI9LocalQueueCommit, Long>? = null
+    private val _selectionPending = MutableStateFlow(false)
+    val selectionPending: StateFlow<Boolean> = _selectionPending.asStateFlow()
+    private var selectionEntries: List<org.michimusic.core.models.QueueEntry> = emptyList()
+    private var preparedHandoffToken: String? = null
 
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
-            intelligenceBridge.onPlaying(isPlaying)
-            val ctrl = mediaController
-            val status = if (isPlaying) {
-                PlaybackStatus.Playing
-            } else {
-                when (ctrl?.playbackState) {
-                    Player.STATE_BUFFERING -> PlaybackStatus.Buffering
-                    Player.STATE_ENDED -> PlaybackStatus.Ended
-                    Player.STATE_IDLE -> ctrl.playerError?.let { PlaybackErrorMapper.mapPlaybackError(it) } ?: PlaybackStatus.Idle
-                    else -> PlaybackStatus.Paused
-                }
-            }
-            _state.value = _state.value.copy(
-                isPlaying = isPlaying,
-                playbackStatus = status,
-            )
-            if (isPlaying) startPositionUpdates() else stopPositionUpdates()
+            val ctrl = mediaController ?: return
+            reconcileQueueFromController(ctrl)
+            val observed = _state.value.isPlaying
+            intelligenceBridge.onPlaying(observed)
+            if (observed) startPositionUpdates() else stopPositionUpdates()
         }
 
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
@@ -84,75 +77,44 @@ class AudioController(
                 oldPosition.mediaItemIndex == newPosition.mediaItemIndex &&
                 oldPosition.mediaItem?.mediaId == newPosition.mediaItem?.mediaId
             ) intelligenceBridge.onSeekWithinTrack()
+            mediaController?.let(::reconcileQueueFromController)
         }
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val ctrl = mediaController ?: return
             reconcileQueueFromController(ctrl)
-            val queue = _state.value.queue
-            val index = ctrl.currentMediaItemIndex
-            val track = if (index in queue.indices) queue[index] else {
-                mediaItem?.mediaId?.let { LibraryProvider.extractSongId(it) }?.let { id ->
-                    queue.find { it.id == id }
-                }
-            }
-            intelligenceBridge.onTransition(mediaItem?.mediaId, track, queue, index, reason, ctrl.isPlaying)
-            if (track != null) {
-                _state.value = _state.value.copy(
-                    currentTrack = track,
-                    queueIndex = if (index >= 0) index else queue.indexOf(track),
-                    position = 0L,
-                )
-                recordPlayback(track)
-            } else if (mediaItem == null && ctrl.mediaItemCount == 0) {
-                _state.value = _state.value.copy(
-                    currentTrack = null,
-                    queueIndex = -1,
-                    position = 0L,
-                    isPlaying = false,
-                    playbackStatus = PlaybackStatus.Idle,
-                )
+            val snapshot = _state.value
+            val index = snapshot.queueIndex
+            val entry = snapshot.queueEntries.getOrNull(index)
+            if (mediaItem != null && (entry == null || !ui9EntryMatches(entry, mediaItem))) return
+            if (mediaItem == null && entry != null) return
+            intelligenceBridge.onTransition(mediaItem?.mediaId, entry?.track, snapshot.queue, index, reason, snapshot.isPlaying)
+            if (mediaItem == null && snapshot.queue.isEmpty()) {
+                stopPositionUpdates()
             }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             val ctrl = mediaController ?: return
-            if (playbackState == Player.STATE_ENDED) intelligenceBridge.onEnded()
-            val isPlaying = ctrl.isPlaying
-            val status = when (playbackState) {
-                Player.STATE_IDLE -> {
-                    val err = ctrl.playerError?.let { PlaybackErrorMapper.mapPlaybackError(it) }
-                    err ?: PlaybackStatus.Idle
-                }
-                Player.STATE_BUFFERING -> PlaybackStatus.Buffering
-                Player.STATE_READY -> if (isPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused
-                Player.STATE_ENDED -> PlaybackStatus.Ended
-                else -> PlaybackStatus.Idle
-            }
-            _state.value = _state.value.copy(
-                playbackStatus = status,
-                isPlaying = isPlaying,
-                duration = if (playbackState == Player.STATE_READY) ctrl.duration.coerceAtLeast(0L) else _state.value.duration,
-            )
+            reconcileQueueFromController(ctrl)
+            if (playbackState == Player.STATE_ENDED && _state.value.playbackStatus == PlaybackStatus.Ended) intelligenceBridge.onEnded()
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-            intelligenceBridge.onError()
-            val mapped = PlaybackErrorMapper.mapPlaybackError(error)
-            _state.value = _state.value.copy(
-                isPlaying = false,
-                playbackStatus = mapped,
-                lastError = mapped,
-            )
-            stopPositionUpdates()
+            val ctrl = mediaController ?: return
+            reconcileQueueFromController(ctrl)
+            if (_state.value.playbackStatus is PlaybackStatus.Error) {
+                intelligenceBridge.onError()
+                stopPositionUpdates()
+            }
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
-            _state.value = _state.value.copy(repeatMode = repeatMode)
+            mediaController?.let(::reconcileQueueFromController)
         }
 
         override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
-            _state.value = _state.value.copy(shuffleMode = shuffleModeEnabled)
+            mediaController?.let(::reconcileQueueFromController)
         }
     }
 
@@ -180,8 +142,8 @@ class AudioController(
                 controller.addListener(listener)
                 _isReady.value = true
                 Log.d(TAG, "MediaController ready")
-                executePendingPlayQueue()
-                executePendingCommands()
+                reconcileQueueFromController(controller)
+                if (_state.value.isPlaying) startPositionUpdates()
             } catch (_: Exception) {
                 _isReady.value = false
             }
@@ -190,10 +152,14 @@ class AudioController(
 
     private fun startPositionUpdates() {
         stopPositionUpdates()
-        positionJob = scope.launch {
+        positionJob = scope.launch(Dispatchers.Main.immediate) {
             while (isActive) {
                 mediaController?.let { ctrl ->
-                    _state.value = _state.value.copy(position = ctrl.currentPosition)
+                    val snapshot = _state.value
+                    val entry = snapshot.queueEntries.getOrNull(snapshot.queueIndex)
+                    val position = entry?.let { UI9LocalQueueTransport.position(it, snapshot.queueIndex, snapshot.queueEntries.size) }
+                    if (position != null) _state.value = snapshot.copy(position = position)
+                    else reconcileQueueFromController(ctrl)
                 }
                 delay(250)
             }
@@ -205,17 +171,92 @@ class AudioController(
         positionJob = null
     }
 
+    private val ui9PlayIntentFence = UI9PlayIntentFence()
+
     override fun play() {
+        ui9PlayIntentFence.explicit()
+        if (pendingSelection != null || !resumeFence.allowed) return
         ensureConnected()
         Log.d(TAG, "play requested")
-        mediaController?.play()
+        val ctrl = mediaController ?: return
+        resumeObserved(ctrl)
+    }
+
+    /** Receiver resume must not report dispatch when the verified queue fence refused it. */
+    fun resumeVerifiedOutput(expectedOccurrence: String? = null): Boolean =
+        resumeVerifiedOutput(expectedOccurrence) { true }
+
+    fun resumeVerifiedOutput(expectedOccurrence: String?, current: () -> Boolean): Boolean {
+        if (pendingSelection != null || !resumeFence.allowed || !current()) return false
+        ensureConnected()
+        val ctrl = mediaController ?: return false
+        return resumeObserved(ctrl) {
+            current() && (expectedOccurrence == null ||
+                _state.value.let { it.queueEntries.getOrNull(it.queueIndex)?.entryId } == expectedOccurrence)
+        }
+    }
+
+    /** Capture authority AFTER the temporary pause. A second pause, external
+     * seek, replacement or service restart must revoke the automatic resume. */
+    fun capturePausedOutputResume(expectedOccurrence: String?): (() -> Boolean)? {
+        if (expectedOccurrence.isNullOrBlank() || verifiedPlayWhenReady(expectedOccurrence) != false) return null
+        val stamp = UI9LocalQueueTransport.selectionStamp() ?: return null
+        val owner = UI9OutputResumeGuard(stamp.first, stamp.second, expectedOccurrence)
+        return {
+            val live = UI9LocalQueueTransport.selectionStamp()
+            val state = _state.value
+            pendingSelection == null && owner.current(live?.first, live?.second,
+                state.queueEntries.getOrNull(state.queueIndex)?.entryId)
+        }
+    }
+
+    /** Local UI toggle is relative to the real service playWhenReady, not the lagging isPlaying mirror.
+     * CONFIRMED here means the intent field was observed, never physical audio. */
+    fun togglePlaybackVerified(expectedOccurrence: String): UI9LocalControlResult {
+        if (pendingSelection != null || !resumeFence.allowed) return UI9LocalControlResult.REJECTED
+        val ctrl = mediaController ?: return UI9LocalControlResult.REJECTED
+        val snapshot = _state.value
+        val index = snapshot.queueIndex
+        val entry = snapshot.queueEntries.getOrNull(index) ?: return UI9LocalControlResult.REJECTED
+        if (entry.entryId != expectedOccurrence) return UI9LocalControlResult.REJECTED
+        val output = PlayerDependencies.outputAuthority.value
+        if (!output.isLocal || output.endpointId != "local_phone") return UI9LocalControlResult.REJECTED
+        val service = UI9LocalQueueTransport.selectionStamp() ?: return UI9LocalControlResult.REJECTED
+        fun current() = pendingSelection == null && PlayerDependencies.outputAuthority.value == output &&
+            UI9LocalQueueTransport.selectionStamp()?.first === service.first &&
+            _state.value.let { it.queueEntries.getOrNull(it.queueIndex)?.entryId } == expectedOccurrence
+        val playing = UI9LocalQueueTransport.playWhenReady(entry, index, snapshot.queueEntries.size)
+            ?: return UI9LocalControlResult.REJECTED
+        if (!current()) return UI9LocalControlResult.REJECTED
+        val target = ui9PlayIntentFence.next(service.first, expectedOccurrence, playing)
+            ?: return UI9LocalControlResult.REJECTED
+        ui9PlayIntentFence.dispatched(target)
+        val result = if (!target) {
+            UI9LocalQueueTransport.pauseCurrent(entry, index, snapshot.queueEntries.size, ::current)
+        } else {
+            // Retain the existing USB recovery path for an explicit gesture.
+            var uncertain = false
+            if (!playFromUserGesture(::current) { uncertain = true }) {
+                if (uncertain) UI9LocalControlResult.ACCEPTED else UI9LocalControlResult.REJECTED
+            }
+            else ui9LocalControlResult(true, current(),
+                UI9LocalQueueTransport.playWhenReady(entry, index, snapshot.queueEntries.size)?.let { if (it) 1 else 0 }, 1)
+        }
+        if (result == UI9LocalControlResult.REJECTED) ui9PlayIntentFence.explicit()
+        else if (current()) ui9PlayIntentFence.observed(target,
+            UI9LocalQueueTransport.playWhenReady(entry, index, snapshot.queueEntries.size))
+        if (result != UI9LocalControlResult.REJECTED) reconcileQueueFromController(ctrl)
+        return result
     }
 
     /** Only a direct Michi UI gesture may request recovery from USB hot-unplug.
      * True means MediaController accepted a local play request, not that AudioTrack
      * confirmed an audible route. All physical observations remain separate.
      */
-    override fun playFromUserGesture(): Boolean {
+    override fun playFromUserGesture(): Boolean = playFromUserGesture({ true })
+
+    private fun playFromUserGesture(current: () -> Boolean, onDispatchUncertain: () -> Unit = {}): Boolean {
+        if (!current() || pendingSelection != null || !resumeFence.allowed) return false
         ensureConnected()
         val ctrl = mediaController ?: return false
         val owner = PlayerDependencies.outputAuthority.value
@@ -228,10 +269,11 @@ class AudioController(
             return false
         }
         return try {
-            ctrl.play()
-            true
+            val accepted = resumeObserved(ctrl) { current() && PlayerDependencies.outputAuthority.value == owner }
+            if (!accepted && manager?.recoveredSpeakerDeviceId != null) manager.failSpeakerRecovery()
+            accepted
         } catch (error: RuntimeException) {
-            // A synchronous rejection cannot be reported as an accepted play request.
+            onDispatchUncertain() // The service may already have applied play.
             if (manager?.recoveredSpeakerDeviceId != null) manager.failSpeakerRecovery()
             Log.w(TAG, "Play no aceptado por MediaController", error)
             false
@@ -239,68 +281,141 @@ class AudioController(
     }
 
     override fun pause() {
+        ui9PlayIntentFence.explicit()
+        cancelSelection()
         ensureConnected()
         Log.d(TAG, "pause requested")
-        mediaController?.pause()
+        if (!UI9LocalQueueTransport.cancelAndPause()) mediaController?.pause()
     }
 
     override fun seekTo(position: Long) {
+        if (pendingSelection != null) return
         ensureConnected()
         // Fail closed before issuing any programmatic same-track seek.
         intelligenceBridge.onSeekWithinTrack()
         mediaController?.seekTo(position)
-        _state.value = _state.value.copy(position = position)
+    }
+
+    /** Seeker release is valid only for the actual current controller occurrence. */
+    fun seekToOccurrence(expectedEntryId: String, position: Long): Boolean {
+        if (pendingSelection != null) return false
+        val snapshot = _state.value
+        val entry = snapshot.queueEntries.getOrNull(snapshot.queueIndex) ?: return false
+        if (entry.entryId != expectedEntryId) return false
+        return UI9LocalQueueTransport.seekWithin(entry, snapshot.queueIndex, snapshot.queueEntries.size, position) {
+            intelligenceBridge.onSeekWithinTrack()
+        } // dispatch with exact service occurrence, no optimistic position
+    }
+
+    fun seekOccurrenceVerified(expectedEntryId: String, position: Long): UI9LocalControlResult {
+        val rejected = UI9LocalControlResult.REJECTED
+        if (pendingSelection != null) return rejected
+        val snapshot = _state.value
+        val index = snapshot.queueIndex
+        if (snapshot.queueEntries.getOrNull(index)?.entryId != expectedEntryId) return rejected
+        val output = PlayerDependencies.outputAuthority.value
+        val service = UI9LocalQueueTransport.selectionStamp() ?: return rejected
+        return UI9LocalQueueTransport.seekVerified(snapshot.queueEntries, index, position, {
+            pendingSelection == null && PlayerDependencies.outputAuthority.value == output &&
+                UI9LocalQueueTransport.selectionStamp()?.first === service.first
+        }) { intelligenceBridge.onSeekWithinTrack() }
+    }
+
+    fun jumpQueueVerified(index: Int, expectedEntryId: String): UI9RelativeControlReceipt {
+        val rejected = UI9RelativeControlReceipt(UI9LocalControlResult.REJECTED)
+        if (pendingSelection != null) return rejected
+        val ctrl = mediaController ?: return rejected
+        val snapshot = _state.value
+        if (snapshot.queueEntries.getOrNull(index)?.entryId != expectedEntryId) return rejected
+        val output = PlayerDependencies.outputAuthority.value
+        val service = UI9LocalQueueTransport.selectionStamp() ?: return rejected
+        if (!output.isLocal || output.endpointId != "local_phone") return rejected
+        val receipt = UI9LocalQueueTransport.jumpVerified(snapshot.queueEntries, snapshot.queueIndex, index, {
+            pendingSelection == null && PlayerDependencies.outputAuthority.value == output &&
+                UI9LocalQueueTransport.selectionStamp()?.first === service.first
+        }) { intelligenceBridge.markExplicitSkip() }
+        if (receipt.result != UI9LocalControlResult.REJECTED) reconcileQueueFromController(ctrl)
+        return receipt
     }
 
     override fun skipNext() {
-        ensureConnected()
-        Log.d(TAG, "skipNext requested")
-        intelligenceBridge.markExplicitSkip()
-        mediaController?.seekToNextMediaItem()
+        val snapshot = _state.value
+        val occurrence = snapshot.queueEntries.getOrNull(snapshot.queueIndex)?.entryId ?: return
+        if (skipRelativeVerified(occurrence, true).result == UI9LocalControlResult.REJECTED) reportQueueEditRejection()
     }
 
     override fun skipPrevious() {
-        ensureConnected()
-        intelligenceBridge.markExplicitSkip()
-        mediaController?.seekToPreviousMediaItem()
+        val snapshot = _state.value
+        val occurrence = snapshot.queueEntries.getOrNull(snapshot.queueIndex)?.entryId ?: return
+        if (skipRelativeVerified(occurrence, false).result == UI9LocalControlResult.REJECTED) reportQueueEditRejection()
+    }
+
+    /** Same service thread and exact occurrence; no optimistic index update. */
+    fun skipRelativeVerified(expectedOccurrence: String, next: Boolean): UI9RelativeControlReceipt {
+        val rejected = UI9RelativeControlReceipt(UI9LocalControlResult.REJECTED)
+        if (pendingSelection != null || expectedOccurrence.isBlank()) return rejected
+        val ctrl = mediaController ?: return rejected
+        val snapshot = _state.value
+        val index = snapshot.queueIndex
+        if (snapshot.queueEntries.getOrNull(index)?.entryId != expectedOccurrence) return rejected
+        val output = PlayerDependencies.outputAuthority.value
+        val service = UI9LocalQueueTransport.selectionStamp() ?: return rejected
+        // A receiver cannot silently turn a relative skip into a local file command.
+        if (!output.isLocal || output.endpointId != "local_phone") return rejected
+        val result = UI9LocalQueueTransport.skipRelative(snapshot.queueEntries, index, next, {
+            pendingSelection == null && PlayerDependencies.outputAuthority.value == output &&
+                UI9LocalQueueTransport.selectionStamp()?.first === service.first
+        }) { intelligenceBridge.markExplicitSkip() }
+        if (result.result != UI9LocalControlResult.REJECTED) reconcileQueueFromController(ctrl)
+        return result
     }
 
     override fun skipToQueueIndex(index: Int) {
-        ensureConnected()
-        if (index in _state.value.queue.indices) {
-            intelligenceBridge.markExplicitSkip()
-            mediaController?.seekTo(index, 0L)
-            _state.value = _state.value.copy(
-                currentTrack = _state.value.queue[index],
-                queueIndex = index,
-                position = 0L,
-            )
+        val selected = _state.value.queueEntries.getOrNull(index)?.entryId ?: return
+        when (jumpQueueVerified(index, selected).result) {
+            UI9LocalControlResult.REJECTED -> reportQueueEditRejection()
+            UI9LocalControlResult.CONFIRMED -> UI9LocalDiagnostics.record(UI9DiagnosticEvent.QUEUE_EDIT_CONFIRMED)
+            UI9LocalControlResult.ACCEPTED -> Unit
         }
     }
 
     override fun setRepeatMode(mode: Int) {
-        ensureConnected()
-        mediaController?.repeatMode = mode
+        changeRepeatVerified(mode)
     }
 
     override fun setShuffleMode(enabled: Boolean) {
-        ensureConnected()
-        mediaController?.shuffleModeEnabled = enabled
+        changeShuffleVerified(if (enabled) 1 else 0)
     }
 
     override fun cycleRepeatMode() {
-        val current = _state.value.repeatMode
-        val next = when (current) {
-            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-            else -> Player.REPEAT_MODE_OFF
-        }
-        setRepeatMode(next)
+        changeRepeatVerified(null, oneFirst = false)
     }
 
     override fun toggleShuffle() {
-        ensureConnected()
-        mediaController?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
+        changeShuffleVerified(null)
+    }
+
+    fun verifiedPlayWhenReady(expectedOccurrence: String?): Boolean? {
+        if (pendingSelection != null || expectedOccurrence == null) return null
+        val snapshot = _state.value
+        val entry = snapshot.queueEntries.getOrNull(snapshot.queueIndex) ?: return null
+        if (entry.entryId != expectedOccurrence) return null
+        return UI9LocalQueueTransport.playWhenReady(entry, snapshot.queueIndex, snapshot.queueEntries.size)
+    }
+
+    fun changeRepeatVerified(mode: Int?, oneFirst: Boolean = true): UI9LocalControlResult =
+        changeModeVerified(if (oneFirst) UI9LocalMode.REPEAT_ONE_FIRST else UI9LocalMode.REPEAT_ALL_FIRST, mode)
+
+    fun changeShuffleVerified(mode: Int?): UI9LocalControlResult = changeModeVerified(UI9LocalMode.SHUFFLE, mode)
+
+    private fun changeModeVerified(action: UI9LocalMode, mode: Int?): UI9LocalControlResult {
+        if (pendingSelection != null) return UI9LocalControlResult.REJECTED
+        val ctrl = mediaController ?: return UI9LocalControlResult.REJECTED
+        val snapshot = _state.value
+        val entry = snapshot.queueEntries.getOrNull(snapshot.queueIndex) ?: return UI9LocalControlResult.REJECTED
+        val result = UI9LocalQueueTransport.applyMode(entry, snapshot.queueIndex, snapshot.queueEntries.size, action, mode)
+        if (result != UI9LocalControlResult.REJECTED) reconcileQueueFromController(ctrl)
+        return result
     }
 
     override fun setSleepTimer(durationMs: Long) {
@@ -331,303 +446,441 @@ class AudioController(
         setSleepTimer(0L)
     }
 
-    override fun playQueue(tracks: List<Track>, startIndex: Int) {
-        val sleepTimerRemainingMs = _state.value.sleepTimerRemainingMs
-        val startTrack = tracks.getOrNull(startIndex)
-        Log.d(TAG, "playQueue requested")
-        if (mediaController == null) {
-            Log.d(TAG, "playQueue deferred: MediaController not ready")
-            pendingQueueTracks = tracks
-            pendingStartIndex = startIndex
-            pendingAutoPlay = true
-            _state.value = PlayerState(
-                currentTrack = startTrack,
-                queue = tracks,
-                queueIndex = startIndex,
-                isPlaying = false,
-                playbackStatus = PlaybackStatus.Preparing,
-                duration = startTrack?.duration ?: 0L,
-                sleepTimerRemainingMs = sleepTimerRemainingMs,
-            )
+    private fun resumeObserved(ctrl: MediaController, current: () -> Boolean = { true }): Boolean {
+        val snapshot = _state.value
+        val index = snapshot.queueIndex
+        val entry = snapshot.queueEntries.getOrNull(index) ?: return false
+        if (ctrl.currentMediaItemIndex != index || ctrl.mediaItemCount != snapshot.queueEntries.size ||
+            ctrl.currentMediaItem?.let { ui9EntryMatches(entry, it) } != true) return false
+        val authority = PlayerDependencies.outputAuthority.value
+        return UI9LocalQueueTransport.resumeCurrent(entry, index, snapshot.queueEntries.size) {
+            resumeFence.allowed && pendingSelection == null && current() && PlayerDependencies.outputAuthority.value == authority
+        }
+    }
+
+    private fun cancelSelection() {
+        if (pendingSelection != null || preparedHandoffToken != null) {
+            UI9LocalDiagnostics.record(UI9DiagnosticEvent.SELECTION_CANCELLED)
+        }
+        resumeFence.cancel()
+        selectionEpoch.advance()
+        selectionJob?.cancel()
+        selectionJob = null
+        selectionFeedbackJob?.cancel()
+        selectionFeedbackJob = null
+        selectionServiceStamp = null
+        pendingSelection = null
+        _selectionPending.value = false
+        selectionEntries = emptyList()
+        preparedHandoffToken = null
+    }
+
+    private fun beginSelection(): Long {
+        cancelSelection()
+        UI9LocalDiagnostics.record(UI9DiagnosticEvent.SELECTION_REQUESTED)
+        _state.value = _state.value.copy(lastError = null)
+        return selectionEpoch.current().also {
+            resumeFence.begin(it)
+            selectionServiceStamp = UI9LocalQueueTransport.reserveSelection()
+            pendingSelection = it
+            _selectionPending.value = true
+        }
+    }
+
+    override fun playQueue(tracks: List<Track>, startIndex: Int) =
+        playQueueWithFeedback(tracks, startIndex, null)
+
+    fun playQueueWithFeedback(tracks: List<Track>, startIndex: Int,
+        feedback: ((UI9SelectionPlaybackReceipt) -> Unit)?) {
+        if (startIndex !in tracks.indices) {
+            cancelSelection()
+            val rejectedGeneration = selectionEpoch.current()
+            reportSelectionRejection()
+            Log.w(TAG, "playQueue rejected: invalid selection index")
+            val outcome = ui9SelectionFeedbackResult(false, selectionEpoch.isCurrent(rejectedGeneration), false, true)
+            if (outcome != null) feedback?.invoke(UI9SelectionPlaybackReceipt(outcome) {
+                selectionEpoch.isCurrent(rejectedGeneration)
+            })
+            return
+        }
+        val snapshot = tracks.toList()
+        val authority = PlayerDependencies.outputAuthority.value
+        val ticket = beginSelection()
+        selectionJob = scope.launch(Dispatchers.Main.immediate) {
+            submitSelection(snapshot, startIndex, 0L, true, ticket, feedback) {
+                PlayerDependencies.outputAuthority.value == authority
+            }
+        }
+    }
+
+    suspend fun requestVerifiedQueue(tracks: List<Track>, startIndex: Int,
+                                     authorityCurrent: () -> Boolean): Boolean =
+        requestVerifiedQueueWithFeedback(tracks, startIndex, null, authorityCurrent)
+
+    suspend fun requestVerifiedQueueWithFeedback(tracks: List<Track>, startIndex: Int,
+        feedback: ((UI9SelectionPlaybackReceipt) -> Unit)?, authorityCurrent: () -> Boolean): Boolean =
+        withContext(Dispatchers.Main.immediate) {
+        if (startIndex !in tracks.indices || !authorityCurrent()) return@withContext false
+        val authority = PlayerDependencies.outputAuthority.value
+        val ticket = beginSelection()
+        submitSelection(tracks.toList(), startIndex, 0L, true, ticket, feedback) {
+            authorityCurrent() && PlayerDependencies.outputAuthority.value == authority
+        }
+    }
+
+    /** Reserve the selection BEFORE loading a collection, rather than when slow IO completes. */
+    suspend fun requestDeferredVerifiedQueue(selected: Track, load: suspend () -> List<Track>): Boolean =
+        requestDeferredVerifiedQueueWithFeedback(selected, load, null)
+
+    suspend fun requestDeferredVerifiedQueueWithFeedback(selected: Track, load: suspend () -> List<Track>,
+        feedback: ((UI9SelectionPlaybackReceipt) -> Unit)?): Boolean =
+        requestDeferredQueue({ current ->
+            ui9ResolveDeferredTrackSelection(selected, current, load)
+        }, { true }, feedback)
+
+    /** The caller supplies an already validated complete playlist snapshot; never skip a slot. */
+    suspend fun requestDeferredPlaylistQueue(load: suspend () -> List<Track>,
+                                             authorityCurrent: () -> Boolean): Boolean =
+        requestDeferredPlaylistQueueWithFeedback(load, authorityCurrent, null)
+
+    suspend fun requestDeferredPlaylistQueueWithFeedback(load: suspend () -> List<Track>,
+        authorityCurrent: () -> Boolean, feedback: ((UI9SelectionPlaybackReceipt) -> Unit)?): Boolean =
+        requestDeferredQueue({ current -> ui9ResolveDeferredQueue(current, load) }, authorityCurrent, feedback)
+
+    private suspend fun requestDeferredQueue(
+        resolve: suspend (() -> Boolean) -> UI9DeferredSelection<Track>?,
+        authorityCurrent: () -> Boolean,
+        feedback: ((UI9SelectionPlaybackReceipt) -> Unit)?,
+    ): Boolean = withContext(Dispatchers.Main.immediate) {
+            if (!authorityCurrent()) return@withContext false
+            val authority = PlayerDependencies.outputAuthority.value
+            val ticket = beginSelection()
+            var resolvingService = selectionServiceStamp
+            val caller = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+            fun current() = caller?.isActive != false && authorityCurrent() && selectionEpoch.isCurrent(ticket) &&
+                PlayerDependencies.outputAuthority.value == authority
+            try {
+                ensureConnected()
+                if (mediaController == null) {
+                    val ready = kotlinx.coroutines.withTimeoutOrNull(10_000L) { isReady.first { it } } == true
+                    if (!current()) return@withContext false
+                    if (!ready || mediaController == null) {
+                        reportSelectionRejection()
+                        return@withContext false
+                    }
+                }
+                if (!current()) return@withContext false
+                val service = serviceReservation(ticket) ?: run {
+                    if (current()) reportSelectionRejection()
+                    return@withContext false
+                }
+                resolvingService = service
+                fun resolving() = current() && UI9LocalQueueTransport.selectionStamp() == service
+                val result = resolve(::resolving)
+                if (!resolving()) return@withContext false
+                if (result == null) {
+                    reportSelectionRejection()
+                    val outcome = ui9SelectionFeedbackResult(false, resolving(), false, true)
+                    if (outcome != null) feedback?.invoke(UI9SelectionPlaybackReceipt(outcome) {
+                        selectionEpoch.isCurrent(ticket) && authorityCurrent() &&
+                            PlayerDependencies.outputAuthority.value == authority && UI9LocalQueueTransport.selectionStamp() == service
+                    })
+                    return@withContext false
+                }
+                // No suspension before service submit: it now owns its own replacement generation.
+                submitSelection(result.tracks, result.index, 0L, true, ticket, feedback,
+                    { authorityCurrent() && PlayerDependencies.outputAuthority.value == authority }, ::current)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (current() && UI9LocalQueueTransport.selectionStamp() == resolvingService)
+                    reportSelectionRejection()
+                false
+            } finally {
+                if (selectionEpoch.isCurrent(ticket)) {
+                    selectionServiceStamp = null
+                    pendingSelection = null
+                    _selectionPending.value = false
+                }
+            }
+        }
+
+    /** Used only after the remote pause succeeds. Does not start the phone. */
+    suspend fun prepareQueueForHandoff(tracks: List<Track>, startIndex: Int, positionMs: Long,
+                                       authorityCurrent: () -> Boolean): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (startIndex !in tracks.indices || positionMs < 0 || !authorityCurrent()) return@withContext false
+        val ticket = beginSelection()
+        submitSelection(tracks.toList(), startIndex, positionMs, false, ticket, null, authorityCurrent = authorityCurrent)
+    }
+
+    /** Do not reacquire a replaced service or a newer selection after suspension. */
+    private fun serviceReservation(ticket: Long): Pair<UI9LocalQueueCommit, Long>? {
+        if (!selectionEpoch.isCurrent(ticket) || pendingSelection != ticket) return null
+        val admitted = selectionServiceStamp
+        if (admitted != null) return admitted.takeIf { UI9LocalQueueTransport.selectionStamp() == it }
+        // A service that was not attached at admission can only be reserved once,
+        // when connection completes. No claim is made about prior absent services.
+        val reservation = UI9LocalQueueTransport.reserveSelection() ?: return null
+        if (!selectionEpoch.isCurrent(ticket) || pendingSelection != ticket) return null
+        selectionServiceStamp = reservation
+        return reservation
+    }
+
+    private suspend fun submitSelection(tracks: List<Track>, index: Int, positionMs: Long,
+                                        autoPlay: Boolean, ticket: Long,
+                                        feedback: ((UI9SelectionPlaybackReceipt) -> Unit)? = null,
+                                        observationAuthority: (() -> Boolean)? = null,
+                                        authorityCurrent: () -> Boolean): Boolean {
+        fun current() = selectionEpoch.isCurrent(ticket) && authorityCurrent() && selectionEpoch.isCurrent(ticket)
+        try {
+            if (!current()) return false
+            val entries = ui9SelectionEntries(tracks)
+            selectionEntries = entries
             ensureConnected()
+            if (mediaController == null) {
+                val ready = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+                    isReady.first { it }
+                } ?: false
+                if (!current()) return false
+                if (!ready) {
+                    reportSelectionRejection()
+                    return false
+                }
+            }
+            if (!current()) return false
+            val reservation = serviceReservation(ticket) ?: run {
+                if (current()) reportSelectionRejection()
+                return false
+            }
+            var playbackProof: (() -> Boolean)? = null
+            val receiveProof: ((() -> Boolean) -> Unit)? = if (feedback == null) null else { proof -> playbackProof = proof }
+            val installed = UI9LocalQueueTransport.submit(entries, index, positionMs, autoPlay, reservation, receiveProof, ::current)
+            if (!installed && current()) reportSelectionRejection()
+            if (installed && current()) {
+                UI9LocalDiagnostics.record(UI9DiagnosticEvent.SELECTION_INSTALLED)
+                if (autoPlay) {
+                    resumeFence.complete(ticket)
+                    if (feedback != null) {
+                        val proof = playbackProof
+                        if (proof != null) observeSelectionPlayback(ticket, reservation, entries[index].entryId,
+                            observationAuthority ?: authorityCurrent, proof, feedback)
+                    }
+                } else preparedHandoffToken = entries[index].entryId
+            }
+            return installed && current()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (current()) reportSelectionRejection()
+            return false
+        } finally {
+            if (selectionEpoch.isCurrent(ticket)) {
+                selectionServiceStamp = null
+                pendingSelection = null
+                _selectionPending.value = false
+            }
+        }
+    }
+
+    /** One bounded, event-driven observation per explicit selection; no polling or
+     * worker. A successful install is not a confirmed playback. */
+    private fun observeSelectionPlayback(ticket: Long, reservation: Pair<UI9LocalQueueCommit, Long>,
+        occurrence: String, authorityCurrent: () -> Boolean, proof: () -> Boolean,
+        feedback: (UI9SelectionPlaybackReceipt) -> Unit) {
+        fun live() = selectionEpoch.isCurrent(ticket) && authorityCurrent() &&
+            UI9LocalQueueTransport.selectionStamp() == reservation
+        fun confirmed() = live() && proof() && live()
+        selectionFeedbackJob?.cancel()
+        val observation = scope.launch(Dispatchers.Main.immediate, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            // Avoid recomputing the full engine vector on every position tick while buffering.
+            val observed = ui9AwaitSelectionPlayback(_state, 5_000L, ::live, { state ->
+                state.isPlaying && state.queueEntries.getOrNull(state.queueIndex)?.entryId == occurrence
+            }, proof)
+            val outcome = ui9SelectionTerminalResult(live(), observed)
+            if (outcome != null) {
+                val current = if (outcome == UI9LocalControlResult.CONFIRMED) ::confirmed else ::live
+                if (current()) try { feedback(UI9SelectionPlaybackReceipt(outcome, current)) }
+                catch (_: Exception) { /* Optional UI effect; never retry the command. */ }
+            }
+        }
+        selectionFeedbackJob = observation
+        observation.start()
+    }
+
+    /** Main-thread only; a prepared transfer is not a general Play permission. */
+    fun resumePreparedHandoff(authorityCurrent: () -> Boolean): Boolean {
+        val token = preparedHandoffToken ?: return false
+        preparedHandoffToken = null
+        val ticket = selectionEpoch.current()
+        fun current() = selectionEpoch.isCurrent(ticket) && authorityCurrent() && selectionEpoch.isCurrent(ticket)
+        val resumed = pendingSelection == null && UI9LocalQueueTransport.resumePrepared(token, ::current)
+        if (!current()) return false
+        if (resumed) resumeFence.complete(ticket)
+        else reportSelectionRejection()
+        return resumed
+    }
+
+    private fun reportSelectionRejection() {
+        UI9LocalDiagnostics.record(UI9DiagnosticEvent.SELECTION_REJECTED)
+        resumeFence.reject()
+        selectionEntries = emptyList()
+        val error = PlaybackStatus.Error(PlaybackErrorType.MEDIA_STORE_UNAVAILABLE,
+            "No se pudo verificar la canción seleccionada. Vuelve a seleccionarla.")
+        _state.value = _state.value.copy(lastError = error, playbackStatus = error)
+    }
+
+    private fun reconcileQueueFromController(ctrl: MediaController) = reconcileQueueFromController(ctrl, emptyList())
+
+    private fun reconcileQueueFromController(ctrl: MediaController, extra: List<org.michimusic.core.models.QueueEntry>) {
+        if (ctrl !== mediaController) return
+        val snapshot = _state.value
+        val candidates = extra + snapshot.queueEntries + selectionEntries
+        val observed = UI9LocalQueueTransport.presentation(candidates)
+        if (observed == null) {
+            // Do not publish a masked IPC timeline or persist it as a destructive empty queue.
+            _state.value = snapshot.copy(queue = emptyList(), queueEntries = emptyList(),
+                queueIndex = -1, currentTrack = null, position = 0L, duration = 0L, isPlaying = false,
+                playbackStatus = PlaybackStatus.Idle)
             return
         }
-        executePlayQueue(tracks, startIndex, autoPlay = true, sleepTimerRemainingMs, startTrack)
+        val entries = observed.entries
+        val queue = entries.map { it.track }
+        val index = observed.index
+        val active = queue.getOrNull(index)
+        val changed = entries != snapshot.queueEntries || queue != snapshot.queue
+        _state.value = snapshot.copy(queue = queue, queueEntries = entries, queueIndex = index,
+            currentTrack = active, position = observed.position, duration = observed.duration,
+            isPlaying = observed.playing, playbackStatus = observed.status,
+            repeatMode = observed.repeat, shuffleMode = observed.shuffle,
+            lastError = (observed.status as? PlaybackStatus.Error) ?: snapshot.lastError)
+        if (selectionEntries.isNotEmpty() && entries.map { it.entryId } == selectionEntries.map { it.entryId }) {
+            selectionEntries = emptyList()
+        }
+        if (changed) saveCurrentQueueToDb()
     }
 
-    private fun executePendingPlayQueue() {
-        pendingQueueTracks?.let { tracks ->
-            Log.d(TAG, "Executing deferred playQueue")
-            executePlayQueue(tracks, pendingStartIndex, pendingAutoPlay, 0L, tracks.getOrNull(pendingStartIndex))
-            pendingQueueTracks = null
-        }
+    // Queue edits are never replayed against a different controller or an ID-only match.
+    private fun reportQueueEditRejection() {
+        UI9LocalDiagnostics.record(UI9DiagnosticEvent.QUEUE_EDIT_REJECTED)
+        val error = PlaybackStatus.Error(PlaybackErrorType.MEDIA_STORE_UNAVAILABLE,
+            "La cola cambió o no está disponible. Vuelve a intentar la acción.")
+        _state.value = _state.value.copy(lastError = error)
     }
 
-    private fun executePlayQueue(
-        tracks: List<Track>,
-        startIndex: Int,
-        autoPlay: Boolean,
-        sleepTimerRemainingMs: Long,
-        startTrack: Track?,
-    ) {
-        val entries = tracks.mapIndexed { idx, t ->
-            org.michimusic.core.models.QueueEntry(
-                entryId = java.util.UUID.randomUUID().toString(),
-                canonicalTrackId = t.id,
-                track = t,
-                position = idx,
-            )
-        }
-        val mediaItems = tracks.map { track ->
-            MediaItem.Builder()
-                .setMediaId(LibraryProvider.buildSongId(track.id))
-                .setUri(track.filepath)
-                .setMediaMetadata(PlaybackMediaMetadata.build(track))
-                .build()
-        }
-        mediaController?.setMediaItems(mediaItems, startIndex, 0L)
-        _state.value = PlayerState(
-            currentTrack = startTrack,
-            queue = tracks,
-            queueEntries = entries,
-            queueIndex = startIndex,
-            isPlaying = false,
-            playbackStatus = PlaybackStatus.Preparing,
-            duration = startTrack?.duration ?: 0L,
-            sleepTimerRemainingMs = sleepTimerRemainingMs,
-        )
-        startTrack?.let(::recordPlayback)
-        saveCurrentQueueToDb()
-        if (autoPlay) mediaController?.play()
-    }
-
-    private fun reconcileQueueFromController(ctrl: MediaController) {
-        val count = ctrl.mediaItemCount
-        if (count == 0) {
-            if (_state.value.queue.isNotEmpty()) {
-                _state.value = _state.value.copy(queue = emptyList(), queueEntries = emptyList(), queueIndex = -1)
-                saveCurrentQueueToDb()
-            }
+    private fun editQueue(track: Track, next: Boolean) {
+        if (pendingSelection != null || mediaController == null) {
+            ensureConnected()
+            reportQueueEditRejection()
             return
         }
-        val currentQueue = _state.value.queue
-        val remainingQueueTracks = currentQueue.toMutableList()
-        val reconciled = mutableListOf<Track>()
-        var modified = false
-
-        for (i in 0 until count) {
-            val item = ctrl.getMediaItemAt(i)
-            val trackId = LibraryProvider.extractSongId(item.mediaId) ?: item.mediaId
-            val existingIndex = remainingQueueTracks.indexOfFirst { it.id == trackId }
-            if (existingIndex >= 0) {
-                reconciled.add(remainingQueueTracks.removeAt(existingIndex))
-            } else {
-                reconciled.add(
-                    Track(
-                        id = trackId,
-                        title = item.mediaMetadata.title?.toString() ?: "",
-                        artist = item.mediaMetadata.artist?.toString() ?: "",
-                        album = item.mediaMetadata.albumTitle?.toString() ?: "",
-                        filepath = item.localConfiguration?.uri?.toString() ?: "",
-                        duration = 0L,
-                    )
-                )
-                modified = true
+        val snapshot = _state.value
+        val authority = PlayerDependencies.outputAuthority.value
+        val generation = selectionEpoch.current()
+        val entry = ui9SelectionEntries(listOf(track)).single()
+        scope.launch(Dispatchers.Main.immediate) {
+            fun current() = pendingSelection == null && selectionEpoch.isCurrent(generation) &&
+                PlayerDependencies.outputAuthority.value == authority
+            if (!current()) return@launch
+            val accepted = try {
+                UI9LocalQueueTransport.insert(snapshot.queueEntries, snapshot.queueIndex, entry, next, ::current)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
             }
-        }
-
-        if (modified || reconciled != currentQueue) {
-            val activeIndex = ctrl.currentMediaItemIndex
-            val currentTrack = if (activeIndex in reconciled.indices) reconciled[activeIndex] else null
-            val existingEntries = _state.value.queueEntries.toMutableList()
-            val reconciledEntries = reconciled.mapIndexed { idx, trk ->
-                val matchIdx = existingEntries.indexOfFirst { it.canonicalTrackId == trk.id }
-                if (matchIdx >= 0) {
-                    existingEntries.removeAt(matchIdx).copy(position = idx)
-                } else {
-                    org.michimusic.core.models.QueueEntry(
-                        entryId = java.util.UUID.randomUUID().toString(),
-                        canonicalTrackId = trk.id,
-                        track = trk,
-                        position = idx,
-                    )
-                }
-            }
-            _state.value = _state.value.copy(
-                queue = reconciled,
-                queueEntries = reconciledEntries,
-                queueIndex = activeIndex,
-                currentTrack = currentTrack ?: _state.value.currentTrack
-            )
-            saveCurrentQueueToDb()
+            if (!current()) return@launch
+            if (!accepted) reportQueueEditRejection()
+            else UI9LocalDiagnostics.record(UI9DiagnosticEvent.QUEUE_EDIT_CONFIRMED)
+            mediaController?.let { reconcileQueueFromController(it, listOf(entry)) }
         }
     }
 
-    private sealed interface PendingQueueCommand {
-        data class Add(val track: Track) : PendingQueueCommand
-        data class PlayNext(val track: Track) : PendingQueueCommand
-        data class Move(val trackId: String, val toIndex: Int, val fromIndex: Int = -1) : PendingQueueCommand
-        data class Remove(val trackId: String, val index: Int = -1) : PendingQueueCommand
-    }
-    private val pendingCommands = mutableListOf<PendingQueueCommand>()
-
-    private fun executePendingCommands() {
-        val ctrl = mediaController ?: return
-        if (pendingCommands.isEmpty()) return
-        val commands = pendingCommands.toList()
-        pendingCommands.clear()
-        commands.forEach { cmd ->
-            when (cmd) {
-                is PendingQueueCommand.Add -> addToQueue(cmd.track)
-                is PendingQueueCommand.PlayNext -> playNext(cmd.track)
-                is PendingQueueCommand.Move -> {
-                    val queue = _state.value.queue
-                    val resolvedIndex = if (cmd.fromIndex in queue.indices && queue[cmd.fromIndex].id == cmd.trackId) {
-                        cmd.fromIndex
-                    } else {
-                        queue.indexOfFirst { it.id == cmd.trackId }
-                    }
-                    if (resolvedIndex >= 0) {
-                        moveQueueItem(resolvedIndex, cmd.toIndex)
-                    }
-                }
-                is PendingQueueCommand.Remove -> {
-                    val queue = _state.value.queue
-                    val resolvedIndex = if (cmd.index in queue.indices && queue[cmd.index].id == cmd.trackId) {
-                        cmd.index
-                    } else {
-                        queue.indexOfFirst { it.id == cmd.trackId }
-                    }
-                    if (resolvedIndex >= 0) {
-                        removeFromQueue(resolvedIndex)
-                    }
-                }
-            }
-        }
-    }
-
-    override fun addToQueue(track: Track) {
+    fun editQueueWithFeedback(track: Track, next: Boolean, finish: (UI9QueueEditReceipt) -> Unit) {
+        val generation = selectionEpoch.current()
+        val authority = PlayerDependencies.outputAuthority.value
         val ctrl = mediaController
-        if (ctrl == null) {
-            pendingCommands.add(PendingQueueCommand.Add(track))
-            ensureConnected()
+        fun current() = selectionEpoch.isCurrent(generation) && PlayerDependencies.outputAuthority.value == authority && mediaController === ctrl
+        if (pendingSelection != null || ctrl == null) {
+            finish(UI9QueueEditReceipt(UI9LocalControlResult.REJECTED, proof = ::current))
             return
         }
-        val newQueue = _state.value.queue + track
-        val newEntries = _state.value.queueEntries + org.michimusic.core.models.QueueEntry(
-            entryId = "entry_${_state.value.queueEntries.size}_${track.id}",
-            canonicalTrackId = track.id,
-            track = track,
-            position = newQueue.size - 1,
-        )
-        ctrl.addMediaItem(
-            MediaItem.Builder()
-                .setMediaId(LibraryProvider.buildSongId(track.id))
-                .setUri(track.filepath)
-                .setMediaMetadata(PlaybackMediaMetadata.build(track))
-                .build(),
-        )
-        _state.value = _state.value.copy(queue = newQueue, queueEntries = newEntries)
-        saveCurrentQueueToDb()
+        val snapshot = _state.value
+        val entry = ui9SelectionEntries(listOf(track)).single()
+        scope.launch(Dispatchers.Main.immediate) {
+            val receipt = UI9LocalQueueTransport.insertReceipt(snapshot.queueEntries, snapshot.queueIndex, entry, next) {
+                current() && pendingSelection == null
+            }
+            if (!current()) return@launch
+            reconcileQueueFromController(ctrl, listOf(entry))
+            if (receipt.result == UI9LocalControlResult.REJECTED) reportQueueEditRejection()
+            if (receipt.result == UI9LocalControlResult.CONFIRMED) UI9LocalDiagnostics.record(UI9DiagnosticEvent.QUEUE_EDIT_CONFIRMED)
+            finish(receipt.guarded(::current))
+        }
     }
 
-    override fun playNext(track: Track) {
+    private fun mutateQueueWithReceipt(mutation: UI9QueueMutation): UI9QueueEditReceipt {
+        val generation = selectionEpoch.current()
+        val authority = PlayerDependencies.outputAuthority.value
         val ctrl = mediaController
-        if (ctrl == null) {
-            pendingCommands.add(PendingQueueCommand.PlayNext(track))
-            ensureConnected()
-            return
-        }
-        val currentQueue = _state.value.queue.toMutableList()
-        val currentEntries = _state.value.queueEntries.toMutableList()
-        val insertIndex = (ctrl.currentMediaItemIndex + 1).coerceIn(0, currentQueue.size)
-        currentQueue.add(insertIndex, track)
-        currentEntries.add(
-            insertIndex,
-            org.michimusic.core.models.QueueEntry(
-                entryId = "entry_${System.currentTimeMillis()}_${track.id}",
-                canonicalTrackId = track.id,
-                track = track,
-                position = insertIndex,
-            ),
-        )
-        val reindexedEntries = currentEntries.mapIndexed { idx, e -> e.copy(position = idx) }
-        ctrl.addMediaItem(
-            insertIndex,
-            MediaItem.Builder()
-                .setMediaId(LibraryProvider.buildSongId(track.id))
-                .setUri(track.filepath)
-                .setMediaMetadata(PlaybackMediaMetadata.build(track))
-                .build(),
-        )
-        _state.value = _state.value.copy(queue = currentQueue, queueEntries = reindexedEntries)
-        saveCurrentQueueToDb()
+        fun current() = selectionEpoch.isCurrent(generation) && PlayerDependencies.outputAuthority.value == authority && mediaController === ctrl
+        if (pendingSelection != null || ctrl == null) return UI9QueueEditReceipt(UI9LocalControlResult.REJECTED, proof = ::current)
+        val receipt = UI9LocalQueueTransport.mutateReceipt(_state.value.queueEntries, mutation)
+        if (current()) reconcileQueueFromController(ctrl)
+        if (receipt.result == UI9LocalControlResult.REJECTED && current()) reportQueueEditRejection()
+        if (receipt.result == UI9LocalControlResult.CONFIRMED) UI9LocalDiagnostics.record(UI9DiagnosticEvent.QUEUE_EDIT_CONFIRMED)
+        return receipt.guarded(::current)
     }
+    fun moveQueueWithReceipt(from: Int, to: Int): UI9QueueEditReceipt = mutateQueueWithReceipt(UI9QueueMutation.Move(from, to))
+    fun removeQueueWithReceipt(index: Int): UI9QueueEditReceipt = mutateQueueWithReceipt(UI9QueueMutation.Remove(index))
+    fun clearQueueWithReceipt(): UI9QueueEditReceipt {
+        cancelSelection()
+        val generation = selectionEpoch.current()
+        val authority = PlayerDependencies.outputAuthority.value
+        val ctrl = mediaController
+        fun current() = selectionEpoch.isCurrent(generation) && PlayerDependencies.outputAuthority.value == authority && mediaController === ctrl
+        val receipt = UI9LocalQueueTransport.clearReceipt()
+        if (current() && receipt.isCurrent() && receipt.verified) {
+            resumeFence.begin(generation)
+            resumeFence.complete(generation)
+            cancelSleepTimer()
+            UI9LocalDiagnostics.record(UI9DiagnosticEvent.QUEUE_EDIT_CONFIRMED)
+        }
+        if (current()) ctrl?.let(::reconcileQueueFromController)
+        return receipt.guarded(::current)
+    }
+
+    override fun addToQueue(track: Track) = editQueue(track, false)
+
+    override fun playNext(track: Track) = editQueue(track, true)
 
     override fun moveQueueItem(fromIndex: Int, toIndex: Int) {
-        val ctrl = mediaController
-        if (ctrl == null) {
-            val trackId = _state.value.queue.getOrNull(fromIndex)?.id
-            if (trackId != null) {
-                pendingCommands.add(PendingQueueCommand.Move(trackId, toIndex, fromIndex = fromIndex))
-            }
-            ensureConnected()
-            return
-        }
-        val currentQueue = _state.value.queue.toMutableList()
-        val currentEntries = _state.value.queueEntries.toMutableList()
-        if (fromIndex in currentQueue.indices && toIndex in currentQueue.indices && fromIndex != toIndex) {
-            val item = currentQueue.removeAt(fromIndex)
-            currentQueue.add(toIndex, item)
-            val entry = if (fromIndex in currentEntries.indices) {
-                currentEntries.removeAt(fromIndex)
-            } else {
-                org.michimusic.core.models.QueueEntry(canonicalTrackId = item.id, track = item, position = toIndex)
-            }
-            currentEntries.add(toIndex.coerceIn(0, currentEntries.size), entry)
-            val reindexedEntries = currentEntries.mapIndexed { idx, e -> e.copy(position = idx) }
-            ctrl.moveMediaItem(fromIndex, toIndex)
-            val activeIndex = ctrl.currentMediaItemIndex
-            _state.value = _state.value.copy(queue = currentQueue, queueEntries = reindexedEntries, queueIndex = activeIndex)
-            saveCurrentQueueToDb()
-        }
+        if (pendingSelection != null || mediaController == null || !UI9LocalQueueTransport.mutate(
+                _state.value.queueEntries, UI9QueueMutation.Move(fromIndex, toIndex))) reportQueueEditRejection()
+        else UI9LocalDiagnostics.record(UI9DiagnosticEvent.QUEUE_EDIT_CONFIRMED)
+        mediaController?.let(::reconcileQueueFromController)
     }
 
     override fun removeFromQueue(index: Int) {
-        val ctrl = mediaController
-        if (ctrl == null) {
-            val trackId = _state.value.queue.getOrNull(index)?.id
-            if (trackId != null) {
-                pendingCommands.add(PendingQueueCommand.Remove(trackId, index = index))
-            }
-            ensureConnected()
-            return
-        }
-        val newQueue = _state.value.queue.toMutableList()
-        val newEntries = _state.value.queueEntries.toMutableList()
-        if (index in newQueue.indices) {
-            newQueue.removeAt(index)
-            if (index in newEntries.indices) {
-                newEntries.removeAt(index)
-            }
-            val reindexedEntries = newEntries.mapIndexed { idx, e -> e.copy(position = idx) }
-            ctrl.removeMediaItem(index)
-            val activeIndex = ctrl.currentMediaItemIndex
-            _state.value = _state.value.copy(queue = newQueue, queueEntries = reindexedEntries, queueIndex = activeIndex)
-            saveCurrentQueueToDb()
-        }
+        if (pendingSelection != null || mediaController == null || !UI9LocalQueueTransport.mutate(
+                _state.value.queueEntries, UI9QueueMutation.Remove(index))) reportQueueEditRejection()
+        else UI9LocalDiagnostics.record(UI9DiagnosticEvent.QUEUE_EDIT_CONFIRMED)
+        mediaController?.let(::reconcileQueueFromController)
     }
 
     override fun clearQueue() {
-        ensureConnected()
-        Log.d(TAG, "clearQueue requested")
-        pendingQueueTracks = null
-        mediaController?.stop()
-        mediaController?.clearMediaItems()
+        cancelSelection()
+        if (!UI9LocalQueueTransport.cancelAndClear()) {
+            reportQueueEditRejection()
+            return
+        }
+        resumeFence.begin(selectionEpoch.current())
+        resumeFence.complete(selectionEpoch.current())
+        UI9LocalDiagnostics.record(UI9DiagnosticEvent.QUEUE_EDIT_CONFIRMED)
         cancelSleepTimer()
-        _state.value = PlayerState()
+        mediaController?.let(::reconcileQueueFromController)
     }
 
+    // Legacy snapshot is only a candidate for the real service timeline, never a publication.
     fun restoreQueue(
         tracks: List<Track>,
         startIndex: Int,
@@ -637,37 +890,20 @@ class AudioController(
         entryIds: List<String> = emptyList(),
         locationIds: List<String?> = emptyList(),
     ) {
-        if (tracks.isEmpty()) return
-        val entries = tracks.mapIndexed { idx, t ->
-            val persistedEntryId = entryIds.getOrNull(idx)?.takeIf { it.isNotBlank() }
-            val persistedLocationId = locationIds.getOrNull(idx)?.takeIf { it.isNotBlank() }
-            org.michimusic.core.models.QueueEntry(
-                entryId = persistedEntryId ?: java.util.UUID.randomUUID().toString(),
-                canonicalTrackId = t.id,
-                track = t,
-                position = idx,
-                locationId = persistedLocationId,
-            )
-        }
-        _state.value = _state.value.copy(
-            queue = tracks,
-            queueEntries = entries,
-            queueIndex = startIndex,
-            currentTrack = tracks.getOrNull(startIndex),
-            position = positionMs,
-            repeatMode = repeatMode,
-            shuffleMode = shuffleMode,
-        )
+        if (startIndex !in tracks.indices || positionMs < 0L) return
+        val ctrl = mediaController ?: return
+        reconcileQueueFromController(ctrl)
     }
 
     fun release() {
+        cancelSelection()
         intelligenceBridge.release()
         stopPositionUpdates()
         cancelSleepTimer()
         mediaController?.release()
         mediaController = null
         connectStarted = false
-        pendingQueueTracks = null
+        _isReady.value = false
     }
 
     private fun saveCurrentQueueToDb() {
@@ -690,21 +926,4 @@ class AudioController(
         }
     }
 
-    private fun recordPlayback(track: Track) {
-        val appDao = PlayerDependencies.appDao ?: return
-        val now = System.currentTimeMillis()
-        if (lastRecordedTrackId == track.id && now - lastRecordedAt < 2_500L) return
-        lastRecordedTrackId = track.id
-        lastRecordedAt = now
-        scope.launch {
-            withContext(Dispatchers.IO) {
-                val historyEnabled = appDao.getSetting("listening_history_enabled") != "false"
-                if (!historyEnabled) return@withContext
-                val playedAt = now
-                appDao.insertHistory(HistoryEntity(trackId = track.id, playedAt = playedAt))
-                appDao.incrementPlayCount(track.id, playedAt)
-                appDao.trimHistory()
-            }
-        }
-    }
 }

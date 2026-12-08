@@ -50,7 +50,9 @@ fun TrackRow(
     isActive: Boolean = false,
     onPlay: () -> Unit = {},
     modifier: Modifier = Modifier,
+    gestureIdentity: Any = listOf(title, artist, duration),
 ) {
+    val guard = rememberUI9RowGuard(gestureIdentity)
     val shape = MichiShapes.sm
     val reducedMotion = LocalVisualPreferences.current.reducedMotion
     val colors = if (reducedMotion) snap() else tween<androidx.compose.ui.graphics.Color>(
@@ -74,11 +76,12 @@ fun TrackRow(
             .clip(shape)
             .background(backgroundColor)
             .border(0.75.dp, borderColor, shape)
+            .then(guard.modifier)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(color = PrimaryPinkContainer),
                 role = Role.Button,
-                onClick = onPlay,
+                onClick = { guard.dispatch(onPlay) },
             )
             .semantics(mergeDescendants = true) {
                 contentDescription = (if (isActive) "Pista actual: " else "Reproducir: ") + "$title, $artist"

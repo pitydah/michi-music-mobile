@@ -55,6 +55,9 @@ data class RemoteUiState(
     val error: String? = null,
     val pendingCommand: Boolean = false,
     val pendingCommandMessage: String? = null,
+    val transportStamp: org.michimusic.mobile.playback.UI9RemoteTransportStamp? = null,
+    val seekTarget: org.michimusic.mobile.playback.UI9SeekTarget? = null,
+    val queueJumpStamp: org.michimusic.mobile.playback.UI9QueueJumpStamp? = null,
 )
 
 class RemoteViewModel(
@@ -101,11 +104,12 @@ class RemoteViewModel(
                         SyncConnectionState.DISCONNECTED, null -> RemoteConnectionState.DISCONNECTED
                     }
                     val isConnected = connState == RemoteConnectionState.CONNECTED
-                    val isPending = sState.lastRemoteCommand?.status == RemoteCommandStatus.PENDING ||
-                        sState.lastRemoteCommand?.status == RemoteCommandStatus.ACCEPTED
-                    val pendingMsg = if (isPending) {
-                        sState.lastRemoteCommand?.resultMessage ?: "Orden pendiente; espera confirmación"
-                    } else null
+                    val record = sState.lastRemoteCommand?.takeIf {
+                        it.endpointId == ep.id && it.epoch == sessionManager.currentSessionEpoch
+                    }
+                    val isPending = record?.status == RemoteCommandStatus.PENDING
+                    val pendingMsg = if (isPending) "Orden pendiente; espera confirmación"
+                        else sState.statusMessage ?: record?.takeUnless { it.status == RemoteCommandStatus.OBSOLETE }?.resultMessage
 
                     RemoteUiState(
                         mode = RemoteSourceMode.REMOTE,
@@ -136,7 +140,27 @@ class RemoteViewModel(
                                 )
                             },
                             currentIndex = sState.queueIndex,
+                            queueId = sState.ui9QueueRevision?.queueId.orEmpty(),
+                            ui9Revision = sState.ui9QueueRevision,
+                            ui9CurrentItemId = sState.ui9QueueRevision?.itemIds?.getOrNull(sState.queueIndex),
                         ) else QueueDto(),
+                        queueJumpStamp = if (isConnected && sState.isRemoteActive &&
+                            ep.type != org.michimusic.mobile.playback.EndpointType.STREAM_RECEIVER && "AUDIO_OUTPUT" !in ep.capabilities) {
+                            org.michimusic.mobile.playback.ui9QueueActionStamp(sessionManager.currentSessionEpoch,
+                                ep.id, true, sState.queue, emptyList(), sState.ui9QueueRevision)
+                                .takeIf { it.valid() }?.let { org.michimusic.mobile.playback.UI9QueueJumpStamp(it) }
+                        } else null,
+                        transportStamp = if (isConnected) {
+                            val live = sessionManager.currentTransportPresentation()
+                            org.michimusic.mobile.playback.ui9TransportTarget(sessionManager.currentSessionEpoch, live)
+                                ?.takeIf { target -> target.endpointId == ep.id && target.index == sState.queueIndex &&
+                                    sState.currentTrack?.let { org.michimusic.mobile.playback.ui9ActionIdentity(it) } == target.identity }
+                                ?.let { org.michimusic.mobile.playback.UI9RemoteTransportStamp(it) }
+                        } else null,
+                        seekTarget = if (isConnected) sessionManager.currentSeekTarget()?.takeIf { target ->
+                            target.endpointId == ep.id && target.durationMs == sState.duration && target.index == sState.queueIndex &&
+                                sState.currentTrack?.let { org.michimusic.mobile.playback.ui9ActionIdentity(it).stableKey() } == target.trackKey
+                        } else null,
                         error = when (connState) {
                             RemoteConnectionState.UNAUTHORIZED -> "Autenticación requerida con el host remoto"
                             RemoteConnectionState.FORBIDDEN -> "Acceso revocado por el host remoto"
@@ -178,35 +202,41 @@ class RemoteViewModel(
     fun previous() { sessionManager.skipPrevious() }
     fun stop() { sessionManager.stop() }
     fun seek(positionMs: Long) { sessionManager.seekTo(positionMs) }
+    internal fun transportIfCurrent(stamp: org.michimusic.mobile.playback.UI9RemoteTransportStamp?,
+        action: org.michimusic.mobile.playback.UI9TransportAction, displayedPlaying: Boolean? = null) {
+        sessionManager.dispatchTransportIfCurrent(stamp?.target, action, displayedPlaying)
+    }
+    internal fun seekIfCurrent(target: org.michimusic.mobile.playback.UI9SeekTarget?, seconds: Float) {
+        target?.positionForSeconds(seconds)?.let { sessionManager.seekToIfCurrent(target, it) }
+    }
     
-    /** Last non-zero volume actually observed, never a fabricated default. */
-    private var lastAudibleVolume: Int? = null
-
     fun setVolume(volume: Int) {
-        if (volume !in 0..100) return
-        if (volume > 0) lastAudibleVolume = volume
         val activeEndpoint = sessionManager.sessionState.value.activeEndpoint
         if (!activeEndpoint.isLocal) {
-            // Home-bound endpoints keep their client in the Home lease, not in
-            // ConnectionManager. The session manager owns endpoint authority.
-            sessionManager.setRemoteVolume(volume)
+            viewModelScope.launch(ioDispatcher) {
+                connectionManager.getClient(activeEndpoint.id)?.sendSetVolume(volume.coerceIn(0, 100))
+            }
         }
     }
 
     fun mute() { setVolume(0) }
-
-    fun unmute() {
-        val target = lastAudibleVolume
-            ?: sessionManager.sessionState.value.remoteVolume.takeIf { it in 1..100 }
-            ?: return
-        setVolume(target)
-    }
+    fun unmute() { setVolume(70) }
 
     fun handoffToLocal(onResult: (Boolean, String) -> Unit) {
         sessionManager.handoffTo(org.michimusic.mobile.playback.PlaybackEndpoint.LocalPhone, onResult)
     }
 
-    fun queueJump(index: Int) {
-        sessionManager.skipToQueueIndex(index)
+    internal fun handoffToLocalWithReceipt(onReceipt: (org.michimusic.mobile.playback.UI9HandoffReceipt) -> Unit) {
+        sessionManager.handoffWithReceipt(org.michimusic.mobile.playback.PlaybackEndpoint.LocalPhone, onReceipt)
+    }
+    internal fun handoffEpoch(): Long = sessionManager.currentSessionEpoch
+    internal fun handoffReceiptCurrent(receipt: org.michimusic.mobile.playback.UI9HandoffReceipt): Boolean =
+        sessionManager.ui9HandoffReceiptCurrent(receipt)
+    internal fun handoffReceiptFeedback(receipt: org.michimusic.mobile.playback.UI9HandoffReceipt) =
+        sessionManager.ui9HandoffFeedback(receipt)
+
+    fun queueJump(index: Int, displayed: org.michimusic.mobile.playback.UI9QueueJumpStamp? = null) {
+        if (displayed != null && displayed == _uiState.value.queueJumpStamp)
+            sessionManager.skipToQueueIndexIfCurrent(index, displayed.evidence)
     }
 }

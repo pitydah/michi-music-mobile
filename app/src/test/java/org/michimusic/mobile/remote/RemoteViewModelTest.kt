@@ -121,11 +121,33 @@ class RemoteViewModelTest {
     }
 
     @Test
-    fun `queueJump delegates to sessionManager skipToQueueIndex`() = runTest(testDispatcher) {
+    fun `queueJump without displayed occurrence cannot dispatch by index`() = runTest(testDispatcher) {
         viewModel.queueJump(2)
         runCurrent()
 
-        verify { sessionManager.skipToQueueIndex(2) }
+        verify(exactly = 0) { sessionManager.skipToQueueIndex(any()) }
+        verify(exactly = 0) { sessionManager.skipToQueueIndexIfCurrent(any(), any()) }
+    }
+
+    @Test
+    fun `queueJump retires displayed version when queue changes`() = runTest(testDispatcher) {
+        val track = Track("t1", "Track 1", "Artist 1")
+        val rev = org.michimusic.link.dto.UI9QueueRevision("boot", "q", 7, listOf("item1"), listOf(track.id))
+        sessionState.value = sessionState.value.copy(isRemoteActive = true, queue = listOf(track),
+            queueIndex = 0, ui9QueueRevision = rev)
+        runCurrent()
+        val displayed = requireNotNull(viewModel.uiState.value.queueJumpStamp)
+        assertEquals(rev, viewModel.uiState.value.queue.ui9Revision)
+        viewModel.queueJump(0)
+        runCurrent()
+        verify(exactly = 0) { sessionManager.skipToQueueIndexIfCurrent(any(), any()) }
+        viewModel.queueJump(0, displayed)
+        verify(exactly = 1) { sessionManager.skipToQueueIndexIfCurrent(0, displayed.evidence) }
+        sessionState.value = sessionState.value.copy(ui9QueueRevision = rev.copy(version = 8))
+        runCurrent()
+        viewModel.queueJump(0, displayed)
+        verify(exactly = 1) { sessionManager.skipToQueueIndexIfCurrent(any(), any()) }
+        verify(exactly = 0) { sessionManager.skipToQueueIndex(any()) }
     }
 
     @Test

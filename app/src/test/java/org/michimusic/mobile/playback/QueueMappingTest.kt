@@ -36,28 +36,32 @@ class QueueMappingTest {
         Dispatchers.resetMain()
     }
 
+    private fun mockVerifiedTransfer(client: LinkClient) {
+        var transferred: org.michimusic.link.dto.QueueTransferRequest? = null
+        coEvery { client.transferQueue(any()) } coAnswers {
+            transferred = firstArg()
+            Result.success(QueueTransferResponse(success = true, sessionId = "s_1"))
+        }
+        coEvery { client.getPlaybackState() } coAnswers {
+            val request = transferred
+            Result.success(org.michimusic.link.dto.PlaybackStateDto(
+                state = "paused", trackId = request?.let { it.trackIds[it.currentIndex] }.orEmpty(),
+                queueIndex = request?.currentIndex ?: -1, queueSize = request?.trackIds?.size ?: 0,
+                queueId = "queue-1"))
+        }
+        coEvery { client.getQueue() } coAnswers {
+            val request = transferred
+            Result.success(org.michimusic.link.dto.QueueDto(
+                tracks = request?.trackIds?.map { org.michimusic.link.dto.QueueTrackDto(trackId = it) }.orEmpty(),
+                currentIndex = request?.currentIndex ?: -1, queueId = "queue-1"))
+        }
+    }
+
     @Test
     fun streamingTrackUsesExistingIdWithoutSearch() = runTest(testDispatcher) {
         val linkClient = mockk<LinkClient>(relaxed = true)
         every { linkClient.baseUrl } returns "http://192.168.1.100:8400"
-        coEvery { linkClient.transferQueue(any()) } returns Result.success(
-            QueueTransferResponse(success = true, sessionId = "s_1")
-        )
-        coEvery { linkClient.sendPlaybackCommand(any()) } returns Result.success("ok")
-        coEvery { linkClient.getPlaybackState() } returnsMany listOf(
-            Result.success(org.michimusic.link.dto.PlaybackStateDto(playing = false)),
-            Result.success(org.michimusic.link.dto.PlaybackStateDto(
-                state = "playing", lifecycle = "playing", playing = true, queueIndex = 0,
-            )),
-        )
-        coEvery { linkClient.getQueue() } returnsMany listOf(
-            Result.success(org.michimusic.link.dto.QueueDto(tracks = emptyList(), currentIndex = -1)),
-            Result.success(org.michimusic.link.dto.QueueDto(
-                tracks = listOf(org.michimusic.link.dto.QueueTrackDto("server_track_42", "Track")),
-                currentIndex = 0,
-                itemIds = listOf("item-1"),
-            )),
-        )
+        mockVerifiedTransfer(linkClient)
 
         val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
             override fun getClient(deviceId: String): LinkClient? = if (deviceId == "server_1") linkClient else null
@@ -68,10 +72,12 @@ class QueueMappingTest {
             id = "server_track_42",
             title = "Stairway to Heaven",
             artist = "Led Zeppelin",
-            source = TrackSource.STREAMING
+            source = TrackSource.STREAMING,
+            sourceId = "server_1"
         )
 
         val audioController = mockk<AudioController>(relaxed = true)
+        every { audioController.selectionPending } returns MutableStateFlow(false)
         every { audioController.state } returns MutableStateFlow(
             PlayerState(queue = listOf(streamingTrack), queueIndex = 0, currentTrack = streamingTrack)
         )
@@ -85,7 +91,8 @@ class QueueMappingTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            ioDispatcher = testDispatcher
         )
 
         val serverEndpoint = PlaybackEndpoint(
@@ -110,7 +117,7 @@ class QueueMappingTest {
     }
 
     @Test
-    fun localTrackMapsToRemoteIdViaSearch() = runTest(testDispatcher) {
+    fun localTrackMapsToUniqueDigestViaSearch() = runTest(testDispatcher) {
         val linkClient = mockk<LinkClient>(relaxed = true)
         every { linkClient.baseUrl } returns "http://192.168.1.100:8400"
         coEvery { linkClient.search("Hotel California") } returns Result.success(
@@ -119,28 +126,12 @@ class QueueMappingTest {
                     id = "remote_hotel_california",
                     title = "Hotel California",
                     artist = "Eagles",
-                    duration = 390000
+                    duration = 390000,
+                    contentHash = "ab".repeat(32)
                 )
             )
         )
-        coEvery { linkClient.transferQueue(any()) } returns Result.success(
-            QueueTransferResponse(success = true, sessionId = "s_1")
-        )
-        coEvery { linkClient.sendPlaybackCommand(any()) } returns Result.success("ok")
-        coEvery { linkClient.getPlaybackState() } returnsMany listOf(
-            Result.success(org.michimusic.link.dto.PlaybackStateDto(playing = false)),
-            Result.success(org.michimusic.link.dto.PlaybackStateDto(
-                state = "playing", lifecycle = "playing", playing = true, queueIndex = 0,
-            )),
-        )
-        coEvery { linkClient.getQueue() } returnsMany listOf(
-            Result.success(org.michimusic.link.dto.QueueDto(tracks = emptyList(), currentIndex = -1)),
-            Result.success(org.michimusic.link.dto.QueueDto(
-                tracks = listOf(org.michimusic.link.dto.QueueTrackDto("remote_hotel_california", "Track")),
-                currentIndex = 0,
-                itemIds = listOf("item-1"),
-            )),
-        )
+        mockVerifiedTransfer(linkClient)
 
         val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
             override fun getClient(deviceId: String): LinkClient? = if (deviceId == "server_1") linkClient else null
@@ -152,10 +143,12 @@ class QueueMappingTest {
             title = "Hotel California",
             artist = "Eagles",
             duration = 390000,
-            source = TrackSource.LOCAL
+            source = TrackSource.LOCAL,
+            contentHash = "ab".repeat(32)
         )
 
         val audioController = mockk<AudioController>(relaxed = true)
+        every { audioController.selectionPending } returns MutableStateFlow(false)
         every { audioController.state } returns MutableStateFlow(
             PlayerState(queue = listOf(localTrack), queueIndex = 0, currentTrack = localTrack)
         )
@@ -169,7 +162,8 @@ class QueueMappingTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            ioDispatcher = testDispatcher
         )
 
         val serverEndpoint = PlaybackEndpoint(
@@ -194,33 +188,12 @@ class QueueMappingTest {
         val linkClient = mockk<LinkClient>(relaxed = true)
         every { linkClient.baseUrl } returns "http://192.168.1.100:8400"
         coEvery { linkClient.search("Track A") } returns Result.success(
-            listOf(TrackResponseDto(id = "remote_A", title = "Track A"))
+            listOf(TrackResponseDto(id = "remote_A", title = "Track A", contentHash = "aa".repeat(32)))
         )
         coEvery { linkClient.search("Track C") } returns Result.success(
-            listOf(TrackResponseDto(id = "remote_C", title = "Track C"))
+            listOf(TrackResponseDto(id = "remote_C", title = "Track C", contentHash = "cc".repeat(32)))
         )
-        coEvery { linkClient.transferQueue(any()) } returns Result.success(
-            QueueTransferResponse(success = true, sessionId = "s_1")
-        )
-        coEvery { linkClient.sendPlaybackCommand(any()) } returns Result.success("ok")
-        coEvery { linkClient.getPlaybackState() } returnsMany listOf(
-            Result.success(org.michimusic.link.dto.PlaybackStateDto(playing = false)),
-            Result.success(org.michimusic.link.dto.PlaybackStateDto(
-                state = "playing", lifecycle = "playing", playing = true, queueIndex = 1,
-            )),
-        )
-        coEvery { linkClient.getQueue() } returnsMany listOf(
-            Result.success(org.michimusic.link.dto.QueueDto(tracks = emptyList(), currentIndex = -1)),
-            Result.success(org.michimusic.link.dto.QueueDto(
-                tracks = listOf(
-                    org.michimusic.link.dto.QueueTrackDto("remote_A", "Track A"),
-                    org.michimusic.link.dto.QueueTrackDto("streaming_B", "Track B"),
-                    org.michimusic.link.dto.QueueTrackDto("remote_C", "Track C"),
-                ),
-                currentIndex = 1,
-                itemIds = listOf("item-1", "item-2", "item-3"),
-            )),
-        )
+        mockVerifiedTransfer(linkClient)
 
         val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
             override fun getClient(deviceId: String): LinkClient? = if (deviceId == "server_1") linkClient else null
@@ -228,12 +201,13 @@ class QueueMappingTest {
         connectionManager.updateState("server_1", SyncConnectionState.CONNECTED)
 
         val queue = listOf(
-            Track(id = "local_A", title = "Track A", source = TrackSource.LOCAL),
-            Track(id = "streaming_B", title = "Track B", source = TrackSource.STREAMING),
-            Track(id = "local_C", title = "Track C", source = TrackSource.LOCAL)
+            Track(id = "local_A", title = "Track A", source = TrackSource.LOCAL, contentHash = "aa".repeat(32)),
+            Track(id = "streaming_B", title = "Track B", source = TrackSource.STREAMING, sourceId = "server_1"),
+            Track(id = "local_C", title = "Track C", source = TrackSource.LOCAL, contentHash = "cc".repeat(32))
         )
 
         val audioController = mockk<AudioController>(relaxed = true)
+        every { audioController.selectionPending } returns MutableStateFlow(false)
         every { audioController.state } returns MutableStateFlow(
             PlayerState(queue = queue, queueIndex = 1, currentTrack = queue[1])
         )
@@ -247,7 +221,8 @@ class QueueMappingTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            ioDispatcher = testDispatcher
         )
 
         val serverEndpoint = PlaybackEndpoint(
@@ -259,14 +234,10 @@ class QueueMappingTest {
         )
 
         var handoffResult = false
-        var handoffMessage = ""
-        manager.handoffTo(serverEndpoint) { success, message ->
-            handoffResult = success
-            handoffMessage = message
-        }
+        manager.handoffTo(serverEndpoint) { success, _ -> handoffResult = success }
         testDispatcher.scheduler.advanceUntilIdle()
 
-        assertTrue(handoffMessage, handoffResult)
+        assertTrue(handoffResult)
         // Verify Track B was NOT searched
         coVerify(exactly = 0) { linkClient.search("Track B") }
         // Verify transferred queue in exact order
@@ -290,11 +261,12 @@ class QueueMappingTest {
         connectionManager.updateState("server_1", SyncConnectionState.CONNECTED)
 
         val queue = listOf(
-            Track(id = "local_1", title = "Rare Vinyl Track", source = TrackSource.LOCAL)
+            Track(id = "local_1", title = "Rare Vinyl Track", source = TrackSource.LOCAL, contentHash = "ab".repeat(32))
         )
 
         val audioController = mockk<AudioController>(relaxed = true)
-        every { audioController.state } returns MutableStateFlow(PlayerState(queue = queue, queueIndex = 0))
+        every { audioController.selectionPending } returns MutableStateFlow(false)
+        every { audioController.state } returns MutableStateFlow(PlayerState(queue = queue, queueIndex = 0, currentTrack = queue[0]))
 
         val linkDiscovery = mockk<LinkDiscovery>(relaxed = true)
         every { linkDiscovery.peers } returns MutableStateFlow(emptyMap())
@@ -305,7 +277,8 @@ class QueueMappingTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            ioDispatcher = testDispatcher
         )
 
         val serverEndpoint = PlaybackEndpoint(
@@ -324,8 +297,8 @@ class QueueMappingTest {
         }
         testDispatcher.scheduler.advanceUntilIdle()
 
-        assertFalse("Handoff debe fallar si un track local no se encuentra", handoffResult)
-        assertTrue(resultMessage.contains("algunas pistas locales no existen"))
+        assertFalse("Handoff debe fallar si un track local no se puede verificar", handoffResult)
+        assertTrue(resultMessage.contains("No se pudo verificar"))
         coVerify(exactly = 0) { linkClient.transferQueue(any()) }
     }
 
@@ -346,11 +319,13 @@ class QueueMappingTest {
             id = "content://media/external/audio/media/12345",
             title = "Secret Local Song",
             source = TrackSource.STREAMING,
+            sourceId = "server_1",
             filepath = "content://media/external/audio/media/12345"
         )
 
         val audioController = mockk<AudioController>(relaxed = true)
-        every { audioController.state } returns MutableStateFlow(PlayerState(queue = listOf(leakedTrack), queueIndex = 0))
+        every { audioController.selectionPending } returns MutableStateFlow(false)
+        every { audioController.state } returns MutableStateFlow(PlayerState(queue = listOf(leakedTrack), queueIndex = 0, currentTrack = leakedTrack))
 
         val linkDiscovery = mockk<LinkDiscovery>(relaxed = true)
         every { linkDiscovery.peers } returns MutableStateFlow(emptyMap())
@@ -361,7 +336,8 @@ class QueueMappingTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            ioDispatcher = testDispatcher
         )
 
         val serverEndpoint = PlaybackEndpoint(

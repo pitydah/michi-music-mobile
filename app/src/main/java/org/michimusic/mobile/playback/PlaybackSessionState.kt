@@ -79,22 +79,6 @@ data class PlaybackSessionState(
     val duration: Long = 0L,
     val queue: List<Track> = emptyList(),
     val queueIndex: Int = -1,
-    /** R1.4 queue-item instance ids, parallel to [queue]. Empty when unknown. */
-    val queueItemIds: List<String> = emptyList(),
-    /** Monotonic producer queue version used for stale-update fencing. */
-    val remoteQueueVersion: Long = 0L,
-    /** Version 0 is a real producer value; absence is a separate fact. */
-    val remoteQueueVersionKnown: Boolean = false,
-    /** R1.5 optimistic precondition identities, never inferred from URL. */
-    val remoteQueueId: String = "",
-    val remoteServerBootId: String = "",
-    val remoteMuted: Boolean = false,
-    val remotePreviousVolume: Int? = null,
-    val queueDegraded: Boolean = false,
-    val queueDegradedReason: String? = null,
-    /** Server playback generation; never used to infer a local track. */
-    val remotePlaybackGeneration: Long = 0L,
-    val remoteLifecycle: String = "",
     val repeatMode: Int = 0, // 0 = off, 1 = all, 2 = one
     val shuffleMode: Int = 0, // 0 = off, 1 = all
     val isRemoteActive: Boolean = false,
@@ -104,4 +88,5 @@ data class PlaybackSessionState(
     val lastTransitionIntent: PlaybackTransitionIntent? = null,
     val rtpMetrics: RtpMetrics? = null,
     val lastRemoteCommand: RemoteCommandRecord? = null,
+    val ui9QueueRevision: org.michimusic.link.dto.UI9QueueRevision? = null,
 )

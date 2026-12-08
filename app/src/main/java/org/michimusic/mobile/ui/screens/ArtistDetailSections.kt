@@ -236,11 +236,15 @@ internal fun ArtistDetailSectionHeader(name: String, count: Int? = null) {
 internal fun ArtistDetailTrackRow(
     track: Track, albumTitle: String, isPlayable: Boolean, onClick: () -> Unit,
 ) {
+    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(
+        ui9RenderedTrackEvidence(track), isPlayable,
+    )
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .clickable(enabled = isPlayable, role = Role.Button, onClick = onClick)
+                .then(guard.modifier)
+                .clickable(enabled = isPlayable, role = Role.Button, onClick = { guard.dispatch(onClick) })
                 .semantics(mergeDescendants = true) {
                     contentDescription = if (isPlayable)
                         "Reproducir ${track.title} · ${albumTitle.ifBlank { "Álbum desconocido" }}"

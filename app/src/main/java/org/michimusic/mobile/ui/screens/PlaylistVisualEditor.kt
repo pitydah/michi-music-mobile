@@ -5,9 +5,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +86,8 @@ internal fun PlaylistVisualEditorDialog(
     errorMessage: String?,
     onDismiss: () -> Unit,
     onConfirm: (PlaylistVisualEditRequest) -> Unit,
+    canSubmit: Boolean = true,
+    onConfirmWithOutcome: ((PlaylistVisualEditRequest, (org.michimusic.mobile.playback.UI9ResultFeedback?) -> Unit) -> Unit)? = null,
 ) {
     var coverPick by remember(visual) { mutableStateOf<Uri?>(null) }
     var coverRemove by remember(visual) { mutableStateOf(false) }
@@ -101,18 +107,27 @@ internal fun PlaylistVisualEditorDialog(
         mutableFloatStateOf(safePlaylistBannerFocal(visual.bannerFocalY))
     }
     var bannerScale by remember(visual) { mutableFloatStateOf(safePlaylistScale(visual.bannerScale)) }
-    var adjustingCover by remember { mutableStateOf(false) }
-    var adjustingBanner by remember { mutableStateOf(false) }
+    var adjustingCover by remember(visual) { mutableStateOf(false) }
+    var adjustingBanner by remember(visual) { mutableStateOf(false) }
+    val editRevision = remember(visual) { Any() }
+    val latestRevision by rememberUpdatedState(editRevision)
+    val latestSaving by rememberUpdatedState(isSaving)
+    var coverPickerRevision by remember { mutableStateOf<Any?>(null) }
+    var bannerPickerRevision by remember { mutableStateOf<Any?>(null) }
 
     val coverPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
+        val accepted = coverPickerRevision === latestRevision && !latestSaving
+        coverPickerRevision = null
+        if (uri != null && accepted) {
             coverPick = uri
             coverRemove = false
             adjustingCover = true
         }
     }
     val bannerPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
+        val accepted = bannerPickerRevision === latestRevision && !latestSaving
+        bannerPickerRevision = null
+        if (uri != null && accepted) {
             bannerPick = uri
             bannerRemove = false
             adjustingBanner = true
@@ -222,11 +237,18 @@ internal fun PlaylistVisualEditorDialog(
                     hasImage = coverHasImage,
                     isRemoving = coverRemove,
                     adjusting = adjustingCover,
+                    enabled = !isSaving,
+                    gestureRevision = editRevision,
                     focalX = coverFocalX,
                     focalY = coverFocalY,
                     scale = coverScale,
                     onAdjustingChange = { adjustingCover = it },
-                    onPick = { coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onPick = {
+                        if (!latestSaving && coverPickerRevision == null && bannerPickerRevision == null) {
+                            coverPickerRevision = editRevision
+                            coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                    },
                     onRemove = {
                         coverPick = null
                         coverRemove = true
@@ -256,11 +278,18 @@ internal fun PlaylistVisualEditorDialog(
                     hasImage = bannerHasImage,
                     isRemoving = bannerRemove,
                     adjusting = adjustingBanner,
+                    enabled = !isSaving,
+                    gestureRevision = editRevision,
                     focalX = bannerFocalX,
                     focalY = bannerFocalY,
                     scale = bannerScale,
                     onAdjustingChange = { adjustingBanner = it },
-                    onPick = { bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onPick = {
+                        if (!latestSaving && coverPickerRevision == null && bannerPickerRevision == null) {
+                            bannerPickerRevision = editRevision
+                            bannerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }
+                    },
                     onRemove = {
                         bannerPick = null
                         bannerRemove = true
@@ -324,9 +353,15 @@ internal fun PlaylistVisualEditorDialog(
                     ) {
                         Text("Cancelar")
                     }
+                    val admitOutcome = org.michimusic.mobile.ui.components.rememberUI9OutcomeAdmission()
                     Button(
-                        onClick = { if (!isSaving) onConfirm(request()) },
-                        enabled = !isSaving,
+                        onClick = {
+                            if (!isSaving && canSubmit) {
+                                if (onConfirmWithOutcome != null) onConfirmWithOutcome(request(), admitOutcome())
+                                else onConfirm(request())
+                            }
+                        },
+                        enabled = !isSaving && canSubmit,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = PrimaryPinkContainer,
@@ -353,13 +388,16 @@ internal fun PlaylistVisualEditorDialog(
 }
 
 @Composable
-private fun PlaylistVisualFieldEditor(
+@OptIn(ExperimentalLayoutApi::class)
+internal fun PlaylistVisualFieldEditor(
     label: String,
     tagPrefix: String,
     imageModel: Any?,
     hasImage: Boolean,
     isRemoving: Boolean,
     adjusting: Boolean,
+    enabled: Boolean,
+    gestureRevision: Any,
     focalX: Float,
     focalY: Float,
     scale: Float,
@@ -373,6 +411,13 @@ private fun PlaylistVisualFieldEditor(
     onScaleChange: (Float) -> Unit,
     onReset: () -> Unit,
 ) {
+    val latestFieldRevision by rememberUpdatedState(gestureRevision)
+    val latestFieldModel by rememberUpdatedState(imageModel)
+    val latestFieldEnabled by rememberUpdatedState(enabled && hasImage && !isRemoving && adjusting)
+    val latestScaleChange by rememberUpdatedState(onScaleChange)
+    val latestXChange by rememberUpdatedState(onFocalXChange)
+    val latestYChange by rememberUpdatedState(onFocalYChange)
+    fun fieldCurrent() = latestFieldEnabled && latestFieldRevision === gestureRevision && latestFieldModel == imageModel
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -400,6 +445,8 @@ private fun PlaylistVisualFieldEditor(
         PlaylistVisualPreview(
             imageModel = imageModel,
             adjusting = adjusting,
+            gestureEnabled = enabled && hasImage && !isRemoving,
+            gestureRevision = gestureRevision,
             focalX = focalX,
             focalY = focalY,
             scale = scale,
@@ -409,13 +456,14 @@ private fun PlaylistVisualFieldEditor(
             testTag = "${tagPrefix}_preview",
         )
         Spacer(Modifier.height(8.dp))
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             OutlinedButton(
                 onClick = onPick,
+                enabled = enabled,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("${tagPrefix}_pick"),
@@ -430,7 +478,7 @@ private fun PlaylistVisualFieldEditor(
             }
             TextButton(
                 onClick = { onAdjustingChange(!adjusting) },
-                enabled = hasImage,
+                enabled = enabled && hasImage && !isRemoving,
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .testTag("${tagPrefix}_adjust"),
@@ -446,6 +494,7 @@ private fun PlaylistVisualFieldEditor(
             if (isRemoving) {
                 TextButton(
                     onClick = onUndoRemove,
+                    enabled = enabled,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("${tagPrefix}_undo_remove"),
@@ -453,7 +502,7 @@ private fun PlaylistVisualFieldEditor(
             } else {
                 TextButton(
                     onClick = onRemove,
-                    enabled = hasImage,
+                    enabled = enabled && hasImage,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("${tagPrefix}_remove"),
@@ -481,7 +530,8 @@ private fun PlaylistVisualFieldEditor(
             }
             Slider(
                 value = scale,
-                onValueChange = { onScaleChange(it) },
+                onValueChange = { if (fieldCurrent()) latestScaleChange(it) },
+                enabled = enabled && hasImage && !isRemoving,
                 valueRange = 1f..3f,
                 colors = SliderDefaults.colors(
                     thumbColor = PrimaryPinkContainer,
@@ -490,6 +540,8 @@ private fun PlaylistVisualFieldEditor(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = "$label: Zoom" }
                     .testTag("${tagPrefix}_scale"),
             )
             Text(
@@ -500,7 +552,8 @@ private fun PlaylistVisualFieldEditor(
             )
             Slider(
                 value = focalX,
-                onValueChange = { onFocalXChange(it) },
+                onValueChange = { if (fieldCurrent()) latestXChange(it) },
+                enabled = enabled && hasImage && !isRemoving,
                 valueRange = 0f..1f,
                 colors = SliderDefaults.colors(
                     thumbColor = PrimaryPinkContainer,
@@ -509,6 +562,8 @@ private fun PlaylistVisualFieldEditor(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = "$label: Encuadre horizontal" }
                     .testTag("${tagPrefix}_focal_x"),
             )
             Text(
@@ -518,7 +573,8 @@ private fun PlaylistVisualFieldEditor(
             )
             Slider(
                 value = focalY,
-                onValueChange = { onFocalYChange(it) },
+                onValueChange = { if (fieldCurrent()) latestYChange(it) },
+                enabled = enabled && hasImage && !isRemoving,
                 valueRange = 0f..1f,
                 colors = SliderDefaults.colors(
                     thumbColor = PrimaryPinkContainer,
@@ -527,6 +583,8 @@ private fun PlaylistVisualFieldEditor(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = "$label: Encuadre vertical" }
                     .testTag("${tagPrefix}_focal_y"),
             )
             Row(
@@ -542,6 +600,7 @@ private fun PlaylistVisualFieldEditor(
                 )
                 TextButton(
                     onClick = onReset,
+                    enabled = enabled,
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("${tagPrefix}_reset"),
@@ -552,9 +611,11 @@ private fun PlaylistVisualFieldEditor(
 }
 
 @Composable
-private fun PlaylistVisualPreview(
+internal fun PlaylistVisualPreview(
     imageModel: Any?,
     adjusting: Boolean,
+    gestureEnabled: Boolean,
+    gestureRevision: Any,
     focalX: Float,
     focalY: Float,
     scale: Float,
@@ -565,6 +626,13 @@ private fun PlaylistVisualPreview(
 ) {
     var failed by remember(imageModel) { mutableStateOf(false) }
     val safeScale = safePlaylistScale(scale)
+    val canDrag = adjusting && gestureEnabled && imageModel != null && !failed && !isRemoving
+    val latestCanDrag by rememberUpdatedState(canDrag)
+    val latestModel by rememberUpdatedState(imageModel)
+    val latestRevision by rememberUpdatedState(gestureRevision)
+    val latestScale by rememberUpdatedState(safeScale)
+    val latestDelta by rememberUpdatedState(onFocalDelta)
+    val gestureAuthority = org.michimusic.mobile.ui.components.rememberUI9GestureAuthority()
     val alignment = playlistFocalAlignment(focalX, focalY)
     val origin = TransformOrigin(
         safePlaylistBannerFocal(focalX),
@@ -580,17 +648,15 @@ private fun PlaylistVisualPreview(
             .background(Brush.linearGradient(listOf(AeroGraphite, SurfaceObsidian)))
             .border(0.65.dp, PureWhite.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
             .then(
-                if (adjusting && imageModel != null) {
-                    Modifier.pointerInput(imageModel, safeScale) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            if (size.width > 0 && size.height > 0) {
-                                onFocalDelta(
-                                    -dragAmount.x / size.width / safeScale,
-                                    -dragAmount.y / size.height / safeScale,
-                                )
-                            }
-                        }
+                if (canDrag) {
+                    // Zoom and callback changes are not gesture identities.
+                    Modifier.pointerInput(imageModel, gestureRevision, gestureAuthority) {
+                        ui9DetectPlaylistFrameDrag(
+                            current = { latestCanDrag && latestModel == imageModel && latestRevision === gestureRevision },
+                            authority = gestureAuthority,
+                            scale = { latestScale },
+                            onDelta = { dx, dy -> latestDelta(dx, dy) },
+                        )
                     }
                 } else {
                     Modifier

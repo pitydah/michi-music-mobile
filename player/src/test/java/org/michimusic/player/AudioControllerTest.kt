@@ -41,17 +41,12 @@ class AudioControllerTest {
     }
 
     @Test
-    fun `playQueue sends the canonical LibraryProvider song mediaId, not the raw track id`() {
-        val mediaControllerMock = mockk<MediaController>(relaxed = true)
-        val audioController = controllerWithMockedSession(mediaControllerMock)
-        val track = Track(id = "local_1000258014", title = "Test Song")
-
-        audioController.playQueue(listOf(track))
-
-        val itemsSlot = slot<List<MediaItem>>()
-        verify { mediaControllerMock.setMediaItems(capture(itemsSlot), 0, 0L) }
-
-        val sentMediaId = itemsSlot.captured.single().mediaId
+    fun `selection transport sends the canonical LibraryProvider song mediaId, not the raw track id`() {
+        val track = Track(id = "local_1000258014", title = "Test Song", filepath = "content://ui9/song")
+        val entries = ui9SelectionEntries(listOf(track))
+        val item = ui9SelectionItems(entries).single()
+        assertEquals(entries.single().entryId, ui9Occurrence(item))
+        val sentMediaId = item.mediaId
         assertEquals(LibraryProvider.buildSongId("local_1000258014"), sentMediaId)
         assertEquals("song/local_1000258014", sentMediaId)
         // This is exactly the format LibraryProvider.resolveForPlayback/extractSongId expect;
@@ -60,90 +55,32 @@ class AudioControllerTest {
     }
 
     @Test
-    fun `addToQueue also sends the canonical LibraryProvider song mediaId`() {
-        val mediaControllerMock = mockk<MediaController>(relaxed = true)
-        val audioController = controllerWithMockedSession(mediaControllerMock)
-        val track = Track(id = "local_999", title = "Another Song")
-
-        audioController.addToQueue(track)
-
-        val itemSlot = slot<MediaItem>()
-        verify { mediaControllerMock.addMediaItem(capture(itemSlot)) }
-
-        assertEquals("song/local_999", itemSlot.captured.mediaId)
+    fun `insert request builds canonical song identity`() {
+        val track = Track(id = "local_999", title = "Another Song", filepath = "content://ui9/999")
+        val entry = ui9SelectionEntries(listOf(track)).single()
+        val item = ui9SelectionItems(listOf(entry)).single()
+        assertEquals("song/local_999", item.mediaId)
+        assertEquals(entry.entryId, ui9Occurrence(item))
     }
 
     @Test
-    fun `pending move command with duplicate tracks targets exact index instance`() {
+    fun `disconnected move and remove are rejected instead of replayed by ID`() {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val scope = CoroutineScope(Dispatchers.Unconfined)
-        val audioController = AudioController(context, scope)
-
-        // Avoid SessionToken resolution failure in test environment
-        val connectField = AudioController::class.java.getDeclaredField("connectStarted")
-        connectField.isAccessible = true
-        connectField.set(audioController, true)
-
-        val trackA1 = Track(id = "track_dup", title = "Duplicate A")
-        val trackB = Track(id = "track_other", title = "Other B")
-        val trackA2 = Track(id = "track_dup", title = "Duplicate A")
-
-        // Set state before connection
-        val stateField = AudioController::class.java.getDeclaredField("_state")
-        stateField.isAccessible = true
-        val stateFlow = stateField.get(audioController) as kotlinx.coroutines.flow.MutableStateFlow<PlayerState>
-        stateFlow.value = PlayerState(queue = listOf(trackA1, trackB, trackA2))
-
-        // When mediaController is null, moveQueueItem buffers pending command with fromIndex=2
-        audioController.moveQueueItem(fromIndex = 2, toIndex = 0)
-
-        // Mock MediaController and inject it
-        val mediaControllerMock = mockk<MediaController>(relaxed = true)
+        val audioController = AudioController(context, CoroutineScope(Dispatchers.Unconfined))
+        val track = Track(id = "dup", title = "Duplicate", filepath = "content://ui9/dup")
+        val entries = ui9SelectionEntries(listOf(track, track))
+        val field = AudioController::class.java.getDeclaredField("_state")
+        field.isAccessible = true
+        val state = field.get(audioController) as kotlinx.coroutines.flow.MutableStateFlow<PlayerState>
+        state.value = PlayerState(queue = listOf(track, track), queueEntries = entries, queueIndex = 0)
+        audioController.moveQueueItem(1, 0)
+        audioController.removeFromQueue(1)
+        assertEquals(entries, state.value.queueEntries)
+        org.junit.Assert.assertNotNull(state.value.lastError)
+        val ctrl = mockk<MediaController>(relaxed = true)
         val ctrlField = AudioController::class.java.getDeclaredField("mediaController")
         ctrlField.isAccessible = true
-        ctrlField.set(audioController, mediaControllerMock)
-
-        // Execute pending commands
-        val executePendingMethod = AudioController::class.java.getDeclaredMethod("executePendingCommands")
-        executePendingMethod.isAccessible = true
-        executePendingMethod.invoke(audioController)
-
-        // Must move from index 2 to 0 (not index 0 to 0)
-        verify { mediaControllerMock.moveMediaItem(2, 0) }
-    }
-
-    @Test
-    fun `pending remove command with duplicate tracks targets exact index instance`() {
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val scope = CoroutineScope(Dispatchers.Unconfined)
-        val audioController = AudioController(context, scope)
-
-        val connectField = AudioController::class.java.getDeclaredField("connectStarted")
-        connectField.isAccessible = true
-        connectField.set(audioController, true)
-
-        val trackA1 = Track(id = "track_dup", title = "Duplicate A")
-        val trackB = Track(id = "track_other", title = "Other B")
-        val trackA2 = Track(id = "track_dup", title = "Duplicate A")
-
-        val stateField = AudioController::class.java.getDeclaredField("_state")
-        stateField.isAccessible = true
-        val stateFlow = stateField.get(audioController) as kotlinx.coroutines.flow.MutableStateFlow<PlayerState>
-        stateFlow.value = PlayerState(queue = listOf(trackA1, trackB, trackA2))
-
-        // Buffers remove for the second duplicate at index 2
-        audioController.removeFromQueue(index = 2)
-
-        val mediaControllerMock = mockk<MediaController>(relaxed = true)
-        val ctrlField = AudioController::class.java.getDeclaredField("mediaController")
-        ctrlField.isAccessible = true
-        ctrlField.set(audioController, mediaControllerMock)
-
-        val executePendingMethod = AudioController::class.java.getDeclaredMethod("executePendingCommands")
-        executePendingMethod.isAccessible = true
-        executePendingMethod.invoke(audioController)
-
-        // Must remove index 2 (not index 0)
-        verify { mediaControllerMock.removeMediaItem(2) }
+        ctrlField.set(audioController, ctrl)
+        verify(exactly = 0) { ctrl.moveMediaItem(any(), any()); ctrl.removeMediaItem(any()) }
     }
 }

@@ -41,6 +41,7 @@ fun CachedTrack.toTrack(): Track = Track(
         else -> TrackSource.LOCAL
     },
     sourceId = sourceId,
+    playbackCatalogRevision = metadataRevision,
 )
 
 /**

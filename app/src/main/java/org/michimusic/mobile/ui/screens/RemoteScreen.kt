@@ -91,27 +91,61 @@ fun RemoteScreen(
     viewModel: RemoteViewModel = koinViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    var handoffMessage by remember { mutableStateOf<String?>(null) }
-
+    var handoffReceipt by remember(viewModel) { mutableStateOf<org.michimusic.mobile.playback.UI9HandoffReceipt?>(null) }
+    val handoffOwner = remember(viewModel) { org.michimusic.mobile.playback.UI9NoticeLease() }
+    var handoffAttempt by remember(viewModel) { mutableStateOf<org.michimusic.mobile.playback.UI9NoticeLease.Attempt?>(null) }
+    var handoffAdmissionEpoch by remember(viewModel) { mutableStateOf<Long?>(null) }
+    var handoffTimedOutEpoch by remember(viewModel) { mutableStateOf<Long?>(null) }
+    val reserveHandoffFeedback = org.michimusic.mobile.ui.components.rememberUI9OutcomeAdmission()
+    androidx.compose.runtime.DisposableEffect(handoffOwner) {
+        onDispose { handoffOwner.retire() }
+    }
+    LaunchedEffect(handoffAttempt) {
+        val attempt = handoffAttempt ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(15_000L)
+        if (handoffOwner.finish(attempt)) {
+            handoffAttempt = null
+            handoffReceipt = null
+            handoffTimedOutEpoch = handoffAdmissionEpoch?.takeIf { it == viewModel.handoffEpoch() }
+        }
+    }
     LaunchedEffect(Unit) {
         viewModel.connectIfNeeded()
     }
 
+    val displayedSeekTarget = state.seekTarget
     RemoteScreenContent(
         state = state,
         onNavigateToSync = onNavigateToSync,
         onBack = onBack,
-        onPlayPause = { viewModel.togglePlayPause() },
-        onSkipPrevious = { viewModel.previous() },
-        onSkipNext = { viewModel.next() },
-        onSeek = { posSec -> viewModel.seek((posSec * 1000).toLong()) },
+        onPlayPause = { viewModel.transportIfCurrent(state.transportStamp, org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE, state.playerState.effectiveState == "playing") },
+        onSkipPrevious = { viewModel.transportIfCurrent(state.transportStamp, org.michimusic.mobile.playback.UI9TransportAction.PREVIOUS) },
+        onSkipNext = { viewModel.transportIfCurrent(state.transportStamp, org.michimusic.mobile.playback.UI9TransportAction.NEXT) },
+        onSeek = { posSec -> viewModel.seekIfCurrent(displayedSeekTarget, posSec) },
         onHandoff = {
-            viewModel.handoffToLocal { _, msg ->
-                handoffMessage = msg
+            if (handoffAttempt == null) {
+                val attempt = handoffOwner.begin()
+                handoffAttempt = attempt
+                handoffReceipt = null
+                handoffAdmissionEpoch = viewModel.handoffEpoch() + 1L
+                handoffTimedOutEpoch = null
+                val finish = reserveHandoffFeedback()
+                viewModel.handoffToLocalWithReceipt { receipt ->
+                    if (handoffOwner.finish(attempt)) {
+                        handoffAttempt = null
+                        if (viewModel.handoffReceiptCurrent(receipt)) {
+                            handoffReceipt = receipt
+                            finish(viewModel.handoffReceiptFeedback(receipt))
+                        } else finish(null)
+                    } else finish(null)
+                }
             }
         },
-        handoffMessage = handoffMessage,
+        handoffMessage = if (handoffAttempt != null) "Traspaso en curso; resultado pendiente"
+            else if (handoffTimedOutEpoch == viewModel.handoffEpoch()) "Traspaso no confirmado; comprueba el reproductor activo"
+            else handoffReceipt?.takeIf(viewModel::handoffReceiptCurrent)?.message,
         modifier = modifier,
+        transportAvailable = state.transportStamp != null,
     )
 }
 
@@ -127,6 +161,7 @@ fun RemoteScreenContent(
     onHandoff: () -> Unit,
     handoffMessage: String?,
     modifier: Modifier = Modifier,
+    transportAvailable: Boolean = state.connected,
 ) {
     val isConnected = state.connState == RemoteConnectionState.CONNECTED
     val playerState = state.playerState
@@ -348,22 +383,22 @@ fun RemoteScreenContent(
                     // Pending Command Banner
                     // Do not keep a zero-height lazy item after a pending command;
                     // otherwise Arrangement.spacedBy would leave a permanent gap.
-                    if (state.pendingCommand) {
+                    if (state.pendingCommand || state.pendingCommandMessage != null) {
                         item(key = "remote_pending_command") {
                             org.michimusic.mobile.ui.motion.AeroPendingReveal(visible = true) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(AmberPendingBg)
-                                    .border(0.75.dp, AmberPendingBorder, RoundedCornerShape(12.dp))
+                                    .background(if (state.pendingCommand) AmberPendingBg else androidx.compose.ui.graphics.Color.Transparent)
+                                    .border(0.75.dp, if (state.pendingCommand) AmberPendingBorder else TextMuted.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Box(
+                                    if (state.pendingCommand) Box(
                                         modifier = Modifier
                                             .size(8.dp)
                                             .clip(CircleShape)
@@ -371,7 +406,8 @@ fun RemoteScreenContent(
                                     )
                                     Text(
                                         text = state.pendingCommandMessage ?: "Orden pendiente; espera confirmación",
-                                        color = AmberPendingColor,
+                                        modifier = Modifier.then(org.michimusic.mobile.ui.components.ui9LiveStatusModifier()),
+                                        color = if (state.pendingCommand) AmberPendingColor else TextMuted,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -492,6 +528,8 @@ fun RemoteScreenContent(
                             GradientProgressBar(
                                 currentValue = positionSeconds,
                                 maxValue = durationSeconds,
+                                gestureIdentity = state.seekTarget,
+                                seekEnabled = isConnected && state.seekTarget != null,
                                 onSeek = onSeek,
                                 trackHeight = 6.dp,
                                 showThumb = true,
@@ -499,41 +537,41 @@ fun RemoteScreenContent(
 
                             Spacer(Modifier.height(4.dp))
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
                             ) {
-                                Text(
-                                    text = formatTimeSeconds(positionSeconds),
-                                    color = TextMuted,
-                                    fontSize = 12.sp,
-                                )
-                                Text(
-                                    text = if (durationSeconds > 0f) {
-                                        formatRemainingTimeSeconds(positionSeconds, durationSeconds)
-                                    } else {
-                                        "--:--"
-                                    },
-                                    color = TextMuted,
-                                    fontSize = 12.sp,
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = formatTimeSeconds(positionSeconds),
+                                        color = TextMuted,
+                                        fontSize = 12.sp,
+                                    )
+                                    Text(
+                                        text = if (durationSeconds > 0f) {
+                                            formatRemainingTimeSeconds(positionSeconds, durationSeconds)
+                                        } else {
+                                            "--:--"
+                                        },
+                                        color = TextMuted,
+                                        fontSize = 12.sp,
+                                    )
+                                }
                             }
                         }
                     }
 
                     // Naked Transport Controls (Pure naked pictograms, no circular ripple discs/rings)
                     item {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        org.michimusic.mobile.ui.components.UI9RemoteTransportSlots {
                             MichiIconAction(
                                 icon = Icons.Filled.SkipPrevious,
                                 contentDescription = "Pista anterior",
                                 onClick = onSkipPrevious,
+                                enabled = isConnected && transportAvailable,
+                                gestureIdentity = state.transportStamp,
                                 tint = PureWhite,
                                 iconSize = 34.dp,
                                 minTargetSize = 48.dp,
@@ -544,6 +582,8 @@ fun RemoteScreenContent(
                                 icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = if (isPlaying) "Pausar" else "Reproducir",
                                 onClick = onPlayPause,
+                                enabled = isConnected && transportAvailable,
+                                gestureIdentity = state.transportStamp,
                                 tint = PureWhite,
                                 iconSize = 56.dp,
                                 minTargetSize = 72.dp,
@@ -554,6 +594,8 @@ fun RemoteScreenContent(
                                 icon = Icons.Filled.SkipNext,
                                 contentDescription = "Pista siguiente",
                                 onClick = onSkipNext,
+                                enabled = isConnected && transportAvailable,
+                                gestureIdentity = state.transportStamp,
                                 tint = PureWhite,
                                 iconSize = 34.dp,
                                 minTargetSize = 48.dp,

@@ -5,6 +5,10 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import org.michimusic.mobile.ui.components.LocalUI9TouchScope
+import org.michimusic.mobile.ui.components.rememberUI9WindowScope
+import org.michimusic.mobile.ui.components.ui9ObserveTouch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
@@ -60,10 +64,13 @@ fun AeroFloatingSurface(
     shape: Shape = RoundedCornerShape(20.dp),
     content: @Composable () -> Unit,
 ) {
+    val touch = rememberUI9WindowScope()
+    CompositionLocalProvider(LocalUI9TouchScope provides touch) {
     AeroSurface(
         role = AeroSurfaceRole.Floating,
         finish = AeroFinish.Smoked,
         shape = shape,
-        modifier = modifier,
-    ) { content() }
+        modifier = modifier.ui9ObserveTouch(touch),
+    ) { org.michimusic.mobile.ui.components.UI9NativeWindowBoundary(touch); content() }
+    }
 }

@@ -3,9 +3,9 @@ package org.michimusic.mobile.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -25,7 +25,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -92,27 +91,44 @@ internal fun <T> MichiVinylCrate(
             displacement = 0f
         }
     }
+    val renderedEpoch = epoch
     fun requestStep(step: Int): Boolean {
-        if (cards.size < 2 || settling || dragging) return false
+        if (epoch != renderedEpoch || cards.size < 2 || settling || dragging || currentFront != frontKey || currentKeys != keys) return false
         val target = michiCardStepKey(currentCards, currentFront, currentItemKey, step)
             ?: return false
         if (target == currentFront) return false
-        currentSelect(target)
+        settling = true
+        val acceptedEpoch = ++epoch
+        try {
+            currentSelect(target)
+        } finally {
+            job?.cancel()
+            job = scope.launch {
+                androidx.compose.runtime.withFrameNanos { }
+                if (acceptedEpoch == epoch) settling = false
+            }
+        }
         return true
     }
 
+    val navigationAuthority = rememberUI9GestureAuthority()
     BoxWithConstraints(modifier = modifier.testTag("album_vinyl_stage"), contentAlignment = Alignment.Center) {
-        val available = minOf(maxWidth - 36.dp, maxHeight - 34.dp, 288.dp)
+        val available = minOf(maxWidth - 36.dp, maxHeight - 34.dp - (if (cards.size > 1) 48.dp else 0.dp), 288.dp)
         if (available < 132.dp) {
             CompactDeckFallback(
                 position = position + 1, count = cards.size, label = itemLabel(cards[position]),
-                circularArtwork = false, enabled = cards.size > 1 && !settling,
+                circularArtwork = false, enabled = cards.size > 1 && !settling && !dragging,
                 onPrevious = { requestStep(-1) }, onNext = { requestStep(1) },
-                onOpen = { currentOpen(cards[position]) },
+                onOpen = {
+                    if (!settling && !dragging && currentFront == frontKey && currentKeys == keys) {
+                        currentCards.singleOrNull { currentItemKey(it) == frontKey }?.let(currentOpen)
+                    }
+                },
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
             val heightPx = with(LocalDensity.current) { available.toPx() }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 modifier = Modifier.size(available, available + 34.dp).clipToBounds(),
                 contentAlignment = Alignment.BottomCenter,
@@ -122,38 +138,32 @@ internal fun <T> MichiVinylCrate(
                     val album = cards[michiCardPreviewIndex(position, depth, previewDirection, cards.size)]
                     val front = depth == 0
                     key(itemKey(album)) {
+                        val touchScope = LocalUI9TouchScope.current
+                        val gestureAuthority = rememberUI9GestureAuthority()
+                        fun blockContact() = !front || settling || currentFront != frontKey || currentKeys != keys
+                        val openGuard = rememberUI9RowGuard(listOf(frontKey, keys), !blockContact() && !dragging)
                         Box(
                             modifier = Modifier.size(available)
-                                .graphicsLayer {
-                                    val scale = 1f - (depth * 0.035f)
-                                    scaleX = scale
-                                    scaleY = scale
-                                    translationY = if (front) {
-                                        if (dragging) displacement else flight.value
-                                    } else (-depth * 18.dp.toPx())
-                                    shadowElevation = if (front) 4.dp.toPx() else 1.dp.toPx()
-                                }
                                 .zIndex((visibleCount - depth).toFloat())
                                 .then(
-                                    if (front && cards.size > 1) Modifier.pointerInput(keys, frontKey, heightPx) {
-                                        val tracker = VelocityTracker()
+                                    if (front && cards.size > 1) Modifier.pointerInput(keys, frontKey, heightPx, motionEnabled, gestureAuthority) {
                                         var token = MichiCardGestureToken(frontKey, keys, epoch)
                                         var didHaptic = false
-                                        detectVerticalDragGestures(
+                                        ui9DetectDeckDrag(
+                                            axis = UI9DeckAxis.VERTICAL,
+                                            authority = gestureAuthority,
+                                            canStart = { touchScope?.blocked != true && !settling && currentFront == frontKey && currentKeys == keys && heightPx > 0f },
                                             onDragStart = {
-                                                token = MichiCardGestureToken(currentFront, currentKeys, epoch)
-                                                dragging = !settling && heightPx > 0f
+                                                token = MichiCardGestureToken(frontKey, keys, epoch)
+                                                dragging = true
                                                 displacement = 0f
                                                 didHaptic = false
-                                                tracker.resetTracking()
                                             },
-                                            onVerticalDrag = { change, amount ->
+                                            onDrag = { amount ->
                                                 if (!dragging || settling || !michiCardGestureIsCurrent(
                                                         token, currentFront, currentKeys, epoch,
-                                                    )) return@detectVerticalDragGestures
-                                                change.consume()
+                                                    )) return@ui9DetectDeckDrag
                                                 displacement = (displacement + amount).coerceIn(-heightPx, heightPx)
-                                                tracker.addPosition(change.uptimeMillis, change.position)
                                                 if (!didHaptic && abs(displacement) >= heightPx * .20f) {
                                                     if (hapticsEnabled) haptics.performHapticFeedback(
                                                         HapticFeedbackType.LongPress,
@@ -161,16 +171,16 @@ internal fun <T> MichiVinylCrate(
                                                     didHaptic = true
                                                 }
                                             },
-                                            onDragEnd = {
-                                                if (!dragging) return@detectVerticalDragGestures
+                                            onDragEnd = { release ->
+                                                if (!dragging || settling) return@ui9DetectDeckDrag
                                                 dragging = false
                                                 if (!michiCardGestureIsCurrent(token, currentFront, currentKeys, epoch)) {
                                                     displacement = 0f
-                                                    return@detectVerticalDragGestures
+                                                    return@ui9DetectDeckDrag
                                                 }
-                                                val step = vinylCrateSwipeStep(
-                                                    displacement, tracker.calculateVelocity().y, heightPx,
-                                                )
+                                                val step = if (release.isDirectional(UI9DeckAxis.VERTICAL)) vinylCrateSwipeStep(
+                                                    release.dy, release.velocityY, heightPx,
+                                                ) else 0
                                                 val released = displacement
                                                 val currentToken = token
                                                 settling = true
@@ -187,13 +197,13 @@ internal fun <T> MichiVinylCrate(
                                                                 ),
                                                             )
                                                         } else flight.snapTo(0f)
-                                                        if (step != 0 && michiCardGestureIsCurrent(
+                                                        if (release.lifetimeCurrent() && step != 0 && michiCardGestureIsCurrent(
                                                                 currentToken, currentFront, currentKeys, epoch,
                                                             )) {
                                                             val target = michiCardStepKey(
                                                                 currentCards, currentToken.frontKey, currentItemKey, step,
                                                             )
-                                                            if (target != null) currentSelect(target)
+                                                            if (target != null && release.lifetimeCurrent()) currentSelect(target)
                                                         }
                                                     } catch (cancelled: CancellationException) {
                                                         throw cancelled
@@ -207,7 +217,12 @@ internal fun <T> MichiVinylCrate(
                                                 }
                                             },
                                             onDragCancel = {
+                                                if (!dragging) return@ui9DetectDeckDrag
                                                 dragging = false
+                                                if (!michiCardGestureIsCurrent(token, currentFront, currentKeys, epoch)) {
+                                                    displacement = 0f
+                                                    return@ui9DetectDeckDrag
+                                                }
                                                 epoch++
                                                 val cancellingEpoch = epoch
                                                 job?.cancel()
@@ -226,17 +241,33 @@ internal fun <T> MichiVinylCrate(
                                         )
                                     } else Modifier,
                                 )
-                                .then(if (front) Modifier.clickable(
+                                .graphicsLayer {
+                                    val scale = 1f - (depth * 0.035f)
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationY = if (front) {
+                                        if (dragging) displacement else flight.value
+                                    } else (-depth * 18.dp.toPx())
+                                    shadowElevation = if (front) 4.dp.toPx() else 1.dp.toPx()
+                                }
+                                .ui9DeckActivationGuard(blocked = ::blockContact, dragOwned = { front && dragging })
+                                .then(if (front) openGuard.modifier.clickable(
                                     enabled = !dragging && !settling,
                                     onClickLabel = "Abrir álbum ${itemLabel(album)}",
-                                ) { currentOpen(album) } else Modifier)
+                                ) {
+                                    if (!dragging && !settling && currentFront == frontKey && currentKeys == keys) {
+                                        openGuard.dispatch {
+                                            currentCards.singleOrNull { currentItemKey(it) == frontKey }?.let(currentOpen)
+                                        }
+                                    }
+                                } else Modifier)
                                 .then(if (front) Modifier.semantics {
                                     customActions = listOf(
-                                        CustomAccessibilityAction("Álbum siguiente") { requestStep(1) },
-                                        CustomAccessibilityAction("Álbum anterior") { requestStep(-1) },
+                                        CustomAccessibilityAction("Álbum siguiente") { gestureAuthority.semantic() && requestStep(1) },
+                                        CustomAccessibilityAction("Álbum anterior") { gestureAuthority.semantic() && requestStep(-1) },
                                     )
                                 } else Modifier)
-                                .then(if (front) Modifier else Modifier.clearAndSetSemantics {})
+                                .then(if (front && !settling && !dragging) Modifier else Modifier.clearAndSetSemantics {})
                                 .testTag(if (front) "album_vinyl_front" else "album_vinyl_back_$depth"),
                         ) {
                             // No title, year, count or artist may be composed inside any sleeve.
@@ -244,6 +275,15 @@ internal fun <T> MichiVinylCrate(
                         }
                     }
                 }
+            }
+            if (cards.size > 1) UI9DeckNavigationControls(
+                identity = listOf(frontKey, keys, epoch), position = position + 1, count = cards.size,
+                label = "Álbum", previousLabel = "Álbum anterior", nextLabel = "Álbum siguiente",
+                enabled = ui9DeckNavigationCurrent(frontKey, currentFront, keys, currentKeys, true, settling || dragging),
+                tag = "ui9_vinyl_deck_nav",
+                onPrevious = { if (navigationAuthority.captureLifetime() != null) requestStep(-1) },
+                onNext = { if (navigationAuthority.captureLifetime() != null) requestStep(1) },
+            )
             }
         }
     }

@@ -15,4 +15,10 @@ data class QueueEntry(
     val position: Int = 0,
     val canonicalTrackId: String = track.id,
     val locationId: String? = null,
+    /** Process-local observation; never persisted or serialized to another peer. */
+    @kotlinx.serialization.Transient val catalogRevision: String? = null,
+    /** Facts captured with the revision; avoid rehashing a whole queue on each observation. */
+    @kotlinx.serialization.Transient val catalogRevisionFacts: Pair<Long, String>? = null,
+    /** Frozen durable clock (including -1 absence), independent of a copied Track. */
+    @kotlinx.serialization.Transient val catalogIndexRevision: Long? = null,
 )

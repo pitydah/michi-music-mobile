@@ -113,4 +113,36 @@ class AeroHomeHeroCarouselTest {
         compose.onNodeWithTag("home_hero_page_indicator")
             .assertContentDescriptionEquals("Página 3 de 3")
     }
+
+    @Test fun replacementDuringPressDoesNotActivateAnotherItem() {
+        var currentItems by mutableStateOf(items)
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            MichiTheme {
+                AeroHomeHeroCarousel(currentItems, { opened += it.sourceId }, {}, {})
+            }
+        }
+        val button = compose.onNodeWithTag("m60_feature_play")
+        button.performTouchInput { down(center) }
+        compose.runOnIdle { currentItems = listOf(items[0].copy(sourceId = "replacement")) + items.drop(1) }
+        compose.waitForIdle()
+        button.performTouchInput { up() }
+        compose.runOnIdle { assertEquals(emptyList<String>(), opened) }
+        button.performClick()
+        compose.runOnIdle { assertEquals(listOf("replacement"), opened) }
+    }
+
+    @Test fun explicitPageNavigationDoesNotStartPlayback() {
+        var calls = 0
+        compose.setContent {
+            MichiTheme { AeroHomeHeroCarousel(items, { calls++ }, { calls++ }, { calls++ }) }
+        }
+        compose.onNodeWithTag("home_hero_next").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("home_hero_page_indicator").assertContentDescriptionEquals("Página 2 de 3")
+        compose.onNodeWithTag("home_hero_previous").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("home_hero_page_indicator").assertContentDescriptionEquals("Página 1 de 3")
+        compose.runOnIdle { assertEquals(0, calls) }
+    }
 }

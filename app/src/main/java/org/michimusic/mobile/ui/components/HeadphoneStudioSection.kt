@@ -1,6 +1,9 @@
 package org.michimusic.mobile.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -17,6 +20,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -31,7 +41,10 @@ import org.michimusic.core.models.AudioProcessingMode
 import org.michimusic.player.AudioModeManager
 import org.michimusic.player.AudioRouteStatus
 import org.michimusic.player.HeadphoneProfileStore
-import org.michimusic.player.PeqBand
+import org.michimusic.player.MICHI_PEQ_BAND_COUNT
+import org.michimusic.player.UI9PeqEditLease
+import org.michimusic.player.UI9PeqField
+import kotlinx.coroutines.flow.collect
 import org.michimusic.player.UsbDacManager
 import org.michimusic.player.peqHeadroomDb
 import org.michimusic.player.headphonePeqEligible
@@ -65,6 +78,21 @@ fun HeadphoneStudioSection() {
         android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET,
     )
     var selectedBand by remember { mutableIntStateOf(0) }
+    // Selection A→B→A before a frame must not revive the closed lease.
+    var selectionRevision by remember { mutableLongStateOf(0L) }
+    val editLease = remember(store, state.editRevision, selectedBand, selectionRevision) {
+        store.beginBandEdit(state.editRevision, selectedBand)
+    }
+    DisposableEffect(editLease) { onDispose { editLease.close() } }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(editLease, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) editLease.finish()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    val editEnabled = !state.legacyBandsTruncated && state.bands.size == MICHI_PEQ_BAND_COUNT
     val canApply = headphonePeqEligible(state, route, audioMode)
     val switchEnabled = headphoneSwitchEnabled(
         config = state,
@@ -163,38 +191,78 @@ fun HeadphoneStudioSection() {
                 AeroSegmentedChoice(
                     label = "${n + 1}: ${band.frequencyHz.toInt()}Hz",
                     selected = selectedBand == n,
-                    onClick = { selectedBand = n },
+                    onClick = {
+                        if (selectedBand != n) {
+                            editLease.close() // invalidate the old target before changing selection
+                            selectedBand = n
+                            selectionRevision += 1L
+                        }
+                    },
                     treatment = AeroSegmentTreatment.Filter,
                     testTag = "peq_band_$n",
                 )
             }
         }
-        state.bands.getOrNull(selectedBand)?.let { band ->
-            val index = selectedBand
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    "Filtro ${index + 1}: ${band.frequencyHz.toInt()} Hz · " +
-                        "${studioDbLabel(band.gainDb, signed = true)} · Q ${studioRatioLabel(band.q)}",
-                    fontSize = 12.sp, color = PureWhite,
-                )
-                Text("Frecuencia", fontSize = 12.sp, color = OnSurfaceVariant)
-                MichiFineSlider(
-                    value = (log10((band.frequencyHz / 20f).coerceAtLeast(1f)) / 3f).coerceIn(0f, 1f),
-                    onValueChange = { t -> store.editBand(index, band.copy(frequencyHz = 20f * 1000f.pow(t))) },
-                    onValueChangeFinished = store::persistCurrent,
-                    modifier = Modifier.testTag("peq_frequency_$index"),
-                )
-                Text("Ganancia", fontSize = 12.sp, color = OnSurfaceVariant)
-                MichiFineSlider(value = band.gainDb, valueRange = -12f..12f,
-                    onValueChange = { store.editBand(index, band.copy(gainDb = it)) },
-                    onValueChangeFinished = store::persistCurrent,
-                    modifier = Modifier.testTag("peq_gain_$index"))
-                Text("Q / anchura", fontSize = 12.sp, color = OnSurfaceVariant)
-                MichiFineSlider(value = band.q, valueRange = 0.3f..8f,
-                    onValueChange = { store.editBand(index, band.copy(q = it)) },
-                    onValueChangeFinished = store::persistCurrent,
-                    modifier = Modifier.testTag("peq_q_$index"))
+        key(editLease) {
+            state.bands.getOrNull(selectedBand)?.let { band ->
+                val index = selectedBand
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Filtro ${index + 1}: ${band.frequencyHz.toInt()} Hz · " +
+                            "${studioDbLabel(band.gainDb, signed = true)} · Q ${studioRatioLabel(band.q)}",
+                        fontSize = 12.sp, color = PureWhite,
+                    )
+                    Text("Frecuencia", fontSize = 12.sp, color = OnSurfaceVariant)
+                    UI9PeqBandSlider(
+                        lease = editLease, field = UI9PeqField.FREQUENCY,
+                        value = (log10((band.frequencyHz / 20f).coerceAtLeast(1f)) / 3f).coerceIn(0f, 1f),
+                        enabled = editEnabled,
+                        modifier = Modifier.testTag("peq_frequency_$index"),
+                    )
+                    Text("Ganancia", fontSize = 12.sp, color = OnSurfaceVariant)
+                    UI9PeqBandSlider(lease = editLease, field = UI9PeqField.GAIN,
+                        value = band.gainDb, valueRange = -12f..12f, enabled = editEnabled,
+                        modifier = Modifier.testTag("peq_gain_$index"))
+                    Text("Q / anchura", fontSize = 12.sp, color = OnSurfaceVariant)
+                    UI9PeqBandSlider(lease = editLease, field = UI9PeqField.Q,
+                        value = band.q, valueRange = 0.3f..8f, enabled = editEnabled,
+                        modifier = Modifier.testTag("peq_q_$index"))
+                }
             }
         }
     }
+}
+
+/** Keep the native Material3 slider and its accessibility actions. Only ownership/persistence change. */
+@Composable
+internal fun UI9PeqBandSlider(
+    lease: UI9PeqEditLease,
+    field: UI9PeqField,
+    value: Float,
+    modifier: Modifier = Modifier,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    enabled: Boolean = true,
+) {
+    val interactions = remember(lease, field) { MutableInteractionSource() }
+    LaunchedEffect(lease, interactions) {
+        interactions.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Cancel || interaction is PressInteraction.Cancel) {
+                lease.finish() // cancellation retains the last live value, not a stale snapshot
+            }
+        }
+    }
+    MichiFineSlider(
+        value = value,
+        valueRange = valueRange,
+        enabled = enabled,
+        onValueChange = { raw ->
+            if (raw.isFinite() && raw in valueRange) {
+                val actual = if (field == UI9PeqField.FREQUENCY) 20f * 1000f.pow(raw) else raw
+                lease.edit(field, actual)
+            }
+        },
+        onValueChangeFinished = { lease.finish() },
+        interactionSource = interactions,
+        modifier = modifier,
+    )
 }

@@ -30,6 +30,7 @@ val dataModule = module {
             MichiDatabase.MIGRATION_11_12,
             MichiDatabase.MIGRATION_12_13,
             MichiDatabase.MIGRATION_13_14,
+            MichiDatabase.MIGRATION_14_15,
         ).addCallback(MichiDatabase.METADATA_REVISION_CALLBACK).build()
     }
     single { get<MichiDatabase>().trackDao() }

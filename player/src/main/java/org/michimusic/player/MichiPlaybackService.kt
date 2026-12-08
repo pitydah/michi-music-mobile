@@ -18,7 +18,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.michimusic.data.cache.ReplayGainDao
-import org.michimusic.data.cache.toTrack
 
 @OptIn(UnstableApi::class)
 class MichiPlaybackService : MediaLibraryService() {
@@ -147,12 +146,17 @@ class MichiPlaybackService : MediaLibraryService() {
                 }
             }
 
-            val libraryProvider = LibraryProvider(this, controller.getRepository())
+            val sharedCatalog = PlayerDependencies.localMediaRepository
+            val libraryProvider = LibraryProvider(this, sharedCatalog ?: controller.getRepository(),
+                currentLocalCatalog = { sharedCatalog?.playbackCatalogSnapshot() },
+                requireIndexedAuthority = true,
+                localReferenceCurrent = { snapshot -> sharedCatalog?.playbackCatalogReferenceCurrent(snapshot) == true },
+                selectedFileReadable = { track -> ui9SelectedFileReadable(this, track) })
             val callback = MichiMediaLibrarySessionCallback(libraryProvider, stateStore, saveScope)
 
             setMediaNotificationProvider(DefaultMediaNotificationProvider(this))
 
-            mediaLibrarySession = MediaLibrarySession.Builder(this, exoPlayer, callback)
+            mediaLibrarySession = MediaLibrarySession.Builder(this, UI9SessionPlayer(exoPlayer, callback.externalQueueAuthority), callback)
                 .setSessionActivity(
                     PendingIntent.getActivity(
                         this,
@@ -163,14 +167,29 @@ class MichiPlaybackService : MediaLibraryService() {
                 )
                 .build()
 
+            val localCommit = UI9LocalQueueCommit(exoPlayer, libraryProvider, callback.queueRequestEpoch)
+            UI9LocalQueueTransport.attach(this, localCommit)
+            val history = UI9ServiceHistory(serviceScope)
+            val startupEpoch = callback.queueRequestEpoch.current()
             saveScope.launch {
-                restorePlaybackState(libraryProvider)
+                restorePlaybackState(libraryProvider, callback.queueRequestEpoch, startupEpoch)
             }
 
             exoPlayer.addListener(object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) {
+                    if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) ||
+                        events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+                        events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) history.observe(player)
+                }
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    localCommit.observeTransition(mediaItem, reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)
                     val generation = transitionEpoch.advance()
                     val songId = mediaItem?.mediaId?.let { LibraryProvider.extractSongId(it) }
+                    val expectedIdentity = mediaItem?.let(::savedTrackIdentity)
+                    val expectedIndex = exoPlayer.currentMediaItemIndex
+                    val expectedOccurrence = mediaItem?.let(::ui9Occurrence)
+                    val expectedRevision = mediaItem?.let(::ui9ItemCatalogRevision)
+                    val expectedIndexRevision = mediaItem?.let(::ui9ItemIndexRevision)
                     // A gapless transition may retain the same AudioTrack. Never carry
                     // previous source/decoder evidence, but preserve a still-active sink.
                     if (mediaItem != null) truthTracker.onMediaItemTransitionPending(songId?.toString())
@@ -178,17 +197,26 @@ class MichiPlaybackService : MediaLibraryService() {
                     truthTracker.setPlaybackActive(exoPlayer.isPlaying)
                     replayGainProcessor.onSongChanged(null)
                     truthTracker.recompute()
-                    if (songId != null) {
+                    if (mediaItem != null && expectedIdentity != null && expectedOccurrence != null &&
+                        expectedRevision != null && expectedIndexRevision != null) {
                         saveScope.launch {
-                            val track = controller.getRepository().loadTracks()
-                                .firstOrNull { it.id == songId }
-                                ?: PlayerDependencies.trackDao?.getTracksById(songId)
-                                    ?.singleOrNull()?.toTrack()
+                            val track = try {
+                                libraryProvider.resolveVerifiedTrack(mediaItem)
+                            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
                             // Apply track gain as soon as the lightweight DAO lookup finishes.
                             // Never wait for MediaMetadataRetriever to open/read the media file.
                             withContext(Dispatchers.Main) {
                                 if (transitionEpoch.isCurrent(generation) &&
-                                    exoPlayer.currentMediaItem?.mediaId == mediaItem?.mediaId) {
+                                    exoPlayer.currentMediaItemIndex == expectedIndex &&
+                                    exoPlayer.currentMediaItem?.mediaId == mediaItem.mediaId &&
+                                    exoPlayer.currentMediaItem?.let(::savedTrackIdentity) == expectedIdentity &&
+                                    exoPlayer.currentMediaItem?.let(::ui9Occurrence) == expectedOccurrence &&
+                                    exoPlayer.currentMediaItem?.let(::ui9ItemCatalogRevision) == expectedRevision &&
+                                    exoPlayer.currentMediaItem?.let(::ui9ItemIndexRevision) == expectedIndexRevision) {
                                     replayGainProcessor.onSongChanged(track)
                                     if (track != null) {
                                         truthTracker.onTrackFileMetadata(track, null)
@@ -205,7 +233,12 @@ class MichiPlaybackService : MediaLibraryService() {
                                 val fileFacts = CurrentSourceMetadata.read(this@MichiPlaybackService, resolvedTrack)
                                 if (fileFacts != null) withContext(Dispatchers.Main) {
                                     if (transitionEpoch.isCurrent(generation) &&
-                                        exoPlayer.currentMediaItem?.mediaId == mediaItem?.mediaId) {
+                                        exoPlayer.currentMediaItemIndex == expectedIndex &&
+                                        exoPlayer.currentMediaItem?.mediaId == mediaItem.mediaId &&
+                                        exoPlayer.currentMediaItem?.let(::savedTrackIdentity) == expectedIdentity &&
+                                        exoPlayer.currentMediaItem?.let(::ui9Occurrence) == expectedOccurrence &&
+                                        exoPlayer.currentMediaItem?.let(::ui9ItemCatalogRevision) == expectedRevision &&
+                                        exoPlayer.currentMediaItem?.let(::ui9ItemIndexRevision) == expectedIndexRevision) {
                                         truthTracker.onTrackFileMetadata(resolvedTrack, fileFacts)
                                         truthTracker.recompute()
                                     }
@@ -226,63 +259,23 @@ class MichiPlaybackService : MediaLibraryService() {
                     }
                 }
 
-                private var consecutiveErrorCount = 0
-                private var playbackSuccessJob: kotlinx.coroutines.Job? = null
-                private var lastFailedTrackId: String? = null
-
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    playbackSuccessJob?.cancel()
                     truthTracker.setPlaybackActive(isPlaying)
-                    if (isPlaying) {
-                        // Avoid resetting consecutiveErrorCount on transient isPlaying transitions.
-                        // Only reset if playback sustains on the main thread for at least 2.5 seconds without error.
-                        playbackSuccessJob = serviceScope.launch {
-                            kotlinx.coroutines.delay(2500L)
-                            consecutiveErrorCount = 0
-                            lastFailedTrackId = null
-                        }
-                    } else {
-                        deferSave()
-                    }
+                    if (!isPlaying) deferSave()
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    playbackSuccessJob?.cancel()
-                    // A disconnected DAC may invalidate AudioTrack. Never mistake an
-                    // output failure for a corrupt file and jump to the next song.
-                    // Keep current media item and seek position for a new *manual* Play.
-                    if (UsbHotplugResumePolicy.isOutputFailure(error.errorCode)) {
+                    // Error is not a successful end of song. Preserve the selected
+                    // occurrence and require an explicit retry or Next, including DAC errors.
+                    // Run on the Player callback thread; never enqueue a later seek/play.
+                    if (pauseOnCurrentPlaybackError(exoPlayer, error)) {
                         android.util.Log.w("MichiPlaybackService",
-                            "Audio output failed; awaiting explicit recovery, code=${error.errorCode}")
-                        exoPlayer.pause()
-                        return
-                    }
-                    val currentTrackId = exoPlayer.currentMediaItem?.mediaId
-                    consecutiveErrorCount++
-                    lastFailedTrackId = currentTrackId
-                    android.util.Log.e(
-                        "MichiPlaybackService",
-                        "onPlayerError errorCode=${error.errorCode} message=${error.message} consecutiveErrors=$consecutiveErrorCount " +
-                            "mediaId=$currentTrackId mediaItemCount=${exoPlayer.mediaItemCount}",
-                    )
-                    // If track is unplayable/missing/corrupted and there are remaining items in the queue, skip forward safely
-                    // Stop skipping if 3 consecutive tracks failed to prevent runaway battery/CPU loops
-                    serviceScope.launch {
-                        if (consecutiveErrorCount <= 3 && exoPlayer.hasNextMediaItem()) {
-                            exoPlayer.seekToNextMediaItem()
-                            exoPlayer.prepare()
-                            exoPlayer.play()
-                        } else {
-                            android.util.Log.w(
-                                "MichiPlaybackService",
-                                "Deteniendo reproducción: consecutiveErrors=$consecutiveErrorCount hasNext=${exoPlayer.hasNextMediaItem()}"
-                            )
-                            exoPlayer.pause()
-                        }
+                            "Playback failed; awaiting explicit action, code=${error.errorCode}")
                     }
                 }
             })
         } catch (e: Exception) {
+            UI9LocalQueueTransport.detach(this)
             android.util.Log.e("MichiPlaybackService", "No se pudo iniciar servicio de audio", e)
             mediaLibrarySession?.release()
             mediaLibrarySession = null
@@ -304,6 +297,7 @@ class MichiPlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        UI9LocalQueueTransport.detach(this)
         transitionEpoch.advance() // invalidate in-flight metadata lookups
         saveNow()
         saveJob?.cancel()
@@ -322,20 +316,36 @@ class MichiPlaybackService : MediaLibraryService() {
         super.onDestroy()
     }
 
-    private suspend fun restorePlaybackState(provider: LibraryProvider) {
+    private suspend fun restorePlaybackState(
+        provider: LibraryProvider,
+        requestEpoch: UI9QueueRequestEpoch,
+        startupEpoch: Long,
+    ) {
+        if (!requestEpoch.isCurrent(startupEpoch)) return
         val saved = stateStore.restore()
         if (saved.mediaIds.isEmpty()) return
-        provider.refresh()
-        val items = saved.mediaIds.mapNotNull { provider.getItem(it) }
-        if (items.isEmpty()) return
         val p = player ?: return
-        val resolved = provider.resolveForPlayback(items) ?: return
-        val startIndex = saved.startIndex.coerceIn(0, resolved.lastIndex)
+        val receipt = try {
+            val resolved = provider.resolveSavedQueue(saved) ?: return
+            provider.revalidateForCommit(resolved, saved.startIndex)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            android.util.Log.w("MichiPlaybackService", "Saved queue could not be verified")
+            null
+        } ?: return
         withContext(Dispatchers.Main) {
-            p.setMediaItems(resolved, startIndex, saved.positionMs)
-            p.repeatMode = saved.repeatMode
-            p.shuffleModeEnabled = saved.shuffleMode
-            p.prepare()
+            // Never overwrite an already installed queue or active playback request.
+            if (player !== p || p.mediaItemCount != 0 || p.playWhenReady) return@withContext
+            requestEpoch.publishIfCurrent(startupEpoch) {
+                if (!receipt.isCurrent()) return@publishIfCurrent
+                p.setMediaItems(receipt.items, saved.startIndex, saved.positionMs)
+                if (!requestEpoch.isCurrent(startupEpoch) || !receipt.isCurrent()) return@publishIfCurrent
+                p.repeatMode = saved.repeatMode
+                if (!requestEpoch.isCurrent(startupEpoch) || !receipt.isCurrent()) return@publishIfCurrent
+                p.shuffleModeEnabled = saved.shuffleMode
+                if (requestEpoch.isCurrent(startupEpoch) && receipt.isCurrent()) p.prepare()
+            }
         }
     }
 
@@ -367,13 +377,20 @@ class MichiPlaybackService : MediaLibraryService() {
         val p = player ?: return null
         val count = p.mediaItemCount
         if (count == 0) return null
-        val ids = (0 until count).map { p.getMediaItemAt(it).mediaId }
+        val items = (0 until count).map { p.getMediaItemAt(it) }
+        val identities = items.mapNotNull(::savedTrackIdentity)
+        val committed = ui9CommitIdentities(items)
         return PlaybackStateStore.SavedState(
-            mediaIds = ids,
+            mediaIds = items.map { it.mediaId },
             startIndex = p.currentMediaItemIndex,
             positionMs = p.currentPosition,
             repeatMode = p.repeatMode,
             shuffleMode = p.shuffleModeEnabled,
+            // Never persist a compressed identity vector: it would shift occurrences.
+            identities = identities.takeIf { it.size == items.size }.orEmpty(),
+            catalogRevisionKey = committed?.let { UI9CatalogRevision.process.privateStateKey() },
+            catalogRevisions = committed?.map { it.catalogRevision }.orEmpty(),
+            indexRevisions = committed?.map { it.indexRevision }.orEmpty(),
         )
     }
 }

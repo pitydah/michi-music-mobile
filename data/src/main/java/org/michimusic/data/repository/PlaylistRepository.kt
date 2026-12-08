@@ -150,6 +150,48 @@ open class PlaylistRepository(
         playlistDao?.deleteById(id, LOCAL_SOURCE_ID)
     }
 
+    /** Conditional confirmation for Mobile. Check the displayed snapshot and then
+     * use a conditional SQL write against the exact cached preimage. Other owners
+     * and changes between SELECT and UPDATE cannot be overwritten by this action. */
+    open suspend fun editConfirmed(expected: UI9PlaylistEditSnapshot, edit: UI9PlaylistEdit): UI9PlaylistEditResult = writeMutex.withLock {
+        val dao = playlistDao ?: return@withLock UI9PlaylistEditResult.FAILED
+        val cached = dao.getById(expected.id, LOCAL_SOURCE_ID) ?: return@withLock UI9PlaylistEditResult.CONFLICT
+        val ids = parseTrackIds(cached.trackIds)
+        if (cached.sourceId != LOCAL_SOURCE_ID || !expected.matches(cached.id, cached.name, cached.trackCount, ids)) {
+            return@withLock UI9PlaylistEditResult.CONFLICT
+        }
+        val changed = when (edit) {
+            UI9PlaylistEdit.Delete -> dao.ui9DeleteExact(cached.id, cached.sourceId, cached.name, cached.trackIds, cached.trackCount)
+            is UI9PlaylistEdit.Rename -> {
+                val name = edit.name.trim()
+                if (name.isBlank()) return@withLock UI9PlaylistEditResult.INVALID
+                dao.ui9RenameExact(cached.id, cached.sourceId, cached.name, cached.trackIds, cached.trackCount, name)
+            }
+            is UI9PlaylistEdit.Remove -> {
+                val remaining = ui9RemovedPlaylistIds(ids, edit.track.id) ?: return@withLock UI9PlaylistEditResult.CONFLICT
+                val catalog = localMediaRepository.playbackCatalogSnapshot() ?: return@withLock UI9PlaylistEditResult.CONFLICT
+                if (!ui9PlaylistAppendMatches(listOf(edit.track), catalog) || !localMediaRepository.playbackCatalogReferenceCurrent(catalog)) {
+                    return@withLock UI9PlaylistEditResult.CONFLICT
+                }
+                dao.ui9RemoveExact(cached.id, cached.sourceId, cached.name, cached.trackIds, cached.trackCount,
+                    remaining.joinToString(","), remaining.size)
+            }
+            is UI9PlaylistEdit.Append -> {
+                if (cached.trackCount != ids.size) return@withLock UI9PlaylistEditResult.CONFLICT
+                val combined = ui9AppendedPlaylistIds(ids, edit.selection) ?: return@withLock UI9PlaylistEditResult.CONFLICT
+                // Existing authorized in-memory catalog only: no scan or new file reads.
+                val catalog = localMediaRepository.playbackCatalogSnapshot() ?: return@withLock UI9PlaylistEditResult.CONFLICT
+                if (!ui9PlaylistAppendMatches(edit.selection, catalog) || !localMediaRepository.playbackCatalogReferenceCurrent(catalog)) {
+                    return@withLock UI9PlaylistEditResult.CONFLICT
+                }
+                // CAS on the exact serialized playlist preimage, retaining unresolved IDs.
+                dao.ui9RemoveExact(cached.id, cached.sourceId, cached.name, cached.trackIds, cached.trackCount,
+                    combined.joinToString(","), combined.size)
+            }
+        }
+        if (changed == 1) UI9PlaylistEditResult.APPLIED else UI9PlaylistEditResult.CONFLICT
+    }
+
     // Updates only the name column, leaving trackIds/trackCount untouched - a targeted
     // UPDATE is safer here than the read-modify-write via insert(REPLACE) used by
     // addTracksToPlaylist/removeTrackFromPlaylist, since it can't race with a concurrent
@@ -189,7 +231,9 @@ open class PlaylistRepository(
     ): PlaylistReorderResult = writeMutex.withLock {
         val dao = playlistDao ?: return@withLock PlaylistReorderResult.Conflict
         val cached = dao.getById(id, LOCAL_SOURCE_ID) ?: return@withLock PlaylistReorderResult.Conflict
+        if (cached.id != id || cached.sourceId != LOCAL_SOURCE_ID) return@withLock PlaylistReorderResult.Conflict
         val raw = parseTrackIds(cached.trackIds)
+        if (cached.trackCount != raw.size) return@withLock PlaylistReorderResult.Conflict
         val playlist = Playlist(
             id = cached.id,
             name = cached.name,
@@ -208,8 +252,10 @@ open class PlaylistRepository(
             fromVisibleIndex,
             toVisibleIndex,
         ) ?: return@withLock PlaylistReorderResult.Conflict
-        dao.updateTrackIds(id, LOCAL_SOURCE_ID, reordered.joinToString(","))
-        PlaylistReorderResult.Applied
+        // Preserve unresolved slots and count, but never overwrite a concurrent membership/name change.
+        val changed = dao.ui9RemoveExact(cached.id, cached.sourceId, cached.name, cached.trackIds,
+            cached.trackCount, reordered.joinToString(","), cached.trackCount)
+        if (changed == 1) PlaylistReorderResult.Applied else PlaylistReorderResult.Conflict
     }
 
     open suspend fun moveTrack(id: String, trackId: String, direction: MoveDirection) {
@@ -261,7 +307,7 @@ open class PlaylistRepository(
         val sourceId = playlist.sourceId.ifBlank { LOCAL_SOURCE_ID }
         val local = sourceId == LOCAL_SOURCE_ID
         val localTracksById = if (local) {
-            localMediaRepository.loadTracks().associateBy { it.id }
+            localMediaRepository.loadTracks().groupBy { it.id }
         } else emptyMap()
         val hidden = if (local) {
             localMediaRepository.hiddenInCurrentLibrary().associateBy { it.trackId }
@@ -274,7 +320,12 @@ open class PlaylistRepository(
 
         for (id in playlist.trackIds) {
             if (local) {
-                val localTrack = localTracksById[id]
+                val candidates = localTracksById[id].orEmpty()
+                if (candidates.size > 1) {
+                    ambiguous += id
+                    continue
+                }
+                val localTrack = candidates.singleOrNull()
                 if (localTrack != null) {
                     if (isLibraryTrackHidden(hidden[id], activeSource, localTrack)) {
                         hiddenIds += id

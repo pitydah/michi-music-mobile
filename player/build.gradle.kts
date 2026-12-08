@@ -30,6 +30,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":data"))
+    implementation(libs.room.runtime)
 
     implementation(libs.media3.exoplayer)
     implementation(libs.media3.session)

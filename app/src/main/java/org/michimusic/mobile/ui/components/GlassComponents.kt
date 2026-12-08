@@ -11,9 +11,21 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -126,6 +138,10 @@ fun GlassCard(
         borderColor == GlassBorderLow || borderColor == GlassBorderHigh -> material.outline
         else -> borderColor
     }
+    // The non-delegating compatibility path uses the same single authority as AeroCard.
+    val boundAction = onClick as? UI9BoundRowAction
+    val guard = if (boundAction != null) boundAction.guard
+        else if (onClick != null) rememberUI9RowGuard(onClick) else null
     val baseModifier = modifier
         .then(if (material.elevation > 0.dp) Modifier.shadow(material.elevation, shape) else Modifier)
         .clip(shape)
@@ -137,11 +153,12 @@ fun GlassCard(
         ))
         .then(if (material.borderWidth > 0.dp) Modifier.border(material.borderWidth, resolvedBorder, shape) else Modifier)
         .then(
-            if (onClick != null) Modifier.clickable(
+            if (onClick != null && guard != null) guard.modifier.clickable(
+                enabled = guard.enabled,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(color = PrimaryPinkContainer),
                 role = Role.Button,
-                onClick = onClick,
+                onClick = { if (boundAction != null) boundAction() else guard.dispatch(onClick) },
             ) else Modifier
         )
         .then(if (contentPadding != null) Modifier.padding(contentPadding) else Modifier)
@@ -344,17 +361,29 @@ fun GradientProgressBar(
     waveformAmplitudes: List<Float>? = null,
     playing: Boolean = false,
     waveformBarsPreview: WaveformMeasuredPreview? = null,
+    gestureIdentity: Any? = Unit,
+    seekEnabled: Boolean = true,
 ) {
     val fraction = seekProgressFraction(currentValue, maxValue)
-    val progress = fraction ?: 0f
-    val canSeek = fraction != null
+    val canSeek = fraction != null && seekEnabled
+    // Preview belongs to this gesture, never to the confirmed player position.
+    var preview by remember(gestureIdentity, maxValue, canSeek) { mutableStateOf<Float?>(null) }
+    val progress = preview ?: fraction ?: 0f
+    val latestSeek by rememberUpdatedState(onSeek)
+    val latestIdentity by rememberUpdatedState(gestureIdentity)
+    val latestEnabled by rememberUpdatedState(canSeek)
+    val gestureAuthority = rememberUI9GestureAuthority()
+    val latestPosition by rememberUpdatedState(currentValue)
+    var heldKey by remember(gestureIdentity, maxValue, canSeek, gestureAuthority) {
+        mutableStateOf<Pair<Key, () -> Boolean>?>(null)
+    }
     val prefs = LocalVisualPreferences.current
     val reducedMotion = prefs.reducedMotion
     val resolvedSamples = waveformAmplitudes ?: if (aeroStyle == AeroSeekerStyle.WAVEFORM_BARS)
         waveformBarsPreview?.levels else null
-    val seekerStyle = if (canSeek) resolvedAeroSeekerStyle(aeroStyle, resolvedSamples, prefs.highContrast)
+    val seekerStyle = if (fraction != null) resolvedAeroSeekerStyle(aeroStyle, resolvedSamples, prefs.highContrast)
         else AeroSeekerStyle.ORIGINAL
-    var isDragging by remember { mutableStateOf(false) }
+    val isDragging = preview != null
     val animatedThumbSize by animateDpAsState(
         targetValue = when {
             seekerStyle == AeroSeekerStyle.LIQUID_GLASS && isDragging ->
@@ -372,43 +401,90 @@ fun GradientProgressBar(
         label = "track_height",
     )
 
+    // Media time is chronological left-to-right in every locale. Keep the
+    // rail, waveform, thumb and pointer coordinates on the same physical axis.
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = MichiSpacing.minTouchTarget)
             .testTag(testTag)
-            .semantics {
-                aeroSeekerFallbackDescription(aeroStyle, seekerStyle, prefs.highContrast)?.let {
-                    contentDescription = it
+            .onFocusChanged { if (!it.isFocused) heldKey = null }
+            .onKeyEvent { event ->
+                val key = event.key
+                if (!latestEnabled || latestIdentity != gestureIdentity ||
+                    (key != Key.DirectionLeft && key != Key.DirectionRight)) return@onKeyEvent false
+                if (event.type == KeyEventType.KeyDown) {
+                    if (heldKey == null && preview == null) {
+                        gestureAuthority.captureLifetime()?.let { heldKey = key to it }
+                    }
+                    return@onKeyEvent true
                 }
-                progressBarRangeInfo = if (canSeek) ProgressBarRangeInfo(progress, 0f..1f)
+                if (event.type == KeyEventType.KeyUp) {
+                    val admission = heldKey
+                    heldKey = null
+                    if (admission != null && admission.first == key && admission.second() && preview == null) {
+                        val target = ui9KeyboardSeekTarget(latestPosition, maxValue, key == Key.DirectionRight)
+                        if (target != null && gestureAuthority.semantic()) latestSeek(target)
+                    }
+                    return@onKeyEvent true
+                }
+                false
+            }
+            .focusable(enabled = canSeek)
+            .semantics {
+                contentDescription = "Posición de reproducción"
+                aeroSeekerFallbackDescription(aeroStyle, seekerStyle, prefs.highContrast)?.let {
+                    contentDescription = "Posición de reproducción. $it"
+                }
+                progressBarRangeInfo = if (fraction != null) ProgressBarRangeInfo(progress, 0f..1f)
                 else ProgressBarRangeInfo.Indeterminate
                 if (canSeek) {
                     setProgress { selected ->
                         val target = seekPositionForFraction(selected, maxValue)
-                        if (target != null) { onSeek(target); true } else false
+                        if (target != null && preview == null && latestEnabled && latestIdentity == gestureIdentity && gestureAuthority.semantic()) {
+                            latestSeek(target); true
+                        } else false
                     }
                 }
             }
-            .then(if (canSeek) Modifier.pointerInput(maxValue) {
-                detectTapGestures(
-                    onPress = {
-                        isDragging = true
-                        try { awaitRelease() } finally { isDragging = false }
-                    },
-                    onTap = { offset ->
-                        seekPositionForFraction(offset.x / size.width.toFloat(), maxValue)?.let(onSeek)
-                    },
-                )
-            } else Modifier)
-            .then(if (canSeek) Modifier.pointerInput(maxValue) {
-                detectHorizontalDragGestures(
-                    onDragStart = { isDragging = true },
-                    onDragEnd = { isDragging = false },
-                    onDragCancel = { isDragging = false },
-                ) { change, _ ->
-                    change.consume()
-                    seekPositionForFraction(change.position.x / size.width.toFloat(), maxValue)?.let(onSeek)
+            .then(if (canSeek) Modifier.pointerInput(maxValue, gestureIdentity, gestureAuthority) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = true)
+                    val permit = gestureAuthority.capture() ?: return@awaitEachGesture
+                    val startWidth = size.width
+                    val gesture = UI9SeekGesture(down.position.x, down.position.y,
+                        startWidth.toFloat(), viewConfiguration.touchSlop)
+                    try {
+                        preview = gesture.preview
+                        while (gesture.phase != UI9SeekGesture.Phase.CANCELLED) {
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!permit.current() || !latestEnabled || latestIdentity != gestureIdentity || size.width != startWidth) break
+                            val competing = event.changes.any { it.id != down.id && (it.pressed || it.previousPressed) }
+                            val released = gesture.update(change.position.x, change.position.y, change.pressed,
+                                competing, change.isConsumed)
+                            preview = gesture.preview
+                            if (gesture.phase == UI9SeekGesture.Phase.CANCELLED) break
+                            if (released != null) {
+                                if (!permit.finish()) break
+                                change.consume()
+                                seekPositionForFraction(released, maxValue)?.let(latestSeek)
+                                break
+                            }
+                            if (gesture.phase == UI9SeekGesture.Phase.HORIZONTAL) {
+                                if (!permit.reserve()) break
+                                change.consume()
+                            } else {
+                                // A scrolling parent may claim the movement in Main after this child.
+                                val final = awaitPointerEvent(PointerEventPass.Final)
+                                if (final.changes.any { it.id == down.id && it.isConsumed }) break
+                            }
+                        }
+                    } finally {
+                        permit.abandon()
+                        preview = null
+                    }
                 }
             } else Modifier),
         contentAlignment = Alignment.CenterStart,
@@ -465,7 +541,7 @@ fun GradientProgressBar(
         )
 
         // Scrubber Thumb
-        if (showThumb && canSeek) {
+        if (showThumb && fraction != null) {
             val halfThumb = animatedThumbSize / 2
             val thumbOffset = (totalWidth * progress) - halfThumb
             Box(
@@ -490,5 +566,6 @@ fun GradientProgressBar(
                     ),
             )
         }
+    }
     }
 }

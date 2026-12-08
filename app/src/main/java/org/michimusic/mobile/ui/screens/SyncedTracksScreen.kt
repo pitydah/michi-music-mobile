@@ -28,6 +28,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +75,13 @@ fun SyncedTracksScreen(
     val pagedTracks = viewModel.pagedTracks.collectAsLazyPagingItems()
     val scope = rememberCoroutineScope()
     val audioController: AudioController = koinInject()
+    var selectionJob by remember { mutableStateOf<Job?>(null) }
+    var selectionNotice by remember { mutableStateOf<String?>(null) }
+    val admitSelectionFeedback = org.michimusic.mobile.ui.components.rememberUI9OutcomeAdmission()
+    val selectionOwner = remember { org.michimusic.mobile.playback.UI9NoticeLease() }
+    androidx.compose.runtime.DisposableEffect(selectionOwner) {
+        onDispose { selectionOwner.retire() }
+    }
 
     PremiumScreen {
         Column(
@@ -94,6 +108,10 @@ fun SyncedTracksScreen(
 
             Spacer(Modifier.height(16.dp))
 
+            selectionNotice?.let { notice ->
+                Text(notice, color = TextSecondary, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("synced_selection_notice").padding(bottom = 8.dp))
+            }
             when (val refreshState = pagedTracks.loadState.refresh) {
                 is LoadState.Loading -> LoadingSyncedState()
                 is LoadState.Error -> ErrorSyncedState(refreshState.error.message ?: "Error desconocido")
@@ -108,11 +126,28 @@ fun SyncedTracksScreen(
                                     SyncedTrackRow(
                                         track = track,
                                         onPlay = {
-                                            scope.launch {
-                                                val playable = viewModel.getPlayableTracks()
-                                                val idx = playable.indexOfFirst { it.id == track.id }
-                                                if (idx >= 0) {
-                                                    audioController.playQueue(playable, idx)
+                                            selectionJob?.cancel()
+                                            val attempt = selectionOwner.begin()
+                                            val selected = viewModel.toTrack(track)
+                                            val live = if (index in 0 until pagedTracks.itemCount) pagedTracks.peek(index) else null
+                                            val same = live != null && ui9RenderedTrackEvidence(viewModel.toTrack(live)) ==
+                                                ui9RenderedTrackEvidence(selected)
+                                            if (!same || pagedTracks.loadState.refresh !is LoadState.NotLoading) {
+                                                selectionNotice = "La lista cambió. Selecciona la canción nuevamente."
+                                            } else {
+                                                selectionNotice = null
+                                                val finishFeedback = admitSelectionFeedback()
+                                                selectionJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                    val accepted = audioController.requestDeferredVerifiedQueueWithFeedback(selected,
+                                                        viewModel::getPlayableTracks) { receipt ->
+                                                        if (selectionOwner.finish(attempt) && receipt.isCurrent()) {
+                                                            selectionNotice = org.michimusic.mobile.playback.ui9SelectionReceiptNotice(receipt.result)
+                                                            finishFeedback(org.michimusic.mobile.playback.ui9SelectionReceiptFeedback(receipt.result))
+                                                        } else finishFeedback(null)
+                                                    }
+                                                    coroutineContext.ensureActive()
+                                                    if (!accepted && selectionOwner.finish(attempt))
+                                                        selectionNotice = "La selección cambió o no pudo verificarse."
                                                 }
                                             }
                                         },
@@ -167,15 +202,20 @@ private fun SyncedTrackRow(
 ) {
     val isDownloaded = track.filepath.isNotEmpty()
 
+    val rowGuard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(
+        track, isDownloaded,
+    )
+
     // Offline-only: missing files are presentation rows, not tappable buttons.
     // Reuse the canonical plain surface instead of a custom second graphite layer.
     AeroSurface(
         role = AeroSurfaceRole.Content,
         finish = AeroFinish.Plain,
-        modifier = Modifier.fillMaxWidth().testTag("synced_track_${track.id}"),
+        modifier = Modifier.fillMaxWidth().then(if (isDownloaded) Modifier else rowGuard.modifier)
+            .testTag("synced_track_${track.id}"),
         shape = RoundedCornerShape(14.dp),
         borderStroke = BorderStroke(0.75.dp, AeroHairline),
-        onClick = if (isDownloaded) onPlay else null,
+        onClick = if (isDownloaded) rowGuard.bind(onPlay) else null,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),

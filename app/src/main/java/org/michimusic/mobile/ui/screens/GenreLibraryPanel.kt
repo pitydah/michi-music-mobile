@@ -4,6 +4,14 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import org.michimusic.mobile.ui.components.UI9SelectionRevision
+import org.michimusic.mobile.ui.components.UI9MenuLease
+import org.michimusic.mobile.ui.components.ui9OpenMenu
+import org.michimusic.mobile.ui.components.ui9MenuCanClaim
+import org.michimusic.mobile.ui.components.ui9RowClickable
+import org.michimusic.mobile.ui.components.UI9TouchScope
+import org.michimusic.mobile.ui.components.rememberUI9RowGuard
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -129,7 +137,7 @@ fun GenreLibraryPanel(
     var diagnosticCsvVisible by rememberSaveable { mutableStateOf(false) }
     // NORM-M1: per-track actions and the single editor host live at panel level so a
     // row recomposition cannot lose the selection or the exact owner receipt.
-    var actionsTrack by remember { mutableStateOf<Track?>(null) }
+    var actionsTrack by remember(scopeKey, scopeGeneration, editorScopeGeneration) { mutableStateOf<UI9MenuLease<Pair<UI9SelectionRevision<Track, UI9RenderedTrackEvidence>, UI9RenderedTrackEvidence>>?>(null) }
     val editorLauncher = org.michimusic.mobile.ui.metadata.LocalMetadataEditorLauncher.current
     val context = LocalContext.current
     // Both approved catalogs are read once, when the panel enters composition. They
@@ -149,15 +157,17 @@ fun GenreLibraryPanel(
         detailMode = viewMode
         selectedId = id
     }
-    val selected = genres.firstOrNull { it.id == selectedId }
+    val selected = genres.singleOrNull { it.id == selectedId }
     // A deleted/retagged genre must never reopen from a stale saved ID.
     LaunchedEffect(selectedId, genres) {
         if (selectedId != null && selected == null) {
+            actionsTrack = null
             selectedId = null
             detailMode = null
         }
     }
-    BackHandler(enabled = selected != null) {
+    BackHandler(enabled = selected != null && actionsTrack == null) {
+        actionsTrack = null
         selectedId = null
         detailMode = null
     }
@@ -286,13 +296,24 @@ fun GenreLibraryPanel(
     val playableTracks = remember(selected.tracks, playableTrackIds, globallyBlockedTrackIds) {
         canonicalGenrePlayableTracks(selected.tracks, playableTrackIds, globallyBlockedTrackIds)
     }
-    // O(1) queue selection; avoid scanning a large genre on each click.
-    val playableIndexByIdentity = remember(playableTracks) {
-        playableTracks.withIndex().associate { (index, track) ->
-            Triple(track.sourceId, track.id, track.filepath) to index
-        }
+    val revision = remember(scopeKey, scopeGeneration, editorScopeGeneration, selected.id, selected.tracks, playableTracks) {
+        UI9SelectionRevision(playableTracks, ::ui9RenderedTrackEvidence)
     }
-    val playableIdentities = remember(playableIndexByIdentity) { playableIndexByIdentity.keys }
+    val menuRevision = remember(revision) { UI9SelectionRevision(selected.tracks, ::ui9RenderedTrackEvidence) }
+    val currentRevision = androidx.compose.runtime.rememberUpdatedState(revision)
+    val currentOnPlay = androidx.compose.runtime.rememberUpdatedState(onPlay)
+    DisposableEffect(revision) {
+        onDispose { revision.retire(); menuRevision.retire() }
+    }
+    LaunchedEffect(menuRevision, actionsTrack) {
+        val lease = actionsTrack
+        if (lease != null && (lease.identity.first !== menuRevision || menuRevision.row(lease.identity.second) == null) && ui9MenuCanClaim(actionsTrack, lease)) actionsTrack = null
+    }
+    fun current() = selectedId == selected.id && currentRevision.value.canDispatch(revision)
+    fun play(index: Int, shuffle: Boolean = false) {
+        if (!current() || index !in revision.rows.indices) return
+        currentOnPlay.value(if (shuffle) revision.rows.shuffled() else revision.rows, index)
+    }
     val largeText = LocalConfiguration.current.fontScale >= 1.3f
     val originMode = detailMode ?: viewMode
     LazyColumn(
@@ -309,13 +330,16 @@ fun GenreLibraryPanel(
                 productionAssets = emptySet(),
                 onArtworkLoad = onArtworkLoad,
                 onBack = {
-                    selectedId = null
-                    detailMode = null
+                    if (current()) {
+                        actionsTrack = null
+                        selectedId = null
+                        detailMode = null
+                    }
                 },
-                onPlay = { if (playableTracks.isNotEmpty()) onPlay(playableTracks, 0) },
-                onShuffle = {
-                    if (playableTracks.isNotEmpty()) onPlay(playableTracks.shuffled(), 0)
-                },
+                onPlay = { play(0) },
+                onShuffle = { play(0, shuffle = true) },
+                playbackIdentity = revision,
+                playbackEnabled = playableTracks.isNotEmpty(),
             )
             if (playableTracks.isEmpty()) {
                 Text("No hay pistas reproducibles", style = MichiTypography.microLabel,
@@ -341,15 +365,14 @@ fun GenreLibraryPanel(
             }
         }
         items(selected.tracks, key = { "${it.sourceId}\u0000${it.id}\u0000${it.filepath}" }) { track ->
-            val playable = Triple(track.sourceId, track.id, track.filepath) in playableIdentities
+            val identity = ui9RenderedTrackEvidence(track)
+            val playable = revision.index(identity) != null
             val active = genrePlaybackIdentityMatches(track, currentTrack)
             Row(
                 modifier = Modifier.fillMaxWidth().clip(MichiShapes.sm)
                     .background(if (active) TertiaryCyan.copy(alpha = 0.075f) else SurfaceObsidian)
-                    .clickable(enabled = playable, role = Role.Button) {
-                        playableIndexByIdentity[Triple(track.sourceId, track.id, track.filepath)]?.let { index ->
-                            onPlay(playableTracks, index)
-                        }
+                    .ui9RowClickable(listOf(revision, identity), enabled = playable, role = Role.Button) {
+                        revision.index(identity)?.let { play(it) }
                     }
                     .heightIn(min = MichiSpacing.minTouchTarget)
                     .padding(horizontal = 10.dp, vertical = 7.dp)
@@ -367,7 +390,7 @@ fun GenreLibraryPanel(
                 // real local file for embedded art, then the neutral placeholder.
                 AlbumArtView(
                     coverStyle = coverStyleFor(track.coverId.ifBlank { track.title }),
-                    imageModel = aeroTrackArtworkCoverModel(track.source, track.coverId),
+                    imageModel = aeroTrackArtworkCoverModel(track.source, track.coverId, track.sourceId),
                     fallbackMediaUri = aeroTrackArtworkFallbackUri(track.source, track.filepath),
                     modifier = Modifier
                         .size(48.dp)
@@ -398,7 +421,13 @@ fun GenreLibraryPanel(
                 MichiIconAction(
                     icon = Icons.Default.MoreVert,
                     contentDescription = "Más opciones de ${track.title}",
-                    onClick = { actionsTrack = track },
+                    gestureIdentity = listOf(menuRevision, identity),
+                    metadataFocusKey = org.michimusic.mobile.navigation.ui9MetadataFocusKey(track, listOf("genre", scopeKey, selected.id)),
+                    enabled = menuRevision.row(identity) != null,
+                    onClick = {
+                        if (current() && menuRevision.row(identity) != null)
+                            actionsTrack = ui9OpenMenu(actionsTrack, menuRevision to identity)
+                    },
                     testTag = "genre_track_more_${track.id}",
                     tint = TextSecondary,
                 )
@@ -407,9 +436,16 @@ fun GenreLibraryPanel(
     }
     // The actions sheet is closed BEFORE the editor opens: never two modal
     // containers stacked over each other.
-    actionsTrack?.let { track ->
-        fun openEditor() {
+    actionsTrack?.let { lease ->
+        if (lease.identity.first !== menuRevision) return@let
+        val track = menuRevision.row(lease.identity.second) ?: return@let
+        fun consume(): Boolean {
+            if (!current() || !ui9MenuCanClaim(actionsTrack, lease) || lease.identity.first !== menuRevision || menuRevision.row(lease.identity.second) == null) return false
             actionsTrack = null
+            return true
+        }
+        fun openEditor() {
+            if (!consume()) return
             editorLauncher(
                 org.michimusic.mobile.ui.metadata.MetadataEditorLaunchRequest(
                     sourceId = track.sourceId,
@@ -422,12 +458,14 @@ fun GenreLibraryPanel(
                 )
             )
         }
-        GenreTrackActionsSheet(
-            track = track,
-            onDismiss = { actionsTrack = null },
-            onNormalize = { openEditor() },
-            onEditMetadata = { openEditor() },
-        )
+        androidx.compose.runtime.key(lease, menuRevision) {
+            GenreTrackActionsSheet(
+                track = track,
+                onDismiss = { consume() },
+                onNormalize = { openEditor() },
+                onEditMetadata = { openEditor() },
+            )
+        }
     }
 }
 
@@ -459,7 +497,7 @@ private fun GenreModeToolbar(
     onModeChange: (GenreViewMode) -> Unit,
     onDiagnostic: () -> Unit = {},
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf<UI9MenuLease<GenreViewMode>?>(null) }
     val highContrast = LocalVisualPreferences.current.highContrast
     val menuShape = RoundedCornerShape(18.dp)
     Row(
@@ -485,36 +523,47 @@ private fun GenreModeToolbar(
             MichiIconAction(
                 icon = genreModeIcon(currentMode),
                 contentDescription = "Elegir vista de géneros. Actual: ${currentMode.displayName}",
-                onClick = { expanded = true },
+                onClick = { menu = ui9OpenMenu(menu, currentMode) },
+                gestureIdentity = currentMode,
                 tint = if (highContrast) PureWhite else PrimaryPinkContainer,
                 minTargetSize = MichiSpacing.minTouchTarget,
                 testTag = "genre_view_selector",
             )
+            val lease = menu
+            if (lease != null) androidx.compose.runtime.key(lease) {
             DropdownMenu(
-                expanded = expanded,
-                onDismissRequest = { expanded = false },
+                expanded = true,
+                onDismissRequest = { if (ui9MenuCanClaim(menu, lease)) menu = null },
                 modifier = Modifier.clip(menuShape).background(SurfaceObsidian)
                     .border(if (highContrast) 1.5.dp else 0.8.dp,
                         if (highContrast) PureWhite else GlassBorderHigh, menuShape),
             ) {
+                UI9TouchScope {
+                Column {
                 GenreViewMode.entries.forEach { mode ->
+                    val guard = rememberUI9RowGuard(listOf(lease, mode))
                     DropdownMenuItem(
                         text = { Text(mode.displayName, style = MichiTypography.cardTitle,
                             color = if (mode == currentMode) PrimaryPinkContainer else PureWhite) },
-                        onClick = { expanded = false; onModeChange(mode) },
+                        onClick = { guard.dispatch {
+                            if (ui9MenuCanClaim(menu, lease)) { menu = null; onModeChange(mode) }
+                        } },
                         leadingIcon = { Icon(genreModeIcon(mode), contentDescription = null,
                             tint = if (mode == currentMode) PrimaryPinkContainer else PureWhite) },
                         trailingIcon = if (mode == currentMode) {
                             { Icon(Icons.Default.Check, contentDescription = null,
                                 tint = PrimaryPinkContainer) }
                         } else null,
-                        modifier = Modifier.background(
+                        modifier = Modifier.then(guard.modifier).background(
                             if (mode == currentMode) GlassFillMid else SurfaceObsidian,
                             RoundedCornerShape(10.dp),
                         ).semantics { selected = mode == currentMode }
                             .testTag("genre_view_${mode.name.lowercase()}"),
                     )
                 }
+                }
+                }
+            }
             }
         }
     }

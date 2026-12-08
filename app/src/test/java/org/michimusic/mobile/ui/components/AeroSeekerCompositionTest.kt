@@ -75,4 +75,79 @@ class AeroSeekerCompositionTest {
             assertEquals("Gesture kept for $requested", 50f, selected, 4f)
         }
     }
+
+    @Test fun dragSendsOnlyReleaseAndCancelSendsNothing() {
+        val calls = mutableListOf<Float>()
+        compose.setContent { MichiTheme {
+            GradientProgressBar(currentValue = 25f, maxValue = 100f, onSeek = { calls.add(it) }, testTag = "scrub")
+        } }
+        compose.onNodeWithTag("scrub").performTouchInput {
+            down(centerLeft + androidx.compose.ui.geometry.Offset(width * .2f, 0f))
+            moveTo(center)
+            moveTo(centerLeft + androidx.compose.ui.geometry.Offset(width * .8f, 0f))
+            up()
+        }
+        compose.runOnIdle { assertEquals(1, calls.size); assertEquals(80f, calls.single(), 4f) }
+        compose.onNodeWithTag("scrub").performTouchInput {
+            down(center); moveTo(centerRight); cancel()
+        }
+        compose.runOnIdle { assertEquals(1, calls.size) }
+    }
+
+    @Test fun secondPointerCancelsSeek() {
+        var calls = 0
+        compose.setContent { MichiTheme {
+            GradientProgressBar(currentValue = 25f, maxValue = 100f, onSeek = { calls++ }, testTag = "scrub")
+        } }
+        compose.onNodeWithTag("scrub").performTouchInput {
+            down(0, center); down(1, centerLeft); up(1); up(0)
+        }
+        compose.runOnIdle { assertEquals(0, calls) }
+    }
+
+    @Test fun changedIdentityCancelsAnInProgressGesture() {
+        var identity by mutableStateOf("a")
+        var calls = 0
+        compose.setContent { MichiTheme {
+            GradientProgressBar(currentValue = 25f, maxValue = 100f, onSeek = { calls++ },
+                gestureIdentity = identity, testTag = "scrub")
+        } }
+        compose.onNodeWithTag("scrub").performTouchInput { down(center); moveTo(centerRight) }
+        compose.runOnIdle { identity = "b" }
+        compose.waitForIdle()
+        compose.onNodeWithTag("scrub").performTouchInput { up() }
+        compose.runOnIdle { assertEquals(0, calls) }
+    }
+
+    @Test fun invalidDurationOrAuthorityDoesNotSeek() {
+        var duration by mutableStateOf(0f)
+        var enabled by mutableStateOf(true)
+        var calls = 0
+        compose.setContent { MichiTheme {
+            GradientProgressBar(currentValue = 0f, maxValue = duration, onSeek = { calls++ },
+                seekEnabled = enabled, testTag = "scrub")
+        } }
+        compose.onNodeWithTag("scrub").performTouchInput { click() }
+        compose.runOnIdle { duration = 100f; enabled = false }
+        compose.onNodeWithTag("scrub").performTouchInput { click() }
+        compose.runOnIdle { assertEquals(0, calls) }
+    }
+
+    @Test fun rtlKeepsMediaTimeChronologicalForWaveformAndOriginal() {
+        var selected = -1f
+        var style by mutableStateOf(AeroSeekerStyle.ORIGINAL)
+        compose.setContent { MichiTheme {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl
+            ) {
+                GradientProgressBar(currentValue = 25f, maxValue = 100f, onSeek = { selected = it },
+                    aeroStyle = style, waveformAmplitudes = List(64) { .5f }, testTag = "scrub")
+            }
+        } }
+        listOf(AeroSeekerStyle.ORIGINAL, AeroSeekerStyle.WAVEFORM_CONTINUOUS).forEach { requested ->
+            compose.runOnIdle { style = requested }
+            compose.onNodeWithTag("scrub").performTouchInput { click(centerLeft + androidx.compose.ui.geometry.Offset(width * .2f, 0f)) }
+            compose.runOnIdle { assertEquals(20f, selected, 4f) }
+        }
+    }
 }

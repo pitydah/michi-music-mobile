@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +35,8 @@ import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,14 +83,20 @@ fun MiniPlayer(
     val sessionState by sessionManager.sessionState.collectAsStateWithLifecycle()
     val audioController: AudioController = koinInject()
     val localState by audioController.state.collectAsStateWithLifecycle()
+    val selectionPending by audioController.selectionPending.collectAsStateWithLifecycle()
+    val presentation = resolvePlaybackPresentation(sessionState, localState, selectionPending)
+    val target = org.michimusic.mobile.playback.ui9TransportTarget(sessionManager.currentSessionEpoch, presentation)
 
     MiniPlayerContent(
-        presentation = resolvePlaybackPresentation(sessionState, localState),
+        presentation = presentation,
         modifier = modifier,
         visible = visible,
         onClick = onClick,
-        onPlayPause = { sessionManager.playPause() },
-        onNext = { sessionManager.skipNext() },
+        onPlayPause = { sessionManager.dispatchTransportIfCurrent(target,
+            org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE, presentation.isPlaying) },
+        onNext = { sessionManager.dispatchTransportIfCurrent(target,
+            org.michimusic.mobile.playback.UI9TransportAction.NEXT) },
+        gestureIdentity = target,
     )
 }
 
@@ -104,11 +113,22 @@ fun MiniPlayerContent(
     onClick: () -> Unit = {},
     onPlayPause: () -> Unit = {},
     onNext: () -> Unit = {},
+    gestureIdentity: Any? = null,
 ) {
     val currentTrack = presentation.currentTrack
     val activeEndpoint = presentation.endpoint
     val isPlaying = presentation.isPlaying
     val progressFraction = presentation.progressFraction
+    val interactive = visible && currentTrack != null
+    val canTransport = interactive && presentation.canControlTransport
+    val latestInteractive = rememberUpdatedState(interactive)
+    val latestTransport = rememberUpdatedState(canTransport)
+    val actionRevision = remember(gestureIdentity, interactive) { Any() }
+    val latestActionRevision = rememberUpdatedState(actionRevision)
+    val latestOpen = rememberUpdatedState(onClick)
+    val openGuard = rememberUI9RowGuard(listOf(gestureIdentity, currentTrack?.let { org.michimusic.mobile.playback.ui9ActionIdentity(it) }), interactive)
+    val latestToggle = rememberUpdatedState(onPlayPause)
+    val latestNext = rememberUpdatedState(onNext)
     val visualPreferences = org.michimusic.mobile.ui.theme.LocalVisualPreferences.current
     val transitionPolicy = aeroNowPlayingTransitionPolicy(
         reducedMotion = visualPreferences.reducedMotion,
@@ -116,7 +136,7 @@ fun MiniPlayerContent(
     )
 
     AnimatedVisibility(
-        visible = visible && currentTrack != null,
+        visible = interactive,
         enter = if (!transitionPolicy.animateMiniPlayerVisibility) EnterTransition.None else slideInVertically(initialOffsetY = { it }) + fadeIn(),
         exit = if (!transitionPolicy.animateMiniPlayerVisibility) ExitTransition.None else slideOutVertically(targetOffsetY = { it }) + fadeOut(),
         modifier = modifier,
@@ -127,10 +147,13 @@ fun MiniPlayerContent(
                 finish = AeroFinish.Smoked,
                 shape = MichiShapes.md,
                 modifier = Modifier
+                    .widthIn(max = 420.dp)
                     .fillMaxWidth()
                     .padding(horizontal = MichiSpacing.screenHorizontal, vertical = 4.dp)
                     .testTag("mini_player_bar"),
             ) {
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val miniLayout = ui9MiniPlayerLayout(maxWidth.value, androidx.compose.ui.platform.LocalDensity.current.fontScale)
                 Column(modifier = Modifier.fillMaxWidth()) {
                     // Unknown duration is not 0% completion. Hide the timeline
                     // instead of rendering a misleading empty progress bar.
@@ -151,38 +174,34 @@ fun MiniPlayerContent(
                     }
 
                     // Player row content
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+                    UI9MiniPlayerSlots(layout = miniLayout, opening = { openingModifier ->
                         // One coherent opening target, separate from actual transport buttons.
                         Row(
-                            modifier = Modifier
-                                .weight(1f)
+                            modifier = openingModifier
                                 .heightIn(min = MichiSpacing.minTouchTarget)
                                 .clip(MichiShapes.sm)
+                                .then(openGuard.modifier)
                                 .clickable(
+                                    enabled = interactive,
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = ripple(color = PrimaryPinkContainer),
                                     role = Role.Button,
-                                    onClick = onClick,
+                                    onClick = { openGuard.dispatch { if (latestInteractive.value) latestOpen.value() } },
                                 )
                                 .semantics(mergeDescendants = true) {
                                     contentDescription = "Abrir reproductor: ${currentTrack.title}, ${currentTrack.artist}"
                                 },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            // Album artwork thumbnail
-                            AeroTrackArtworkMotion(
-                                track = currentTrack,
-                                modifier = Modifier.size(42.dp)
-                                    .clip(MichiShapes.xs),
-                                cornerRadius = 8.dp,
-                            )
-
-                            Spacer(modifier = Modifier.width(12.dp))
+                            // Album artwork is decorative; preserve the primary targets first.
+                            if (miniLayout.artDp > 0) {
+                                AeroTrackArtworkMotion(
+                                    track = currentTrack,
+                                    modifier = Modifier.size(miniLayout.artDp.dp).clip(MichiShapes.xs),
+                                    cornerRadius = 8.dp,
+                                )
+                                Spacer(modifier = Modifier.width(miniLayout.gapDp.dp))
+                            }
 
                             // Title, Artist & Real Active Endpoint
                             Column(modifier = Modifier.weight(1f)) {
@@ -218,7 +237,7 @@ fun MiniPlayerContent(
                                         color = OnSurfaceVariant,
                                         style = MichiTypography.microLabel,
                                         modifier = Modifier
-                                            .widthIn(max = 84.dp)
+                                            .widthIn(max = miniLayout.endpointMaxDp.dp)
                                             .testTag("mini_player_endpoint"),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -227,31 +246,45 @@ fun MiniPlayerContent(
                             }
 
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
+                    }, transport = {
 
-                        // Aero v1.3: icon-only transport; the 48dp hitbox stays invisible.
-                        MichiIconAction(
-                            icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            contentDescription = if (isPlaying) "Pausar" else "Reproducir",
-                            onClick = onPlayPause,
-                            tint = PureWhite,
-                            iconSize = 26.dp,
-                            minTargetSize = MichiSpacing.minTouchTarget,
-                            testTag = "mini_player_play_pause",
-                        )
-
-                        // Next Track Button
-                        MichiIconAction(
-                            icon = Icons.Filled.SkipNext,
-                            contentDescription = "Siguiente Canción",
-                            onClick = onNext,
-                            tint = PureWhite,
-                            iconSize = 22.dp,
-                            minTargetSize = MichiSpacing.minTouchTarget,
-                            testTag = "mini_player_next",
-                        )
+                        // Recreate only transport nodes when authority/occurrence changes;
+                        // artwork/title motion must not be reset by progress updates.
+                        key(actionRevision) {
+                            MichiIconAction(
+                                icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                contentDescription = if (isPlaying) "Pausar" else "Reproducir",
+                                onClick = { if (latestTransport.value && latestActionRevision.value === actionRevision) latestToggle.value() },
+                                enabled = canTransport,
+                                isLoading = interactive && presentation.transportLoading,
+                                tint = PureWhite,
+                                iconSize = 26.dp,
+                                minTargetSize = MichiSpacing.minTouchTarget,
+                                enableHaptic = true,
+                                testTag = "mini_player_play_pause",
+                            )
+                            MichiIconAction(
+                                icon = Icons.Filled.SkipNext,
+                                contentDescription = "Siguiente Canción",
+                                onClick = { if (latestTransport.value && latestActionRevision.value === actionRevision) latestNext.value() },
+                                enabled = canTransport,
+                                tint = PureWhite,
+                                iconSize = 22.dp,
+                                minTargetSize = MichiSpacing.minTouchTarget,
+                                enableHaptic = true,
+                                testTag = "mini_player_next",
+                            )
+                        }
+                    })
+                    presentation.transportNotice?.takeIf { it.isNotBlank() }?.let { notice ->
+                        androidx.compose.material3.Text(text = notice,
+                            color = OnSurfaceVariant, style = MichiTypography.microLabel,
+                            maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = miniLayout.rowPaddingDp.dp, vertical = 2.dp)
+                                .then(ui9LiveStatusModifier()).testTag("mini_player_transport_notice"))
                     }
                 }
+                } // actual available width
             }
         }
     }

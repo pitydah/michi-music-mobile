@@ -17,6 +17,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.Density
@@ -54,6 +56,84 @@ class PlaylistDetailScreenTest {
     private fun scrollToTrack(tag: String) {
         composeTestRule.onNodeWithTag("playlist_detail_track_list")
             .performScrollToNode(hasTestTag(tag))
+    }
+
+    @Test
+    fun ui9CancelledTouchDoesNotPlayAndNextTapPlaysExactlyOnce() {
+        val tracks = listOf(Track(id = "touch-a", title = "Touch A", filepath = "content://ui9/a"),
+            Track(id = "touch-b", title = "Touch B", filepath = "content://ui9/b"))
+        val viewModel = viewModelWithPlaylist(Playlist(id = "touch", name = "Touch",
+            trackIds = tracks.map { it.id }, trackCount = tracks.size), tracks = tracks)
+        val audio = mockk<AudioController>(relaxed = true)
+        composeTestRule.setContent {
+            PlaylistDetailScreen(playlistId = "touch", onBack = {}, viewModel = viewModel, audioController = audio)
+        }
+        val row = composeTestRule.onNodeWithTag("playlist_detail_track_touch-a")
+        row.performTouchInput { down(center); cancel() }
+        composeTestRule.waitForIdle()
+        verify(exactly = 0) { audio.playQueueWithFeedback(any(), any(), any()) }
+        row.performTouchInput { down(center); up() }
+        composeTestRule.waitForIdle()
+        verify(exactly = 1) { audio.playQueueWithFeedback(tracks, 0, any()) }
+        verify(exactly = 1) { audio.playQueueWithFeedback(any(), any(), any()) }
+    }
+
+    @Test
+    fun ui9DirectSelectionUsesReceiptAndSuppressesEarlierOutcome() {
+        val tracks = listOf(Track(id = "receipt-a", title = "Receipt A", filepath = "content://ui9/a"),
+            Track(id = "receipt-b", title = "Receipt B", filepath = "content://ui9/b"))
+        val vm = viewModelWithPlaylist(Playlist(id = "receipt", name = "Receipt",
+            trackIds = tracks.map { it.id }, trackCount = tracks.size), tracks = tracks)
+        val audio = mockk<AudioController>(relaxed = true)
+        val callbacks = mutableListOf<(org.michimusic.player.UI9SelectionPlaybackReceipt) -> Unit>()
+        io.mockk.every { audio.playQueueWithFeedback(any(), any(), any()) } answers {
+            callbacks += thirdArg<(org.michimusic.player.UI9SelectionPlaybackReceipt) -> Unit>()
+        }
+        val receipt = mockk<org.michimusic.player.UI9SelectionPlaybackReceipt>(relaxed = true)
+        io.mockk.every { receipt.isCurrent() } returns true
+        io.mockk.every { receipt.result } returns org.michimusic.player.UI9LocalControlResult.CONFIRMED
+        composeTestRule.setContent {
+            PlaylistDetailScreen(playlistId = "receipt", onBack = {}, viewModel = vm, audioController = audio)
+        }
+        composeTestRule.onNodeWithTag("playlist_detail_track_receipt-a").performClick()
+        scrollToTrack("playlist_detail_track_receipt-b")
+        composeTestRule.onNodeWithTag("playlist_detail_track_receipt-b").performClick()
+        composeTestRule.runOnIdle {
+            assertEquals(2, callbacks.size)
+            callbacks[0](receipt)
+        }
+        verify(exactly = 0) { receipt.isCurrent() }
+        composeTestRule.runOnIdle { callbacks[1](receipt) }
+        verify(atLeast = 1) { receipt.isCurrent() }
+        verify(exactly = 1) { audio.playQueueWithFeedback(tracks, 0, any()) }
+        verify(exactly = 1) { audio.playQueueWithFeedback(tracks, 1, any()) }
+    }
+
+    @Test
+    fun ui9VerticalScrollDoesNotDispatchSongSelection() {
+        val tracks = (1..30).map { Track(id = "scroll-$it", title = "Scroll $it",
+            filepath = "content://ui9/scroll/$it") }
+        val viewModel = viewModelWithPlaylist(Playlist(id = "scroll", name = "Scroll",
+            trackIds = tracks.map { it.id }, trackCount = tracks.size), tracks = tracks)
+        val audio = mockk<AudioController>(relaxed = true)
+        composeTestRule.setContent {
+            PlaylistDetailScreen(playlistId = "scroll", onBack = {}, viewModel = viewModel, audioController = audio)
+        }
+        composeTestRule.onNodeWithTag("playlist_detail_track_list").performTouchInput { swipeUp() }
+        composeTestRule.waitForIdle()
+        verify(exactly = 0) { audio.playQueueWithFeedback(any(), any(), any()) }
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h320dp-land")
+    fun ui9EmptyPlaylistChromeCanScrollToTheAddAction() {
+        val viewModel = viewModelWithPlaylist(Playlist(id = "empty-ui9", name = "Mix", trackCount = 0))
+        composeTestRule.setContent {
+            PlaylistDetailScreen(playlistId = "empty-ui9", onBack = {}, viewModel = viewModel, audioController = mockk(relaxed = true))
+        }
+        composeTestRule.onNodeWithTag("ui9_empty_playlist_viewport").performTouchInput { swipeUp() }
+        composeTestRule.onNodeWithTag("ui9_empty_playlist_viewport").performTouchInput { swipeUp() }
+        composeTestRule.onNodeWithTag("playlist_detail_empty_add_tracks").assertIsDisplayed()
     }
 
     @Before
@@ -144,18 +224,21 @@ class PlaylistDetailScreenTest {
             if (renameShouldFail) throw RuntimeException("No se pudo renombrar la playlist")
             name = newName
         }
-        override suspend fun moveTrack(id: String, trackId: String, direction: MoveDirection) {
+        override suspend fun moveTrackToPosition(id: String, trackId: String, fromVisibleIndex: Int,
+            toVisibleIndex: Int, expectedVisibleIds: List<String>): org.michimusic.data.repository.PlaylistReorderResult {
+            val from = fromVisibleIndex
+            val to = toVisibleIndex
+            if (tracks.map { it.id } != expectedVisibleIds || from !in tracks.indices || to !in tracks.indices ||
+                tracks[from].id != trackId) return org.michimusic.data.repository.PlaylistReorderResult.Conflict
+            if (from == to) return org.michimusic.data.repository.PlaylistReorderResult.Unchanged
             moveTrackCallCount++
-            moveTrackCalledWith = trackId to direction
+            moveTrackCalledWith = trackId to if (to < from) MoveDirection.UP else MoveDirection.DOWN
             if (moveBlocksForever) kotlinx.coroutines.awaitCancellation()
-            val fromIndex = tracks.indexOfFirst { it.id == trackId }
-            if (fromIndex < 0) return
-            val toIndex = if (direction == MoveDirection.UP) fromIndex - 1 else fromIndex + 1
-            if (toIndex !in tracks.indices) return
             tracks = tracks.toMutableList().apply {
-                val moved = removeAt(fromIndex)
-                add(toIndex, moved)
+                val moved = removeAt(from)
+                add(to, moved)
             }
+            return org.michimusic.data.repository.PlaylistReorderResult.Applied
         }
     }
 
@@ -467,7 +550,7 @@ class PlaylistDetailScreenTest {
 
         composeTestRule.onNodeWithTag("playlist_detail_track_a").performClick()
 
-        verify(exactly = 1) { mockAudio.playQueue(tracks, 0) }
+        verify(exactly = 1) { mockAudio.playQueueWithFeedback(tracks, 0, any()) }
     }
 
     @Test
@@ -490,7 +573,7 @@ class PlaylistDetailScreenTest {
         scrollToTrack("playlist_detail_track_b")
         composeTestRule.onNodeWithTag("playlist_detail_track_b").performClick()
 
-        verify(exactly = 1) { mockAudio.playQueue(tracks, 1) }
+        verify(exactly = 1) { mockAudio.playQueueWithFeedback(tracks, 1, any()) }
     }
 
     @Test
@@ -514,7 +597,7 @@ class PlaylistDetailScreenTest {
             .performScrollToNode(hasTestTag("playlist_detail_track_c"))
         composeTestRule.onNodeWithTag("playlist_detail_track_c").performClick()
 
-        verify(exactly = 1) { mockAudio.playQueue(tracks, 2) }
+        verify(exactly = 1) { mockAudio.playQueueWithFeedback(tracks, 2, any()) }
     }
 
     @Test
@@ -532,7 +615,7 @@ class PlaylistDetailScreenTest {
 
         composeTestRule.onNodeWithTag("playlist_detail_track_solo").performClick()
 
-        verify(exactly = 1) { mockAudio.playQueue(tracks, 0) }
+        verify(exactly = 1) { mockAudio.playQueueWithFeedback(tracks, 0, any()) }
     }
 
     @Test
@@ -556,7 +639,7 @@ class PlaylistDetailScreenTest {
         composeTestRule.onNodeWithTag("remove_track_dialog_confirm_button").performClick()
 
         composeTestRule.onAllNodesWithTag("playlist_detail_track_a").assertCountEquals(0)
-        verify(exactly = 0) { mockAudio.playQueue(any(), any()) }
+        verify(exactly = 0) { mockAudio.playQueueWithFeedback(any(), any(), any()) }
     }
 
     // --- 4C: deleting a playlist ---
@@ -701,7 +784,7 @@ class PlaylistDetailScreenTest {
         composeTestRule.onNodeWithTag("playlist_detail_track_options_a").assertIsDisplayed()
 
         composeTestRule.onNodeWithTag("playlist_detail_track_a").performClick()
-        verify(exactly = 1) { mockAudio.playQueue(tracks, 0) }
+        verify(exactly = 1) { mockAudio.playQueueWithFeedback(tracks, 0, any()) }
 
         composeTestRule.onNodeWithTag("playlist_detail_add_tracks_button").performClick()
         composeTestRule.onNodeWithTag("add_tracks_dialog").assertIsDisplayed()
@@ -897,7 +980,7 @@ class PlaylistDetailScreenTest {
 
         // Tap-to-play (4B) still works.
         composeTestRule.onNodeWithTag("playlist_detail_track_a").performClick()
-        verify(exactly = 1) { mockAudio.playQueue(tracks, 0) }
+        verify(exactly = 1) { mockAudio.playQueueWithFeedback(tracks, 0, any()) }
 
         // Remove track (3C) is still available.
         composeTestRule.onNodeWithTag("playlist_detail_track_options_a").assertIsDisplayed()
@@ -994,7 +1077,7 @@ class PlaylistDetailScreenTest {
         scrollToTrack("playlist_detail_track_c")
         composeTestRule.onNodeWithTag("playlist_detail_track_c").performClick()
 
-        verify(exactly = 1) { mockAudio.playQueue(resolvableTracks, 1) }
+        verify(exactly = 1) { mockAudio.playQueueWithFeedback(resolvableTracks, 1, any()) }
     }
 
     // --- 4F: reordering tracks ---
@@ -1133,7 +1216,7 @@ class PlaylistDetailScreenTest {
         }
 
         composeTestRule.onNodeWithTag("playlist_detail_track_a").performClick()
-        verify(exactly = 1) { mockAudio.playQueue(tracks, 0) }
+        verify(exactly = 1) { mockAudio.playQueueWithFeedback(tracks, 0, any()) }
 
         scrollToTrack("playlist_detail_track_b")
         composeTestRule.onNodeWithTag("playlist_detail_track_options_b").performClick()

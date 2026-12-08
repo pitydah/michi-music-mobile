@@ -33,6 +33,7 @@ object RemoteQueueConfirmation {
         requestedIndex: Int,
         remoteQueueTracks: List<QueueTrackDto>?,
         remotePlaybackState: PlaybackStateDto?,
+        remoteQueue: org.michimusic.link.dto.QueueDto? = null,
     ): RemoteQueueVerificationResult {
         if (remoteQueueTracks == null || remotePlaybackState == null) {
             return RemoteQueueVerificationResult(
@@ -50,7 +51,9 @@ object RemoteQueueConfirmation {
             )
         }
 
-        val validIndex = requestedIndex.coerceIn(0, requestedTracks.lastIndex)
+        if (requestedIndex !in requestedTracks.indices) return RemoteQueueVerificationResult(
+            RemoteQueueSyncStatus.INDEX_OUT_OF_BOUNDS, false, "Índice solicitado fuera de límites")
+        val validIndex = requestedIndex
         val expectedTrack = requestedTracks[validIndex]
 
         // 1. Exact track count (no extra or missing tracks)
@@ -104,11 +107,9 @@ object RemoteQueueConfirmation {
         }
 
         // 5. Active track identity in playback state telemetry (K48-01)
-        val stateTrackId = remotePlaybackState.effectiveTrackId.ifEmpty {
-            remotePlaybackState.currentTrack?.effectiveId ?: ""
-        }
+        val stateTrackId = ui9RemoteStateId(remotePlaybackState)
 
-        if (stateTrackId.isEmpty()) {
+        if (stateTrackId == null) {
             return RemoteQueueVerificationResult(
                 status = RemoteQueueSyncStatus.QUEUE_SYNCED,
                 isFullyConfirmed = false,
@@ -124,8 +125,13 @@ object RemoteQueueConfirmation {
             )
         }
 
-        // 6. Playing state: Must be actively playing to claim CONFIRMED_PLAYING
-        if (!remotePlaybackState.playing) {
+        if (remoteQueue != null && (remoteQueue.tracks != remoteQueueTracks ||
+                ui9RemoteObservedIndex(remotePlaybackState, remoteQueue) != validIndex)) {
+            return RemoteQueueVerificationResult(RemoteQueueSyncStatus.MISMATCH_ACTIVE_TRACK, false,
+                "Las observaciones de cola y estado no coinciden en revisión o pista activa")
+        }
+        // Keep legacy boolean compatibility but reject contradictory explicit state.
+        if (remotePlaybackState.effectiveState != "playing") {
             return RemoteQueueVerificationResult(
                 status = RemoteQueueSyncStatus.QUEUE_SYNCED,
                 isFullyConfirmed = false,

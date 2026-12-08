@@ -67,6 +67,16 @@ class RemoteQueueAuthorizationTest {
     }
 
     @Test
+    fun ui9InvalidIndexNeverIssuesAuthorizationEvenForEmptyHost() {
+        val tracks = listOf(Track("srv_1", "Track 1", "Artist", source = TrackSource.STREAMING))
+        for (remoteSize in listOf(0, 5)) for (index in listOf(-1, tracks.size)) {
+            val result = RemoteQueuePreflightPolicy.evaluate("rem_1", "Host", remoteSize,
+                null, false, tracks, index)
+            assertTrue(result is RemoteQueuePreflightDecision.Rejected)
+        }
+    }
+
+    @Test
     fun evaluatePreflight_whenRemoteIdleAndCleanQueue_returnsProceedDirectly() {
         val track = Track("srv_1", "Track 1", "Artist", source = TrackSource.STREAMING)
         val decision = RemoteQueuePreflightPolicy.evaluate(
@@ -120,7 +130,7 @@ class RemoteQueueAuthorizationTest {
     @Test
     fun requestQueuePlayback_whenRemoteQueueActive_blocksDispatchUntilConfirmed() = runTest {
         val linkClient = mockk<LinkClient>(relaxed = true)
-        val track = Track("srv_1", "Track 1", "Artist", filepath = "http://srv/1", source = TrackSource.STREAMING)
+        val track = Track("srv_1", "Track 1", "Artist", sourceId = "remote_1", source = TrackSource.STREAMING)
 
         coEvery { linkClient.transferQueue(any()) } returns Result.success(QueueTransferResponse(success = true))
         coEvery { linkClient.sendPlaybackCommand("play") } returns Result.success("ok")
@@ -169,7 +179,7 @@ class RemoteQueueAuthorizationTest {
         assertNotNull(manager.pendingQueueConfirmation.value)
 
         // Test cancel resolution
-        manager.resolvePendingQueueConfirmation(RemoteQueueAction.CANCEL)
+        manager.resolvePendingQueueConfirmation(RemoteQueueAction.CANCEL, requireNotNull(manager.pendingQueueConfirmation.value))
         advanceUntilIdle()
         assertNull(manager.pendingQueueConfirmation.value)
         coVerify(exactly = 0) { linkClient.transferQueue(any()) }
@@ -178,7 +188,7 @@ class RemoteQueueAuthorizationTest {
     @Test
     fun requestQueuePlayback_whenConfirmedReplace_dispatchesReplaceQueue() = runTest {
         val linkClient = mockk<LinkClient>(relaxed = true)
-        val track = Track("srv_1", "Track 1", "Artist", filepath = "http://srv/1", source = TrackSource.STREAMING)
+        val track = Track("srv_1", "Track 1", "Artist", sourceId = "remote_1", source = TrackSource.STREAMING)
         val trackDto = QueueTrackDto(trackId = "srv_1", title = "Track 1", artist = "Artist", duration = 120_000L)
         val playStateDto = PlaybackStateDto(playing = true, queueIndex = 0, trackId = "srv_1", position = 0L, duration = 120_000L)
         val queueDto = QueueDto(tracks = listOf(trackDto), currentIndex = 0)
@@ -230,7 +240,7 @@ class RemoteQueueAuthorizationTest {
     @Test
     fun requestQueuePlayback_whenConfirmedAppend_dispatchesAppendedQueue() = runTest {
         val linkClient = mockk<LinkClient>(relaxed = true)
-        val newTrack = Track("srv_new", "New Track", "Artist", filepath = "http://srv/new", source = TrackSource.STREAMING)
+        val newTrack = Track("srv_new", "New Track", "Artist", sourceId = "remote_1", source = TrackSource.STREAMING)
         val oldTrack = Track("srv_old", "Old Track", "Artist", filepath = "http://srv/old", source = TrackSource.STREAMING)
 
         val trackDtoOld = QueueTrackDto(trackId = "srv_old", title = "Old Track", artist = "Artist", duration = 120_000L)
@@ -383,7 +393,7 @@ class RemoteQueueAuthorizationTest {
     @Test
     fun requestQueuePlayback_whenQueueDriftedDuringReplace_rejectsWithCancelled() = runTest {
         val linkClient = mockk<LinkClient>(relaxed = true)
-        val track = Track("srv_new", "New Song", "Artist", filepath = "http://srv/new", source = TrackSource.STREAMING)
+        val track = Track("srv_new", "New Song", "Artist", sourceId = "remote_1", source = TrackSource.STREAMING)
         val trackDtoOld = QueueTrackDto(trackId = "srv_1", title = "Old Song", artist = "Artist", duration = 120_000L)
         val trackDtoAddedByOther = QueueTrackDto(trackId = "srv_other", title = "Other Song", artist = "Artist", duration = 120_000L)
 
@@ -416,7 +426,9 @@ class RemoteQueueAuthorizationTest {
             endpointId = "remote_1",
             sessionEpoch = manager.currentSessionEpoch,
             snapshotTrackCount = 1,
-            snapshotTrackFingerprint = "srv_1",
+            snapshotTrackFingerprint = ui9HostQueueFingerprint(QueueDto(tracks = listOf(QueueTrackDto(trackId = "srv_1")))),
+            proposedTracksFingerprint = ui9QueueProposalFingerprint(listOf(track)),
+            proposedStartIndex = 0,
         )
         manager.registerTicketForTesting(ticket)
 
@@ -472,7 +484,7 @@ class RemoteQueueAuthorizationTest {
     @Test
     fun requestQueuePlayback_whenTicketReused_rejectsSecondUseWithRejected() = runTest {
         val linkClient = mockk<LinkClient>(relaxed = true)
-        val track = Track("srv_1", "Track 1", "Artist", filepath = "http://host/1", source = TrackSource.STREAMING)
+        val track = Track("srv_1", "Track 1", "Artist", sourceId = "remote_1", source = TrackSource.STREAMING)
         val trackDto = QueueTrackDto(trackId = "srv_1", title = "Track 1", artist = "Artist", duration = 120_000L)
         val playStateDto = PlaybackStateDto(playing = true, queueIndex = 0, trackId = "srv_1", position = 0L, duration = 120_000L)
         val queueDto = QueueDto(tracks = listOf(trackDto), currentIndex = 0)
@@ -523,7 +535,7 @@ class RemoteQueueAuthorizationTest {
     @Test
     fun requestQueuePlayback_whenInitiallyEmptyQueueBecomesOccupied_blocksDirectDispatchAndRequiresConfirmation() = runTest {
         val linkClient = mockk<LinkClient>(relaxed = true)
-        val track = Track("srv_1", "New Track", "Artist", filepath = "http://host/1", source = TrackSource.STREAMING)
+        val track = Track("srv_1", "New Track", "Artist", sourceId = "remote_1", source = TrackSource.STREAMING)
 
         val emptyQueue = QueueDto(tracks = emptyList(), currentIndex = 0)
         val occupiedTrack = QueueTrackDto(trackId = "srv_other", title = "Added by other controller", artist = "Artist")
@@ -594,7 +606,7 @@ class RemoteQueueAuthorizationTest {
             endpointId = "remote_1",
             sessionEpoch = manager.currentSessionEpoch,
             snapshotTrackCount = 1,
-            proposedTracksFingerprint = "srv_A",
+            proposedTracksFingerprint = ui9QueueProposalFingerprint(listOf(trackA)),
             proposedStartIndex = 0,
         )
         manager.registerTicketForTesting(ticket)
@@ -610,6 +622,10 @@ class RemoteQueueAuthorizationTest {
 
         assertTrue("Substituted track payload must be rejected (K52-03)", outcome is QueuePlaybackOutcome.Rejected)
         assertTrue((outcome as QueuePlaybackOutcome.Rejected).reason.contains("no coinciden con la autorización"))
+        val sameIdDifferentFile = manager.requestQueuePlayback(listOf(trackA.copy(filepath = "http://srv/different")), 0,
+            confirmedAction = RemoteQueueAction.REPLACE, confirmedTicket = ticket)
+        assertTrue(sameIdDifferentFile is QueuePlaybackOutcome.Rejected)
+        coVerify(exactly = 0) { linkClient.transferQueue(any()) }
     }
 
     @Test
@@ -646,7 +662,7 @@ class RemoteQueueAuthorizationTest {
             endpointId = "remote_1",
             sessionEpoch = manager.currentSessionEpoch,
             snapshotTrackCount = 1,
-            proposedTracksFingerprint = "srv_A,srv_B",
+            proposedTracksFingerprint = ui9QueueProposalFingerprint(listOf(track1, track2)),
             proposedStartIndex = 0,
         )
         manager.registerTicketForTesting(ticket)
@@ -672,7 +688,7 @@ class RemoteQueueAuthorizationTest {
 
         coEvery { linkClient.getPlaybackState() } returns Result.success(PlaybackStateDto(playing = true, title = "Remote Playing Track"))
         coEvery { linkClient.getQueue() } returns Result.success(occupiedQueue)
-        coEvery { linkClient.search(any()) } returns Result.success(listOf(org.michimusic.link.dto.TrackResponseDto(id = "srv_local", title = "Local Track", artist = "Artist")))
+        coEvery { linkClient.search(any()) } returns Result.success(listOf(org.michimusic.link.dto.TrackResponseDto(id = "srv_local", title = "Local Track")))
 
         val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
             override fun getClient(deviceId: String): LinkClient? = if (deviceId == "remote_1") linkClient else null
@@ -716,21 +732,9 @@ class RemoteQueueAuthorizationTest {
     @Test
     fun handoffTo_whenRemoteHostIdleAndEmpty_proceedsDirectly() = runTest {
         val linkClient = mockk<LinkClient>(relaxed = true)
-        coEvery { linkClient.getPlaybackState() } returnsMany listOf(
-            Result.success(PlaybackStateDto(playing = false)),
-            Result.success(PlaybackStateDto(
-                state = "playing", lifecycle = "playing", playing = true, queueIndex = 0,
-            )),
-        )
-        coEvery { linkClient.getQueue() } returnsMany listOf(
-            Result.success(QueueDto(tracks = emptyList(), currentIndex = -1)),
-            Result.success(QueueDto(
-                tracks = listOf(QueueTrackDto("srv_local", "Local Track")),
-                currentIndex = 0,
-                itemIds = listOf("item-1"),
-            )),
-        )
-        coEvery { linkClient.search(any()) } returns Result.success(listOf(org.michimusic.link.dto.TrackResponseDto(id = "srv_local", title = "Local Track", artist = "Artist")))
+        coEvery { linkClient.getPlaybackState() } returns Result.success(PlaybackStateDto(playing = false))
+        coEvery { linkClient.getQueue() } returns Result.success(QueueDto(tracks = emptyList(), currentIndex = -1))
+        coEvery { linkClient.search(any()) } returns Result.success(listOf(org.michimusic.link.dto.TrackResponseDto(id = "srv_local", title = "Local Track")))
         coEvery { linkClient.transferQueue(any()) } returns Result.success(QueueTransferResponse(success = true))
 
         val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {

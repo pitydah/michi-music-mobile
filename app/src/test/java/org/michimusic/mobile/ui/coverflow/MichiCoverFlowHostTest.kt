@@ -8,6 +8,8 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.geometry.Offset
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -33,6 +35,118 @@ class MichiCoverFlowHostTest {
         CoverFlowAlbum(id = "album_2", title = "Album Two", artist = "Artist Two", year = 2022, trackCount = 12),
         CoverFlowAlbum(id = "album_3", title = "Album Three", artist = "Artist Three", year = 2023, trackCount = 8),
     )
+
+    @Test
+    fun settledCollectorUsesLatestCallbacksWithoutRestartingPager() {
+        var version by mutableStateOf(0)
+        var selectedId by mutableStateOf("album_1")
+        val selectedCalls = mutableListOf<Pair<Int, String>>()
+        val currentCalls = mutableListOf<Pair<Int, Int>>()
+        composeTestRule.setContent {
+            val capturedVersion = version
+            MichiCoverFlowHost(
+                albums = sampleAlbums,
+                selectedAlbumId = selectedId,
+                onCurrentChanged = { currentCalls.add(capturedVersion to it) },
+                onAlbumSelected = { selectedCalls.add(capturedVersion to it); selectedId = it },
+            )
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnIdle {
+            selectedCalls.clear()
+            currentCalls.clear()
+            version = 1
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("coverflow_album_album_2").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnIdle {
+            assertEquals("album_2", selectedId)
+            assertEquals(true, selectedCalls.contains(1 to "album_2"))
+            assertEquals(true, currentCalls.contains(1 to 1))
+            assertEquals(false, selectedCalls.any { it.first == 0 })
+            assertEquals(false, currentCalls.any { it.first == 0 })
+        }
+    }
+
+    @Test
+    fun ui9ReorderKeepsSelectedAlbumAndOpensOpaqueId() {
+        var current by mutableStateOf(sampleAlbums)
+        var opened: String? = null
+        composeTestRule.setContent {
+            MichiCoverFlowHost(albums = current, selectedAlbumId = "album_2",
+                onAlbumClickById = { opened = it })
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.runOnIdle { current = listOf(sampleAlbums[2], sampleAlbums[0], sampleAlbums[1]) }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("coverflow_album_album_2").assertIsSelected().performClick()
+        composeTestRule.runOnIdle { assertEquals("album_2", opened) }
+    }
+
+    @Test
+    fun ui9ExternalSelectionWinsOverUnreleasedNativeDrag() {
+        var selected by mutableStateOf("album_1")
+        val published = mutableListOf<String>()
+        var opened = 0
+        composeTestRule.setContent {
+            MichiCoverFlowHost(albums = sampleAlbums, selectedAlbumId = selected,
+                onAlbumSelected = { published.add(it); selected = it }, onAlbumClickById = { opened++ })
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("michi_coverflow_compose").performTouchInput {
+            down(center)
+            moveBy(Offset(-width * .3f, 0f))
+        }
+        composeTestRule.runOnIdle { published.clear(); selected = "album_3" }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("michi_coverflow_compose").performTouchInput { cancel() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("coverflow_album_album_3").assertIsSelected()
+        composeTestRule.runOnIdle { assertEquals(emptyList<String>(), published); assertEquals(0, opened) }
+    }
+
+    @Test
+    fun ui9ExternalSelectionCancelsOldSideAnimation() {
+        var selected by mutableStateOf("album_1")
+        val published = mutableListOf<String>()
+        var opened = 0
+        composeTestRule.setContent {
+            MichiCoverFlowHost(albums = sampleAlbums, selectedAlbumId = selected,
+                onAlbumSelected = { published.add(it); selected = it }, onAlbumClickById = { opened++ })
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.autoAdvance = false
+        try {
+            composeTestRule.onNodeWithTag("coverflow_album_album_2").performClick()
+            composeTestRule.mainClock.advanceTimeByFrame()
+            composeTestRule.runOnIdle { published.clear(); selected = "album_3" }
+        } finally { composeTestRule.mainClock.autoAdvance = true }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("coverflow_album_album_3").assertIsSelected()
+        composeTestRule.runOnIdle { assertEquals(emptyList<String>(), published); assertEquals(0, opened) }
+    }
+
+    @Test
+    fun ui9CatalogReorderDuringSideAnimationKeepsExternalIdentity() {
+        var albums by mutableStateOf(sampleAlbums)
+        var selected by mutableStateOf("album_1")
+        var opened: String? = null
+        composeTestRule.setContent {
+            MichiCoverFlowHost(albums = albums, selectedAlbumId = selected,
+                onAlbumSelected = { selected = it }, onAlbumClickById = { opened = it })
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.autoAdvance = false
+        try {
+            composeTestRule.onNodeWithTag("coverflow_album_album_2").performClick()
+            composeTestRule.mainClock.advanceTimeByFrame()
+            composeTestRule.runOnIdle { albums = listOf(sampleAlbums[2], sampleAlbums[1], sampleAlbums[0]) }
+        } finally { composeTestRule.mainClock.autoAdvance = true }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("coverflow_album_album_1").assertIsSelected().performClick()
+        composeTestRule.runOnIdle { assertEquals("album_1", selected); assertEquals("album_1", opened) }
+    }
 
     @Test
     fun coverFlowHost_initialState_centersInitialAlbum() {

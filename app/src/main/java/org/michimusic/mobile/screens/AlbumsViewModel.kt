@@ -126,12 +126,13 @@ class AlbumsViewModel(
                 // snapshot: downstream Intelligence must never observe an in-place
                 // same-size mutation of the already-authorized library.
                 val tracks = java.util.Collections.unmodifiableList(result.flatMap { it.tracks })
-                val trackById = tracks.associateBy { it.id }
+                val trackById = tracks.groupBy { it.id }
                 val smartLists = try {
-                    val top = appDao.getTopTracks(12).mapNotNull { trackById[it.trackId] }
-                    val recent = appDao.getRecentHistory(20)
-                        .mapNotNull { trackById[it.trackId] }
-                        .distinctBy { it.id }
+                    fun resolve(id: String, key: String) = org.michimusic.data.cache.ui9ResolveHistoryTrack(trackById[id].orEmpty(), id, key)
+                    val top = appDao.getVerifiedTopTracks(12).mapNotNull { resolve(it.trackId, it.ownerKey) }
+                    val recent = appDao.getVerifiedRecentHistory(20)
+                        .mapNotNull { resolve(it.trackId, it.ownerKey) }
+                        .distinctBy { org.michimusic.data.cache.ui9HistoryOwnerKey(it) }
                         .take(12)
                     top to recent
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -220,8 +221,14 @@ class AlbumsViewModel(
                     _favoriteTracks.value = patch.tracks.filter {
                         it.id in _favoriteTrackIds.value
                     }
-                    _topTracks.value = replace(_topTracks.value)
-                    _recentTracks.value = replace(_recentTracks.value)
+                    val historyById = patch.tracks.groupBy { it.id }
+                    fun refreshHistory(items: List<Track>) = items.mapNotNull { prior ->
+                        org.michimusic.data.cache.ui9HistoryOwnerKey(prior)?.let { key ->
+                            org.michimusic.data.cache.ui9ResolveHistoryTrack(historyById[prior.id].orEmpty(), prior.id, key)
+                        }
+                    }
+                    _topTracks.value = refreshHistory(_topTracks.value)
+                    _recentTracks.value = refreshHistory(_recentTracks.value)
                     _downloadedTrackIds.value = patch.tracks.filter { track ->
                         org.michimusic.core.models.TrackAvailabilityChecker
                             .isTrackDownloaded(track)

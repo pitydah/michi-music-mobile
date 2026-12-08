@@ -1,5 +1,8 @@
 package org.michimusic.mobile.ui.screens
 
+import org.michimusic.mobile.ui.components.UI9AnchoredLazyColumn
+import org.michimusic.mobile.ui.components.rememberUI9ScrollMemory
+import org.michimusic.mobile.ui.components.ui9StableKeys
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +15,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -56,6 +62,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -96,6 +103,7 @@ import org.michimusic.player.AudioController
 import org.michimusic.mobile.playback.RemoteCommandStatus
 import org.michimusic.mobile.playback.remoteQueueRemovalUnambiguous
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun QueueScreen(
     onNavigateToPlaylists: () -> Unit = {},
@@ -115,44 +123,85 @@ fun QueueScreen(
     var clearRequest by remember { mutableStateOf<QueueClearRequest?>(null) }
 
     // QueueEntry.entryId (local) identifies the occurrence; a Track ID does not.
-    val queueTrackIds = queue.map { it.id }
-    val remoteQueueHasStableItems = isRemote &&
-        sessionState.queueItemIds.size == queue.size &&
-        sessionState.queueItemIds.all { it.isNotBlank() } &&
-        sessionState.queueItemIds.distinct().size == sessionState.queueItemIds.size
-    val localEntryIds = if (isRemote) emptyList() else localState.queueEntries.map { it.entryId }
+    // Projection is rebuilt only when the rendered queue changes, not for playback position ticks.
+    val displayIndex = remember(queue, sessionState.ui9QueueRevision) {
+        UI9QueueDisplayIndex(queue.map { it.id }, sessionState.ui9QueueRevision.takeIf { isRemote })
+    }
+    val queueTrackIds = displayIndex.trackIds
+    val localEntryIds = remember(isRemote, queue, localState.queueEntries) {
+        if (isRemote) emptyList() else
+            org.michimusic.mobile.playback.ui9LocalEntryIds(queue, localState.queueEntries)
+    }
     val endpointId = sessionState.activeEndpoint.id
+    val sessionEpoch = sessionManager.currentSessionEpoch
+    val displayedStamp = remember(sessionEpoch, endpointId, isRemote, queue, localEntryIds, sessionState.ui9QueueRevision) {
+        org.michimusic.mobile.playback.ui9QueueActionStamp(sessionEpoch, endpointId, isRemote, queue, localEntryIds,
+            sessionState.ui9QueueRevision)
+    }
+    val displayedValid = remember(displayedStamp) { displayedStamp.valid() }
+    val scrollMemory = rememberUI9ScrollMemory("queue:$sessionEpoch:$endpointId:$isRemote")
+    val scrollKeys = remember(displayedStamp) {
+        val identities = displayedStamp.identities.map { it.stableKey() }
+        val rowIds = if (!isRemote && displayedValid) identities.mapIndexed { index, identity ->
+            val entry = localEntryIds[index]
+            "${entry.length}:$entry$identity"
+        } else if (isRemote && displayIndex.versionedItemIds != null) {
+            val revision = requireNotNull(displayedStamp.remoteRevision)
+            displayIndex.versionedItemIds.map { id -> "${revision.bootId.length}:${revision.bootId}${revision.queueId.length}:${revision.queueId}$id" }
+        } else identities
+        ui9StableKeys("queue", rowIds)
+    }
+    val interactionRevision = remember(displayedStamp) { Any() }
+    fun liveStampAllows(expected: org.michimusic.mobile.playback.UI9QueueActionStamp?): Boolean {
+        val liveSession = sessionManager.sessionState.value
+        val liveLocal = controller.state.value
+        val remote = liveSession.isRemoteActive
+        val endpoint = liveSession.activeEndpoint
+        val pending = liveSession.lastRemoteCommand?.let {
+            it.endpointId == endpoint.id && it.status == RemoteCommandStatus.PENDING
+        } == true
+        val live = org.michimusic.mobile.playback.ui9QueueActionStamp(
+            sessionManager.currentSessionEpoch, endpoint.id, remote,
+            if (remote) liveSession.queue else liveLocal.queue,
+            if (remote) emptyList() else org.michimusic.mobile.playback.ui9LocalEntryIds(liveLocal.queue, liveLocal.queueEntries),
+            liveSession.ui9QueueRevision,
+        )
+        return expected?.matches(live) == true && queueActionsEnabled(
+            remote, controller.isReady.value, endpoint.isConnected, pending,
+        )
+    }
     val lastCommand = sessionState.lastRemoteCommand?.takeIf {
         isRemote && it.endpointId == endpointId
     }
     val remotePending = lastCommand?.status == RemoteCommandStatus.PENDING
-    val canEditQueue = queueActionsEnabled(
+    val canEditQueue = displayedValid && queueActionsEnabled(
         remote = isRemote,
         controllerReady = isReady,
         remoteConnected = sessionState.activeEndpoint.isConnected,
         remoteCommandPending = remotePending,
     )
-    var selectedTrackForMenu by remember { mutableStateOf<QueueActionSelection?>(null) }
-    var trackToAddToPlaylist by remember { mutableStateOf<Track?>(null) }
+    var selectedTrackForMenu by remember { mutableStateOf<org.michimusic.mobile.ui.components.UI9MenuLease<QueueActionSelection>?>(null) }
+    var trackToAddToPlaylist by remember { mutableStateOf<org.michimusic.mobile.ui.components.UI9MenuLease<Track>?>(null) }
     var queueNotice by remember { mutableStateOf<String?>(null) }
 
-    fun isValidSelection(selection: QueueActionSelection): Boolean = queueActionSelectionIsCurrent(
-        selected = selection,
-        currentTrackIds = queueTrackIds,
-        currentEntryIds = localEntryIds,
-        currentEndpointId = endpointId,
-        remote = isRemote,
-    )
+    fun isValidSelection(selection: QueueActionSelection): Boolean =
+        selection.stamp?.matches(displayedStamp) == true && queueActionSelectionIsCurrent(
+            selected = selection,
+            currentTrackIds = queueTrackIds,
+            currentEntryIds = localEntryIds,
+            currentEndpointId = endpointId,
+            remote = isRemote,
+        )
     fun actOnSelection(selection: QueueActionSelection, action: () -> Unit) {
-        if (!canEditQueue || !isValidSelection(selection)) {
+        if (!canEditQueue || !isValidSelection(selection) || !liveStampAllows(selection.stamp)) {
             selectedTrackForMenu = null
             queueNotice = "La cola cambió o está sincronizando; selecciona la pista nuevamente"
             return
         }
         action()
     }
-    LaunchedEffect(selectedTrackForMenu, queueTrackIds, localEntryIds, endpointId, isRemote) {
-        if (selectedTrackForMenu?.let { !isValidSelection(it) } == true) {
+    LaunchedEffect(selectedTrackForMenu, displayedStamp) {
+        if (selectedTrackForMenu?.let { !isValidSelection(it.identity) } == true) {
             selectedTrackForMenu = null
             queueNotice = "La cola cambió; selecciona la pista nuevamente"
         }
@@ -219,7 +268,7 @@ fun QueueScreen(
                                 indication = ripple(color = PrimaryPink),
                                 onClick = {
                                     clearRequest = QueueClearRequest(endpointId, isRemote,
-                                        queueTrackIds, localEntryIds)
+                                        queueTrackIds, localEntryIds, displayedStamp)
                                 },
                             )
                             .semantics { contentDescription = "Vaciar cola de reproducción" }
@@ -307,42 +356,27 @@ fun QueueScreen(
                 RemoteCommandStatus.PENDING -> "Sincronizando cambios de cola con ${sessionState.activeEndpoint.name}…"
                 RemoteCommandStatus.ACCEPTED -> lastCommand.resultMessage
                     ?: "Orden aceptada; falta confirmar la cola remota"
-                RemoteCommandStatus.CONFLICT, RemoteCommandStatus.REJECTED,
-                RemoteCommandStatus.UNSUPPORTED, RemoteCommandStatus.FAILED,
-                RemoteCommandStatus.DISCONNECTED, RemoteCommandStatus.TIMED_OUT -> lastCommand.resultMessage
+                RemoteCommandStatus.REJECTED, RemoteCommandStatus.UNSUPPORTED,
+                RemoteCommandStatus.FAILED, RemoteCommandStatus.DISCONNECTED,
+                RemoteCommandStatus.TIMED_OUT -> lastCommand.resultMessage
                     ?: "La operación de cola remota no se completó"
                 else -> null
             }
-            if (isRemote && !remoteQueueHasStableItems && queueTrackIds.size != queueTrackIds.distinct().size) {
+            if (isRemote && displayIndex.hasDuplicates) {
                 Text(
-                    "La cola remota contiene pistas repetidas y el host no informa IDs de elemento; no se puede eliminar una aparición de forma segura",
+                    "La cola remota contiene pistas repetidas; eliminar una aparición requiere identificadores del host",
                     color = TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                 )
             }
-            if (isRemote && sessionState.queueDegraded) {
-                Text(
-                    "Cola remota degradada: el host bloquea cambios hasta reconciliar" +
-                        (sessionState.queueDegradedReason?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""),
-                    color = org.michimusic.mobile.ui.theme.ErrorColor,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                )
-                TextButton(
-                    onClick = { sessionManager.reconcileRemoteQueue() },
-                    modifier = Modifier.testTag("queue_reconcile_action"),
-                ) {
-                    Text("Reconciliar cola remota")
-                }
-            }
             if (commandFeedback != null || queueNotice != null) {
                 Text(
                     text = queueNotice ?: commandFeedback.orEmpty(),
                     color = if (queueNotice != null || lastCommand?.status in setOf(
-                            RemoteCommandStatus.CONFLICT, RemoteCommandStatus.REJECTED,
-                            RemoteCommandStatus.UNSUPPORTED, RemoteCommandStatus.FAILED,
-                            RemoteCommandStatus.DISCONNECTED, RemoteCommandStatus.TIMED_OUT,
+                            RemoteCommandStatus.REJECTED, RemoteCommandStatus.UNSUPPORTED,
+                            RemoteCommandStatus.FAILED, RemoteCommandStatus.DISCONNECTED,
+                            RemoteCommandStatus.TIMED_OUT,
                         )) org.michimusic.mobile.ui.theme.ErrorColor else TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp).testTag("queue_feedback"),
@@ -364,9 +398,9 @@ fun QueueScreen(
                         val lastCmd = lastCommand
                         val isPending = lastCmd?.status == RemoteCommandStatus.PENDING
                         val isFailed = lastCmd?.status in setOf(
-                            RemoteCommandStatus.CONFLICT, RemoteCommandStatus.REJECTED,
-                            RemoteCommandStatus.UNSUPPORTED, RemoteCommandStatus.FAILED,
-                            RemoteCommandStatus.DISCONNECTED, RemoteCommandStatus.TIMED_OUT,
+                            RemoteCommandStatus.REJECTED, RemoteCommandStatus.UNSUPPORTED,
+                            RemoteCommandStatus.FAILED, RemoteCommandStatus.DISCONNECTED,
+                            RemoteCommandStatus.TIMED_OUT,
                         )
 
                         Icon(
@@ -401,14 +435,13 @@ fun QueueScreen(
                     }
                 }
             } else {
-                LazyColumn(
+                UI9AnchoredLazyColumn(
+                    memory = scrollMemory,
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    itemsIndexed(queue, key = { idx, track ->
-                        if (isRemote) "remote:$endpointId:$idx"
-                        else localEntryIds.getOrNull(idx)?.let { "entry:$it" } ?: "local:${track.id}:$idx"
-                    }) { idx, track ->
+                    itemsIndexed(queue, key = { idx, _ -> scrollKeys[idx] }) { idx, track ->
+                        androidx.compose.runtime.key(interactionRevision, idx) {
                         val isCurrent = idx == currentIndex
                         val selection = QueueActionSelection(
                             index = idx,
@@ -417,30 +450,33 @@ fun QueueScreen(
                             localEntryId = if (isRemote) null else localEntryIds.getOrNull(idx),
                             endpointId = endpointId,
                             remote = isRemote,
+                            stamp = displayedStamp,
+                        )
+                        val rowGuard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(
+                            listOf(selection, ui9RenderedTrackEvidence(track)), canEditQueue,
                         )
                         GlassCard(
-                            modifier = Modifier.fillMaxWidth().testTag("queue_item_$idx"),
+                            modifier = Modifier.fillMaxWidth(),
                             backgroundColor = if (isCurrent) AeroGraphiteRaised else GlassFillLow,
                             borderColor = GlassBorderLow,
                             accent = if (isCurrent) PrimaryPinkContainer else null,
-                            onClick = if (canEditQueue) ({
-                                actOnSelection(selection) {
-                                    queueNotice = null
-                                    // Jump within this queue; NEVER transfer/rebuild it.
-                                    val itemId = sessionState.queueItemIds.getOrNull(idx)
-                                    if (itemId != null) {
-                                        sessionManager.skipToQueueItem(itemId, track.id)
-                                    } else {
-                                        sessionManager.skipToQueueIndex(idx)
-                                    }
-                                }
-                            }) else null,
                         ) {
                             // Separate track metadata from queue actions. Four 44dp icons
                             // alongside title/artwork did not fit 320dp screens.
                             Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        .then(rowGuard.modifier)
+                                        .then(if (rowGuard.enabled) Modifier.clickable(role = Role.Button,
+                                            onClick = { rowGuard.dispatch { actOnSelection(selection) {
+                                                queueNotice = null
+                                                // Jump in the current queue; never transfer/rebuild it.
+                                                sessionManager.skipToQueueIndex(idx)
+                                            } } }) else Modifier.semantics { disabled() })
+                                        .semantics(mergeDescendants = true) {
+                                            contentDescription = "Pista ${idx + 1} de ${queue.size}: ${track.title}, ${track.artist}. " +
+                                                (if (isCurrent) "Pista actual" else "Reproducir desde aquí")
+                                        }.testTag("queue_item_$idx"),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
@@ -502,23 +538,19 @@ fun QueueScreen(
 
                                 } // Track content row
                                 Spacer(Modifier.height(8.dp))
-                                Row(
+                                FlowRow(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.End,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     if (idx > 0) {
                                         MichiIconAction(
                                             icon = Icons.Default.KeyboardArrowUp,
                                             contentDescription = "Subir ${track.title} en la cola",
+                                            gestureIdentity = selection,
                                             onClick = { actOnSelection(selection) {
                                                 queueNotice = null
-                                                val itemId = sessionState.queueItemIds.getOrNull(idx)
-                                                if (itemId != null) {
-                                                    sessionManager.moveQueueItem(itemId, -1)
-                                                } else {
-                                                    sessionManager.moveQueueItem(idx, idx - 1)
-                                                }
+                                                sessionManager.moveQueueItem(idx, idx - 1)
                                             } },
                                             enabled = canEditQueue,
                                             testTag = "queue_move_up_$idx",
@@ -531,14 +563,10 @@ fun QueueScreen(
                                         MichiIconAction(
                                             icon = Icons.Default.KeyboardArrowDown,
                                             contentDescription = "Bajar ${track.title} en la cola",
+                                            gestureIdentity = selection,
                                             onClick = { actOnSelection(selection) {
                                                 queueNotice = null
-                                                val itemId = sessionState.queueItemIds.getOrNull(idx)
-                                                if (itemId != null) {
-                                                    sessionManager.moveQueueItem(itemId, 1)
-                                                } else {
-                                                    sessionManager.moveQueueItem(idx, idx + 1)
-                                                }
+                                                sessionManager.moveQueueItem(idx, idx + 1)
                                             } },
                                             enabled = canEditQueue,
                                             testTag = "queue_move_down_$idx",
@@ -549,24 +577,17 @@ fun QueueScreen(
                                     }
                                     MichiIconAction(
                                         icon = Icons.Default.Clear,
-                                        contentDescription = if (isRemote && !remoteQueueHasStableItems &&
-                                            !remoteQueueRemovalUnambiguous(queueTrackIds, idx))
+                                        gestureIdentity = selection,
+                                        contentDescription = if (isRemote && !displayIndex.removalUnambiguous(idx))
                                             "No se puede quitar ${track.title}: identificador remoto repetido"
                                         else "Quitar ${track.title} de la cola",
                                         onClick = { actOnSelection(selection) {
-                                            if (!isRemote || remoteQueueHasStableItems ||
-                                                remoteQueueRemovalUnambiguous(queueTrackIds, idx)) {
+                                            if (!isRemote || displayIndex.removalUnambiguous(idx)) {
                                                 queueNotice = null
-                                                val itemId = sessionState.queueItemIds.getOrNull(idx)
-                                                if (itemId != null) {
-                                                    sessionManager.removeQueueItem(itemId, track.id)
-                                                } else {
-                                                    sessionManager.removeFromQueue(idx)
-                                                }
+                                                sessionManager.removeFromQueue(idx)
                                             }
                                         } },
-                                        enabled = canEditQueue && (!isRemote || remoteQueueHasStableItems ||
-                                            remoteQueueRemovalUnambiguous(queueTrackIds, idx)),
+                                        enabled = canEditQueue && (!isRemote || displayIndex.removalUnambiguous(idx)),
                                         testTag = "queue_remove_$idx",
                                         tint = org.michimusic.mobile.ui.theme.ErrorColor,
                                         iconSize = 18.dp,
@@ -575,10 +596,12 @@ fun QueueScreen(
                                     MichiIconAction(
                                         icon = Icons.Default.MoreVert,
                                         contentDescription = "Opciones de ${track.title}",
+                                        gestureIdentity = selection,
+                                        metadataFocusKey = org.michimusic.mobile.navigation.ui9MetadataFocusKey(track, listOf("queue", selection)),
                                         onClick = {
                                             actOnSelection(selection) {
                                                 queueNotice = null
-                                                selectedTrackForMenu = selection
+                                                selectedTrackForMenu = org.michimusic.mobile.ui.components.ui9OpenMenu(selectedTrackForMenu, selection)
                                             }
                                         },
                                         enabled = canEditQueue,
@@ -590,9 +613,10 @@ fun QueueScreen(
                                 }
                             }
                         }
+                        } // end interaction revision
                     }
 
-                    item {
+                    item(key = "queue_bottom") {
                         Spacer(Modifier.height(24.dp))
                     }
                 }
@@ -600,24 +624,32 @@ fun QueueScreen(
         }
 
         clearRequest?.let { request ->
-            AlertDialog(
-                onDismissRequest = { clearRequest = null },
+            val gate = remember(request) { org.michimusic.mobile.ui.components.UI9ModalGate() }
+            androidx.compose.runtime.DisposableEffect(gate) { onDispose { gate.invalidate() } }
+            fun claim(): Boolean {
+                if (clearRequest !== request || !gate.tryClose()) return false
+                clearRequest = null
+                return true
+            }
+            org.michimusic.mobile.ui.components.UI9ScopedAlertDialog(
+                onDismissRequest = { claim() },
                 title = { Text("Vaciar la cola") },
                 text = { Text("Se quitarán ${queue.size} pistas de la cola actual. No se eliminarán archivos de tu biblioteca.") },
                 confirmButton = {
-                    TextButton(onClick = {
-                        clearRequest = null
-                        if (canEditQueue && queue.isNotEmpty() && queueClearRequestIsCurrent(
-                                request, queueTrackIds, localEntryIds, endpointId, isRemote)) {
-                            queueNotice = null
-                            sessionManager.clearQueue()
-                        } else {
-                            queueNotice = "La cola cambió; no se ha vaciado ninguna cola"
+                    org.michimusic.mobile.ui.components.UI9ModalTextAction(identity = listOf(gate, "clear"), onClick = {
+                        if (claim()) {
+                            if (canEditQueue && queue.isNotEmpty() && liveStampAllows(request.stamp) && queueClearRequestIsCurrent(
+                                    request, queueTrackIds, localEntryIds, endpointId, isRemote)) {
+                                queueNotice = null
+                                sessionManager.clearQueue()
+                            } else {
+                                queueNotice = "La cola cambió; no se ha vaciado ninguna cola"
+                            }
                         }
                     }) { Text("Vaciar cola") }
                 },
                 dismissButton = {
-                    TextButton(onClick = { clearRequest = null }) { Text("Cancelar") }
+                    org.michimusic.mobile.ui.components.UI9ModalTextAction(identity = listOf(gate, "cancel"), onClick = { claim() }) { Text("Cancelar") }
                 },
                 containerColor = SurfaceDark,
                 titleContentColor = PureWhite,
@@ -625,34 +657,33 @@ fun QueueScreen(
             )
         }
 
-        selectedTrackForMenu?.takeIf { isValidSelection(it) }?.let { selected ->
+        selectedTrackForMenu?.takeIf { isValidSelection(it.identity) }?.let { owner ->
+            val selected = owner.identity
+            fun current() = selectedTrackForMenu === owner && isValidSelection(selected) && liveStampAllows(selected.stamp)
             val track = queue[selected.index]
             TrackActionBottomSheet(
                 track = track,
                 isFavorite = favoriteIds.contains(track.id),
-                onDismiss = { selectedTrackForMenu = null },
+                owner = owner,
+                isCurrentOwner = ::current,
+                onDismiss = { if (selectedTrackForMenu === owner) selectedTrackForMenu = null },
                 onPlayNow = {
-                    actOnSelection(selected) {
+                    if (current()) actOnSelection(selected) {
                         queueNotice = null
-                        val itemId = sessionState.queueItemIds.getOrNull(selected.index)
-                        if (itemId != null) {
-                            sessionManager.skipToQueueItem(itemId, track.id)
-                        } else {
-                            sessionManager.skipToQueueIndex(selected.index)
-                        }
+                        sessionManager.skipToQueueIndex(selected.index)
                     }
                 },
                 onPlayNext = {
-                    actOnSelection(selected) { sessionManager.playNext(track) }
+                    if (current()) actOnSelection(selected) { sessionManager.playNext(track) }
                 },
                 onAddToQueue = {
-                    actOnSelection(selected) { sessionManager.addToQueue(track) }
+                    if (current()) actOnSelection(selected) { sessionManager.addToQueue(track) }
                 },
                 onAddToPlaylist = {
-                    actOnSelection(selected) { trackToAddToPlaylist = track }
+                    if (current()) actOnSelection(selected) { trackToAddToPlaylist = org.michimusic.mobile.ui.components.ui9OpenMenu(trackToAddToPlaylist, track) }
                 },
                 onToggleFavorite = {
-                    actOnSelection(selected) {
+                    if (current()) actOnSelection(selected) {
                         coroutineScope.launch {
                             try {
                                 favoritesRepo.toggleFavorite(track.id)
@@ -667,10 +698,11 @@ fun QueueScreen(
             )
         }
 
-        trackToAddToPlaylist?.let { track ->
+        trackToAddToPlaylist?.let { owner ->
             AddToPlaylistDialog(
-                tracks = listOf(track),
-                onDismiss = { trackToAddToPlaylist = null },
+                tracks = listOf(owner.identity), owner = owner,
+                isCurrentOwner = { trackToAddToPlaylist === owner },
+                onDismiss = { if (trackToAddToPlaylist === owner) trackToAddToPlaylist = null },
             )
         }
     }

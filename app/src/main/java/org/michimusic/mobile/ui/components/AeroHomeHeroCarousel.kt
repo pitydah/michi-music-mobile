@@ -30,9 +30,15 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,36 +81,85 @@ internal fun AeroHomeHeroCarousel(
     onShuffle: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
     if (items.isEmpty()) return
     val pagerState = rememberPagerState(pageCount = { items.size })
-    var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(pagerState.currentPage, items) {
-        selectedKey = items.getOrNull(pagerState.currentPage)?.key
+    val keys = remember(items) { items.map { it.key } }
+    val revision = remember(keys) { Any() }
+    val actionRevision = remember(items) { Any() }
+    val latestRevision = rememberUpdatedState(revision)
+    val latestActionRevision = rememberUpdatedState(actionRevision)
+    val latestItems = rememberUpdatedState(items)
+    val latestPrimary = rememberUpdatedState(onPrimary)
+    val latestPlayAll = rememberUpdatedState(onPlayAll)
+    val latestShuffle = rememberUpdatedState(onShuffle)
+    val aligned = remember(revision) { mutableStateOf(false) }
+    var indicatorTarget by remember(revision) { mutableStateOf<String?>(null) }
+    val reduceMotion = LocalVisualPreferences.current.reducedMotion
+    LaunchedEffect(revision, indicatorTarget) {
+        val target = indicatorTarget ?: return@LaunchedEffect
+        try {
+            if (latestRevision.value !== revision || !aligned.value) return@LaunchedEffect
+            val index = ui9UniquePageIndex(keys, target) ?: return@LaunchedEffect
+            if (reduceMotion) pagerState.scrollToPage(index) else pagerState.animateScrollToPage(index)
+        } finally {
+            if (latestRevision.value === revision && indicatorTarget == target) indicatorTarget = null
+        }
     }
-    LaunchedEffect(items) {
-        val target = selectedKey?.let { key -> items.indexOfFirst { it.key == key } }
-            ?.takeIf { it >= 0 }
-            ?: pagerState.currentPage.coerceIn(0, items.lastIndex)
-        if (pagerState.currentPage != target) pagerState.scrollToPage(target)
+    LaunchedEffect(pagerState, revision) {
+        val target = ui9RestoredPage(keys, selectedKey, pagerState.currentPage) ?: return@LaunchedEffect
+        if (pagerState.currentPage != target || pagerState.settledPage != target || pagerState.isScrollInProgress) pagerState.scrollToPage(target)
+        if (latestRevision.value !== revision) return@LaunchedEffect
+        aligned.value = true
+        snapshotFlow { if (!pagerState.isScrollInProgress) pagerState.settledPage else null }
+            .distinctUntilChanged().filterNotNull().collect { index ->
+                if (latestRevision.value === revision) {
+                    selectedKey = keys.getOrNull(index)?.takeIf { ui9UniquePageIndex(keys, it) == index }
+                }
+            }
     }
     Column(modifier = modifier.testTag("home_hero_carousel")) {
         HorizontalPager(
             state = pagerState,
+            userScrollEnabled = aligned.value,
             key = { items[it].key },
             pageSpacing = 10.dp,
             modifier = Modifier.fillMaxWidth(),
         ) { page ->
-            HomeHeroCard(
-                item = items[page],
-                onPrimary = { onPrimary(items[page]) },
-                onPlayAll = onPlayAll,
-                onShuffle = onShuffle,
-            )
+            val item = items.getOrNull(page) ?: return@HorizontalPager
+            fun currentItem(): HomeHeroItem? {
+                if (latestActionRevision.value !== actionRevision || !aligned.value || pagerState.isScrollInProgress || indicatorTarget != null) return null
+                return ui9CurrentPageItem(latestItems.value, item, pagerState.settledPage) { it.key }
+            }
+            // Replacing the rendered snapshot disposes the old clickable press nodes.
+            key(actionRevision, item) {
+                HomeHeroCard(
+                    item = item,
+                    onPrimary = { currentItem()?.let { latestPrimary.value(it) } },
+                    onPlayAll = { if (currentItem() != null) latestPlayAll.value() },
+                    onShuffle = { if (currentItem() != null) latestShuffle.value() },
+                )
+            }
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp)
+                .testTag("home_hero_page_navigation"),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val page = pagerState.settledPage
+            val available = aligned.value && !pagerState.isScrollInProgress && indicatorTarget == null
+            fun navigate(delta: Int) {
+                if (latestRevision.value !== revision || !available || pagerState.isScrollInProgress ||
+                    pagerState.settledPage != page || indicatorTarget != null) return
+                indicatorTarget = ui9AdjacentPageKey(keys, page, delta)
+            }
+            if (items.size > 1) UI9PageNavigationButton("Página anterior", "‹", available &&
+                ui9AdjacentPageKey(keys, page, -1) != null, "home_hero_previous") { navigate(-1) }
+            Row(
+                modifier = Modifier.weight(1f)
                 .semantics {
                     contentDescription = "Página ${pagerState.currentPage + 1} de ${items.size}"
                 }
@@ -112,7 +167,8 @@ internal fun AeroHomeHeroCarousel(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            repeat(items.size) { index ->
+            val visible = ui9PageIndicatorWindow(items.size, pagerState.currentPage)
+            visible.forEach { index ->
                 Box(
                     Modifier
                         .padding(horizontal = 2.dp)
@@ -124,6 +180,9 @@ internal fun AeroHomeHeroCarousel(
                         ),
                 )
             }
+        }
+            if (items.size > 1) UI9PageNavigationButton("Página siguiente", "›", available &&
+                ui9AdjacentPageKey(keys, page, 1) != null, "home_hero_next") { navigate(1) }
         }
     }
 }

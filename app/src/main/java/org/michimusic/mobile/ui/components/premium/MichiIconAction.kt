@@ -64,13 +64,25 @@ fun MichiIconAction(
     minTargetSize: Dp = MichiSpacing.minTouchTarget,
     testTag: String? = null,
     enableHaptic: Boolean = false,
+    gestureIdentity: Any? = null,
+    metadataFocusKey: org.michimusic.mobile.navigation.UI9MetadataFocusKey? = null,
 ) {
     validateIconActionDescription(contentDescription)
 
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressIdentity = listOf(icon, contentDescription, testTag, selected, gestureIdentity)
+    val interactionSource = remember(pressIdentity) { MutableInteractionSource() }
     val visualPrefs = LocalVisualPreferences.current
     val haptic = LocalHapticFeedback.current
+    val actionEnabled = enabled && org.michimusic.mobile.ui.components.LocalUI9DeckAdmission.current?.invoke() != false
+    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(
+        pressIdentity, actionEnabled && !isLoading,
+    )
+    val focusAnchor = org.michimusic.mobile.navigation.rememberUI9MetadataFocusAnchor(metadataFocusKey, guard.enabled)
+    val phase = org.michimusic.mobile.ui.components.rememberUI9PressPhase(interactionSource, actionEnabled && !isLoading)
+    val press = org.michimusic.mobile.ui.components.ui9IconPressVisual(
+        phase.pressed, actionEnabled, isLoading, phase.immediate && !phase.pressed,
+        visualPrefs.reducedMotion, visualPrefs.highContrast,
+    )
 
     val effectiveTint = when {
         !enabled -> tint.copy(alpha = 0.38f)
@@ -81,27 +93,31 @@ fun MichiIconAction(
 
     // Discrete tactile response without disruptive circular disc ripples (Apple Music style)
     val animatedScale by animateFloatAsState(
-        targetValue = if (isPressed && enabled && !isLoading && !visualPrefs.reducedMotion) 0.90f else 1.0f,
-        animationSpec = if (visualPrefs.reducedMotion) snap() else tween(durationMillis = 120),
+        targetValue = press.scale,
+        animationSpec = if (press.immediate) snap() else tween(durationMillis = 120),
         label = "michi_icon_scale",
     )
     val animatedAlpha by animateFloatAsState(
-        targetValue = if (isPressed && enabled && !isLoading) 0.60f else 1.0f,
-        animationSpec = if (visualPrefs.reducedMotion) snap() else tween(durationMillis = 120),
+        targetValue = press.alpha,
+        animationSpec = if (press.immediate) snap() else tween(durationMillis = 120),
         label = "michi_icon_alpha",
     )
 
     Box(
         modifier = modifier
             .size(minTargetSize.coerceAtLeast(MichiSpacing.minTouchTarget))
+            .then(guard.modifier)
+            .then(focusAnchor.modifier)
             .clickable(
-                enabled = enabled && !isLoading,
-                onClick = {
+                enabled = guard.enabled,
+                onClick = { guard.dispatch {
+                    // Gesture admission only; this is not confirmation of remote/audio execution.
                     if (enableHaptic && visualPrefs.hapticsEnabled) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
+                    focusAnchor.capture()
                     onClick()
-                },
+                } },
                 role = Role.Button,
                 interactionSource = interactionSource,
                 indication = null, // Discrete tactile opacity/scale replaces intrusive circular discs

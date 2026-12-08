@@ -55,7 +55,11 @@ class RtpAudioSender(
     private var audioChannel: Channel<ByteArray>? = null
     private var senderJob: Job? = null
 
-    var onError: ((Exception) -> Unit)? = null
+    @Volatile var onError: ((Exception) -> Unit)? = null
+    // Each run owns its socket, channel, packet headers and callbacks. No old
+    // coroutine or PCM producer is allowed to borrow a replacement run.
+    @Volatile private var runOwner: Any? = null
+    private var runError: ((Exception) -> Unit)? = null
 
     @Volatile
     var packetsSent: Long = 0
@@ -73,7 +77,7 @@ class RtpAudioSender(
 
     val isActive: Boolean get() = isStreaming
 
-    fun getMetrics(): RtpMetrics = RtpMetrics(
+    @Synchronized fun getMetrics(): RtpMetrics = RtpMetrics(
         packetsSent = packetsSent,
         pcmBytesReceived = pcmBytesReceived,
         pcmBytesDropped = pcmBytesDropped,
@@ -83,7 +87,7 @@ class RtpAudioSender(
         isActive = isStreaming,
     )
 
-    fun start(
+    @Synchronized fun start(
         targetHost: String,
         effective: ReceiverSessionEffectiveDto,
         scope: CoroutineScope = CoroutineScope(Dispatchers.IO)
@@ -101,6 +105,10 @@ class RtpAudioSender(
         sequenceNumber = (0..65535).random()
         timestamp = (0L..4294967295L).random()
         socket = socketProvider()
+        val owner = Any()
+        runOwner = owner
+        val errorCallback = onError
+        runError = errorCallback
         isStreaming = true
 
         packetsSent = 0
@@ -116,47 +124,62 @@ class RtpAudioSender(
         val packetSizeBytes = (sampleRate * packetMs / 1000) * channels * (bitDepth / 8)
         val samplesPerPacket = sampleRate * packetMs / 1000
 
+        val runSocket = requireNotNull(socket)
+        val runAddress = requireNotNull(targetAddress)
+        val runPort = targetPort
+        val runPayloadType = payloadType
+        val runSsrc = ssrc
+        var runSequence = sequenceNumber
+        var runTimestamp = timestamp
         senderJob = scope.launch(Dispatchers.IO) {
             val buffer = ByteBuffer.allocate(12 + packetSizeBytes).order(ByteOrder.BIG_ENDIAN)
             val accumulator = ByteArrayOutputStream()
 
-            while (isActive && isStreaming) {
+            while (isActive && runOwner === owner) {
                 val pcmChunk = channel.receiveCatching().getOrNull() ?: break
                 accumulator.write(pcmChunk)
 
                 val currentBytes = accumulator.toByteArray()
                 var offset = 0
 
-                while (offset + packetSizeBytes <= currentBytes.size && isStreaming) {
+                while (offset + packetSizeBytes <= currentBytes.size && runOwner === owner && isActive) {
                     buffer.clear()
                     // 1. RTP Header (12 bytes)
                     // Byte 0: V=2, P=0, X=0, CC=0 -> 0x80
                     buffer.put(0x80.toByte())
                     // Byte 1: M=0, PT=payloadType -> payloadType & 0x7F
-                    buffer.put((payloadType and 0x7F).toByte())
+                    buffer.put((runPayloadType and 0x7F).toByte())
                     // Bytes 2-3: Sequence Number (16 bits)
-                    buffer.putShort((sequenceNumber and 0xFFFF).toShort())
+                    buffer.putShort((runSequence and 0xFFFF).toShort())
                     // Bytes 4-7: Timestamp (32 bits)
-                    buffer.putInt((timestamp and 0xFFFFFFFFL).toInt())
+                    buffer.putInt((runTimestamp and 0xFFFFFFFFL).toInt())
                     // Bytes 8-11: SSRC (32 bits)
-                    buffer.putInt((ssrc and 0xFFFFFFFFL).toInt())
+                    buffer.putInt((runSsrc and 0xFFFFFFFFL).toInt())
 
                     // 2. PCM Payload
                     buffer.put(currentBytes, offset, packetSizeBytes)
 
                     val packetData = buffer.array()
-                    val packet = DatagramPacket(packetData, packetData.size, targetAddress, targetPort)
+                    val packet = DatagramPacket(packetData, packetData.size, runAddress, runPort)
                     try {
-                        socket?.send(packet)
-                        packetsSent++
+                        runSocket.send(packet)
                     } catch (e: Exception) {
-                        socketErrors++
-                        onError?.invoke(e)
-                        break
+                        val report = synchronized(this@RtpAudioSender) {
+                            if (runOwner === owner) { socketErrors++; isStreaming = false; true } else false
+                        }
+                        if (report) errorCallback?.invoke(e)
+                        return@launch
                     }
 
-                    sequenceNumber = (sequenceNumber + 1) and 0xFFFF
-                    timestamp = (timestamp + samplesPerPacket) and 0xFFFFFFFFL
+                    runSequence = (runSequence + 1) and 0xFFFF
+                    runTimestamp = (runTimestamp + samplesPerPacket) and 0xFFFFFFFFL
+                    synchronized(this@RtpAudioSender) {
+                        if (runOwner === owner) {
+                            packetsSent++
+                            sequenceNumber = runSequence
+                            timestamp = runTimestamp
+                        }
+                    }
                     offset += packetSizeBytes
                 }
 
@@ -173,22 +196,35 @@ class RtpAudioSender(
      * Queues PCM data for RTP transmission.
      */
     fun sendPcmChunk(pcmData: ByteArray) {
-        if (!isStreaming) return
-        val ch = audioChannel ?: return
-        pcmBytesReceived += pcmData.size
+        val owner = runOwner ?: return
+        sendOwnedPcm(owner, pcmData)
+    }
 
-        val result = ch.trySend(pcmData)
-        if (result.isSuccess) {
-            consecutiveOverflows = 0
-        } else {
-            bufferOverflowsTotal++
-            consecutiveOverflows++
-            pcmBytesDropped += pcmData.size
+    /** Bind the decoder callback to the specific RTP run, not the mutable sender. */
+    @Synchronized fun capturePcmSink(): (ByteArray) -> Unit {
+        val owner = runOwner
+        return { data -> if (owner != null) sendOwnedPcm(owner, data) }
+    }
 
-            if (consecutiveOverflows >= MAX_SUSTAINED_OVERFLOWS) {
-                onError?.invoke(IllegalStateException("Sustained RTP buffer overflow ($consecutiveOverflows consecutive drops): network socket clogged"))
+    private fun sendOwnedPcm(owner: Any, pcmData: ByteArray) {
+        var error: Exception? = null
+        val callback = synchronized(this) {
+            if (runOwner !== owner || !isStreaming) return
+            val ch = audioChannel ?: return
+            pcmBytesReceived += pcmData.size
+            if (ch.trySend(pcmData).isSuccess) {
+                consecutiveOverflows = 0
+            } else {
+                bufferOverflowsTotal++
+                consecutiveOverflows++
+                pcmBytesDropped += pcmData.size
+                if (consecutiveOverflows >= MAX_SUSTAINED_OVERFLOWS) {
+                    error = IllegalStateException("Sustained RTP buffer overflow ($consecutiveOverflows consecutive drops): network socket clogged")
+                }
             }
+            runError
         }
+        error?.let { callback?.invoke(it) }
     }
 
     /**
@@ -211,7 +247,9 @@ class RtpAudioSender(
         return buffer.array()
     }
 
-    fun stop() {
+    @Synchronized fun stop() {
+        runOwner = null
+        runError = null
         isStreaming = false
         senderJob?.cancel()
         senderJob = null

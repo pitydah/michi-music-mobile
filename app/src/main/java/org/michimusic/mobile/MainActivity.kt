@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 MichiTheme(visualPreferences = visualPrefs) {
                     val stored = requireNotNull(onboarding)
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    org.michimusic.mobile.ui.components.UI9TouchScope(modifier = Modifier.fillMaxSize()) {
                         if (stored.completed) {
                             // Preserve the existing navigation graph during a settings replay.
                             MichiNavHost(

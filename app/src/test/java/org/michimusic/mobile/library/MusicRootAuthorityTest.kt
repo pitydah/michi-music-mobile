@@ -36,6 +36,27 @@ class MusicRootAuthorityTest {
     ) = MusicRootAuthority(prefs, saf, local, audio)
 
     @Test
+    fun staleCollectionConfirmationNeverWritesAgainstSameSourceAtNewRevision() = runTest {
+        val prefs = mockk<MusicRootPreferences>(relaxed = true)
+        val saf = mockk<SafMediaRepository>(relaxed = true)
+        val local = mockk<LocalMediaRepository>(relaxed = true)
+        every { prefs.currentRoot() } returns MusicRoot.Default
+        val selection = listOf(org.michimusic.data.repository.LocalVisibilitySelection.capture(
+            org.michimusic.core.models.Track(id = "a", title = "A", filepath = "content://music/a")))
+        val source = "mediastore:external_primary:Music"
+        coEvery { local.hideSelectionFromCurrentLibrary(selection, source) } returns
+            org.michimusic.data.repository.LocalVisibilityBatchResult.Hidden(1)
+        val manager = authority(prefs, saf, local)
+        val originalRevision = manager.revision.value
+        assertTrue(manager.hideLocalSelection(selection, source, originalRevision) is
+            org.michimusic.data.repository.LocalVisibilityBatchResult.Hidden)
+        assertEquals(originalRevision + 1L, manager.revision.value)
+        assertTrue(manager.hideLocalSelection(selection, source, originalRevision) is
+            org.michimusic.data.repository.LocalVisibilityBatchResult.Rejected)
+        coVerify(exactly = 1) { local.hideSelectionFromCurrentLibrary(selection, source) }
+    }
+
+    @Test
     fun creatingFolderFromDefaultMusicNeverCallsTheSafProvider() = runTest {
         val prefs = mockk<MusicRootPreferences>(relaxed = true)
         val saf = mockk<SafMediaRepository>(relaxed = true)

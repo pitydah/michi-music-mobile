@@ -29,6 +29,8 @@ data class HeadphoneProfileState(
     val selectedObservedAtMs: Long? = null,
     /** Legacy R5 could silently truncate six filters to three. Inform the user without fabricating the missing bands. */
     val legacyBandsTruncated: Boolean = false,
+    /** In-memory edit authority, never serialized or used to authorize DSP output. */
+    val editRevision: Long = 0L,
 )
 
 fun defaultPeqBands() = listOf(
@@ -118,7 +120,7 @@ class HeadphoneProfileStore(context: Context) {
         // A v2 snapshot without the full bank is as incomplete as the legacy
         // three-band payload: keep it disabled AND tell the user why, instead of
         // leaving an inert profile with no explanation.
-        val legacyTruncated = (snapshot == null && parsed?.size == 3) ||
+        val legacyTruncated = (snapshot == null && parsed != null && parsed.size != MICHI_PEQ_BAND_COUNT) ||
             (snapshot != null && bandsFromV2?.size != MICHI_PEQ_BAND_COUNT)
         return HeadphoneProfileState(
             enabled = if (snapshot != null) snapshot[1] == "true" && bandsFromV2?.size == MICHI_PEQ_BAND_COUNT
@@ -151,40 +153,85 @@ class HeadphoneProfileStore(context: Context) {
     }
 
 
+    private fun editable(state: HeadphoneProfileState): Boolean =
+        !state.legacyBandsTruncated && state.bands.size == MICHI_PEQ_BAND_COUNT
+
+    /** A lease captures the displayed profile revision and band, not a copy of its values. */
+    fun beginBandEdit(expectedRevision: Long, index: Int): UI9PeqEditLease = UI9PeqEditLease(
+        editField = { field, value -> editBandField(expectedRevision, index, field, value) },
+        persist = { persistBandEdits(expectedRevision) },
+    )
+
+    @Synchronized
+    private fun editBandField(revision: Long, index: Int, field: UI9PeqField, value: Float): Boolean {
+        val current = _state.value
+        if (current.editRevision != revision || !editable(current) || index !in current.bands.indices) return false
+        val previous = current.bands[index]
+        val edited = ui9EditPeqField(previous, field, value) ?: return false
+        if (edited == previous) return false
+        // Read/modify/write under the same lock as profile replacement and persistence.
+        commit(current.copy(preset = "Custom", bands = current.bands.toMutableList().apply {
+            this[index] = edited
+        }), persist = false)
+        return true
+    }
+
+    @Synchronized
+    private fun persistBandEdits(revision: Long): Boolean {
+        val current = _state.value
+        if (current.editRevision != revision || !editable(current)) return false
+        commit(current)
+        return true
+    }
+
     /** Enabled state requires an explicit route selection on every new USB enumeration. */
+    @Synchronized
     fun selectRoute(id: Int?, observedAtMs: Long? = null) {
         // A reconnected DAC can reuse an Android integer ID. Only a currently confirmed
         // observation explicitly chosen by the user authorizes the personal profile.
-        if (_state.value.bands.size != MICHI_PEQ_BAND_COUNT) return
-        commit(_state.value.copy(selectedRouteId = id, selectedObservedAtMs = observedAtMs,
-            enabled = id != null && observedAtMs != null))
+        val current = _state.value
+        if (!editable(current)) return
+        commit(current.copy(selectedRouteId = id, selectedObservedAtMs = observedAtMs,
+            enabled = id != null && observedAtMs != null, editRevision = current.editRevision + 1L))
     }
+    @Synchronized
     fun enable(enabled: Boolean) {
-        if (_state.value.bands.size == MICHI_PEQ_BAND_COUNT) commit(_state.value.copy(enabled = enabled))
+        val current = _state.value
+        if (editable(current)) commit(current.copy(enabled = enabled, editRevision = current.editRevision + 1L))
     }
+    @Synchronized
     fun rename(name: String) {
         val fixed = name.trim().take(80).ifEmpty { "Mis auriculares" }
-        if (_state.value.bands.size == MICHI_PEQ_BAND_COUNT) commit(_state.value.copy(headphoneName = fixed))
-        else _state.value = _state.value.copy(headphoneName = fixed)
+        val current = _state.value
+        if (editable(current)) commit(current.copy(headphoneName = fixed))
+        else _state.value = current.copy(headphoneName = fixed)
     }
+    @Synchronized
     fun selectPreset(preset: String) {
         if (preset !in setOf("Neutral", "Warm", "Voice")) return
-        commit(_state.value.copy(preset = preset, bands = peqPresetBands(preset)))
+        val current = _state.value
+        commit(current.copy(preset = preset, bands = peqPresetBands(preset), editRevision = current.editRevision + 1L))
     }
+    /** Compatibility entry point for whole-band replacements, not slider updates. */
+    @Synchronized
     fun editBand(index: Int, band: PeqBand, persist: Boolean = false) {
-        if (index !in 0 until MICHI_PEQ_BAND_COUNT || _state.value.bands.size != MICHI_PEQ_BAND_COUNT) return
-        commit(_state.value.copy(preset = "Custom", bands = _state.value.bands.toMutableList().apply { this[index] = band.safe() }), persist)
+        val current = _state.value
+        if (!editable(current) || index !in current.bands.indices) return
+        commit(current.copy(preset = "Custom", editRevision = current.editRevision + 1L,
+            bands = current.bands.toMutableList().apply { this[index] = band.safe() }), persist)
     }
 
+    @Synchronized
     fun persistCurrent() {
-        if (_state.value.bands.size == MICHI_PEQ_BAND_COUNT) commit(_state.value)
+        if (editable(_state.value)) commit(_state.value)
     }
 
     /** Model names are user-entered; no claim of measured correction. */
+    @Synchronized
     fun saveNamedProfile() {
         val name = _state.value.headphoneName.trim().take(80)
             .replace('|', '_').replace(';', '_').replace(',', '_')
-        if (name.isEmpty() || _state.value.bands.size != MICHI_PEQ_BAND_COUNT) return
+        if (name.isEmpty() || !editable(_state.value)) return
         val names = (_savedProfiles.value + name).distinct().take(20)
         prefs.edit().putStringSet("saved_profiles", names.toSet())
             .putString("named_$name", encodeBands(_state.value.bands))
@@ -192,10 +239,13 @@ class HeadphoneProfileStore(context: Context) {
         _savedProfiles.value = names.sorted()
     }
 
+    @Synchronized
     fun loadNamedProfile(name: String) {
         if (name !in _savedProfiles.value) return
         val bands = decodeBands(prefs.getString("named_$name", null))
             ?.takeIf { it.size == MICHI_PEQ_BAND_COUNT } ?: return
-        commit(_state.value.copy(headphoneName = name, preset = "Custom", bands = bands))
+        val current = _state.value
+        commit(current.copy(headphoneName = name, preset = "Custom", bands = bands,
+            editRevision = current.editRevision + 1L))
     }
 }

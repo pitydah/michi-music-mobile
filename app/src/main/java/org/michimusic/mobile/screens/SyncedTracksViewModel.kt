@@ -49,6 +49,8 @@ class SyncedTracksViewModel(
         repository.getAllSynced().first { true }
             .filter { it.filepath.isNotEmpty() }
             .map { toTrack(it) }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
     } catch (_: Exception) {
         emptyList()
     }

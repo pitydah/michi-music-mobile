@@ -3,6 +3,13 @@ package org.michimusic.mobile.ui.components
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,5 +54,51 @@ class TrackActionMenuMetadataEntryTest {
         compose.onNodeWithTag("track_action_sheet").assertExists()
         compose.onNodeWithText("Editar metadatos").assertDoesNotExist()
         compose.onNodeWithText("Ver información del archivo").assertDoesNotExist()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h480dp-xhdpi")
+    fun smallWindowAndLargeFontCanReachLastAction() {
+        compose.setContent {
+            AeroTheme {
+                val density = LocalDensity.current
+                CompositionLocalProvider(LocalDensity provides Density(density.density, 2f)) {
+                    TrackActionBottomSheet(track = track("content://media/external/audio/media/7"),
+                        onDismiss = {}, onViewSignalTruth = {})
+                }
+            }
+        }
+        compose.onNodeWithText("Ver información del archivo").performScrollTo().assertExists()
+    }
+
+    @Test fun retiredParentCannotDispatchOrDismissReplacement() {
+        var ownerCurrent = true
+        var actions = 0
+        var dismissals = 0
+        compose.setContent {
+            AeroTheme {
+                TrackActionBottomSheet(track = track("content://media/external/audio/media/7"),
+                    isCurrentOwner = { ownerCurrent }, onDismiss = { dismissals++ },
+                    onPlayNow = { actions++ })
+            }
+        }
+        compose.runOnIdle { ownerCurrent = false }
+        compose.onNodeWithText("Reproducir ahora").performClick()
+        compose.runOnIdle { assertEquals(0, actions); assertEquals(0, dismissals) }
+    }
+
+    @Test fun terminalActionCannotDispatchAnotherActionWhileSheetRemainsComposed() {
+        var actions = 0
+        var dismissals = 0
+        compose.setContent {
+            AeroTheme {
+                TrackActionBottomSheet(track = track("content://media/external/audio/media/7"),
+                    onDismiss = { dismissals++ }, onPlayNow = { actions++ }, onAddToQueue = { actions++ })
+            }
+        }
+        compose.onNodeWithText("Reproducir ahora").performClick()
+        compose.onNodeWithText("Añadir a la cola").assertIsNotEnabled()
+        assertEquals(1, actions)
+        assertEquals(1, dismissals)
     }
 }

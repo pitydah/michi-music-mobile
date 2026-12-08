@@ -153,6 +153,7 @@ class AeroMotionComposeTest {
         assumeFalse("Power Save intentionally freezes Dynamic Mesh", powerManager.isPowerSaveMode)
 
         val playing = mutableStateOf(true)
+        val preferences = mutableStateOf(VisualPreferences())
         val lifecycleOwner = TestLifecycleOwner()
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED
@@ -160,7 +161,7 @@ class AeroMotionComposeTest {
         rule.mainClock.autoAdvance = false
         rule.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
-                AeroTheme {
+                AeroTheme(preferences.value) {
                     AeroDynamicMeshBackground(
                         track = null,
                         playing = playing.value,
@@ -190,6 +191,61 @@ class AeroMotionComposeTest {
         val backgroundStart = meshSignature()
         rule.mainClock.advanceTimeBy(1_000)
         assertEquals("Background lifecycle must suspend drift", backgroundStart, meshSignature())
+
+        rule.runOnIdle { lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED }
+        rule.mainClock.advanceTimeByFrame()
+        val resumedStart = meshSignature()
+        rule.mainClock.advanceTimeBy(625)
+        assertNotEquals("Foreground return must resume motion", resumedStart, meshSignature())
+
+        rule.runOnIdle { preferences.value = VisualPreferences(reducedMotion = true) }
+        rule.mainClock.advanceTimeByFrame()
+        val reducedStart = meshSignature()
+        rule.mainClock.advanceTimeBy(1_000)
+        assertEquals("Enabling reduced motion retires the active frame job", reducedStart, meshSignature())
+    }
+
+    @Test fun remotePaletteRequiresCurrentVisibleReceiptAndReleasesBorrowedBitmap() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        assumeFalse(activityManager.isLowRamDevice)
+        assumeFalse(powerManager.isPowerSaveMode)
+        val red = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
+        val blue = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.BLUE) }
+        val first = Track(id = "shared", title = "A", coverId = "https://host-a/cover",
+            source = org.michimusic.core.models.TrackSource.STREAMING, sourceId = "host-a")
+        val second = first.copy(title = "B", coverId = "https://host-b/cover", sourceId = "host-b")
+        val firstReceipt = AeroVisibleArtwork(requireNotNull(aeroTrackArtSnapshot(first)))
+        val secondReceipt = AeroVisibleArtwork(requireNotNull(aeroTrackArtSnapshot(second)))
+        val shown = mutableStateOf(first)
+        val receipt = mutableStateOf(firstReceipt)
+        try {
+            rule.setContent {
+                AeroTheme(VisualPreferences(reducedMotion = true)) {
+                    AeroDynamicMeshBackground(shown.value, false, Modifier.width(180.dp).height(280.dp), receipt.value)
+                }
+            }
+            val fallback = meshSignature()
+            rule.runOnIdle { firstReceipt.bitmap.value = red }
+            val firstColor = waitForDifferentMesh(fallback)
+            rule.runOnIdle { shown.value = second } // still holds A's receipt; reject it
+            rule.waitUntil(timeoutMillis = 5_000) { meshSignature() == fallback }
+            rule.runOnIdle { firstReceipt.bitmap.value = blue } // late old image must not change B
+            rule.waitForIdle()
+            assertEquals(fallback, meshSignature())
+            rule.runOnIdle { receipt.value = secondReceipt; secondReceipt.bitmap.value = blue }
+            val secondColor = waitForDifferentMesh(fallback)
+            assertNotEquals(firstColor, secondColor)
+            rule.runOnIdle { secondReceipt.bitmap.value = null }
+            rule.waitUntil(timeoutMillis = 5_000) { meshSignature() == fallback }
+            org.junit.Assert.assertFalse(red.isRecycled)
+            org.junit.Assert.assertFalse(blue.isRecycled)
+        } finally {
+            rule.runOnIdle { firstReceipt.bitmap.value = null; secondReceipt.bitmap.value = null }
+            red.recycle()
+            blue.recycle()
+        }
     }
 
     @Test fun unknownProgressRemainsIndeterminateInHighContrast() {

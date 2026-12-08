@@ -11,6 +11,9 @@ interface AppDao {
     @Query("SELECT * FROM play_history ORDER BY playedAt DESC LIMIT :limit")
     suspend fun getRecentHistory(limit: Int = 50): List<HistoryEntity>
 
+    @Query("SELECT * FROM play_history WHERE ownerKey != '' ORDER BY playedAt DESC, id DESC LIMIT :limit")
+    suspend fun getVerifiedRecentHistory(limit: Int = 50): List<HistoryEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertHistory(entry: HistoryEntity)
 
@@ -20,8 +23,11 @@ interface AppDao {
     @Query("DELETE FROM play_history")
     suspend fun clearHistory()
 
-    @Query("SELECT * FROM play_counts WHERE trackId = :trackId")
+    @Query("SELECT * FROM play_counts WHERE trackId = :trackId AND ownerKey = ''")
     suspend fun getPlayCount(trackId: String): PlayCountEntity?
+
+    @Query("SELECT * FROM play_counts WHERE trackId = :trackId AND ownerKey = :ownerKey")
+    suspend fun getVerifiedPlayCount(trackId: String, ownerKey: String): PlayCountEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertPlayCount(count: PlayCountEntity)
@@ -31,15 +37,26 @@ interface AppDao {
         INSERT OR REPLACE INTO play_counts(trackId, playCount, lastPlayed)
         VALUES(
             :trackId,
-            COALESCE((SELECT playCount FROM play_counts WHERE trackId = :trackId), 0) + 1,
+            COALESCE((SELECT playCount FROM play_counts WHERE trackId = :trackId AND ownerKey = ''), 0) + 1,
             :playedAt
         )
         """
     )
     suspend fun incrementPlayCount(trackId: String, playedAt: Long)
 
-    @Query("SELECT * FROM play_counts ORDER BY playCount DESC LIMIT :limit")
+    @Query("SELECT * FROM play_counts WHERE ownerKey = '' ORDER BY playCount DESC LIMIT :limit")
     suspend fun getTopTracks(limit: Int = 50): List<PlayCountEntity>
+
+    @Query("""
+        INSERT OR REPLACE INTO play_counts(trackId, playCount, lastPlayed, ownerKey)
+        VALUES(:trackId,
+            COALESCE((SELECT playCount FROM play_counts WHERE trackId = :trackId AND ownerKey = :ownerKey), 0) + 1,
+            :playedAt, :ownerKey)
+    """)
+    suspend fun incrementVerifiedPlayCount(trackId: String, ownerKey: String, playedAt: Long)
+
+    @Query("SELECT * FROM play_counts WHERE ownerKey != '' ORDER BY playCount DESC, lastPlayed DESC, trackId, ownerKey LIMIT :limit")
+    suspend fun getVerifiedTopTracks(limit: Int = 50): List<PlayCountEntity>
 
     @Query("DELETE FROM play_counts")
     suspend fun clearPlayCounts()
