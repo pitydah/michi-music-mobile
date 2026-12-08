@@ -3568,6 +3568,10 @@ class PlaybackSessionManager(
                 if (effect != null && ui9FeedbackAuthority.current(ticket))
                     _ui9SelectionFeedback.tryEmit(UI9SelectionFeedbackEvent(intent, ticket, effect,
                         { sequence == localModeSequence && receipt.isCurrent() }))
+            }
+        }
+    }
+
     internal fun ui9SelectionFeedbackEventCurrent(event: UI9SelectionFeedbackEvent): Boolean =
         ui9FeedbackAuthority.current(event.ticket) && ui9SelectionFeedbackCurrent(event,
             _activeQueuePlaybackOp.get(), currentSessionEpoch, _sessionState.value.activeEndpoint.id)
@@ -3604,8 +3608,12 @@ class PlaybackSessionManager(
         else ui9ReportLocalControl(ui9LocalMode(repeat = true, value = mode))
     }
 
+    fun cycleRepeatMode() {
         if (isRemotePlaybackHost) enqueueHostTransport(UI9HostAction.CYCLE_REPEAT)
         else ui9ReportLocalControl(ui9LocalMode(repeat = true))
+    }
+
+    fun setShuffleMode(mode: Int) {
         if (isRemotePlaybackHost) enqueueHostTransport(UI9HostAction.SET_SHUFFLE, mode)
         else ui9ReportLocalControl(ui9LocalMode(repeat = false, value = mode))
     }
@@ -3636,6 +3644,10 @@ class PlaybackSessionManager(
             scope.launch(Dispatchers.Main) {
                 if (receiverRenegotiation == null && ui9ReceiverSessionCurrent(owner))
                     selectLocalEndpoint(intent = intent, reason = reason, message = msg, resumePlayback = false)
+            }
+        }
+    }
+
     private fun ui9InstalledReceiverOwner(client: LinkClient): UI9ReceiverSessionOwner? {
         val id = activeReceiverSessionId ?: return null
         val token = activeReceiverSessionToken ?: return null
@@ -3643,10 +3655,18 @@ class PlaybackSessionManager(
         return UI9ReceiverSessionOwner(currentSessionEpoch, endpoint, client, id, token).takeIf {
             it.valid && ui9ReceiverSessionCurrent(it)
         }
+    }
+
     private fun ui9ReceiverSessionCurrent(owner: UI9ReceiverSessionOwner): Boolean =
         owner.current(isStreamReceiver, currentSessionEpoch, _sessionState.value.activeEndpoint.id,
             connectionManager.getClient(owner.endpoint), activeReceiverSessionId, activeReceiverSessionToken)
 
+    private suspend fun handleDynamicReceiverFormatChange(
+        target: PlaybackEndpoint,
+        client: LinkClient,
+        targetHost: String,
+        newFormat: org.michimusic.core.models.PcmFormat
+    ) {
         val owner = ui9InstalledReceiverOwner(client)?.takeIf { it.endpoint == target.id } ?: return
         // No overlapping transport ACK may mutate PCM while the old token is retired.
         val caller = kotlinx.coroutines.currentCoroutineContext()[Job]
@@ -3689,6 +3709,7 @@ class PlaybackSessionManager(
             val newReq = org.michimusic.link.audio.AudioProfileNegotiator.negotiate(
                 capabilities = sInfo?.audio, sourceFormat = newFormat,
                 preferredVolume = _sessionState.value.remoteVolume,
+            )
             if (newReq == null || org.michimusic.player.PlayerDependencies.getActivePcmFormat() != newFormat) {
                 fail(PlaybackTransitionIntent.FORMAT_FAILURE, StreamErrorReason.FORMAT_UNSUPPORTED,
                     "El formato de audio cambió o no es compatible; reproducción pausada")
@@ -3703,6 +3724,7 @@ class PlaybackSessionManager(
                     "No se pudo renegociar la sesión con Michi Stream; reproducción pausada")
                 return
             }
+            val eff = sessionResp.effective
             if (sessionResp.sessionId.isBlank() || sessionResp.sessionToken.isBlank() ||
                 eff.sampleRate != newFormat.sampleRate || eff.bitDepth != newFormat.bitDepth ||
                 eff.channels != newFormat.channels || !eff.codec.equals(newFormat.codec, ignoreCase = true) ||
@@ -3710,8 +3732,12 @@ class PlaybackSessionManager(
                 fail(PlaybackTransitionIntent.FORMAT_FAILURE, StreamErrorReason.FORMAT_UNSUPPORTED,
                     "La sesión nueva no coincide con el formato vigente; reproducción pausada")
                 return
+            }
             if (!current()) return
+            activeReceiverSessionId = sessionResp.sessionId
+            activeReceiverSessionToken = sessionResp.sessionToken
             activeReceiverEffective = eff
+            currentReceiverSequence = 1L
             val installed = UI9ReceiverSessionOwner(owner.epoch, owner.endpoint, client,
                 sessionResp.sessionId, sessionResp.sessionToken)
             installedOwner = installed
@@ -3730,6 +3756,7 @@ class PlaybackSessionManager(
             org.michimusic.player.PlayerDependencies.startPcmStreaming(
                 listener = rtpAudioSender.capturePcmSink(),
                 sessionToken = installed.token,
+            )
             if (!installedCurrent()) return
             val resumed = org.michimusic.player.PlayerDependencies.resumePcmStreaming(
                 format = org.michimusic.core.models.PcmFormat(sampleRate = eff.sampleRate,
@@ -3767,7 +3794,11 @@ class PlaybackSessionManager(
                                 reason = StreamErrorReason.SESSION_EXPIRED,
                                 message = "Se perdió la sesión con Michi Stream; reproducción pausada por seguridad",
                                 resumePlayback = false)
+                        }
                         break
+                    }
+                }
+            }
         } catch (cancelled: CancellationException) {
             // Never mutate a replacement endpoint on cancellation.
             throw cancelled
