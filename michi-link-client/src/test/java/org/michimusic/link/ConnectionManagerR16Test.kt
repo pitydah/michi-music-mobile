@@ -29,7 +29,7 @@ class ConnectionManagerR16Test {
         val identity = mockk<MichiIdentity>()
         val device = PairedDevice(deviceId = "dev", deviceToken = "token",
             lastUrl = "http://192.168.1.10", pairedClientDeviceId = "")
-        every { registry.getDevice("dev") } returns device
+        every { registry.getAuthorizedDevice("dev") } returns device
         val client = mockk<LinkClient>(relaxed = true)
         every { client.baseUrl } returns "http://192.168.1.10"
         every { client.deviceToken } returns "token"

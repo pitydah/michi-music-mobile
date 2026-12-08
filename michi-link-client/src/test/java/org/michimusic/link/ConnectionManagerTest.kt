@@ -67,7 +67,7 @@ class ConnectionManagerTest {
     @Test
     fun `connect sets OFFLINE if device has no URL`() = runTest(testDispatcher) {
         val device = PairedDevice(deviceId = "dev_1", deviceToken = "token", lastUrl = "")
-        every { registry.getDevice("dev_1") } returns device
+        every { registry.getAuthorizedDevice("dev_1") } returns device
 
         connectionManager.connect("dev_1")
         
@@ -87,7 +87,7 @@ class ConnectionManagerTest {
     @Test
     fun `disconnect removes client and updates state`() = runTest(testDispatcher) {
         val device = PairedDevice(deviceId = "dev_3", deviceToken = "token", lastUrl = "http://192.168.1.10")
-        every { registry.getDevice("dev_3") } returns device
+        every { registry.getAuthorizedDevice("dev_3") } returns device
         
         connectionManager.connect("dev_3")
         // connect() resolves the identity off the calling thread and builds the client inside
@@ -104,7 +104,7 @@ class ConnectionManagerTest {
     @Test
     fun `disconnectDevice behaves identically to disconnect`() = runTest(testDispatcher) {
         val device = PairedDevice(deviceId = "dev_5", deviceToken = "token", lastUrl = "http://192.168.1.12")
-        every { registry.getDevice("dev_5") } returns device
+        every { registry.getAuthorizedDevice("dev_5") } returns device
         
         connectionManager.connect("dev_5")
         // connect() resolves the identity off the calling thread and builds the client inside
@@ -121,7 +121,7 @@ class ConnectionManagerTest {
     @Test
     fun `disconnectAll clears all clients`() = runTest(testDispatcher) {
         val device = PairedDevice(deviceId = "dev_4", deviceToken = "token", lastUrl = "http://192.168.1.11")
-        every { registry.getDevice("dev_4") } returns device
+        every { registry.getAuthorizedDevice("dev_4") } returns device
         
         connectionManager.connect("dev_4")
         // connect() resolves the identity off the calling thread and builds the client inside
@@ -164,7 +164,7 @@ class ConnectionManagerTest {
             publicKey = "pk_original",
             serverId = "srv_id_1"
         )
-        every { registry.getDevice("dev_pinned") } returns device
+        every { registry.getAuthorizedDevice("dev_pinned") } returns device
 
         val cm = object : ConnectionManager(registry, readyAuthority(identity), Dispatchers.Default) {
             init {
@@ -212,7 +212,7 @@ class ConnectionManagerTest {
             publicKey = "pk_original",
             serverId = "srv_id_1"
         )
-        every { registry.getDevice("dev_pinned_server") } returns device
+        every { registry.getAuthorizedDevice("dev_pinned_server") } returns device
 
         val cm = object : ConnectionManager(registry, readyAuthority(identity), Dispatchers.Default) {
             init {
@@ -264,7 +264,7 @@ class ConnectionManagerTest {
             deviceId = "dev_rotate", deviceToken = "token", lastUrl = "http://10.0.0.10:5252",
         )
         val deviceB = deviceA.copy(lastUrl = "http://10.0.0.20:5252")
-        every { registry.getDevice("dev_rotate") } returns deviceA
+        every { registry.getAuthorizedDevice("dev_rotate") } returns deviceA
         val cm = ConnectionManager(
             registry, readyAuthority(identity), Dispatchers.Default,
         ) { device, _ -> if (device.lastUrl.contains("10.0.0.10")) old else new }
@@ -274,7 +274,7 @@ class ConnectionManagerTest {
         }
         assertSame(old, cm.getClient("dev_rotate"))
 
-        every { registry.getDevice("dev_rotate") } returns deviceB
+        every { registry.getAuthorizedDevice("dev_rotate") } returns deviceB
         cm.connect("dev_rotate")
         withTimeout(5_000) {
             while (cm.getClient("dev_rotate") !== new) delay(25)
@@ -291,7 +291,7 @@ class ConnectionManagerTest {
             deviceId = "dev_recover", deviceToken = "token", lastUrl = "http://10.0.0.30:5252",
         )
         val liveDevice = deadDevice.copy(lastUrl = "http://10.0.0.31:5252")
-        every { registry.getDevice("dev_recover") } returns deadDevice
+        every { registry.getAuthorizedDevice("dev_recover") } returns deadDevice
         val cm = ConnectionManager(
             registry, readyAuthority(identity), Dispatchers.Default,
         ) { device, _ -> if (device.lastUrl.contains("10.0.0.30")) dead else live }
@@ -300,7 +300,7 @@ class ConnectionManagerTest {
             while (cm.connectionStates.value["dev_recover"] != SyncConnectionState.OFFLINE) delay(25)
         }
 
-        every { registry.getDevice("dev_recover") } returns liveDevice
+        every { registry.getAuthorizedDevice("dev_recover") } returns liveDevice
         cm.connect("dev_recover")
         withTimeout(5_000) {
             while (cm.connectionStates.value["dev_recover"] != SyncConnectionState.CONNECTED) delay(25)
@@ -337,7 +337,7 @@ class ConnectionManagerTest {
             deviceToken = "token",
             lastUrl = "https://127.0.0.1:7443",
         )
-        every { registry.getDevice("dev_home_anchor") } returns device
+        every { registry.getAuthorizedDevice("dev_home_anchor") } returns device
 
         val cm = object : ConnectionManager(registry, readyAuthority(identity), Dispatchers.Default) {
             init { clients["dev_home_anchor"] = mockClient }
@@ -383,7 +383,7 @@ class ConnectionManagerTest {
             deviceToken = "token",
             lastUrl = "https://127.0.0.1:7443",
         )
-        every { registry.getDevice("dev_home_ok") } returns device
+        every { registry.getAuthorizedDevice("dev_home_ok") } returns device
 
         val cm = object : ConnectionManager(registry, readyAuthority(identity), Dispatchers.Default) {
             init { clients["dev_home_ok"] = mockClient }
@@ -411,8 +411,8 @@ class ConnectionManagerTest {
             pairedClientDeviceId = "client_B",
             lastUrl = "http://192.168.1.200:5252"
         )
-        every { registry.getDevice("dev_A") } returns devA
-        every { registry.getDevice("dev_B") } returns devB
+        every { registry.getAuthorizedDevice("dev_A") } returns devA
+        every { registry.getAuthorizedDevice("dev_B") } returns devB
 
         connectionManager.connect("dev_A")
         connectionManager.connect("dev_B")
