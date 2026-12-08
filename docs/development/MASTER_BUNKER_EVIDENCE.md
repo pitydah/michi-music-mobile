@@ -35,3 +35,14 @@
 - First master CI run after consolidation.
 - Local exclusive-commit branch audit.
 - MS-PH10.5 KR-25–KR-32 work, regressions, APK and final report.
+
+## 2026-12-08 — MS-PH10.5 first corrective set
+
+- `6fa90ddc`: KR-25 per-server revision and CAS (`saveDeviceIfCurrent`) used by canonical PIN, canonical QR, legacy PIN and legacy QR; KR-26 failed durable commit model; KR-28 live EventClient tracking/disconnect; KR-29 HOME_REQUEST_REUSED.
+- `b423b80c`: KR-27 `getAuthorizedDevice` for ConnectionManager, AirCat identity checks and SyncWorker.
+- Targeted tests: `PairedDeviceRegistryTest`, `LinkClientTest`, `SyncViewModelTest`, `HomeEnrollmentCoordinatorTest`, `PairingDiagnosticsTest` exit 0.
+- K20.1 real lab (`9e9ca6a1…` on 19744): PIN 1/1 and Home membership 2/2 passed on master.
+- K20.2 real lab (`3ae87ea4…` on 19745): PIN 1/1 and Home membership 2/2 passed on master.
+- Lab properties restored after the differential run; frozen lab and physical ZimaOS untouched.
+- `getAuthorizedDevice` returns null when the registry read is Corrupt/Unavailable, so a displayed historical snapshot cannot authorize a new connection.
+- Mega Wave refs remain untouched.

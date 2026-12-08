@@ -26,12 +26,12 @@ These are not necessarily unpublished remote work; they are local refs whose tip
 
 | Branch | Ahead | Behind | Status |
 |---|---:|---:|---|
-| `fix/mf-p1-recovery-resume` | 1 | 189 | audit pending |
-| `fix/mf01-mp4-sample-integrity` | 1 | 195 | audit pending |
-| `fix/mf02-03-library-overlay` | 2 | 195 | audit pending |
-| `fix/mf04-05-profiles-publication` | 2 | 195 | audit pending |
-| `me11v-ux-corrective` | 1 | 278 | audit pending |
-| `qa/ui2-r09-base` | 1 | 614 | audit pending |
+| `fix/mf-p1-recovery-resume` | 1 | 189 | EQUIVALENT_ALREADY_INTEGRATED (`--cherry-pick` empty) |
+| `fix/mf01-mp4-sample-integrity` | 1 | 195 | EQUIVALENT_ALREADY_INTEGRATED |
+| `fix/mf02-03-library-overlay` | 2 | 195 | EQUIVALENT_ALREADY_INTEGRATED |
+| `fix/mf04-05-profiles-publication` | 2 | 195 | EQUIVALENT_ALREADY_INTEGRATED |
+| `me11v-ux-corrective` | 1 | 278 | EQUIVALENT_ALREADY_INTEGRATED |
+| `qa/ui2-r09-base` | 1 | 614 | EQUIVALENT_ALREADY_INTEGRATED |
 
 ## Already contained
 

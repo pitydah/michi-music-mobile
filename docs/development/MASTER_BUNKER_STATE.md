@@ -1,6 +1,6 @@
 # Master Bunker — Canonical State
 
-Updated: 2026-12-08 (Master Bunker 01)
+Updated: 2026-12-08 (Master Bunker 01 / MS-PH10.5 in progress)
 
 ## Canonical branch
 
@@ -8,70 +8,68 @@ Updated: 2026-12-08 (Master Bunker 01)
 - Master baseline before consolidation: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
 - Non-destructive backup tag: `backup/master-before-bunker-01` (annotated, `4b0a91cb94ddb7dbc4d2077377ac8e9d5c7bf8cd`)
 - PR #36 merge commit: `be8bd6c5b4af841924f772b620dbc61c565b3de7`
-- Current local/remote HEAD after UI8 docs cherry-pick: `cc81b3e4` plus the uncommitted automation recovery below
-- Base master before consolidation: `983a28c5` (0 commits behind the PR #36 branch head `953c178c`)
+- UI8 docs cherry-pick: `cc81b3e4`
+- Master Bunker policy/automation commit: `370d4b3e`
+- KR-25/26/28/29 commit: `6fa90ddc`
+- KR-27 commit: `b423b80c`
+- Current functional HEAD is the tip after the KR-25–KR-29 commits; the exact SHA is recorded by `git rev-parse HEAD` and in the final evidence table.
 
 ## Integrated
 
 | Source | Method | Result |
 |---|---|---|
-| `fix/r1732-physical-pairing-recovery` / PR #36 | `git merge --no-ff`, 42 commits preserved | `be8bd6c5`; CI pending on master |
+| `fix/r1732-physical-pairing-recovery` / PR #36 | `git merge --no-ff`, 42 commits preserved | `be8bd6c5` |
 | `docs/killcritic-merge-closure` | `git cherry-pick 2d8c28ec` (docs-only) | `cc81b3e4` |
-| `automation/runtime-ui-capture-20260720` | selective recovery of capture script + workflow, adapted to Java 21 and manual dispatch; temporary compatibility Python patchers removed; historical source patches not imported | uncommitted working tree |
+| `automation/runtime-ui-capture-20260720` | selective recovery of capture script + workflow, adapted to Java 21 and manual dispatch | `370d4b3e` |
 
-## Excluded — Mega Wave
+## Local branch audit
 
-| Ref | SHA | State |
-|---|---|---|
-| `feat/mega-wave-integration` | `50e046ac4915cf4ff57cbe30b312af5672e0796d` | untouched |
-| `feat/mega-wave-r28.18-baseline` | `fa1497f4fa197db50bd297e6cd2c93bc66a8a3c8` | untouched |
-| PR #35 | — | untouched |
+The six local refs with exclusive commits (`fix/mf-p1-recovery-resume`, `fix/mf01-mp4-sample-integrity`, `fix/mf02-03-library-overlay`, `fix/mf04-05-profiles-publication`, `me11v-ux-corrective`, `qa/ui2-r09-base`) are **EQUIVALENT_ALREADY_INTEGRATED**: `git log --right-only --cherry-pick master...<branch>` returns no unique patch. Their work is already present in master through cherry-picks/reimplementation. No branch was deleted.
 
-No Mega Wave commit or exclusive file was imported. The PR #36 diff contains no `mega`/`wave`/`r28.18` path and no matching commit subject.
-
-## Branch reconciliation matrix (remote)
+## Remote branch reconciliation
 
 | Branch | Ahead | Behind | Decision |
 |---|---:|---:|---|
-| `fix/r1732-physical-pairing-recovery` | 42 | 0 | integrated via merge `be8bd6c5` |
-| `docs/killcritic-merge-closure` | 1 | 273 | recovered as docs cherry-pick `cc81b3e4` |
-| `automation/runtime-ui-capture-20260720` | 18 | 834 | selective script/workflow recovery only; historical source patches not imported |
-| `feature/playlists` | 14 | 783 | EQUIVALENT_ALREADY_INTEGRATED: current master has all playlist features plus the identity recovery (`IdentityStorageRecovery`, `data_extraction_rules.xml`, `backup_rules.xml`); only obsolete replay-gain work remains superseded by `ReplayGainReader.read(context, path)` |
-| `feature/playlists-audio-import` | 1 | 784 | SUPERSEDED: `PlaylistsViewModel.createPlaylist/addTracksToPlaylist` and context-aware replay-gain already exist in master |
-| `feat/mega-wave-integration` | 3 | 67 | EXCLUDED |
-| `feat/mega-wave-r28.18-baseline` | 1 | 311 | EXCLUDED |
+| `fix/r1732-physical-pairing-recovery` | 42 | 0 | MERGED via `be8bd6c5` |
+| `docs/killcritic-merge-closure` | 1 | 273 | DOCS cherry-picked `cc81b3e4` |
+| `automation/runtime-ui-capture-20260720` | 18 | 834 | SELECTIVE script/workflow recovery |
+| `feature/playlists` | 14 | 783 | EQUIVALENT_ALREADY_INTEGRATED (all features plus identity recovery present; old replay-gain superseded) |
+| `feature/playlists-audio-import` | 1 | 784 | SUPERSEDED (modern create/add and context-aware replay-gain present) |
+| `feat/mega-wave-integration` | 3 | 67 | EXCLUDED, untouched |
+| `feat/mega-wave-r28.18-baseline` | 1 | 311 | EXCLUDED, untouched |
 
-## Local branches with exclusive commits (must preserve/audit)
+## MS-PH10.5 progress
 
-| Branch | Ahead | Behind |
-|---|---:|---:|
-| `fix/mf-p1-recovery-resume` | 1 | 189 |
-| `fix/mf01-mp4-sample-integrity` | 1 | 195 |
-| `fix/mf02-03-library-overlay` | 2 | 195 |
-| `fix/mf04-05-profiles-publication` | 2 | 195 |
-| `me11v-ux-corrective` | 1 | 278 |
-| `qa/ui2-r09-base` | 1 | 614 |
+| Finding | State | Evidence |
+|---|---|---|
+| KR-25 late credential revision | IMPLEMENTED | per-server `revision` + `saveDeviceIfCurrent`; canonical PIN, canonical QR, legacy PIN and legacy QR paths use it |
+| KR-26 durable SharedPreferences truth | IMPLEMENTED | failed commit never reports success; fake models memory mutation on failed commit |
+| KR-27 authorization truth | IMPLEMENTED | `getAuthorizedDevice` used by ConnectionManager, AirCat identity check and SyncWorker; historical snapshot cannot authorize new work |
+| KR-28 transport resource ownership | IMPLEMENTED (bounded) | live EventClients tracked and disconnected before transport close; injected engine never closed |
+| KR-29 truthful request observability | IMPLEMENTED | `HOME_REQUEST_REUSED` distinct from `HOME_REQUEST_SENT`; no signature reported for reuse; test asserts the event |
+| KR-30 exact-head multiversion labs | DONE for available labs | K20.1 and K20.2 real PIN + Home membership tests passed on master |
+| KR-31 reproducible lab isolation | PARTIAL | isolated K20.1/K20.2 containers exist; a dedicated rate-limit-isolating suite runner is still open |
+| KR-32 canonical documentation | IN PROGRESS | this state, policy, matrix, manifest and evidence updated for master |
 
-## Protected workstreams
+## Latest verification
 
-Metadata Editor, Artist Enrichment, Michi Intelligence, Kitty AI, UI7/UI8/UI9, Library, Playlists, Media3/local playback, Signal Truth, Michi Control, Home, AirCat, SSE, Room, persistence.
+- Targeted KR-25/26/28/29 suites: exit 0.
+- KR-27 registry/ConnectionManager tests: exit 0.
+- K20.1: `R1732PinLabTest` + `R1732HomeMembershipLabTest` exit 0 (real lab).
+- K20.2: `R1732PinLabTest` + `R1732HomeMembershipLabTest` exit 0 (real lab).
+- Master CI: exact-HEAD run for `b423b80c` was in progress at the last check. Verify the final tip before claiming master CI.
 
 ## External dependencies
 
-- Micro Server frozen `3511ecbd…`; K20.1 `9e9ca6a1…`; K20.2 `3ae87ea4…`; physical ZimaOS `9e9ca6a1…` read-only.
-- Michi Link contract `c21692c8…`, contract baseline `v1+r1.7.2+ml006-locked`.
-- SB-01, SB-04, ambiguous PIN confirmation reconciliation, physical Home divergence, physical H20 certification.
+Micro Server frozen `3511ecbd…`; K20.1 `9e9ca6a1…`; K20.2 `3ae87ea4…`; physical ZimaOS `9e9ca6a1…` read-only; Michi Link contract `c21692c8…` / `v1+r1.7.2+ml006-locked`.
 
-## Open tasks
-
-1. Commit/push Master Bunker policy, state, branch matrix, baseline manifest, evidence, AGENTS.md section.
-2. Audit the six local exclusive-commit branches and preserve or integrate their legitimate work.
-3. Run master CI (Lint, Unit Normal, Unit F-Droid, Room, Build Normal, Build F-Droid, Instrumented API 36, UI7 gate, Quality Gate).
-4. MS-PH10.5: KR-25 late credential revision/CAS; KR-26 durable SharedPreferences truth; KR-27 authorization truth; KR-28 Ktor resource ownership/jobs; KR-29 request-reuse observability; KR-30 exact-head multiversion labs; KR-31 reproducible lab/rate-limit isolation; KR-32 canonical docs.
-5. Post-merge adversarial audit, fix regressions, rerun full regressions.
-6. Build canonical APK after the substantive MS-PH10.5 set; preserve 945/952/967/976.
-7. Physical H20 remains NO-GO unless real hardware evidence exists.
+Residual external: D-002 physical Home request evidence, C05/KR-03 ambiguous PIN reconciliation (BLOCKED_CONTRACT), SB-01, physical H20. H20 remains NO-GO without hardware evidence.
 
 ## Next executable action
 
-Commit the policy/consolidation workspace set, push `master`, verify the first master CI, then audit local branches and start KR-25.
+1. Commit the KR-29 test and this state/documentation update.
+2. Verify the final master CI on the exact pushed tip; fix any failure.
+3. Complete KR-31 reproducible lab runner and KR-32 WBS/docs.
+4. Run the post-merge/second adversarial audit and full regressions.
+5. Build the canonical APK after the substantial MS-PH10.5 set, preserve 945/952/967/976.
+6. Physical H20 remains NO-GO.

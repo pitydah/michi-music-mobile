@@ -17,6 +17,7 @@ import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -562,12 +563,18 @@ class HomeEnrollmentCoordinatorTest {
             respond("{}", HttpStatusCode.InternalServerError, headers())
         }
 
+        val diagnostics = mutableListOf<String>()
+        org.michimusic.mobile.diagnostics.PairingDiagnostics.setSinkForTest { diagnostics += it }
         val outcome = HomeEnrollmentCoordinator({ signer }, store, { 1_000L }) { _, _, _ ->
             client(engine)
         }.requestEnrollment(anchor, "Pixel")
+        org.michimusic.mobile.diagnostics.PairingDiagnostics.resetSink()
 
         assertTrue("unexpected $outcome", outcome is HomeEnrollmentCoordinator.Outcome.Pending)
         assertEquals(challengeId, (outcome as HomeEnrollmentCoordinator.Outcome.Pending).requestId)
+        assertTrue((outcome as HomeEnrollmentCoordinator.Outcome.Pending).reused)
+        assertTrue(diagnostics.any { "phase=HOME_REQUEST_REUSED" in it && "result=COMPLETED" in it })
+        assertFalse(diagnostics.any { "phase=HOME_REQUEST_SENT" in it })
         assertEquals(0, calls)
         assertEquals(1, store.pending.size)
         assertEquals(challengeId, store.pending[homeId]?.requestId)

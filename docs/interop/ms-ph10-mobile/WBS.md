@@ -151,3 +151,24 @@ KR-11→A04, KR-12→A05, KR-13→A06, KR-14→H01.
 - External obligations unchanged: SB-01 (`pair_start_v1` not published),
   PIN ambiguous-result reconciliation (`BLOCKED_CONTRACT`), physical Home
   evidence for D-002. H20 remains NO-GO.
+
+## Version 3 — MS-PH10.5 KILLCRITIC reopen (2026-12-08)
+
+Master is now the canonical branch. The MS-PH10.4 closure is reopened by the
+independent KR-25–KR-32 audit; prior evidence remains historical.
+
+| Row | Finding | Weight | State | Evidence / acceptance |
+|---|---|---|---|---|
+| A01 | KR-25 late credential revision | reopened | DONE | per-server `revision` + `saveDeviceIfCurrent`; canonical PIN/QR and legacy PIN/QR paths; late/revoked credentials rejected |
+| D07 | KR-26 durable SharedPreferences truth | reopened | DONE | failed commit never reports success; memory-mutating failed commit modeled; activation gated by CAS result |
+| A03 | KR-27 authorization truth | reopened | DONE | `getAuthorizedDevice` refreshes durable state; historical snapshot remains display-only |
+| D02/D06 | KR-28 transport ownership and jobs | reopened | DONE_LOCAL | live EventClients disconnected before close; injected engine untouched; full Ktor derived-close proof remains bounded |
+| B01/B03 | KR-29 truthful request observability | reopened | DONE | `HOME_REQUEST_REUSED` distinct from `HOME_REQUEST_SENT`; reused request has no SIGNED event; coordinator test |
+| F01/F02 | KR-30 exact-head multiversion | reopened | DONE | K20.1 and K20.2 real PIN + Home membership passed on master |
+| F05 | KR-31 reproducible lab isolation | new | PARTIAL | isolated K20.1/K20.2 containers; dedicated rate-limit-isolating broad runner still open |
+| H01 | KR-32 canonical documentation | new | IN_PROGRESS | master policy/state/matrix/manifest/evidence; APK and final WBS still pending |
+
+Version 3 denominator: 43.0 previous + 3.0 new rows (F05, H01, and the
+credential-revision acceptance surface) = 46.0. Realizable: 45.0; H03 remains
+physical-only. Reopened rows do not double-count their MS-PH10.4 weight.
+Realizable completion is not claimed while F05 and H01 are open.
