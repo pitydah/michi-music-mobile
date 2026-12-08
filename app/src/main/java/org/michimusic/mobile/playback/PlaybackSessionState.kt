@@ -88,4 +88,5 @@ data class PlaybackSessionState(
     val lastTransitionIntent: PlaybackTransitionIntent? = null,
     val rtpMetrics: RtpMetrics? = null,
     val lastRemoteCommand: RemoteCommandRecord? = null,
+    val ui9QueueRevision: org.michimusic.link.dto.UI9QueueRevision? = null,
 )

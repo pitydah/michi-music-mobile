@@ -17,6 +17,38 @@ import kotlinx.coroutines.withContext
 internal object AeroArtworkPaletteLoader {
     private val cache = LruCache<String, AeroPaletteCacheEntry>(64)
 
+    /** Borrow Coil's already-decoded image; never recycle the caller's bitmap. */
+    suspend fun resolveVisibleBitmap(bitmap: Bitmap): AeroDynamicPalette? = withContext(Dispatchers.Default) {
+        if (bitmap.isRecycled || !aeroPaletteBitmapWithinBudget(bitmap.width, bitmap.height)) return@withContext null
+        var ownedCopy: Bitmap? = null
+        try {
+            val readable = if (bitmap.config == Bitmap.Config.HARDWARE) {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false)?.also { ownedCopy = it }
+                    ?: return@withContext null
+            } else bitmap
+            val result = sample(readable)
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            result
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: RuntimeException) {
+            null
+        } finally {
+            ownedCopy?.takeIf { it !== bitmap && !it.isRecycled }?.recycle()
+        }
+    }
+
+    private fun sample(bitmap: Bitmap): AeroDynamicPalette {
+        val columns = 20
+        val rows = 20
+        val pixels = IntArray(columns * rows) { index ->
+            val x = ((index % columns) * bitmap.width.toLong() / columns).toInt().coerceIn(0, bitmap.width - 1)
+            val y = ((index / columns) * bitmap.height.toLong() / rows).toInt().coerceIn(0, bitmap.height - 1)
+            bitmap.getPixel(x, y)
+        }
+        return aeroDynamicPaletteFromPixels(pixels)
+    }
+
     suspend fun resolve(context: Context, coverId: String?, mediaUri: String?): AeroDynamicPalette =
         withContext(Dispatchers.IO) {
             val cover = coverId?.trim().orEmpty()
@@ -41,14 +73,7 @@ internal object AeroArtworkPaletteLoader {
             val (result, decodedArtwork) = if (bitmap == null) {
                 AeroDefaultDynamicPalette to false
             } else try {
-                val columns = 20
-                val rows = 20
-                val pixels = IntArray(columns * rows) { index ->
-                    val x = ((index % columns) * bitmap.width / columns).coerceIn(0, bitmap.width - 1)
-                    val y = ((index / columns) * bitmap.height / rows).coerceIn(0, bitmap.height - 1)
-                    bitmap.getPixel(x, y)
-                }
-                aeroDynamicPaletteFromPixels(pixels) to true
+                sample(bitmap) to true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: RuntimeException) {

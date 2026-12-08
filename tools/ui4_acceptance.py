@@ -72,8 +72,10 @@ def acceptance(root: Path) -> list[dict[str, object]]:
     checks[-1]["ok"] = not checks[-1]["ok"]
     require("UI4 retains album shared artwork", mosaic, ".aeroSharedAlbumArtwork(")
     require("UI4 retains reversible album detail", detail, ".aeroSharedAlbumArtwork(")
-    require("UI4 rejects remote palette borrowing", motion + "AeroDynamicMeshBackground.kt", "aeroLocalPaletteSource(it.source, it.coverId, it.filepath)")
-    require("UI4 rejects remote numeric artwork", motion + "AeroTrackMotion.kt", "source != TrackSource.LOCAL && value.toLongOrNull() != null")
+    require("UI4 passes the artwork namespace to the palette resolver", motion + "AeroDynamicMeshBackground.kt", "aeroLocalPaletteSource(it.source, it.coverId, it.filepath, it.sourceId)")
+    require("UI4 palette shares the visible artwork authority", motion + "AeroDynamicPalette.kt", "ui9ArtworkModel(source, coverId.orEmpty(), sourceId)")
+    require("UI4 rejects remote palette borrowing", motion + "AeroDynamicPalette.kt", "TrackSource.STREAMING -> null")
+    require("UI4 rejects remote numeric artwork", motion + "UI9ArtworkModel.kt", "numeric.takeIf { source == TrackSource.LOCAL &&")
     require("UI4 never accepts bare numeric synchronized audio URI", motion + "AeroPaletteCachePolicy.kt", "numericLocalCover || isLocalUri(coverId")
     require("UI4 skips dynamic palette decode in battery saver", motion + "AeroDynamicMeshBackground.kt", "powerSaveMode = powerSaving")
     require("UI4 keeps a read-only checkout preflight", "tools/ui4_preflight.py", "def copy_tracked_checkout(")

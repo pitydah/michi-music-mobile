@@ -72,6 +72,8 @@ internal fun GenreDetailHeader(
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
     modifier: Modifier = Modifier,
+    playbackIdentity: Any = genre.id,
+    playbackEnabled: Boolean = genre.tracks.isNotEmpty(),
 ) {
     val fontScale: Float = LocalConfiguration.current.fontScale
     val largeText: Boolean = fontScale >= 1.5f
@@ -206,6 +208,7 @@ internal fun GenreDetailHeader(
                 icon = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "Volver a géneros",
                 onClick = onBack,
+                gestureIdentity = listOf(playbackIdentity, "back"),
                 tint = PureWhite,
                 minTargetSize = MichiSpacing.minTouchTarget,
             )
@@ -249,7 +252,8 @@ internal fun GenreDetailHeader(
                     icon = Icons.Filled.PlayArrow,
                     contentDescription = "Reproducir género ${genre.title}",
                     onClick = onPlay,
-                    enabled = genre.tracks.isNotEmpty(),
+                    gestureIdentity = listOf(playbackIdentity, "play"),
+                    enabled = playbackEnabled,
                     tint = PrimaryPinkContainer,
                     minTargetSize = MichiSpacing.minTouchTarget,
                 )
@@ -257,7 +261,8 @@ internal fun GenreDetailHeader(
                     icon = Icons.Filled.Shuffle,
                     contentDescription = "Aleatorio: ${genre.title}",
                     onClick = onShuffle,
-                    enabled = genre.tracks.isNotEmpty(),
+                    gestureIdentity = listOf(playbackIdentity, "shuffle"),
+                    enabled = playbackEnabled,
                     tint = PureWhite,
                     minTargetSize = MichiSpacing.minTouchTarget,
                 )

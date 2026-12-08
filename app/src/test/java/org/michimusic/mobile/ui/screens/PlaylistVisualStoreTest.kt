@@ -33,6 +33,32 @@ class PlaylistVisualStoreTest {
         File(context.filesDir, PLAYLIST_PRIVATE_IMAGE_DIRECTORY).deleteRecursively()
     }
 
+    @Test fun retiredVisualEditorNeverPublishesPreferences() = runTest {
+        val store = PlaylistVisualStore(context, UnconfinedTestDispatcher(testScheduler))
+        val original = store.read("a")
+        val revision = PlaylistVisualStore.revision.value
+        val result = store.applyVisualEdit("a", PlaylistVisualEditRequest(coverScale = 1.8f, expectedVisual = original),
+            isAuthorized = { false }, authorizeCommit = { error("must not reach commit") })
+        assertEquals(PlaylistVisualEditResult.Conflict, result)
+        assertEquals(original, store.read("a"))
+        assertEquals(revision, PlaylistVisualStore.revision.value)
+    }
+
+    @Test fun commitFenceRejectsRevokedDraftAndLeavesOtherPlaylistUntouched() = runTest {
+        val store = PlaylistVisualStore(context, UnconfinedTestDispatcher(testScheduler))
+        val original = store.read("a")
+        val other = store.read("b")
+        val revision = PlaylistVisualStore.revision.value
+        var claims = 0
+        val request = PlaylistVisualEditRequest(bannerFocalX = .2f, expectedVisual = original)
+        assertEquals(PlaylistVisualEditResult.Conflict, store.applyVisualEdit("a", request,
+            isAuthorized = { true }, authorizeCommit = { claims++; false }))
+        assertEquals(1, claims)
+        assertEquals(original, store.read("a"))
+        assertEquals(other, store.read("b"))
+        assertEquals(revision, PlaylistVisualStore.revision.value)
+    }
+
     @Test fun perIdPinIsPersistentAndDoesNotChangeOtherPlaylists() = runTest {
         val store = PlaylistVisualStore(context, UnconfinedTestDispatcher(testScheduler))
         store.setPinned("a", true)

@@ -104,6 +104,8 @@ fun ArtistMosaicGrid(
     }
     val minimumCellSize = artistMosaicMinCellWidthDp(LocalDensity.current.fontScale).dp
     val orderedArtists = remember(artists) { orderedArtistMosaicEntries(artists) }
+    val gridMemory = rememberUI9ScrollMemory("artist-grid:$libraryId:$libraryScopeKey")
+    val gridKeys = remember(orderedArtists) { ui9StableKeys("artist", orderedArtists.map { it.credit }) }
     // Only locally verified artwork may be retained. Scope and revision invalidate all hints.
     val recentArtwork = remember(libraryId, libraryScopeKey, artworkRevision, refreshToken) {
         MichiArtworkMemory<ArtistMosaicEntry, ArtistArtworkSelection>(24)
@@ -245,7 +247,7 @@ fun ArtistMosaicGrid(
             modifier = modifier.fillMaxSize().testTag("artist_cards_deck"),
             onOpenSelected = { artist -> onOpenArtist(artist.credit) },
             circularArtwork = true,
-            navigationButtons = false,
+            navigationButtons = true,
         ) { artist, isFront ->
             // Preserve Michi's round portrait, not a rectangular card frame.
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -254,13 +256,15 @@ fun ArtistMosaicGrid(
         } }
     } else {
         LazyVerticalGrid(
+            state = rememberUI9AnchoredGridState(gridMemory, gridKeys),
             columns = GridCells.Adaptive(minSize = minimumCellSize),
             modifier = modifier.fillMaxSize().testTag("artist_mosaic_grid"),
             contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 24.dp),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            items(items = orderedArtists, key = { it.credit }) { artist ->
+            items(count = orderedArtists.size, key = { gridKeys[it] }) { index ->
+                val artist = orderedArtists[index]
                 renderArtist(artist, if (LocalVisualPreferences.current.reducedMotion) Modifier else Modifier.animateItem(), true)
             }
         }
@@ -290,12 +294,14 @@ internal fun ArtistMosaicTile(
     val trackDescription = if (artist.trackCount == 1) "1 canción" else "${artist.trackCount} canciones"
     // One accessible target per artist: the whole tile opens the ficha. Cache retries and
     // identity review belong to the enrichment surface, never to a second CTA under a face.
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
+    val source = remember(artist.credit) { MutableInteractionSource() }
+    val actionEnabled = enabled && LocalUI9DeckAdmission.current?.invoke() != false
+    val guard = rememberUI9RowGuard(artist.credit, actionEnabled)
+    val phase = rememberUI9PressPhase(source, actionEnabled)
     val reducedMotion = LocalVisualPreferences.current.reducedMotion
     val scale by animateFloatAsState(
-        targetValue = aeroTilePressScale(pressed, reducedMotion),
-        animationSpec = if (reducedMotion) snap() else tween(
+        targetValue = aeroTilePressScale(phase.pressed && actionEnabled, reducedMotion),
+        animationSpec = if (reducedMotion || phase.immediate) snap() else tween(
             durationMillis = MichiMotion.durationFast,
             easing = MichiMotion.easingDecelerate,
         ),
@@ -303,14 +309,15 @@ internal fun ArtistMosaicTile(
     )
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 2.dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .ui9PressDrawing { scale }
             .clip(RoundedCornerShape(16.dp))
+            .then(guard.modifier)
             .clickable(
                 role = Role.Button,
                 interactionSource = source,
                 indication = null,
-                enabled = enabled,
-                onClick = onClick,
+                enabled = actionEnabled,
+                onClick = { guard.dispatch(onClick) },
             )
             .semantics(mergeDescendants = true) {
                 contentDescription = "Abrir artista $name. $albumDescription y $trackDescription"

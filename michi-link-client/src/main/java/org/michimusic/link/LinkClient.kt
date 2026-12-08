@@ -123,7 +123,10 @@ class LinkClient(
 
     val baseUrl: String = LinkClientConfig.normalizeBaseUrl(baseUrl)
     @Volatile var tokenRefreshSupported: Boolean? = null
-    @Volatile var currentReceiverSessionToken: String? = null
+    private val ui9ReceiverTokens = UI9ReceiverTokenAuthority()
+    var currentReceiverSessionToken: String?
+        get() = ui9ReceiverTokens.current()
+        set(value) { ui9ReceiverTokens.replace(value) }
     private val json = Json { ignoreUnknownKeys = true }
     private var ownsClient = true
     private var pinnedAirCatMetadata = false
@@ -1084,11 +1087,35 @@ class LinkClient(
 
     // --- Remote Playback ---
 
+    // Strict wire types: a string "false", null or absent field is not a Boolean observation.
+    private fun ui9WireBoolean(obj: kotlinx.serialization.json.JsonObject, key: String): Boolean? {
+        val field = obj[key] as? kotlinx.serialization.json.JsonPrimitive ?: return null
+        if (field.isString) return null
+        return when (field.content) { "true" -> true; "false" -> false; else -> null }
+    }
+
+    private fun ui9WireString(obj: kotlinx.serialization.json.JsonObject, key: String): String? =
+        (obj[key] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+
     suspend fun getPlaybackState(): Result<PlaybackStateDto> = withContext(Dispatchers.IO) {
         try {
             val response = httpGet("$baseUrl/api/v1/playback/state")
             response.status.checkError()?.let { return@withContext Result.failure(it) }
-            Result.success(response.body<PlaybackStateDto>())
+            val raw = json.parseToJsonElement(response.bodyAsText()) as? kotlinx.serialization.json.JsonObject
+                ?: return@withContext Result.failure(IllegalArgumentException("Invalid playback state"))
+            // The producer returns JSON null for an idle track/duration/queue.
+            // Keep the base DTO's non-null legacy defaults only for these explicit nulls.
+            val nullableLegacy = setOf("track_id", "duration_ms", "queue_id")
+            val normalized = kotlinx.serialization.json.JsonObject(raw.filterNot { (key, value) ->
+                key in nullableLegacy && value == kotlinx.serialization.json.JsonNull
+            })
+            val decoded = json.decodeFromString<PlaybackStateDto>(normalized.toString())
+            val fields = org.michimusic.link.dto.UI9PlaybackFieldEvidence.fromFields(
+                ui9WireString(raw, "state"), ui9WireBoolean(raw, "playing"),
+                ui9WireBoolean(raw, "shuffle"), ui9WireString(raw, "repeat"))
+            // A canonical current_index can replace an omitted legacy alias only.
+            val index = if (decoded.queueIndex == -1) decoded.ui9CurrentIndex ?: -1 else decoded.queueIndex
+            Result.success(decoded.copy(ui9Fields = fields, queueIndex = index))
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -1158,6 +1185,16 @@ class LinkClient(
             val response = httpGet("$baseUrl/api/v1/queue")
             response.status.checkError()?.let { return@withContext Result.failure(it) }
             val raw = response.body<String>()
+            val wire = json.parseToJsonElement(raw) as? kotlinx.serialization.json.JsonObject
+                ?: return@withContext Result.failure(IllegalArgumentException("Invalid queue response"))
+            if (wire.containsKey("queue_version") || wire.containsKey("server_boot_id")) {
+                val version = wire["queue_version"] as? kotlinx.serialization.json.JsonPrimitive
+                if (version == null || version.isString || version.content.toLongOrNull() == null)
+                    return@withContext Result.failure(IllegalArgumentException("Invalid queue revision"))
+                val projected = json.decodeFromString<org.michimusic.link.dto.UI9VersionedQueueWire>(raw).project()
+                    ?: return@withContext Result.failure(IllegalArgumentException("Unverifiable queue revision or occurrence"))
+                return@withContext Result.success(projected)
+            }
             val parsed = json.decodeFromString<QueueDto>(raw)
             // If empty and server uses items/current_index, try alternate parsing
             if (parsed.tracks.isEmpty() && raw.contains("items")) {
@@ -1191,6 +1228,139 @@ class LinkClient(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /** One R1.5 atomic jump; never retry as a positional legacy command. */
+    suspend fun ui9JumpQueueRevision(revision: org.michimusic.link.dto.UI9QueueRevision, index: Int,
+        positionMs: Long = 0L): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (!revision.valid() || index !in revision.itemIds.indices || positionMs < 0L)
+                return@withContext Result.failure(IllegalArgumentException("Queue occurrence required"))
+            try {
+                val request = org.michimusic.link.dto.UI9VersionedJumpRequest(
+                    revision.itemIds[index], revision.queueId, revision.version, revision.bootId, positionMs)
+                val response = client.post("$baseUrl/api/v1/queue/jump") {
+                    contentType(ContentType.Application.Json)
+                    header("Authorization", authHeader())
+                    val devId = effectiveDeviceId()
+                    if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                    setBody(request)
+                }
+                response.status.checkError()?.let { return@withContext Result.failure(it) }
+                val raw = response.bodyAsText()
+                val receipt = json.decodeFromString<org.michimusic.link.dto.UI9VersionedJumpReceipt>(raw)
+                if (!receipt.matches(revision, index, positionMs))
+                    return@withContext Result.failure(IllegalStateException("Queue jump receipt not verified"))
+                Result.success(raw)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
+    /** Canonical explicit play is NOT occurrence CAS. The caller must enforce
+     * unique track identity and revalidate the revision before dispatch/readback. */
+    suspend fun ui9PlayExplicitHostTrack(trackId: String, positionMs: Long): Result<String> =
+        withContext(Dispatchers.IO) {
+            if (trackId.isBlank() || positionMs < 0L) return@withContext Result.failure(IllegalArgumentException("Explicit track required"))
+            try {
+                val request = org.michimusic.link.dto.UI9ExplicitHostPlay("play", trackId, positionMs)
+                val response = client.post("$baseUrl/api/v1/playback/control") {
+                    contentType(ContentType.Application.Json)
+                    header("Authorization", authHeader())
+                    val devId = effectiveDeviceId()
+                    if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                    setBody(request)
+                }
+                response.status.checkError()?.let { return@withContext Result.failure(it) }
+                val raw = response.bodyAsText()
+                val receipt = json.decodeFromString<org.michimusic.link.dto.UI9ExplicitHostPlayReceipt>(raw)
+                if (receipt.status != "accepted") return@withContext Result.failure(IllegalStateException("Play acceptance not observed"))
+                Result.success(raw)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (e: Exception) { Result.failure(e) }
+        }
+
+    /** The verified producer implements a single CAS delete of the active queue. */
+    suspend fun ui9ClearQueueRevision(revision: org.michimusic.link.dto.UI9QueueRevision): Result<org.michimusic.link.dto.UI9AtomicClearReceipt> =
+        withContext(Dispatchers.IO) {
+            if (!revision.valid()) return@withContext Result.failure(IllegalArgumentException("Queue revision required"))
+            try {
+                val query = "queue_id=${encodeQueryValue(revision.queueId)}&expected_queue_version=${revision.version}" +
+                    "&server_boot_id=${encodeQueryValue(revision.bootId)}"
+                val response = client.delete("$baseUrl/api/v1/queue/${encodePathSegment(revision.queueId)}?$query") {
+                    header("Authorization", authHeader())
+                    val devId = effectiveDeviceId()
+                    if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                }
+                response.status.checkError()?.let { return@withContext Result.failure(it) }
+                Result.success(response.body())
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (e: Exception) { Result.failure(e) }
+        }
+
+    /** Versioned operations never fall back to a track ID or an index after conflict. */
+    suspend fun ui9RemoveQueueOccurrence(revision: org.michimusic.link.dto.UI9QueueRevision,
+        index: Int): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!revision.valid() || index !in revision.itemIds.indices)
+            return@withContext Result.failure(IllegalArgumentException("Queue occurrence required"))
+        try {
+            val query = "queue_id=${encodeQueryValue(revision.queueId)}&expected_queue_version=${revision.version}" +
+                "&server_boot_id=${encodeQueryValue(revision.bootId)}"
+            val response = client.delete("$baseUrl/api/v1/queue/items/${encodePathSegment(revision.itemIds[index])}?$query") {
+                header("Authorization", authHeader())
+                val devId = effectiveDeviceId()
+                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+            }
+            response.status.checkError()?.let { return@withContext Result.failure(it) }
+            Result.success(Unit)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    suspend fun ui9ReorderQueueOccurrences(revision: org.michimusic.link.dto.UI9QueueRevision,
+        ids: List<String>): Result<Unit> = withContext(Dispatchers.IO) {
+        if (!revision.valid() || ids.size != revision.itemIds.size || ids.toSet() != revision.itemIds.toSet() || ids.isEmpty())
+            return@withContext Result.failure(IllegalArgumentException("Queue permutation required"))
+        try {
+            val request = org.michimusic.link.dto.UI9VersionedReorderRequest(ids, revision.queueId, revision.version, revision.bootId)
+            val response = client.put("$baseUrl/api/v1/queue/reorder") {
+                contentType(ContentType.Application.Json)
+                header("Authorization", authHeader())
+                val devId = effectiveDeviceId()
+                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                setBody(request)
+            }
+            response.status.checkError()?.let { return@withContext Result.failure(it) }
+            Result.success(Unit)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) { Result.failure(e) }
+    }
+
+    suspend fun ui9InsertQueueOccurrences(revision: org.michimusic.link.dto.UI9QueueRevision,
+        trackIds: List<String>, next: Boolean, afterItemId: String? = null): Result<org.michimusic.link.dto.UI9VersionedAddReceipt> = withContext(Dispatchers.IO) {
+        if (!revision.valid() || trackIds.isEmpty() || trackIds.any { it.isBlank() } ||
+            (afterItemId != null && (!next || afterItemId !in revision.itemIds)) ||
+            (next && revision.itemIds.isNotEmpty() && afterItemId == null))
+            return@withContext Result.failure(IllegalArgumentException("Queue revision and tracks required"))
+        try {
+            val request = org.michimusic.link.dto.UI9VersionedAddRequest(trackIds.toList(),
+                if (next) "next" else "end", revision.queueId, revision.version, revision.bootId, afterItemId)
+            val response = client.post("$baseUrl/api/v1/queue/items") {
+                contentType(ContentType.Application.Json)
+                header("Authorization", authHeader())
+                val devId = effectiveDeviceId()
+                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                setBody(request)
+            }
+            response.status.checkError()?.let { return@withContext Result.failure(it) }
+            Result.success(response.body())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (e: Exception) { Result.failure(e) }
     }
 
     suspend fun setQueueRepeatMode(mode: String): Result<QueueRepeatResponseDto> = withContext(Dispatchers.IO) {
@@ -1405,22 +1575,39 @@ class LinkClient(
 
     suspend fun createReceiverLiteSession(
         request: ReceiverSessionCreateRequest = ReceiverSessionCreateRequest()
-    ): Result<ReceiverSessionCreateResponse> = withContext(Dispatchers.IO) {
-        try {
-            val response = client.post("$baseUrl/api/v1/receiver-lite/session") {
-                contentType(ContentType.Application.Json)
-                header("Authorization", authHeader())
-                val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
-                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
-                setBody(request)
+    ): Result<ReceiverSessionCreateResponse> = createReceiverLiteSessionOwned(request) { true }
+
+    /** Evaluate ownership on the caller's dispatcher, after HTTP returns and
+     * immediately before publishing an implicit token. Mobile calls on Main. */
+    suspend fun createReceiverLiteSessionOwned(
+        request: ReceiverSessionCreateRequest,
+        ownerCurrent: () -> Boolean,
+    ): Result<ReceiverSessionCreateResponse> {
+        if (!ownerCurrent()) return Result.failure(IllegalStateException("Receiver owner retired"))
+        val claim = ui9ReceiverTokens.beginCreate()
+        val result: Result<ReceiverSessionCreateResponse> = withContext(Dispatchers.IO) {
+            try {
+                val response = client.post("$baseUrl/api/v1/receiver-lite/session") {
+                    contentType(ContentType.Application.Json)
+                    header("Authorization", authHeader())
+                    val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
+                    if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                    setBody(request)
+                }
+                response.status.checkError(response.body())?.let { return@withContext Result.failure(it) }
+                Result.success(response.body())
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                Result.failure(e)
             }
-            response.status.checkError(response.body())?.let { return@withContext Result.failure(it) }
-            val resp: ReceiverSessionCreateResponse = response.body()
-            currentReceiverSessionToken = resp.sessionToken
-            Result.success(resp)
-        } catch (e: Exception) {
-            Result.failure(e)
         }
+        if (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == false)
+            throw kotlinx.coroutines.CancellationException("Receiver creation cancelled")
+        val created = result.getOrNull() ?: return result
+        if (!ownerCurrent() || !ui9ReceiverTokens.publish(claim, created.sessionToken))
+            return Result.failure(IllegalStateException("Receiver session superseded or invalid"))
+        return result
     }
 
     suspend fun getReceiverLiteSession(
@@ -1431,11 +1618,13 @@ class LinkClient(
                 header("Authorization", authHeader())
                 val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
-                val sTok = sessionToken ?: currentReceiverSessionToken
+                val sTok = sessionToken
                 if (!sTok.isNullOrEmpty()) header("X-Michi-Session", sTok)
             }
             response.status.checkError()?.let { return@withContext Result.failure(it) }
             Result.success(response.body())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -1445,18 +1634,24 @@ class LinkClient(
         request: ReceiverSessionPatchRequest,
         sessionToken: String? = currentReceiverSessionToken
     ): Result<ReceiverSessionStateDto> = withContext(Dispatchers.IO) {
+        if (sessionToken.isNullOrBlank()) return@withContext Result.failure(IllegalArgumentException("Receiver token required"))
         try {
             val response = client.patch("$baseUrl/api/v1/receiver-lite/session") {
                 contentType(ContentType.Application.Json)
                 header("Authorization", authHeader())
                 val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
-                val sTok = sessionToken ?: currentReceiverSessionToken
+                val sTok = sessionToken
                 if (!sTok.isNullOrEmpty()) header("X-Michi-Session", sTok)
                 setBody(request)
             }
             response.status.checkError()?.let { return@withContext Result.failure(it) }
-            Result.success(response.body())
+            val raw = json.parseToJsonElement(response.bodyAsText()) as? kotlinx.serialization.json.JsonObject
+                ?: return@withContext Result.failure(IllegalArgumentException("Invalid receiver state"))
+            val decoded = json.decodeFromString<ReceiverSessionStateDto>(raw.toString())
+            Result.success(decoded.copy(ui9PausedObserved = ui9WireBoolean(raw, "paused")))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -1464,20 +1659,27 @@ class LinkClient(
 
     suspend fun deleteReceiverLiteSession(
         sessionToken: String? = currentReceiverSessionToken
-    ): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            val response = client.delete("$baseUrl/api/v1/receiver-lite/session") {
-                header("Authorization", authHeader())
-                val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
-                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
-                val sTok = sessionToken ?: currentReceiverSessionToken
-                if (!sTok.isNullOrEmpty()) header("X-Michi-Session", sTok)
+    ): Result<Unit> {
+        val claim = ui9ReceiverTokens.beginDelete(sessionToken)
+            ?: return Result.failure(IllegalStateException("Receiver session not current"))
+        return withContext(Dispatchers.IO) {
+            try {
+                val response = client.delete("$baseUrl/api/v1/receiver-lite/session") {
+                    header("Authorization", authHeader())
+                    val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
+                    if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
+                    val sTok = sessionToken
+                    if (!sTok.isNullOrEmpty()) header("X-Michi-Session", sTok)
+                }
+                response.status.checkError()?.let { return@withContext Result.failure(it) }
+                if (!ui9ReceiverTokens.clear(claim))
+                    return@withContext Result.failure(IllegalStateException("Receiver deletion superseded"))
+                Result.success(Unit)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                Result.failure(e)
             }
-            response.status.checkError()?.let { return@withContext Result.failure(it) }
-            currentReceiverSessionToken = null
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
         }
     }
 
@@ -1486,6 +1688,7 @@ class LinkClient(
         sequence: Long,
         sessionToken: String? = currentReceiverSessionToken
     ): Result<ReceiverHeartbeatResponse> = withContext(Dispatchers.IO) {
+        if (sessionToken.isNullOrBlank()) return@withContext Result.failure(IllegalArgumentException("Receiver token required"))
         try {
             val request = ReceiverHeartbeatRequest(
                 sessionId = sessionId,
@@ -1497,12 +1700,14 @@ class LinkClient(
                 header("Authorization", authHeader())
                 val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
-                val sTok = sessionToken ?: currentReceiverSessionToken
+                val sTok = sessionToken
                 if (!sTok.isNullOrEmpty()) header("X-Michi-Session", sTok)
                 setBody(request)
             }
             response.status.checkError()?.let { return@withContext Result.failure(it) }
             Result.success(response.body())
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             Result.failure(e)
         }

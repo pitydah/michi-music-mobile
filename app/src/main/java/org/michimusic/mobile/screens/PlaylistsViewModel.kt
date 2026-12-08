@@ -140,6 +140,7 @@ class PlaylistsViewModel(
             id = playlist.id,
             name = playlist.name,
             trackCount = playlist.trackCount,
+            trackIds = playlist.trackIds.toList(),
             coverIds = covers,
         )
     }
@@ -165,32 +166,25 @@ class PlaylistsViewModel(
             onResult(CreatePlaylistResult.BlankName)
             return
         }
-        if (_isCreatingPlaylist.value) {
-            onResult(CreatePlaylistResult.AlreadyInProgress)
-            return
-        }
-        _isCreatingPlaylist.value = true
-        _createPlaylistError.value = null
-        viewModelScope.launch(ioDispatcher) {
+        val admitted = ui9LaunchPlaylistMutation(viewModelScope, _isCreatingPlaylist, ioDispatcher,
+            publish = onResult, onUncertain = { onResult(CreatePlaylistResult.Error("Creación interrumpida")) }) {
+            _createPlaylistError.value = null
             _isLoading.value = true
             try {
                 val created = repo.createPlaylist(trimmed)
                 val item = PlaylistItem(id = created.id, name = created.name, trackCount = created.trackCount)
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                    _isCreatingPlaylist.value = false
-                    onResult(CreatePlaylistResult.Success(item))
-                }
+                CreatePlaylistResult.Success(item)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 val msg = e.message ?: "Error al crear la playlist"
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                    _createPlaylistError.value = msg
-                    _isCreatingPlaylist.value = false
-                    onResult(CreatePlaylistResult.Error(msg))
-                }
+                _createPlaylistError.value = msg
+                CreatePlaylistResult.Error(msg)
             } finally {
                 _isLoading.value = false
             }
         }
+        if (!admitted) onResult(CreatePlaylistResult.AlreadyInProgress)
     }
 
     // Loads a single playlist by id directly from the repository, independent of
@@ -204,70 +198,77 @@ class PlaylistsViewModel(
             refreshPlaylistDetail(id, epoch)
         }
     }
-    /**
-     * Resolves all tracks for a given playlist and immediately initiates real playback
-     * through the provided AudioController at index 0. Reports accurate status via onResult.
-     */
+    private var playlistPlaybackJob: kotlinx.coroutines.Job? = null
+    private var playlistPlaybackRevision = 0L
+
+    /** Main-thread lifecycle hook: a late read must not play after leaving the catalog. */
+    fun cancelPlaylistPlayback() {
+        playlistPlaybackRevision++
+        playlistPlaybackJob?.cancel()
+        playlistPlaybackJob = null
+    }
+
+    /** Success is queue acceptance/installation, not evidence that audio was heard. */
     fun playPlaylist(
         id: String,
         audioController: org.michimusic.player.AudioController? = null,
         sessionManager: org.michimusic.mobile.playback.PlaybackSessionManager? = null,
+        expectedTrackIds: List<String>? = null,
+        onPlaybackReceipt: ((org.michimusic.player.UI9SelectionPlaybackReceipt) -> Unit)? = null,
         onResult: (PlayPlaylistResult) -> Unit = {}
     ) {
-        viewModelScope.launch(ioDispatcher) {
-            try {
+        cancelPlaylistPlayback()
+        val revision = playlistPlaybackRevision
+        val expected = expectedTrackIds?.toList()
+        // Admit the intention on Main before any repository IO, using the shared controller.
+        playlistPlaybackJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            var failure: PlayPlaylistResult? = null
+            var count = 0
+            val caller = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+            fun current() = caller?.isActive != false && playlistPlaybackRevision == revision
+            suspend fun load(): List<Track> = kotlinx.coroutines.withContext(ioDispatcher) {
                 val playlist = repo.getById(id)
                 if (playlist == null) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                        onResult(PlayPlaylistResult.NotFound)
-                    }
-                    return@launch
+                    failure = PlayPlaylistResult.NotFound
+                    return@withContext emptyList()
                 }
-                val tracks = repo.getTracksForPlaylist(playlist)
-                if (tracks.isEmpty()) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                        onResult(PlayPlaylistResult.Empty)
-                    }
-                    return@launch
+                val ids = playlist.trackIds.toList()
+                if (ids.isEmpty() && playlist.trackCount == 0 && (expected == null || expected.isEmpty())) {
+                    failure = PlayPlaylistResult.Empty
+                    return@withContext emptyList()
                 }
-                if (sessionManager != null) {
-                    val outcome = sessionManager.requestQueuePlayback(tracks, 0)
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                        when (outcome) {
-                            is org.michimusic.mobile.playback.QueuePlaybackOutcome.Confirmed,
-                            is org.michimusic.mobile.playback.QueuePlaybackOutcome.Accepted -> {
-                                onResult(PlayPlaylistResult.Success(tracks.size))
-                            }
-                            is org.michimusic.mobile.playback.QueuePlaybackOutcome.PendingConfirmation -> {
-                                onResult(PlayPlaylistResult.PendingConfirmation(tracks.size))
-                            }
-                            is org.michimusic.mobile.playback.QueuePlaybackOutcome.Cancelled -> {
-                                onResult(PlayPlaylistResult.Cancelled(outcome.reason))
-                            }
-                            is org.michimusic.mobile.playback.QueuePlaybackOutcome.Rejected -> {
-                                onResult(PlayPlaylistResult.Error(outcome.reason))
-                            }
-                            is org.michimusic.mobile.playback.QueuePlaybackOutcome.Failed -> {
-                                onResult(PlayPlaylistResult.Error(outcome.error))
-                            }
-                            is org.michimusic.mobile.playback.QueuePlaybackOutcome.Disconnected -> {
-                                onResult(PlayPlaylistResult.Error(outcome.reason))
-                            }
-                            is org.michimusic.mobile.playback.QueuePlaybackOutcome.Obsolete -> {
-                                onResult(PlayPlaylistResult.Error(outcome.reason))
-                            }
-                        }
-                    }
-                } else {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                        audioController?.playQueue(tracks, 0)
-                        onResult(PlayPlaylistResult.Success(tracks.size))
-                    }
+                val tracks = repo.getTracksForPlaylist(playlist).toList()
+                val latest = repo.getById(id)
+                if (latest == null || !ui9PlaylistSnapshotMatches(id, expected, playlist.id,
+                        playlist.sourceId, ids, tracks.map { it.id }, latest.id, latest.sourceId, latest.trackIds)) {
+                    failure = PlayPlaylistResult.Error("La playlist cambió o contiene canciones no disponibles; no se reprodujo una lista parcial.")
+                    return@withContext emptyList()
                 }
+                count = tracks.size
+                tracks
+            }
+            try {
+                val result = if (sessionManager != null) {
+                    when (val outcome = sessionManager.requestDeferredPlaylistPlayback(::load)) {
+                        is org.michimusic.mobile.playback.QueuePlaybackOutcome.Confirmed,
+                        is org.michimusic.mobile.playback.QueuePlaybackOutcome.Accepted -> PlayPlaylistResult.Success(count)
+                        is org.michimusic.mobile.playback.QueuePlaybackOutcome.PendingConfirmation -> PlayPlaylistResult.PendingConfirmation(count)
+                        is org.michimusic.mobile.playback.QueuePlaybackOutcome.Cancelled -> PlayPlaylistResult.Cancelled(outcome.reason)
+                        is org.michimusic.mobile.playback.QueuePlaybackOutcome.Rejected -> failure ?: PlayPlaylistResult.Error(outcome.reason)
+                        is org.michimusic.mobile.playback.QueuePlaybackOutcome.Failed -> PlayPlaylistResult.Error(outcome.error)
+                        is org.michimusic.mobile.playback.QueuePlaybackOutcome.Disconnected -> PlayPlaylistResult.Error(outcome.reason)
+                        is org.michimusic.mobile.playback.QueuePlaybackOutcome.Obsolete -> PlayPlaylistResult.Cancelled(outcome.reason)
+                    }
+                } else if ((if (onPlaybackReceipt == null) audioController?.requestDeferredPlaylistQueue(::load, ::current)
+                    else audioController?.requestDeferredPlaylistQueueWithFeedback(::load,
+                        { playlistPlaybackRevision == revision }, onPlaybackReceipt)) == true) {
+                    PlayPlaylistResult.Success(count)
+                } else failure ?: PlayPlaylistResult.Error("No se pudo verificar la playlist seleccionada")
+                if (current()) onResult(result)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                    onResult(PlayPlaylistResult.Error(e.message ?: "Error al reproducir playlist"))
-                }
+                if (current()) onResult(PlayPlaylistResult.Error(e.message ?: "Error al reproducir playlist"))
             }
         }
     }
@@ -276,12 +277,16 @@ class PlaylistsViewModel(
     // LocalMediaRepository, the same source AlbumsScreen/AlbumsViewModel already use,
     // instead of querying MediaStore a second time.
     fun loadAvailableTracks() {
-        viewModelScope.launch(ioDispatcher) {
-            _isLoadingAvailableTracks.value = true
-            _availableTracks.value = try {
-                localMediaRepository.loadTracks()
+        // Clear the previous picker before scheduling IO, not after a stale row can be tapped.
+        if (!_isLoadingAvailableTracks.compareAndSet(false, true)) return
+        _availableTracks.value = emptyList()
+        viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            try {
+                _availableTracks.value = kotlinx.coroutines.withContext(ioDispatcher) { localMediaRepository.loadTracks() }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (_: Exception) {
-                emptyList()
+                _availableTracks.value = emptyList()
             } finally {
                 _isLoadingAvailableTracks.value = false
             }
@@ -293,16 +298,16 @@ class PlaylistsViewModel(
     // onComplete reports success/failure so the caller (the AddTracksDialog host) can
     // decide when it's safe to dismiss - not just when the operation reaches "idle".
     fun addTracksToPlaylist(playlistId: String, trackIds: List<String>, onComplete: (success: Boolean) -> Unit = {}) {
-        if (trackIds.isEmpty() || _isAddingTracks.value) {
+        if (trackIds.isEmpty()) {
             onComplete(false)
             return
         }
-        viewModelScope.launch(ioDispatcher) {
-            _isAddingTracks.value = true
+        val snapshot = trackIds.toList()
+        val admitted = ui9LaunchPlaylistMutation(viewModelScope, _isAddingTracks, ioDispatcher, publish = onComplete) {
             _addTracksError.value = null
             var success = false
             try {
-                when (val result = repo.addTracksToPlaylist(playlistId, trackIds)) {
+                when (val result = repo.addTracksToPlaylist(playlistId, snapshot)) {
                     is PlaylistRepository.PlaylistAddResult.Success -> {
                         refreshPlaylistDetail(playlistId)
                         success = true
@@ -317,28 +322,27 @@ class PlaylistsViewModel(
                         _addTracksError.value = result.message
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 _addTracksError.value = e.message ?: "No se pudieron añadir las canciones"
-            } finally {
-                _isAddingTracks.value = false
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                    onComplete(success)
-                }
             }
+            success
         }
+        if (!admitted) onComplete(false)
     }
 
     fun addAlbumToPlaylist(playlistId: String, albumTracks: List<Track>, onComplete: (success: Boolean) -> Unit = {}) {
-        if (albumTracks.isEmpty() || _isAddingTracks.value) {
+        if (albumTracks.isEmpty()) {
             onComplete(false)
             return
         }
-        viewModelScope.launch(ioDispatcher) {
-            _isAddingTracks.value = true
+        val snapshot = albumTracks.toList()
+        val admitted = ui9LaunchPlaylistMutation(viewModelScope, _isAddingTracks, ioDispatcher, publish = onComplete) {
             _addTracksError.value = null
             var success = false
             try {
-                when (val result = repo.addAlbumToPlaylist(playlistId, albumTracks)) {
+                when (val result = repo.addAlbumToPlaylist(playlistId, snapshot)) {
                     is PlaylistRepository.PlaylistAddResult.Success -> {
                         refreshPlaylistDetail(playlistId)
                         success = true
@@ -353,15 +357,14 @@ class PlaylistsViewModel(
                         _addTracksError.value = result.message
                     }
                 }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 _addTracksError.value = e.message ?: "No se pudo añadir el álbum"
-            } finally {
-                _isAddingTracks.value = false
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                    onComplete(success)
-                }
             }
+            success
         }
+        if (!admitted) onComplete(false)
     }
 
     fun clearAddTracksError() {
@@ -373,17 +376,15 @@ class PlaylistsViewModel(
     // addTracksToPlaylist rather than introducing a parallel one. Guarded by isRemovingTrack
     // so a double-tap on the confirm button can't fire two overlapping removals.
     fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
-        if (_isRemovingTrack.value) return
-        viewModelScope.launch(ioDispatcher) {
-            _isRemovingTrack.value = true
+        ui9LaunchPlaylistMutation(viewModelScope, _isRemovingTrack, ioDispatcher) {
             _addTracksError.value = null
             try {
                 repo.removeTrackFromPlaylist(playlistId, trackId)
                 refreshPlaylistDetail(playlistId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 _addTracksError.value = e.message ?: "No se pudo quitar la canción"
-            } finally {
-                _isRemovingTrack.value = false
             }
         }
     }
@@ -393,22 +394,18 @@ class PlaylistsViewModel(
     // overlapping deletions. onComplete reports success/failure so the caller (PlaylistDetailScreen)
     // knows when it's safe to navigate back - never before the delete has actually finished.
     fun deletePlaylist(playlistId: String, onComplete: (success: Boolean) -> Unit = {}) {
-        if (_isDeletingPlaylist.value) return
-        viewModelScope.launch(ioDispatcher) {
-            _isDeletingPlaylist.value = true
+        ui9LaunchPlaylistMutation(viewModelScope, _isDeletingPlaylist, ioDispatcher, publish = onComplete) {
             _addTracksError.value = null
             var success = false
             try {
                 repo.deletePlaylist(playlistId)
                 success = true
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 _addTracksError.value = e.message ?: "No se pudo eliminar la playlist"
-            } finally {
-                _isDeletingPlaylist.value = false
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                    onComplete(success)
-                }
             }
+            success
         }
     }
 
@@ -417,17 +414,15 @@ class PlaylistsViewModel(
     // Guarded by isReorderingTrack against overlapping taps - up/down are rapid-fire UI
     // actions more likely to be double-tapped than the confirmation-gated operations above.
     fun moveTrack(playlistId: String, trackId: String, direction: MoveDirection) {
-        if (_isReorderingTrack.value) return
-        viewModelScope.launch(ioDispatcher) {
-            _isReorderingTrack.value = true
+        ui9LaunchPlaylistMutation(viewModelScope, _isReorderingTrack, ioDispatcher) {
             _addTracksError.value = null
             try {
                 repo.moveTrack(playlistId, trackId, direction)
                 refreshPlaylistDetail(playlistId)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 _addTracksError.value = e.message ?: "No se pudo reordenar la canción"
-            } finally {
-                _isReorderingTrack.value = false
             }
         }
     }
@@ -438,57 +433,83 @@ class PlaylistsViewModel(
         from: Int,
         to: Int,
         expectedVisibleIds: List<String>,
+        onResult: (org.michimusic.data.repository.PlaylistReorderResult?) -> Unit = {},
     ) {
-        if (_isReorderingTrack.value) return
-        viewModelScope.launch(ioDispatcher) {
-            _isReorderingTrack.value = true
+        val expected = expectedVisibleIds.toList()
+        val admitted = ui9LaunchPlaylistMutation(viewModelScope, _isReorderingTrack, ioDispatcher, publish = onResult) {
             _addTracksError.value = null
             try {
-                when (repo.moveTrackToPosition(playlistId, trackId, from, to, expectedVisibleIds)) {
-                    org.michimusic.data.repository.PlaylistReorderResult.Applied ->
-                        refreshPlaylistDetail(playlistId)
+                val result = repo.moveTrackToPosition(playlistId, trackId, from, to, expected)
+                when (result) {
+                    org.michimusic.data.repository.PlaylistReorderResult.Applied -> refreshPlaylistDetail(playlistId)
                     org.michimusic.data.repository.PlaylistReorderResult.Unchanged -> Unit
                     org.michimusic.data.repository.PlaylistReorderResult.Conflict ->
-                        _addTracksError.value =
-                            "La playlist cambió; vuelve a intentar mover la canción."
+                        _addTracksError.value = "La playlist cambió; vuelve a intentar mover la canción."
                 }
+                result
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                _addTracksError.value =
-                    error.message ?: "No se pudo guardar el orden de la playlist"
-                refreshPlaylistDetail(playlistId)
-            } finally {
-                _isReorderingTrack.value = false
+                _addTracksError.value = "No se pudo verificar el orden guardado; vuelve a abrir la playlist."
+                null
             }
         }
+        if (!admitted) onResult(org.michimusic.data.repository.PlaylistReorderResult.Conflict)
     }
 
     // Renames a playlist, reusing the same non-blank/trim rule createPlaylist already applies
     // (no new validation invented here). Guarded by isRenamingPlaylist against a double-tap,
     // and refreshes the detail state on success so PlaylistDetail shows the new name without
     // requiring a separate reactive Flow for the single selected playlist.
+    /** New confirmation API; keep legacy methods for callers outside the audited UI. */
+    internal fun confirmPlaylistEdit(expected: org.michimusic.data.repository.UI9PlaylistEditSnapshot,
+                                    edit: org.michimusic.data.repository.UI9PlaylistEdit,
+                                    onResult: (org.michimusic.data.repository.UI9PlaylistEditResult) -> Unit) {
+        val busy = when (edit) {
+            org.michimusic.data.repository.UI9PlaylistEdit.Delete -> _isDeletingPlaylist
+            is org.michimusic.data.repository.UI9PlaylistEdit.Rename -> _isRenamingPlaylist
+            is org.michimusic.data.repository.UI9PlaylistEdit.Remove -> _isRemovingTrack
+            is org.michimusic.data.repository.UI9PlaylistEdit.Append -> _isAddingTracks
+        }
+        val admitted = ui9LaunchPlaylistMutation(viewModelScope, busy, ioDispatcher, publish = onResult,
+            onUncertain = { onResult(org.michimusic.data.repository.UI9PlaylistEditResult.FAILED) }) {
+            try {
+                val result = repo.editConfirmed(expected, edit)
+                if (result == org.michimusic.data.repository.UI9PlaylistEditResult.APPLIED &&
+                    edit != org.michimusic.data.repository.UI9PlaylistEdit.Delete) {
+                    refreshPlaylistDetail(expected.id)
+                }
+                result
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                org.michimusic.data.repository.UI9PlaylistEditResult.FAILED
+            }
+        }
+        if (!admitted) onResult(org.michimusic.data.repository.UI9PlaylistEditResult.CONFLICT)
+    }
+
     fun renamePlaylist(playlistId: String, newName: String, onComplete: (success: Boolean) -> Unit = {}) {
         val trimmed = newName.trim()
-        if (trimmed.isEmpty() || _isRenamingPlaylist.value) {
+        if (trimmed.isEmpty()) {
             onComplete(false)
             return
         }
-        viewModelScope.launch(ioDispatcher) {
-            _isRenamingPlaylist.value = true
+        val admitted = ui9LaunchPlaylistMutation(viewModelScope, _isRenamingPlaylist, ioDispatcher, publish = onComplete) {
             _addTracksError.value = null
             var success = false
             try {
                 repo.renamePlaylist(playlistId, trimmed)
                 refreshPlaylistDetail(playlistId)
                 success = true
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
                 _addTracksError.value = e.message ?: "No se pudo renombrar la playlist"
-            } finally {
-                _isRenamingPlaylist.value = false
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
-                    onComplete(success)
-                }
             }
+            success
         }
+        if (!admitted) onComplete(false)
     }
 
     private suspend fun refreshPlaylistDetail(

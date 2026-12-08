@@ -1,6 +1,8 @@
 package org.michimusic.mobile.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -57,9 +59,13 @@ internal fun GenreTrackActionsSheet(
     onNormalize: () -> Unit,
     onEditMetadata: (() -> Unit)? = null,
 ) {
-    MichiBottomSheet(onDismissRequest = onDismiss) {
+    val identity = org.michimusic.mobile.ui.screens.ui9RenderedTrackEvidence(track)
+    val gate = remember(identity) { UI9ModalGate() }
+    androidx.compose.runtime.DisposableEffect(gate) { onDispose { gate.invalidate() } }
+    fun consume(action: () -> Unit) { if (gate.tryClose()) action() }
+    MichiBottomSheet(onDismissRequest = { consume(onDismiss) }) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 4.dp)
                 .testTag("genre_track_actions"),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -81,7 +87,7 @@ internal fun GenreTrackActionsSheet(
             Row(
                 Modifier.fillMaxWidth()
                     .heightIn(min = MichiSpacing.minTouchTarget)
-                    .clickable(role = Role.Button, onClick = onNormalize)
+                    .ui9RowClickable(listOf(gate, "normalize"), role = Role.Button) { consume(onNormalize) }
                     .testTag("genre_track_action_normalize")
                     .semantics {
                         contentDescription = "Revisar géneros de ${track.title}"
@@ -97,7 +103,7 @@ internal fun GenreTrackActionsSheet(
             if (onEditMetadata != null && track.source == TrackSource.LOCAL) {
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = MichiSpacing.minTouchTarget)
-                        .clickable(role = Role.Button, onClick = onEditMetadata)
+                        .ui9RowClickable(listOf(gate, "metadata"), role = Role.Button) { consume(onEditMetadata) }
                         .testTag("genre_track_action_metadata")
                         .padding(vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -116,8 +122,8 @@ internal fun GenreTrackActionsSheet(
                 style = MaterialTheme.typography.labelSmall,
                 color = TextMuted,
             )
-            TextButton(
-                onClick = onDismiss,
+            UI9ModalTextAction(identity = listOf(gate, "close"),
+                onClick = { consume(onDismiss) },
                 modifier = Modifier.testTag("genre_track_actions_close"),
             ) { Text("Cerrar") }
         }

@@ -6,9 +6,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.PowerManager
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -16,9 +13,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -28,17 +25,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.delay
 import org.michimusic.core.models.Track
 import org.michimusic.mobile.ui.theme.AeroGradientRole
 import org.michimusic.mobile.ui.theme.LocalVisualPreferences
-import org.michimusic.mobile.ui.theme.MichiMotion
 import org.michimusic.mobile.ui.theme.aeroGradientStops
-import kotlin.math.sin
 
 /**
  * Compose Canvas alternative to external OpenGL surfaces. Does not sample/alter
- * the actual cover bitmap. Four compositing passes, no offscreen blur or shaders.
+ * the actual cover bitmap. One Canvas, four soft regions, no offscreen blur or shaders.
  * The mesh is ambient artwork only, never Signal Truth evidence or an audio meter.
  */
 @Composable
@@ -46,6 +40,7 @@ fun AeroDynamicMeshBackground(
     track: Track?,
     playing: Boolean,
     modifier: Modifier = Modifier,
+    visibleArtwork: AeroVisibleArtwork? = null,
 ) {
     val prefs = LocalVisualPreferences.current
     val context = LocalContext.current.applicationContext
@@ -87,103 +82,113 @@ fun AeroDynamicMeshBackground(
         if (inForeground) powerSaving = powerManager?.isPowerSaveMode == true
     }
 
-    // Keep the last CONFIRMED cover palette visible while the next local artwork
-    // decodes. Resetting produceState(initialValue = default) on every track was
-    // flashing plum between successive songs even on a warm media cache.
-    var palette by remember { mutableStateOf(AeroDefaultDynamicPalette) }
-    // Only a LOCAL cover ID or a SYNCED file that is actually local is eligible.
-    // This prevents a remote album ID accidentally resolving against MediaStore.
-    val localPaletteSource = track?.let { aeroLocalPaletteSource(it.source, it.coverId, it.filepath) }
-    LaunchedEffect(context, track?.id, localPaletteSource,
-        prefs.highContrast, memoryManager?.isLowRamDevice, inForeground, powerSaving) {
-        if (localPaletteSource == null || prefs.highContrast ||
-            memoryManager?.isLowRamDevice == true) {
-            palette = AeroDefaultDynamicPalette
-        } else if (aeroShouldLoadDynamicPalette(
-                foreground = inForeground,
-                highContrast = prefs.highContrast,
-                lowRamDevice = memoryManager?.isLowRamDevice == true,
-                coverId = localPaletteSource.coverId,
-                mediaUri = localPaletteSource.mediaUri,
-                powerSaveMode = powerSaving,
-            )) {
-            // Stopping the activity cancels decode and preserves the last
-            // palette. Returning to STARTED fetches the current song, not an
-            // old track that arrived during background playback.
-            palette = AeroArtworkPaletteLoader.resolve(
-                context, localPaletteSource.coverId, localPaletteSource.mediaUri,
-            )
+    // Reuse the existing local decoder/cache, but use the same validated cover
+    // model as the visible art (UI9). A foreign MediaStore ID is not a local cover.
+    val localPaletteSource = track?.let {
+        aeroLocalPaletteSource(it.source, it.coverId, it.filepath, it.sourceId)
+    }
+    val owner = aeroTrackArtSnapshot(track)
+    val remoteSource = owner?.let { aeroVisiblePaletteSource(it.source, it.sourceId, it.coverId) } == true
+    val receipt = visibleArtwork?.takeIf { remoteSource && it.owner == owner }
+    val bitmap = receipt?.bitmap?.value
+    var resolved by remember { mutableStateOf<Pair<AeroTrackArtSnapshot, AeroDynamicPalette>?>(null) }
+    // Owner identity prevents a completed remote sample for A from repainting B.
+    // Per-receipt state also invalidates A->B->A and error/reload on the same URL.
+    val remotePalette = remember(receipt, bitmap) { mutableStateOf<AeroDynamicPalette?>(null) }
+    val lowRam = memoryManager?.isLowRamDevice == true
+    val maySample = inForeground && !prefs.highContrast && !lowRam && !powerSaving
+    val mayLoad = !remoteSource && localPaletteSource != null && aeroShouldLoadDynamicPalette(
+        foreground = inForeground, highContrast = prefs.highContrast, lowRamDevice = lowRam,
+        coverId = localPaletteSource.coverId, mediaUri = localPaletteSource.mediaUri, powerSaveMode = powerSaving,
+    )
+    LaunchedEffect(context, owner, localPaletteSource, mayLoad) {
+        if (mayLoad && localPaletteSource != null && owner != null) {
+            val result = AeroArtworkPaletteLoader.resolve(context, localPaletteSource.coverId, localPaletteSource.mediaUri)
+            resolved = owner to result
         }
     }
-    val colorSpec = if (prefs.reducedMotion || prefs.highContrast) snap<Color>() else
-        tween(durationMillis = 850, easing = MichiMotion.easingDecelerate)
-    val upper by animateColorAsState(palette.upper, colorSpec, label = "mesh_upper")
-    val center by animateColorAsState(palette.center, colorSpec, label = "mesh_center")
-    val lower by animateColorAsState(palette.lower, colorSpec, label = "mesh_lower")
-
-    val animate = aeroDynamicMeshShouldMove(
-        playing = playing,
-        foreground = inForeground,
-        reducedMotion = prefs.reducedMotion,
-        highContrast = prefs.highContrast,
-        powerSaveMode = powerSaving,
-        lowRamDevice = memoryManager?.isLowRamDevice == true,
+    LaunchedEffect(receipt, bitmap, maySample) {
+        if (maySample && bitmap != null && remotePalette.value == null) {
+            val result = AeroArtworkPaletteLoader.resolveVisibleBitmap(bitmap)
+            kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.let { if (!it.isActive) return@LaunchedEffect }
+            remotePalette.value = result ?: AeroDefaultDynamicPalette
+        }
+    }
+    // Remote pixels are never resolved by the local decoder or retained in the palette cache.
+    // A missing/unsupported image uses the canonical fallback; only existing visible pixels are sampled.
+    val palette = when {
+        prefs.highContrast || lowRam -> AeroDefaultDynamicPalette
+        remoteSource -> remotePalette.value ?: AeroDefaultDynamicPalette
+        localPaletteSource == null -> AeroDefaultDynamicPalette
+        resolved?.first == owner -> resolved?.second ?: AeroDefaultDynamicPalette
+        mayLoad -> resolved?.second ?: AeroDefaultDynamicPalette
+        else -> AeroDefaultDynamicPalette
+    }
+    val canTransition = aeroDynamicMeshShouldMove(
+        playing = true, foreground = inForeground, reducedMotion = prefs.reducedMotion,
+        highContrast = prefs.highContrast, powerSaveMode = powerSaving, lowRamDevice = lowRam,
     )
-    // ~8fps ambient drift. When paused/hidden, preserve the last mesh position:
-    // resetting phase to zero caused an unwanted visible jump on Play/Pause.
-    var drift by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(animate) {
-        while (animate) {
-            delay(125L)
-            drift = aeroDynamicMeshNextPhase(drift, enabled = true)
+    val animate = playing && canTransition
+    // One finite or continuous frame job. Capture the rendered colors/phase,
+    // not the old target, so rapid A->B->C never jumps to an obsolete palette.
+    // Frame state is read in draw only, not in composition or layout.
+    val frame = remember { mutableStateOf(AeroFluidFrame(AeroDefaultDynamicPalette)) }
+    LaunchedEffect(palette, canTransition, animate) {
+        if (!canTransition) {
+            frame.value = frame.value.copy(palette = palette)
+            return@LaunchedEffect
+        }
+        val from = frame.value.palette
+        if (!animate && from == palette) return@LaunchedEffect
+        var elapsed = if (from == palette) AERO_FLUID_TRANSITION_NS else 0L
+        var last = withFrameNanos { it }
+        while (animate || elapsed < AERO_FLUID_TRANSITION_NS) {
+            val now = withFrameNanos { it }
+            val delta = aeroFluidFrameDelta(last, now)
+            if (delta == 0L) continue
+            last = now
+            elapsed += delta.coerceAtMost(AERO_FLUID_TRANSITION_NS - elapsed)
+            val nextPhase = aeroDynamicMeshNextPhase(frame.value.phase, animate, delta / 1_000_000f)
+            frame.value = AeroFluidFrame(aeroFluidBlend(from, palette, elapsed), nextPhase)
         }
     }
     val contrastGradient = if (prefs.highContrast)
         aeroGradientStops(AeroGradientRole.HeroToCanvas, true) else emptyList()
+    val base = remember { Brush.verticalGradient(listOf(Color(0xFF16111F), Color(0xFF0E0D16))) }
+    val scrim = remember { Brush.verticalGradient(listOf(
+        Color(0x08000000), Color(0x30080A12), Color(0xB0080A13),
+    )) }
     Canvas(modifier = modifier.fillMaxSize().testTag("aero_dynamic_mesh_background")) {
         if (prefs.highContrast) {
-            // High-contrast policy intentionally collapses decorative gradients
-            // to one solid semantic surface. Brush.verticalGradient requires at
-            // least two colors, so render that authoritative solid directly.
+            // Preserve the existing authoritative high-contrast surface.
             drawRect(color = contrastGradient.single())
             return@Canvas
         }
-        drawRect(brush = Brush.verticalGradient(listOf(Color(0xFF16111F), Color(0xFF0E0D16))))
+        drawRect(brush = base)
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f) return@Canvas
-        val swing = aeroAmbientSwing(drift)
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(upper.copy(alpha = 0.88f), upper.copy(alpha = 0f)),
-                center = Offset(w * (0.23f + swing), h * 0.20f),
-                radius = maxOf(w, h) * 0.77f,
-            ),
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(center.copy(alpha = 0.85f), center.copy(alpha = 0f)),
-                center = Offset(w * (0.82f - swing), h * (0.55f + swing * 0.5f)),
-                radius = maxOf(w, h) * 0.78f,
-            ),
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(lower.copy(alpha = 0.72f), lower.copy(alpha = 0f)),
-                center = Offset(w * 0.33f, h * (0.97f - swing)),
-                radius = maxOf(w, h) * 0.62f,
-            ),
-        )
-        // Opaque enough around metadata and transport controls without touching
-        // album art; avoids simulated bloom, blur, texture grain and flash effects.
-        drawRect(brush = Brush.verticalGradient(listOf(
-            Color(0x08000000), Color(0x30080A12), Color(0x8B080A13),
-        )))
+        val (colors, phase) = frame.value
+        // Broad, overlapping gradients with no additive clipping, blur or
+        // bitmap copies. A fourth region reuses the same three palette colors.
+        for (index in 0..3) {
+            val lobe = aeroFluidLobe(index, phase)
+            val color = when (index) {
+                0 -> colors.upper
+                1 -> colors.center
+                2 -> aeroFluidColorBetween(colors.upper, colors.center, 0.42f)
+                else -> colors.lower
+            }
+            drawRect(brush = Brush.radialGradient(
+                0f to color.copy(alpha = 0.90f),
+                0.36f to color.copy(alpha = 0.67f),
+                0.76f to color.copy(alpha = 0.18f),
+                1f to color.copy(alpha = 0f),
+                center = Offset(w * lobe.x, h * lobe.y),
+                radius = maxOf(w, h) * lobe.radius,
+            ))
+        }
+        // Preserve legibility over metadata and transport on every palette.
+        drawRect(brush = scrim)
     }
-}
-
-/** Testable visual amplitude, clamped independently of playback and lifecycle. */
-internal fun aeroAmbientSwing(phase: Float, amplitude: Float = 0.065f): Float {
-    if (!phase.isFinite() || !amplitude.isFinite()) return 0f
-    return sin(phase) * amplitude.coerceIn(0f, 0.08f)
 }

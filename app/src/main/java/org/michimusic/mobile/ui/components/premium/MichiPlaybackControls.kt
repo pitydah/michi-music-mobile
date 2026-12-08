@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -65,14 +66,13 @@ data class AeroTransportCenters(val previous: Float, val playPause: Float, val n
 fun aeroTransportCenters(availableWidthDp: Float): AeroTransportCenters {
     require(availableWidthDp.isFinite() && availableWidthDp >= 0f)
     val center = availableWidthDp / 2f
-    return if (availableWidthDp < COMPACT_SECONDARY_THRESHOLD_DP) {
-        val step = availableWidthDp / 3f
-        AeroTransportCenters(step / 2f, center, availableWidthDp - step / 2f)
-    } else {
-        val unit = availableWidthDp / (4f + PLAY_SLOT_WEIGHT)
-        val distance = unit * (0.5f + PLAY_SLOT_WEIGHT / 2f)
-        AeroTransportCenters(center - distance, center, center + distance)
+    val layout = org.michimusic.mobile.ui.components.ui9TransportLayout(availableWidthDp, playWeight = PLAY_SLOT_WEIGHT)
+    val distance = when {
+        layout.vertical -> 0f
+        layout.compact -> layout.sideSlotDp
+        else -> (layout.sideSlotDp + layout.playSlotDp) / 2f
     }
+    return AeroTransportCenters(center - distance, center, center + distance)
 }
 
 private enum class TransportSymbol { Previous, Next, Play, Pause }
@@ -145,20 +145,28 @@ private fun AeroSkipAction(
     hitSize: Dp,
 ) {
     val preferences = LocalVisualPreferences.current
-    val interactions = remember { MutableInteractionSource() }
-    val pressed by interactions.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
+    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(previous, testTag), enabled)
+    val interactions = remember(previous, testTag) { MutableInteractionSource() }
+    val phase = org.michimusic.mobile.ui.components.rememberUI9PressPhase(interactions, enabled)
+    val feedback = org.michimusic.mobile.ui.components.ui9IconPressVisual(
+        phase.pressed, enabled, false, phase.immediate && !phase.pressed, preferences.reducedMotion, preferences.highContrast)
     val scale by animateFloatAsState(
-        targetValue = if (!preferences.reducedMotion && pressed) .94f else 1f,
-        animationSpec = if (preferences.reducedMotion) snap() else tween(100),
+        targetValue = if (feedback.scale < 1f) .94f else 1f,
+        animationSpec = if (feedback.immediate) snap() else tween(100),
         label = if (previous) "skip_previous_press" else "skip_next_press",
     )
     val description = if (previous) "Pista anterior" else "Siguiente pista"
     Box(
         modifier = Modifier.size(hitSize.coerceAtLeast(MichiSpacing.minTouchTarget))
+            .then(guard.modifier)
             .clickable(
-                enabled = enabled,
+                enabled = guard.enabled,
                 role = Role.Button,
-                onClick = onClick,
+                onClick = { guard.dispatch {
+                    if (preferences.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onClick()
+                } },
                 interactionSource = interactions,
                 indication = null,
             )
@@ -183,25 +191,29 @@ private fun AeroPlayPauseAction(
 ) {
     val preferences = LocalVisualPreferences.current
     val haptic = LocalHapticFeedback.current
-    val interactions = remember { MutableInteractionSource() }
-    val pressed by interactions.collectIsPressedAsState()
+    val canControl = !state.isLoading && state.canPlayPause
+    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(testTag, state.isPlaying), canControl)
+    val interactions = remember(testTag, state.isPlaying) { MutableInteractionSource() }
+    val phase = org.michimusic.mobile.ui.components.rememberUI9PressPhase(interactions, canControl)
+    val feedback = org.michimusic.mobile.ui.components.ui9IconPressVisual(
+        phase.pressed, canControl, state.isLoading, phase.immediate && !phase.pressed, preferences.reducedMotion, preferences.highContrast)
     val scale by animateFloatAsState(
-        targetValue = if (!preferences.reducedMotion && pressed) .95f else 1f,
-        animationSpec = if (preferences.reducedMotion) snap() else tween(110),
+        targetValue = if (feedback.scale < 1f) .95f else 1f,
+        animationSpec = if (feedback.immediate) snap() else tween(110),
         label = "aero_transport_play_press",
     )
-    val canControl = !state.isLoading && state.canPlayPause
     Box(
         modifier = Modifier.size(hitSize.coerceAtLeast(MichiSpacing.minTouchTarget))
+            .then(guard.modifier)
             .clickable(
-                enabled = canControl,
+                enabled = guard.enabled,
                 role = Role.Button,
                 interactionSource = interactions,
                 indication = null,
-                onClick = {
+                onClick = { guard.dispatch {
                     if (preferences.hapticsEnabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onClick()
-                },
+                } },
             )
             .semantics { contentDescription = state.playPauseContentDescription() }
             .testTag(testTag),
@@ -245,45 +257,62 @@ fun MichiPlaybackControls(
     nextTestTag: String = "controls_next",
     shuffleTestTag: String = "controls_shuffle",
     repeatTestTag: String = "controls_repeat",
+    modesEnabled: Boolean = true,
 ) {
     val sideHit = secondaryButtonSize.coerceAtLeast(MichiSpacing.minTouchTarget)
     val playHit = playButtonSize.coerceAtLeast(MichiSpacing.minTouchTarget)
-    val shuffleControl: @Composable () -> Unit = {
+    val shuffleControl: @Composable (Dp) -> Unit = { targetSize ->
         if (onToggleShuffle != null) {
             MichiIconAction(
                 icon = Icons.Filled.Shuffle,
                 contentDescription = state.shuffleContentDescription(),
                 onClick = onToggleShuffle,
+                enabled = modesEnabled,
+                enableHaptic = true,
                 tint = if (state.isShuffleEnabled) TertiaryCyan else OnSurfaceVariant,
                 iconSize = 21.dp,
-                minTargetSize = sideHit,
+                minTargetSize = targetSize,
                 testTag = shuffleTestTag,
             )
         }
     }
-    val repeatControl: @Composable () -> Unit = {
+    val repeatControl: @Composable (Dp) -> Unit = { targetSize ->
         if (onCycleRepeat != null) {
             MichiIconAction(
                 icon = if (state.repeatMode == 1) Icons.Filled.RepeatOne else Icons.Filled.Repeat,
                 contentDescription = state.repeatContentDescription(),
                 onClick = onCycleRepeat,
+                enabled = modesEnabled,
+                enableHaptic = true,
                 tint = if (state.repeatMode != 0) TertiaryCyan else OnSurfaceVariant,
                 iconSize = 21.dp,
-                minTargetSize = sideHit,
+                minTargetSize = targetSize,
                 testTag = repeatTestTag,
             )
         }
     }
-    BoxWithConstraints(modifier = modifier.fillMaxWidth().testTag("aero_transport_symmetric")) {
-        val compact = maxWidth < COMPACT_SECONDARY_THRESHOLD_DP.dp
-        val sideSlot = if (compact) maxWidth / 3f else maxWidth / (4f + PLAY_SLOT_WEIGHT)
+    BoxWithConstraints(modifier = modifier.fillMaxWidth().testTag("aero_transport_symmetric"),
+        contentAlignment = Alignment.Center) {
+        val layout = org.michimusic.mobile.ui.components.ui9TransportLayout(
+            maxWidth.value, MichiSpacing.minTouchTarget.value, PLAY_SLOT_WEIGHT)
+        val compact = layout.compact
+        val sideSlot = layout.sideSlotDp.dp
         val actualSideHit = sideHit.coerceAtMost(sideSlot).coerceAtLeast(MichiSpacing.minTouchTarget)
         val actualPlayHit = playHit
-            .coerceAtMost(if (compact) sideSlot else sideSlot * PLAY_SLOT_WEIGHT)
+            .coerceAtMost(layout.playSlotDp.dp)
             .coerceAtLeast(MichiSpacing.minTouchTarget)
-        if (compact) {
+        if (layout.vertical) {
+            // An exceptionally narrow split window cannot hold three 48dp targets in a row.
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                AeroSkipAction(true, state.canSkipPrevious, onSkipPrevious, prevTestTag, actualSideHit)
+                AeroPlayPauseAction(state, onPlayPause, playPauseTestTag, actualPlayHit)
+                AeroSkipAction(false, state.canSkipNext, onSkipNext, nextTestTag, actualSideHit)
+                repeatControl(actualSideHit)
+                shuffleControl(actualSideHit)
+            }
+        } else if (compact) {
             // Preserve the main optical triangle and all five controls on 240-279dp.
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(modifier = Modifier.width(layout.widthDp.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp),
                     horizontalArrangement = Arrangement.Center,
@@ -305,18 +334,18 @@ fun MichiPlaybackControls(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        repeatControl()
-                        shuffleControl()
+                        repeatControl(actualSideHit)
+                        shuffleControl(actualSideHit)
                     }
                 }
             }
         } else {
             // Equal side slots + a centred wider play slot: left and right mirror.
             Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp),
+                modifier = Modifier.width(layout.widthDp.dp).heightIn(min = 76.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { repeatControl() }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { repeatControl(actualSideHit) }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     AeroSkipAction(true, state.canSkipPrevious, onSkipPrevious, prevTestTag, actualSideHit)
                 }
@@ -326,7 +355,7 @@ fun MichiPlaybackControls(
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     AeroSkipAction(false, state.canSkipNext, onSkipNext, nextTestTag, actualSideHit)
                 }
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { shuffleControl() }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { shuffleControl(actualSideHit) }
             }
         }
     }

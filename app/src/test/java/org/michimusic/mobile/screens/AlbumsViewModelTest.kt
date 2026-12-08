@@ -62,8 +62,8 @@ class AlbumsViewModelTest {
         val rootAuthority = mockk<MusicRootAuthority>(relaxed = true)
         io.mockk.every { rootAuthority.revision } returns revision
         coEvery { localRepo.fetchAlbumsResult() } returns MediaResult.Success(emptyList())
-        coEvery { appDao.getTopTracks(12) } returns emptyList()
-        coEvery { appDao.getRecentHistory(20) } returns emptyList()
+        coEvery { appDao.getVerifiedTopTracks(12) } returns emptyList()
+        coEvery { appDao.getVerifiedRecentHistory(20) } returns emptyList()
         coEvery { playlistRepo.getAllPlaylists() } returns emptyList()
         val scoped = AlbumsViewModel(
             localRepo,
@@ -84,8 +84,8 @@ class AlbumsViewModelTest {
     @Test
     fun `loadMedia flips isLoading to false once it completes`() = runTest(testDispatcher) {
         coEvery { localRepo.fetchAlbumsResult() } returns MediaResult.Success(emptyList())
-        coEvery { appDao.getTopTracks(12) } returns emptyList()
-        coEvery { appDao.getRecentHistory(20) } returns emptyList()
+        coEvery { appDao.getVerifiedTopTracks(12) } returns emptyList()
+        coEvery { appDao.getVerifiedRecentHistory(20) } returns emptyList()
         coEvery { playlistRepo.getAllPlaylists() } returns emptyList()
 
         viewModel.loadMedia()
@@ -105,8 +105,8 @@ class AlbumsViewModelTest {
         val localAlbum = LocalMediaRepository.LocalAlbum(album = album, tracks = listOf(t1, t2))
 
         coEvery { localRepo.fetchAlbumsResult() } returns MediaResult.Success(listOf(localAlbum))
-        coEvery { appDao.getTopTracks(12) } returns listOf(org.michimusic.data.cache.PlayCountEntity("t1", 10))
-        coEvery { appDao.getRecentHistory(20) } returns listOf(org.michimusic.data.cache.HistoryEntity(trackId = "t2", playedAt = 1000L))
+        coEvery { appDao.getVerifiedTopTracks(12) } returns listOf(org.michimusic.data.cache.PlayCountEntity("t1", 10, ownerKey = requireNotNull(org.michimusic.data.cache.ui9HistoryOwnerKey(t1))))
+        coEvery { appDao.getVerifiedRecentHistory(20) } returns listOf(org.michimusic.data.cache.HistoryEntity(trackId = "t2", playedAt = 1000L, ownerKey = requireNotNull(org.michimusic.data.cache.ui9HistoryOwnerKey(t2))))
         coEvery { playlistRepo.getAllPlaylists() } returns listOf(Playlist("p1", "My Playlist", emptyList()))
 
         viewModel.loadMedia()
@@ -194,13 +194,14 @@ class AlbumsViewModelTest {
             )
             coEvery { localRepo.fetchAlbumsResult() } returns
                 MediaResult.Success(listOf(initialAlbum))
-            coEvery { appDao.getTopTracks(12) } returns
-                listOf(org.michimusic.data.cache.PlayCountEntity(before.id, 10))
-            coEvery { appDao.getRecentHistory(20) } returns
+            coEvery { appDao.getVerifiedTopTracks(12) } returns
+                listOf(org.michimusic.data.cache.PlayCountEntity(before.id, 10, ownerKey = requireNotNull(org.michimusic.data.cache.ui9HistoryOwnerKey(before))))
+            coEvery { appDao.getVerifiedRecentHistory(20) } returns
                 listOf(
                     org.michimusic.data.cache.HistoryEntity(
                         trackId = before.id,
                         playedAt = 1,
+                        ownerKey = requireNotNull(org.michimusic.data.cache.ui9HistoryOwnerKey(before)),
                     ),
                 )
             coEvery { playlistRepo.getAllPlaylists() } returns emptyList()
@@ -280,8 +281,8 @@ class AlbumsViewModelTest {
             val localAlbum = LocalMediaRepository.LocalAlbum(album = album, tracks = listOf(downloadedTrack, nonDownloadedTrack))
 
             coEvery { localRepo.fetchAlbumsResult() } returns MediaResult.Success(listOf(localAlbum))
-            coEvery { appDao.getTopTracks(12) } returns emptyList()
-            coEvery { appDao.getRecentHistory(20) } returns emptyList()
+            coEvery { appDao.getVerifiedTopTracks(12) } returns emptyList()
+            coEvery { appDao.getVerifiedRecentHistory(20) } returns emptyList()
             coEvery { playlistRepo.getAllPlaylists() } returns emptyList()
 
             viewModel.loadMedia()

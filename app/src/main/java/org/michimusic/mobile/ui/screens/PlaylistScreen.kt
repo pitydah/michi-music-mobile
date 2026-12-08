@@ -1,5 +1,13 @@
 package org.michimusic.mobile.ui.screens
 
+import org.michimusic.mobile.ui.components.UI9AnchoredLazyColumn
+import org.michimusic.mobile.ui.components.rememberUI9ScrollMemory
+import org.michimusic.mobile.ui.components.UI9MenuLease
+import org.michimusic.mobile.ui.components.UI9PlaylistMenuIdentity
+import org.michimusic.mobile.ui.components.ui9OpenMenu
+import org.michimusic.mobile.ui.components.ui9MenuCanClaim
+import org.michimusic.mobile.ui.components.UI9TouchScope
+import org.michimusic.mobile.ui.components.rememberUI9RowGuard
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -96,13 +104,10 @@ fun PlaylistScreen(
     val createPlaylistError by viewModel.createPlaylistError.collectAsStateWithLifecycle()
     val isRenamingPlaylist by viewModel.isRenamingPlaylist.collectAsStateWithLifecycle()
     val isDeletingPlaylist by viewModel.isDeletingPlaylist.collectAsStateWithLifecycle()
-    var showCreateDialog by remember { mutableStateOf(false) }
-    var menuPlaylist by remember { mutableStateOf<PlaylistItem?>(null) }
-    var renameTarget by remember { mutableStateOf<PlaylistItem?>(null) }
-    var deleteTarget by remember { mutableStateOf<PlaylistItem?>(null) }
-    var appearanceTarget by remember { mutableStateOf<PlaylistItem?>(null) }
-    var isSavingVisual by remember { mutableStateOf(false) }
-    var visualEditError by remember { mutableStateOf<String?>(null) }
+    var createOwner by remember { mutableStateOf<org.michimusic.mobile.ui.components.UI9ModalGate?>(null) }
+    var menuPlaylist by remember { mutableStateOf<UI9MenuLease<UI9PlaylistMenuIdentity>?>(null) }
+    var editPrompt by remember { mutableStateOf<UI9PlaylistEditPrompt?>(null) }
+    var appearanceTarget by remember { mutableStateOf<UI9VisualEditSession?>(null) }
     val appContext = LocalContext.current.applicationContext
     val visualStore = remember(appContext) { PlaylistVisualStore(appContext) }
     val visualRevision by PlaylistVisualStore.revision.collectAsStateWithLifecycle()
@@ -130,35 +135,73 @@ fun PlaylistScreen(
         ).mapNotNull { indexed[it.id] }
     }
 
+    fun menuIdentity(item: PlaylistItem) = UI9PlaylistMenuIdentity(item.id, item.name, item.trackCount, item.trackIds.toList())
+    fun currentPlaylist(identity: UI9PlaylistMenuIdentity): PlaylistItem? =
+        viewModel.playlists.value.filter { it.id == identity.id }.singleOrNull()
+            ?.takeIf { menuIdentity(it) == identity }
+    fun claimMenu(expected: UI9MenuLease<UI9PlaylistMenuIdentity>?): PlaylistItem? {
+        if (!ui9MenuCanClaim(menuPlaylist, expected)) return null
+        menuPlaylist = null
+        return expected?.identity?.let(::currentPlaylist)
+    }
+    LaunchedEffect(playlists, menuPlaylist) {
+        val lease = menuPlaylist
+        if (lease != null && currentPlaylist(lease.identity) == null && ui9MenuCanClaim(menuPlaylist, lease)) menuPlaylist = null
+    }
+    val catalogScrollMemory = rememberUI9ScrollMemory("playlist-catalog")
     val launchHistoryStore = remember(appContext) { PlaylistLaunchHistoryStore(appContext) }
 
+    androidx.compose.runtime.DisposableEffect(viewModel) {
+        onDispose { viewModel.cancelPlaylistPlayback() }
+    }
+    val reservePlaylistPlaybackFeedback = org.michimusic.mobile.ui.components.rememberUI9OutcomeAdmission()
+    val playbackNoticeOwner = remember(viewModel) { org.michimusic.mobile.playback.UI9NoticeLease() }
+    androidx.compose.runtime.DisposableEffect(playbackNoticeOwner) {
+        onDispose { playbackNoticeOwner.retire() }
+    }
     val playlistActions: @Composable RowScope.(PlaylistItem) -> Unit = { playlist ->
         val isPinned = visualById[playlist.id]?.pinned == true
         MichiIconAction(
             icon = Icons.Default.PlayArrow,
             contentDescription = "Reproducir ${playlist.name}",
+            gestureIdentity = playlist.trackIds,
             onClick = {
-                if (sessionManager != null) {
-                    viewModel.playPlaylist(
-                        playlist.id, audioController = audioController,
-                        sessionManager = sessionManager,
-                        onResult = { result ->
-                            if (result is org.michimusic.mobile.screens.PlayPlaylistResult.Success) {
-                                visualScope.launch {
-                                    // Privacy is authoritative. A queue acceptance is
-                                    // evidence of a command, NOT that a song was heard.
-                                    val allowed = runCatching {
-                                        historyDao.getSetting("listening_history_enabled") != "false"
-                                    }.getOrDefault(false)
-                                    if (!allowed) launchHistoryStore.clear()
-                                    else launchHistoryStore.recordAccepted(playlist.id, result.trackCount)
-                                }
+                val attempt = playbackNoticeOwner.begin()
+                val finish = reservePlaylistPlaybackFeedback()
+                viewModel.playPlaylist(
+                    playlist.id, audioController = audioController,
+                    sessionManager = sessionManager,
+                    expectedTrackIds = playlist.trackIds,
+                    onPlaybackReceipt = if (sessionManager != null) null else { receipt ->
+                        if (playbackNoticeOwner.finish(attempt) && receipt.isCurrent()) {
+                            finish(org.michimusic.mobile.playback.ui9SelectionReceiptFeedback(receipt.result))
+                            android.widget.Toast.makeText(appContext,
+                                org.michimusic.mobile.playback.ui9SelectionReceiptNotice(receipt.result),
+                                android.widget.Toast.LENGTH_SHORT).show()
+                        } else finish(null)
+                    },
+                    onResult = { result ->
+                        val message = when (result) {
+                            is org.michimusic.mobile.screens.PlayPlaylistResult.Error -> result.message
+                            is org.michimusic.mobile.screens.PlayPlaylistResult.Cancelled -> result.reason
+                            org.michimusic.mobile.screens.PlayPlaylistResult.Empty -> "La playlist está vacía"
+                            org.michimusic.mobile.screens.PlayPlaylistResult.NotFound -> "La playlist ya no está disponible"
+                            else -> null
+                        }
+                        if (message != null && playbackNoticeOwner.current(attempt)) android.widget.Toast.makeText(appContext, message,
+                            android.widget.Toast.LENGTH_SHORT).show()
+                        if (sessionManager != null && result is org.michimusic.mobile.screens.PlayPlaylistResult.Success) {
+                            visualScope.launch {
+                                // Queue acceptance is not evidence that a song was heard.
+                                val allowed = runCatching {
+                                    historyDao.getSetting("listening_history_enabled") != "false"
+                                }.getOrDefault(false)
+                                if (!allowed) launchHistoryStore.clear()
+                                else launchHistoryStore.recordAccepted(playlist.id, result.trackCount)
                             }
-                        },
-                    )
-                } else {
-                    viewModel.playPlaylist(playlist.id, audioController = audioController)
-                }
+                        }
+                    },
+                )
             },
             tint = PureWhite,
             iconSize = 22.dp,
@@ -166,51 +209,77 @@ fun PlaylistScreen(
             testTag = "playlist_play_${playlist.id}",
         )
         Box {
+            val identity = remember(playlist.id, playlist.name, playlist.trackCount, playlist.trackIds) { menuIdentity(playlist) }
             MichiIconAction(
                 icon = Icons.Default.MoreVert,
                 contentDescription = "Más opciones de ${playlist.name}",
-                onClick = { menuPlaylist = playlist },
+                gestureIdentity = identity,
+                onClick = {
+                    if (currentPlaylist(identity) != null) menuPlaylist = ui9OpenMenu(menuPlaylist, identity)
+                },
                 tint = TextSecondary,
                 iconSize = 20.dp,
                 minTargetSize = MichiSpacing.minTouchTarget,
                 testTag = "playlist_more_${playlist.id}",
             )
-            DropdownMenu(
-                expanded = menuPlaylist?.id == playlist.id,
-                onDismissRequest = { menuPlaylist = null },
-            ) {
-                DropdownMenuItem(
-                    text = { Text("Renombrar") },
-                    onClick = { menuPlaylist = null; renameTarget = playlist },
-                    modifier = Modifier.testTag("playlist_menu_rename_${playlist.id}"),
-                )
-                DropdownMenuItem(
-                    text = { Text(if (isPinned) "Desfijar" else "Fijar") },
-                    onClick = {
-                        menuPlaylist = null
-                        visualScope.launch { visualStore.setPinned(playlist.id, !isPinned) }
-                    },
-                    modifier = Modifier.testTag("playlist_menu_pin_${playlist.id}"),
-                )
-                DropdownMenuItem(
-                    text = { Text("Editar apariencia") },
-                    onClick = {
-                        menuPlaylist = null
-                        visualEditError = null
-                        appearanceTarget = playlist
-                    },
-                    modifier = Modifier.testTag("playlist_menu_appearance_${playlist.id}"),
-                )
-                DropdownMenuItem(
-                    text = { Text("Gestionar canciones") },
-                    onClick = { menuPlaylist = null; onNavigateToPlaylist(playlist.id) },
-                    modifier = Modifier.testTag("playlist_menu_manage_${playlist.id}"),
-                )
-                DropdownMenuItem(
-                    text = { Text("Eliminar playlist") },
-                    onClick = { menuPlaylist = null; deleteTarget = playlist },
-                    modifier = Modifier.testTag("playlist_menu_delete_${playlist.id}"),
-                )
+            val lease = menuPlaylist?.takeIf { it.identity == identity }
+            // A new lease is a new popup owner. Remove a consumed owner immediately;
+            // an exiting native Popup must not act on a reopened menu for the same ID.
+            if (lease != null) androidx.compose.runtime.key(lease) {
+                androidx.compose.runtime.DisposableEffect(lease) {
+                    onDispose { if (ui9MenuCanClaim(menuPlaylist, lease)) menuPlaylist = null }
+                }
+                DropdownMenu(
+                    expanded = true,
+                    onDismissRequest = { if (ui9MenuCanClaim(menuPlaylist, lease)) menuPlaylist = null },
+                ) {
+                    UI9TouchScope {
+                        androidx.compose.foundation.layout.Column {
+                            val rename = rememberUI9RowGuard(listOf(lease, "rename"))
+                            val pin = rememberUI9RowGuard(listOf(lease, "pin", isPinned))
+                            val appearance = rememberUI9RowGuard(listOf(lease, "appearance"))
+                            val manage = rememberUI9RowGuard(listOf(lease, "manage"))
+                            val delete = rememberUI9RowGuard(listOf(lease, "delete"))
+                            DropdownMenuItem(
+                                text = { Text("Renombrar") },
+                                onClick = { rename.dispatch { claimMenu(lease)?.let { if (editPrompt == null && createOwner == null && appearanceTarget == null) editPrompt = UI9PlaylistEditPrompt(it, UI9PlaylistEditKind.RENAME) } } },
+                                modifier = Modifier.then(rename.modifier).testTag("playlist_menu_rename_${playlist.id}"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isPinned) "Desfijar" else "Fijar") },
+                                onClick = { pin.dispatch {
+                                    claimMenu(lease)?.let { live ->
+                                        visualScope.launch { visualStore.setPinned(live.id, !isPinned) }
+                                    }
+                                } },
+                                modifier = Modifier.then(pin.modifier).testTag("playlist_menu_pin_${playlist.id}"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Editar apariencia") },
+                                onClick = { appearance.dispatch {
+                                    claimMenu(lease)?.let { item ->
+                                        if (appearanceTarget == null && createOwner == null && editPrompt == null) {
+                                            val baseline = visualById[item.id]
+                                            if (baseline != null) appearanceTarget = UI9VisualEditSession(item, baseline)
+                                            else android.widget.Toast.makeText(appContext, "La apariencia todavía no está disponible", android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                } },
+                                modifier = Modifier.then(appearance.modifier).testTag("playlist_menu_appearance_${playlist.id}"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Gestionar canciones") },
+                                onClick = { manage.dispatch { claimMenu(lease)?.let { onNavigateToPlaylist(it.id) } } },
+                                modifier = Modifier.then(manage.modifier).testTag("playlist_menu_manage_${playlist.id}"),
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Eliminar playlist") },
+                                onClick = { delete.dispatch { claimMenu(lease)?.let { if (editPrompt == null && createOwner == null && appearanceTarget == null) editPrompt = UI9PlaylistEditPrompt(it, UI9PlaylistEditKind.DELETE) } } },
+                                modifier = Modifier.then(delete.modifier).testTag("playlist_menu_delete_${playlist.id}"),
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -277,7 +346,7 @@ fun PlaylistScreen(
                     MichiIconAction(
                         icon = Icons.Default.Add,
                         contentDescription = "Nueva Playlist",
-                        onClick = { showCreateDialog = true },
+                        onClick = { if (createOwner == null && appearanceTarget == null && editPrompt == null) createOwner = org.michimusic.mobile.ui.components.UI9ModalGate() },
                         tint = PureWhite,
                         iconSize = 24.dp,
                         minTargetSize = MichiSpacing.minTouchTarget,
@@ -370,7 +439,7 @@ fun PlaylistScreen(
                             )
                             AeroActionButton(
                                 label = "Crear playlist",
-                                onClick = { showCreateDialog = true },
+                                onClick = { if (createOwner == null && appearanceTarget == null && editPrompt == null) createOwner = org.michimusic.mobile.ui.components.UI9ModalGate() },
                                 icon = Icons.Default.Add,
                                 kind = AeroActionKind.Primary,
                                 modifier = Modifier.fillMaxWidth(),
@@ -425,7 +494,9 @@ fun PlaylistScreen(
                 // deck, repeated for every playlist. A first hero plus compact rows made the
                 // same playlist change shape just by being second, so position no longer
                 // selects a different design: one measured component, one geometry.
-                LazyColumn(
+                UI9AnchoredLazyColumn(
+                    memory = catalogScrollMemory,
+                    ready = orderedPlaylists.isNotEmpty(),
                     modifier = Modifier.fillMaxSize().testTag("playlist_catalog_list"),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -449,91 +520,87 @@ fun PlaylistScreen(
             }
         }
 
-        renameTarget?.let { target ->
-            RenamePlaylistDialog(
-                currentName = target.name,
-                isSaving = isRenamingPlaylist,
-                onConfirm = { newName ->
-                    viewModel.renamePlaylist(target.id, newName) { success ->
-                        if (success) renameTarget = null
-                    }
-                },
-                onDismiss = { if (!isRenamingPlaylist) renameTarget = null },
+        editPrompt?.let { prompt ->
+            UI9PlaylistEditDialog(prompt,
+                current = { editPrompt === prompt && prompt.matches(viewModel.playlists.value.singleOrNull { it.id == prompt.expected.id }) },
+                ownerCurrent = { editPrompt === prompt },
+                submit = { edit, result -> viewModel.confirmPlaylistEdit(prompt.expected, edit, result) },
+                onDismiss = { if (editPrompt === prompt) editPrompt = null },
+                onSuccess = { if (editPrompt === prompt) editPrompt = null })
+        }
+
+        appearanceTarget?.let { session ->
+            UI9OwnedPlaylistVisualEditor(
+                session = session,
+                store = visualStore,
+                isCurrentOwner = { appearanceTarget === session },
+                isTargetCurrent = { session.matches(viewModel.playlists.value.singleOrNull { it.id == session.target.id }) },
+                targetPresent = session.matches(playlists.singleOrNull { it.id == session.target.id }),
+                onDismiss = { if (appearanceTarget === session) appearanceTarget = null },
+                onSuccess = { android.widget.Toast.makeText(appContext, "Apariencia actualizada", android.widget.Toast.LENGTH_SHORT).show() },
             )
         }
 
-        deleteTarget?.let { target ->
-            DeletePlaylistDialog(
-                isDeleting = isDeletingPlaylist,
-                onConfirm = {
-                    viewModel.deletePlaylist(target.id) { success ->
-                        if (success) deleteTarget = null
+        createOwner?.let { owner -> androidx.compose.runtime.key(owner) {
+            var busy by remember { mutableStateOf(false) }
+            var deadline by remember { mutableStateOf<org.michimusic.mobile.ui.components.UI9ModalOutcomeDeadline?>(null) }
+            org.michimusic.mobile.ui.components.UI9ModalOutcomeDeadlineEffect(deadline)
+            var error by remember { mutableStateOf<String?>(null) }
+            androidx.compose.runtime.DisposableEffect(owner) { onDispose { owner.invalidate() } }
+            CreatePlaylistDialog(
+                isCreating = busy || (isCreatingPlaylist && !owner.requiresReview),
+                errorMessage = error,
+                canSubmit = owner.isOpen,
+                onCreate = {},
+                onCreateWithReceipt = create@{ name, receipt ->
+                    if (createOwner !== owner || viewModel.isCreatingPlaylist.value) return@create
+                    val token = owner.begin() ?: return@create
+                    busy = true
+                    error = null
+                    fun uncertain() {
+                        if (createOwner === owner && owner.finishUncertain(token)) {
+                            deadline = null
+                            busy = false
+                            receipt(null)
+                            error = "No se pudo verificar la creación. Cierra y revisa tus playlists."
+                        }
                     }
-                },
-                onDismiss = { if (!isDeletingPlaylist) deleteTarget = null },
-            )
-        }
-
-        appearanceTarget?.let { target ->
-            // Freeze the draft baseline when the editor opens. A catalog revision
-            // from another screen must not silently re-base this dialog: the store
-            // compares expectedVisual and returns Conflict instead of overwriting.
-            val baseline = remember(target) {
-                visualById[target.id] ?: PlaylistVisualState()
-            }
-            PlaylistVisualEditorDialog(
-                visual = baseline,
-                isSaving = isSavingVisual,
-                errorMessage = visualEditError,
-                onDismiss = {
-                    if (!isSavingVisual) {
-                        appearanceTarget = null
-                        visualEditError = null
-                    }
-                },
-                onConfirm = { request ->
-                    if (!isSavingVisual) {
-                        isSavingVisual = true
-                        visualEditError = null
-                        visualScope.launch {
-                            when (val result = visualStore.applyVisualEdit(target.id, request)) {
-                                PlaylistVisualEditResult.Success -> {
-                                    visualById = visualById + (target.id to visualStore.read(target.id))
-                                    appearanceTarget = null
-                                    isSavingVisual = false
+                    deadline = org.michimusic.mobile.ui.components.UI9ModalOutcomeDeadline(::uncertain)
+                    try { viewModel.createPlaylist(name) { result ->
+                        val applied = result is org.michimusic.mobile.screens.CreatePlaylistResult.Success
+                        val finished = if (createOwner !== owner) false
+                            else if (result is org.michimusic.mobile.screens.CreatePlaylistResult.Error) owner.finishUncertain(token)
+                            else owner.finish(token, applied)
+                        if (finished) {
+                            deadline = null
+                            busy = false
+                            receipt(when (result) {
+                                is org.michimusic.mobile.screens.CreatePlaylistResult.Success -> true
+                                org.michimusic.mobile.screens.CreatePlaylistResult.BlankName,
+                                org.michimusic.mobile.screens.CreatePlaylistResult.AlreadyInProgress -> false
+                                else -> null
+                            })
+                            when (result) {
+                                is org.michimusic.mobile.screens.CreatePlaylistResult.Success -> {
+                                    createOwner = null
+                                    android.widget.Toast.makeText(appContext, "Playlist creada", android.widget.Toast.LENGTH_SHORT).show()
                                 }
-                                PlaylistVisualEditResult.Conflict -> {
-                                    visualEditError = "La apariencia cambió en otra pantalla. " +
-                                        "Cierra y vuelve a abrir el editor para revisar los cambios."
-                                    isSavingVisual = false
-                                }
-                                is PlaylistVisualEditResult.Rejected -> {
-                                    val label = if (result.field == "banner") "Banner" else "Portada"
-                                    visualEditError = "$label: " +
-                                        playlistImageImportErrorMessage(result.reason)
-                                    isSavingVisual = false
-                                }
+                                org.michimusic.mobile.screens.CreatePlaylistResult.BlankName -> error = "Ingresa un nombre"
+                                org.michimusic.mobile.screens.CreatePlaylistResult.AlreadyInProgress -> error = "Hay una creación en curso"
+                                is org.michimusic.mobile.screens.CreatePlaylistResult.Error -> error = "No se pudo verificar la creación. Cierra y revisa tus playlists. " + result.message
                             }
                         }
+                    } } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        uncertain()
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        if (!owner.isBusy) throw failure
+                        uncertain()
                     }
                 },
+                onDismiss = { if (createOwner === owner && owner.tryClose(externalBusy = viewModel.isCreatingPlaylist.value)) createOwner = null },
             )
-        }
-
-        if (showCreateDialog) {
-            CreatePlaylistDialog(
-                isCreating = isCreatingPlaylist,
-                errorMessage = createPlaylistError,
-                onCreate = { name ->
-                    viewModel.createPlaylist(name) { result ->
-                        if (result is org.michimusic.mobile.screens.CreatePlaylistResult.Success) {
-                            showCreateDialog = false
-                        }
-                    }
-                },
-                onDismiss = { showCreateDialog = false },
-            )
-        }
+        } }
     }
 }
 

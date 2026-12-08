@@ -4,12 +4,16 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -117,44 +121,45 @@ fun BottomNavBar(
     selectedRoute: String? = currentRoute,
 ) {
     val configuration = LocalConfiguration.current
-    val layout = dockLayoutForTabCount(configuration.screenWidthDp, configuration.fontScale, tabs.size)
-    val dockHeight = if (layout == DockLayout.TWO_BY_TWO) {
-        if (tabs.size >= 5 && configuration.fontScale >= 1.7f) 190.dp else 144.dp
-    } else aeroDockHeightDp(configuration.fontScale).dp
     val highContrast = org.michimusic.mobile.ui.theme.LocalVisualPreferences.current.highContrast
-    // Native Compose equivalent of a fixed, responsive bottom glass navigation.
-    // This is not a WebView: HTML/CSS cannot style the Android navigation surface.
-    val outerPadding = if (configuration.screenWidthDp <= 340) 10.dp else 16.dp
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = outerPadding, vertical = 6.dp)
-            .testTag("bottom_nav_bar"),
+    BoxWithConstraints(
+        modifier = modifier.fillMaxWidth().navigationBarsPadding()
+            .padding(vertical = 6.dp).testTag("bottom_nav_bar"),
         contentAlignment = Alignment.Center,
     ) {
+        val width = ui9DockWindowWidth(maxWidth.value, configuration.screenWidthDp, configuration.fontScale)
+        val height = if (maxHeight.value.isFinite()) maxHeight.value else configuration.screenHeightDp.toFloat()
+        val preferred = dockLayoutForTabCount(width, configuration.fontScale, tabs.size)
+        val geometry = ui9DockGeometry(width, height, configuration.fontScale, tabs.size,
+            preferred == DockLayout.TWO_BY_TWO, aeroDockHeightDp(configuration.fontScale))
         AeroSurface(
             role = AeroSurfaceRole.Floating,
             finish = AeroFinish.Smoked,
             shape = MichiShapes.lg,
-            modifier = Modifier.fillMaxWidth().height(dockHeight),
+            modifier = Modifier.width(geometry.surfaceWidth.dp).height(geometry.height.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (layout == DockLayout.TWO_BY_TWO) {
+            if (geometry.scroll) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                        .padding(horizontal = geometry.innerPadding.dp, vertical = 4.dp)
+                        .testTag("ui9_dock_scroll"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    tabs.forEach { tab ->
+                        DockTab(tab, selectedRoute == tab.route, highContrast, onTabSelected,
+                            Modifier.width(geometry.scrollTargetWidth.dp).height(geometry.rowHeight.dp),
+                            preserveFullLabelSize = true)
+                    }
+                }
+            } else if (geometry.columns in 1 until tabs.size) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp)) {
-                    // Keep five tabs on two lines rather than 2+2+1, which would
-                    // shrink the third row below the minimum accessible touch size.
-                    tabs.chunked(if (tabs.size >= 5) 3 else 2).forEach { rowTabs ->
+                    tabs.chunked(geometry.columns).forEach { rowTabs ->
                         Row(Modifier.fillMaxWidth().weight(1f)) {
                             rowTabs.forEach { tab ->
-                                DockTab(
-                                    tab = tab,
-                                    isSelected = selectedRoute == tab.route,
-                                    highContrast = highContrast,
-                                    onTabSelected = onTabSelected,
-                                    modifier = Modifier.weight(1f).padding(2.dp),
-                                    preserveFullLabelSize = true,
-                                )
+                                DockTab(tab, selectedRoute == tab.route, highContrast, onTabSelected,
+                                    Modifier.weight(1f).padding(2.dp).height(geometry.rowHeight.dp),
+                                    preserveFullLabelSize = true)
                             }
                         }
                     }
@@ -162,21 +167,14 @@ fun BottomNavBar(
             } else {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(
-                        horizontal = if (configuration.screenWidthDp <= 340) 4.dp else 8.dp,
-                        vertical = 4.dp,
-                    ),
+                        horizontal = geometry.innerPadding.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     tabs.forEach { tab ->
-                        DockTab(
-                            tab = tab,
-                            isSelected = selectedRoute == tab.route,
-                            highContrast = highContrast,
-                            onTabSelected = onTabSelected,
-                            modifier = Modifier.weight(1f).height(dockHeight - 16.dp),
-                            preserveFullLabelSize = false,
-                        )
+                        DockTab(tab, selectedRoute == tab.route, highContrast, onTabSelected,
+                            Modifier.weight(1f).height(geometry.rowHeight.dp),
+                            preserveFullLabelSize = false)
                     }
                 }
             }
@@ -193,6 +191,7 @@ private fun DockTab(
     modifier: Modifier,
     preserveFullLabelSize: Boolean,
 ) {
+    val guard = rememberUI9RowGuard(listOf(tab.route, isSelected))
     val reducedMotion = org.michimusic.mobile.ui.theme.LocalVisualPreferences.current.reducedMotion
     val emphasis = aeroDockSelectionEmphasis(isSelected)
     val itemColor by animateColorAsState(
@@ -222,11 +221,13 @@ private fun DockTab(
                 stateDescription = if (isSelected) "Sección actual" else "Otra sección"
                 contentDescription = tab.label
             }
+            .then(guard.modifier)
             .clickable(
+                enabled = guard.enabled,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(bounded = true, color = PrimaryPinkContainer),
                 role = Role.Tab,
-                onClick = { if (!isSelected) onTabSelected(tab.route) },
+                onClick = { guard.dispatch { if (!isSelected) onTabSelected(tab.route) } },
             )
             .testTag("nav_tab_${tab.route}"),
         contentAlignment = Alignment.Center,

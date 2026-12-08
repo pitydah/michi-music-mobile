@@ -59,10 +59,11 @@ open class LocalMediaRepository(
 
     /** Position of the next batch across repeated foreground library refreshes. */
     private var nextGenreScanRow = 0
-    private var cachedTracks: List<Track>? = null
+    @Volatile private var cachedTracks: List<Track>? = null
     // Cached coverage must not promote a partial SAF-only catalog into FULL.
     private var cachedCoverage = MediaCoverage.FULL
     private var cacheTime = 0L
+    @Volatile private var cacheRootStamp: MusicRootStamp? = null
     private val cacheMutex = Mutex()
 
     data class LocalAlbum(
@@ -111,8 +112,9 @@ open class LocalMediaRepository(
         val (resolved, notification) = cacheMutex.withLock {
             withContext(Dispatchers.IO) {
                 val now = System.currentTimeMillis()
+                val stamp = playbackRootStamp()
                 val cached = cachedTracks
-                if (cached != null && now - cacheTime < CACHE_TTL_MS) {
+                if (cached != null && cacheRootStamp == stamp && now - cacheTime < CACHE_TTL_MS) {
                     return@withContext MediaResult.Success(cached, cachedCoverage) to null
                 }
                 val root = rootPreferences?.currentRoot() ?: MusicRoot.Default
@@ -124,7 +126,12 @@ open class LocalMediaRepository(
                     val visible = query.data.filterNot { track ->
                         isLibraryTrackHidden(excluded[track.id], source, track)
                     }
+                    if (stamp != playbackRootStamp()) {
+                        return@withContext MediaResult.QueryFailed(
+                            IllegalStateException("La biblioteca cambió durante la lectura")) to null
+                    }
                     cachedTracks = visible
+                    cacheRootStamp = stamp
                     cachedCoverage = query.coverage
                     cacheTime = now
                     val event = if (query.coverage == MediaCoverage.FULL &&
@@ -138,7 +145,11 @@ open class LocalMediaRepository(
                         )
                     } else null
                     MediaResult.Success(visible, query.coverage) to event
-                } else query to null
+                } else {
+                    cachedTracks = null
+                    cacheRootStamp = null
+                    query to null
+                }
             }
         }
         if (notification != null &&
@@ -161,9 +172,35 @@ open class LocalMediaRepository(
         }
     }
 
+    private fun playbackRootStamp(): MusicRootStamp =
+        rootPreferences?.currentRootStamp() ?: MusicRootStamp("device_music_root", 0L)
+
+    /** Read existing catalog evidence only. Never trigger a provider scan on a play tap. */
+    suspend fun playbackCatalogSnapshot(): List<Track>? = cacheMutex.withLock {
+        val stamp = playbackRootStamp()
+        val root = rootPreferences?.currentRoot() ?: MusicRoot.Default
+        if (cacheRootStamp != stamp || playbackRootStamp() != stamp) return@withLock null
+        val ctx = context ?: return@withLock null
+        val readable = if (root.isDefault) hasAudioPermission(ctx) else {
+            val tree = root.treeUri?.let(android.net.Uri::parse) ?: return@withLock null
+            ctx.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission }
+        }
+        if (!readable || playbackRootStamp() != stamp) null else cachedTracks
+    }
+
+    /** No scan, DAO call or provider query on the player thread. A changed root or
+     * published cache reference revokes the earlier read. Permission was checked on IO.
+     */
+    fun playbackCatalogReferenceCurrent(expected: List<Track>): Boolean {
+        val stamp = playbackRootStamp()
+        return cacheRootStamp == stamp && cachedTracks === expected &&
+            playbackRootStamp() == stamp && cachedTracks === expected
+    }
+
     open suspend fun invalidateCache() {
         cacheMutex.withLock {
             cachedTracks = null
+            cacheRootStamp = null
             cachedCoverage = MediaCoverage.FULL
         }
     }
@@ -489,7 +526,8 @@ open class LocalMediaRepository(
             ?: return LocalVisibilityResult.Rejected(
                 "La biblioteca no está disponible. Comprueba los permisos.",
             )
-        val track = visible.singleOrNull { it.id == trackId && it.filepath == expectedUri }
+        val track = visible.singleOrNull { it.id == trackId }
+            ?.takeIf { it.filepath == expectedUri && it.source.name == "LOCAL" }
             ?: return LocalVisibilityResult.Rejected("La canción cambió de origen o ya está oculta.")
         if (expectedFingerprint != null &&
             expectedFingerprint != libraryVisibilityFingerprint(track)
@@ -560,14 +598,8 @@ open class LocalMediaRepository(
             ?: return LocalVisibilityBatchResult.Rejected(
                 "No se pudo leer la biblioteca; no se ocultó ninguna canción.",
             )
-        val candidates = visible.associateBy { it.id }
-        val verified = selection.map { expected ->
-            candidates[expected.trackId]?.takeIf {
-                it.filepath == expected.uri &&
-                    libraryVisibilityFingerprint(it) == expected.fingerprint
-            }
-        }
-        if (verified.any { it == null }) {
+        val verified = ui9VerifiedVisibilitySelection(selection, visible)
+        if (verified == null) {
             return LocalVisibilityBatchResult.Rejected(
                 "El contenido de la selección cambió. Actualiza la vista e inténtalo de nuevo.",
             )
@@ -577,7 +609,7 @@ open class LocalMediaRepository(
                 "La biblioteca cambió durante la comprobación.",
             )
         }
-        val rows = verified.filterNotNull().map { track ->
+        val rows = verified.map { track ->
             LibraryExclusionEntity(
                 sourceId = currentSource,
                 trackId = track.id,

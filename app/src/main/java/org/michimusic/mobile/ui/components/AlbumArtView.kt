@@ -169,6 +169,9 @@ fun AlbumArtView(
     borderColor: Color = GlassBorderLow,
     fallbackMediaUri: String? = null,
     // Optional read-only load receipt for Android UI evidence/tests.
+    // Only the Now Playing transition opts in. Never start another image request.
+    captureDecodedArtwork: Boolean = false,
+    paletteBitmap: androidx.compose.runtime.MutableState<Bitmap?>? = null,
     onImageResult: ((Boolean) -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
@@ -179,21 +182,29 @@ fun AlbumArtView(
         raw.toLongOrNull()?.let { it > 0 } == true -> "content://media/external/audio/albumart/$raw"
         else -> imageModel
     }
-    var coverFailed by remember(coverModel) { mutableStateOf(false) }
+    var coverFailed by remember(coverModel, fallbackMediaUri) { mutableStateOf(false) }
     val context = LocalContext.current.applicationContext
     val currentOnImageResult by rememberUpdatedState(onImageResult)
-    val embedded by produceState<Bitmap?>(
-        initialValue = null,
-        key1 = fallbackMediaUri,
-        key2 = coverFailed,
-        key3 = coverModel,
-    ) {
-        value = null
-        if ((coverModel == null || coverFailed) && !fallbackMediaUri.isNullOrBlank()) {
-            value = withContext(Dispatchers.IO) {
-                EmbeddedCoverCache.load(context, fallbackMediaUri)
+    val decodedArtwork = if (captureDecodedArtwork) remember(coverModel, fallbackMediaUri) {
+        mutableStateOf<Bitmap?>(null)
+    } else null
+    // produceState restarts its producer but otherwise retains its remembered value.
+    // Reset the state itself synchronously when the model/file changes.
+    val embedded = key(coverModel, fallbackMediaUri, coverFailed) {
+        produceState<Bitmap?>(initialValue = null, key1 = fallbackMediaUri) {
+            if ((coverModel == null || coverFailed) && !fallbackMediaUri.isNullOrBlank()) {
+                value = withContext(Dispatchers.IO) { EmbeddedCoverCache.load(context, fallbackMediaUri) }
+                kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.let { if (!it.isActive) return@produceState }
+                if (value != null) currentOnImageResult?.invoke(true)
             }
-            if (value != null) currentOnImageResult?.invoke(true)
+        }.value
+    }
+    // Re-publish a retained layer if A->B->A occurs before Crossfade disposes A.
+    // An outgoing layer has no receiver; a retired effect can only touch its old receiver.
+    if (paletteBitmap != null) {
+        val actual = if (coverModel != null && !coverFailed) decodedArtwork?.value else embedded
+        androidx.compose.runtime.LaunchedEffect(paletteBitmap, actual) {
+            paletteBitmap.value = actual
         }
     }
 
@@ -211,8 +222,12 @@ fun AlbumArtView(
                     model = coverModel,
                     contentDescription = "Carátula del álbum",
                     contentScale = ContentScale.Crop,
-                    onSuccess = { currentOnImageResult?.invoke(true) },
+                    onSuccess = { success ->
+                        decodedArtwork?.value = (success.result.image as? coil3.BitmapImage)?.bitmap
+                        currentOnImageResult?.invoke(true)
+                    },
                     onError = {
+                        decodedArtwork?.value = null
                         coverFailed = true
                         currentOnImageResult?.invoke(false)
                     },

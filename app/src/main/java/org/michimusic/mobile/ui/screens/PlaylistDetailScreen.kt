@@ -1,6 +1,16 @@
 package org.michimusic.mobile.ui.screens
 
+import org.michimusic.mobile.ui.components.ui9RowClickable
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import org.michimusic.mobile.ui.components.UI9ScrollMemory
+import org.michimusic.mobile.ui.components.UI9ScrollKeys
+import org.michimusic.mobile.ui.components.rememberUI9ScrollMemory
+import org.michimusic.mobile.ui.components.rememberUI9AnchoredListState
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.background
@@ -119,6 +129,7 @@ fun PlaylistDetailScreen(
     audioController: AudioController = koinInject(),
     sessionManager: org.michimusic.mobile.playback.PlaybackSessionManager? = null,
 ) {
+    val trackScrollMemory = rememberUI9ScrollMemory("playlist-detail:$playlistId")
     val uiState by viewModel.selectedPlaylistState.collectAsStateWithLifecycle()
     val availableTracks by viewModel.availableTracks.collectAsStateWithLifecycle()
     val isLoadingAvailableTracks by viewModel.isLoadingAvailableTracks.collectAsStateWithLifecycle()
@@ -129,18 +140,89 @@ fun PlaylistDetailScreen(
     val isRenamingPlaylist by viewModel.isRenamingPlaylist.collectAsStateWithLifecycle()
     val isReorderingTrack by viewModel.isReorderingTrack.collectAsStateWithLifecycle()
 
-    var showAddTracksDialog by remember { mutableStateOf(false) }
-    var trackPendingRemoval by remember { mutableStateOf<Track?>(null) }
-    var showDeletePlaylistDialog by remember { mutableStateOf(false) }
-    var showRenamePlaylistDialog by remember { mutableStateOf(false) }
-    var showOptionsMenu by remember { mutableStateOf(false) }
-    var showVisualEditor by remember { mutableStateOf(false) }
-    var isSavingVisual by remember { mutableStateOf(false) }
-    var visualEditError by remember { mutableStateOf<String?>(null) }
+    var appendPrompt by remember(playlistId) { mutableStateOf<org.michimusic.data.repository.UI9PlaylistEditSnapshot?>(null) }
+    var editPrompt by remember(playlistId) { mutableStateOf<UI9PlaylistEditPrompt?>(null) }
+    var visualSession by remember(playlistId) { mutableStateOf<UI9VisualEditSession?>(null) }
+    fun currentPlaylist() = (viewModel.selectedPlaylistState.value as? PlaylistDetailUiState.Found)?.playlist
+        ?.takeIf { it.id == playlistId }
+    fun openAppend() {
+        if (appendPrompt != null || editPrompt != null || visualSession != null) return
+        val item = currentPlaylist() ?: return
+        appendPrompt = org.michimusic.data.repository.UI9PlaylistEditSnapshot(item.id, item.name, item.trackCount, item.trackIds)
+        viewModel.loadAvailableTracks()
+    }
+    fun openEdit(kind: UI9PlaylistEditKind, track: Track? = null) {
+        if (editPrompt != null || appendPrompt != null || visualSession != null) return
+        val item = currentPlaylist() ?: return
+        val prompt = UI9PlaylistEditPrompt(item, kind, track)
+        if (prompt.matches(item)) editPrompt = prompt
+    }
+    var optionsMenu by remember(playlistId) { mutableStateOf<org.michimusic.mobile.ui.components.UI9MenuLease<org.michimusic.mobile.ui.components.UI9PlaylistMenuIdentity>?>(null) }
+    fun optionIdentity(item: org.michimusic.mobile.screens.PlaylistItem) = org.michimusic.mobile.ui.components.UI9PlaylistMenuIdentity(
+        item.id, item.name, item.trackCount, item.trackIds.toList())
+    fun claimOptions(expected: org.michimusic.mobile.ui.components.UI9MenuLease<org.michimusic.mobile.ui.components.UI9PlaylistMenuIdentity>): Boolean {
+        if (optionsMenu !== expected) return false
+        optionsMenu = null
+        return currentPlaylist()?.let(::optionIdentity) == expected.identity
+    }
+    LaunchedEffect(uiState, optionsMenu) {
+        val owner = optionsMenu
+        if (owner != null && currentPlaylist()?.let(::optionIdentity) != owner.identity && optionsMenu === owner) optionsMenu = null
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val appContext = LocalContext.current.applicationContext
     val visualStore = remember(appContext) { PlaylistVisualStore(appContext) }
     val visualScope = rememberCoroutineScope()
+    val reserveReorderFeedback = org.michimusic.mobile.ui.components.rememberUI9OutcomeAdmission()
+    val reserveSelectionFeedback = org.michimusic.mobile.ui.components.rememberUI9OutcomeAdmission()
+    val selectionOwner = remember(playlistId) { org.michimusic.mobile.playback.UI9NoticeLease() }
+    var selectionNoticeJob by remember(playlistId) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    androidx.compose.runtime.DisposableEffect(selectionOwner) {
+        onDispose { selectionOwner.retire(); selectionNoticeJob?.cancel() }
+    }
+    fun playPlaylistSelection(tracks: List<Track>, index: Int) {
+        selectionNoticeJob?.cancel()
+        selectionNoticeJob = null
+        if (sessionManager != null) {
+            selectionOwner.retire()
+            sessionManager.playQueue(tracks, index)
+            return
+        }
+        val attempt = selectionOwner.begin()
+        val finish = reserveSelectionFeedback()
+        audioController.playQueueWithFeedback(tracks, index) { receipt ->
+            if (selectionOwner.finish(attempt) && receipt.isCurrent()) {
+                finish(org.michimusic.mobile.playback.ui9SelectionReceiptFeedback(receipt.result))
+                selectionNoticeJob = visualScope.launch {
+                    if (selectionOwner.current(attempt) && receipt.isCurrent())
+                        snackbarHostState.showSnackbar(org.michimusic.mobile.playback.ui9SelectionReceiptNotice(receipt.result))
+                }
+            } else finish(null)
+        }
+    }
+    var reorderAttempt by remember(playlistId) { mutableStateOf<Any?>(null) }
+    androidx.compose.runtime.DisposableEffect(playlistId) {
+        onDispose { reorderAttempt = null }
+    }
+    fun reorderWithFeedback(trackId: String, from: Int, to: Int, visibleIds: List<String>) {
+        if (reorderAttempt != null || viewModel.isReorderingTrack.value || currentPlaylist() == null) return
+        val attempt = Any()
+        reorderAttempt = attempt
+        val finish = reserveReorderFeedback()
+        viewModel.moveTrackToPosition(playlistId, trackId, from, to, visibleIds) { result ->
+            if (reorderAttempt !== attempt || currentPlaylist() == null) {
+                finish(null)
+                return@moveTrackToPosition
+            }
+            reorderAttempt = null
+            finish(org.michimusic.mobile.playback.ui9PlaylistReorderFeedback(result))
+            visualScope.launch {
+                snackbarHostState.showSnackbar(org.michimusic.mobile.playback.ui9PlaylistReorderNotice(result))
+            }
+        }
+    }
+    val visualRevision by PlaylistVisualStore.revision.collectAsStateWithLifecycle()
+    var visualLoaded by remember(playlistId) { mutableStateOf(false) }
     var visualState by remember(playlistId) { mutableStateOf(PlaylistVisualState()) }
     var trackDensity by remember { mutableStateOf(PlaylistTrackDensity.COMPACT) }
     // Observability, not the last tap: the row marker follows the real player/session.
@@ -149,8 +231,18 @@ fun PlaylistDetailScreen(
         val local by audioController.state.collectAsStateWithLifecycle()
         org.michimusic.mobile.playback.resolvePlaybackPresentation(session, local)
     } else null
-    val activeTrackId = activePlayback?.currentTrack?.id
-    LaunchedEffect(playlistId) { visualState = visualStore.read(playlistId) }
+    val activeTrack = activePlayback?.currentTrack
+    LaunchedEffect(playlistId, visualRevision) {
+        visualLoaded = false
+        try {
+            visualState = visualStore.read(playlistId)
+            visualLoaded = true
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            snackbarHostState.showSnackbar("No se pudo leer la apariencia de la playlist")
+        }
+    }
     LaunchedEffect(Unit) {
         trackDensity = visualStore.readDensity()
         visualStore.pruneOrphanPrivateImages()
@@ -234,70 +326,82 @@ fun PlaylistDetailScreen(
 
                 if (uiState !is PlaylistDetailUiState.NotFound) {
                     Box {
+                        val identity = (uiState as? PlaylistDetailUiState.Found)?.playlist?.takeIf { it.id == playlistId }?.let(::optionIdentity)
                         MichiIconAction(
                             icon = Icons.Filled.MoreVert,
                             contentDescription = "Más opciones",
-                            onClick = { showOptionsMenu = true },
+                            enabled = identity != null && editPrompt == null,
+                            gestureIdentity = identity,
+                            onClick = {
+                                if (identity != null && currentPlaylist()?.let(::optionIdentity) == identity) {
+                                    optionsMenu = org.michimusic.mobile.ui.components.ui9OpenMenu(optionsMenu, identity)
+                                }
+                            },
                             tint = PureWhite,
                             iconSize = 22.dp,
                             minTargetSize = MichiSpacing.minTouchTarget,
                             testTag = "playlist_detail_options_button",
                         )
 
-                        DropdownMenu(
-                            expanded = showOptionsMenu,
-                            onDismissRequest = { showOptionsMenu = false },
-                            modifier = Modifier
-                                .aeroMenuTopLight(LocalVisualPreferences.current.highContrast)
-                                .testTag("playlist_detail_options_menu"),
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Renombrar") },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Edit, contentDescription = null, tint = TextMuted)
-                                },
-                                onClick = {
-                                    showOptionsMenu = false
-                                    showRenamePlaylistDialog = true
-                                },
-                                modifier = Modifier.testTag("playlist_detail_rename_menu_item"),
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Editar apariencia de playlist") },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Tune, contentDescription = null, tint = TextMuted)
-                                },
-                                onClick = {
-                                    showOptionsMenu = false
-                                    visualEditError = null
-                                    showVisualEditor = true
-                                },
-                                modifier = Modifier.testTag("playlist_detail_edit_visual"),
-                            )
-
-                            DropdownMenuItem(
-                                text = { Text(if (visualState.pinned) "Quitar fijación" else "Fijar playlist") },
-                                onClick = {
-                                    showOptionsMenu = false
-                                    visualScope.launch {
-                                        visualStore.setPinned(playlistId, !visualState.pinned)
-                                        visualState = visualStore.read(playlistId)
+                        val owner = optionsMenu?.takeIf { it.identity == identity }
+                        if (owner != null) androidx.compose.runtime.key(owner) {
+                            androidx.compose.runtime.DisposableEffect(owner) {
+                                onDispose { if (optionsMenu === owner) optionsMenu = null }
+                            }
+                            DropdownMenu(
+                                expanded = true,
+                                onDismissRequest = { if (optionsMenu === owner) optionsMenu = null },
+                                modifier = Modifier
+                                    .aeroMenuTopLight(LocalVisualPreferences.current.highContrast)
+                                    .testTag("playlist_detail_options_menu"),
+                            ) {
+                                org.michimusic.mobile.ui.components.UI9TouchScope {
+                                    Column {
+                                        val rename = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(owner, "rename"))
+                                        val appearance = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(owner, "appearance"))
+                                        val pinned = visualState.pinned
+                                        val pin = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(owner, "pin", pinned))
+                                        val delete = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(owner, "delete"))
+                                        DropdownMenuItem(
+                                            text = { Text("Renombrar") },
+                                            leadingIcon = { Icon(Icons.Filled.Edit, contentDescription = null, tint = TextMuted) },
+                                            onClick = { rename.dispatch { if (claimOptions(owner)) openEdit(UI9PlaylistEditKind.RENAME) } },
+                                            enabled = rename.enabled,
+                                            modifier = Modifier.then(rename.modifier).testTag("playlist_detail_rename_menu_item"),
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Editar apariencia de playlist") },
+                                            leadingIcon = { Icon(Icons.Filled.Tune, contentDescription = null, tint = TextMuted) },
+                                            onClick = { appearance.dispatch {
+                                                if (claimOptions(owner) && visualSession == null && appendPrompt == null && editPrompt == null) {
+                                                    if (visualLoaded) currentPlaylist()?.let { visualSession = UI9VisualEditSession(it, visualState) }
+                                                    else visualScope.launch { snackbarHostState.showSnackbar("La apariencia todavía no está disponible") }
+                                                }
+                                            } },
+                                            enabled = appearance.enabled,
+                                            modifier = Modifier.then(appearance.modifier).testTag("playlist_detail_edit_visual"),
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (pinned) "Quitar fijación" else "Fijar playlist") },
+                                            onClick = { pin.dispatch {
+                                                if (claimOptions(owner) && visualState.pinned == pinned) visualScope.launch {
+                                                    visualStore.setPinned(playlistId, !pinned)
+                                                    visualState = visualStore.read(playlistId)
+                                                }
+                                            } },
+                                            enabled = pin.enabled,
+                                            modifier = Modifier.then(pin.modifier).testTag("playlist_detail_pin"),
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text("Eliminar playlist") },
+                                            leadingIcon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = TextMuted) },
+                                            onClick = { delete.dispatch { if (claimOptions(owner)) openEdit(UI9PlaylistEditKind.DELETE) } },
+                                            enabled = delete.enabled,
+                                            modifier = Modifier.then(delete.modifier).testTag("playlist_detail_delete_menu_item"),
+                                        )
                                     }
-                                },
-                                modifier = Modifier.testTag("playlist_detail_pin"),
-                            )
-
-                            DropdownMenuItem(
-                                text = { Text("Eliminar playlist") },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.Delete, contentDescription = null, tint = TextMuted)
-                                },
-                                onClick = {
-                                    showOptionsMenu = false
-                                    showDeletePlaylistDialog = true
-                                },
-                                modifier = Modifier.testTag("playlist_detail_delete_menu_item"),
-                            )
+                                }
+                            }
                         }
                     }
 
@@ -306,10 +410,8 @@ fun PlaylistDetailScreen(
                     MichiIconAction(
                         icon = Icons.Filled.Add,
                         contentDescription = "Añadir canciones",
-                        onClick = {
-                            viewModel.loadAvailableTracks()
-                            showAddTracksDialog = true
-                        },
+                        enabled = appendPrompt == null && currentPlaylist() != null,
+                        onClick = { openAppend() },
                         tint = PureWhite,
                         iconSize = 24.dp,
                         minTargetSize = MichiSpacing.minTouchTarget,
@@ -355,14 +457,10 @@ fun PlaylistDetailScreen(
                                     top = if (compactHeight) 8.dp else 12.dp,
                                     bottom = if (compactHeight) 4.dp else 8.dp,
                                 ),
-                                onPlay = {
-                                    if (sessionManager != null) sessionManager.playQueue(playableQueue, 0)
-                                    else audioController.playQueue(playableQueue, 0)
-                                },
+                                onPlay = { playPlaylistSelection(playableQueue, 0) },
                                 onShuffle = {
                                     val shuffled = playableQueue.shuffled()
-                                    if (sessionManager != null) sessionManager.playQueue(shuffled, 0)
-                                    else audioController.playQueue(shuffled, 0)
+                                    playPlaylistSelection(shuffled, 0)
                                 },
                             )
                             PlaylistCollectionHeader(
@@ -379,16 +477,14 @@ fun PlaylistDetailScreen(
                             // The empty state sits close to the hero, hides density and play
                             // affordances, and keeps one obvious primary action.
                             EmptyPlaylistState(
-                                onAddTracks = {
-                                    viewModel.loadAvailableTracks()
-                                    showAddTracksDialog = true
-                                },
+                                onAddTracks = { openAppend() },
                             )
                         }
                     }
 
                     if (!hasTracks) {
-                        detailChrome()
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
+                            .testTag("ui9_empty_playlist_viewport")) { detailChrome() }
                     } else if (veryCompact) {
                         // One scroll authority: the chrome scrolls away as the
                         // first list item, so even landscape + 2x font keeps the
@@ -396,27 +492,22 @@ fun PlaylistDetailScreen(
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             PlaylistTracksList(
                                 tracks = playableQueue,
+                                scrollMemory = trackScrollMemory,
                                 density = trackDensity,
-                                activeTrackId = activeTrackId,
+                                activeTrack = activeTrack,
                                 activeTrackPlaying = activePlayback?.isPlaying == true,
                                 removeEnabled = !isRemovingTrack,
                                 moveEnabled = !isReorderingTrack,
-                                onRemoveClick = { track -> trackPendingRemoval = track },
-                                onTrackClick = { track ->
-                                    val index = playableQueue.indexOfFirst { it.id == track.id }
-                                    if (index >= 0) {
-                                        if (sessionManager != null) {
-                                            sessionManager.playQueue(playableQueue, index)
-                                        } else {
-                                            audioController.playQueue(playableQueue, index)
-                                        }
+                                onRemoveClick = { track -> openEdit(UI9PlaylistEditKind.REMOVE, track) },
+                                onTrackClick = { rowIndex, track ->
+                                    val index = playlistPlaybackIndex(playableQueue, rowIndex, track)
+                                    if (index != null) {
+                                        playPlaylistSelection(playableQueue, index)
                                     }
                                 },
-                                onMoveUp = { track -> viewModel.moveTrack(playlistId, track.id, MoveDirection.UP) },
                                 onReorder = { trackId, from, to, visibleIds ->
-                                    viewModel.moveTrackToPosition(playlistId, trackId, from, to, visibleIds)
+                                    reorderWithFeedback(trackId, from, to, visibleIds)
                                 },
-                                onMoveDown = { track -> viewModel.moveTrack(playlistId, track.id, MoveDirection.DOWN) },
                                 headerContent = detailChrome,
                             )
                         }
@@ -429,27 +520,22 @@ fun PlaylistDetailScreen(
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             PlaylistTracksList(
                                 tracks = playableQueue,
+                                scrollMemory = trackScrollMemory,
                                 density = trackDensity,
-                                activeTrackId = activeTrackId,
+                                activeTrack = activeTrack,
                                 activeTrackPlaying = activePlayback?.isPlaying == true,
                                 removeEnabled = !isRemovingTrack,
                                 moveEnabled = !isReorderingTrack,
-                                onRemoveClick = { track -> trackPendingRemoval = track },
-                                onTrackClick = { track ->
-                                    val index = playableQueue.indexOfFirst { it.id == track.id }
-                                    if (index >= 0) {
-                                        if (sessionManager != null) {
-                                            sessionManager.playQueue(playableQueue, index)
-                                        } else {
-                                            audioController.playQueue(playableQueue, index)
-                                        }
+                                onRemoveClick = { track -> openEdit(UI9PlaylistEditKind.REMOVE, track) },
+                                onTrackClick = { rowIndex, track ->
+                                    val index = playlistPlaybackIndex(playableQueue, rowIndex, track)
+                                    if (index != null) {
+                                        playPlaylistSelection(playableQueue, index)
                                     }
                                 },
-                                onMoveUp = { track -> viewModel.moveTrack(playlistId, track.id, MoveDirection.UP) },
                                 onReorder = { trackId, from, to, visibleIds ->
-                                    viewModel.moveTrackToPosition(playlistId, trackId, from, to, visibleIds)
+                                    reorderWithFeedback(trackId, from, to, visibleIds)
                                 },
-                                onMoveDown = { track -> viewModel.moveTrack(playlistId, track.id, MoveDirection.DOWN) },
                             )
                         }
                     }
@@ -473,153 +559,144 @@ fun PlaylistDetailScreen(
             modifier = Modifier.align(Alignment.BottomCenter),
         )
 
-        if (showVisualEditor) {
-            PlaylistVisualEditorDialog(
-                visual = visualState,
-                isSaving = isSavingVisual,
-                errorMessage = visualEditError,
-                onDismiss = {
-                    if (!isSavingVisual) {
-                        showVisualEditor = false
-                        visualEditError = null
-                    }
-                },
-                onConfirm = { request ->
-                    if (!isSavingVisual) {
-                        isSavingVisual = true
-                        visualEditError = null
-                        visualScope.launch {
-                            when (val result = visualStore.applyVisualEdit(playlistId, request)) {
-                                PlaylistVisualEditResult.Success -> {
-                                    visualState = visualStore.read(playlistId)
-                                    showVisualEditor = false
-                                    isSavingVisual = false
-                                    snackbarHostState.showSnackbar("Apariencia actualizada")
-                                }
-                                PlaylistVisualEditResult.Conflict -> {
-                                    visualEditError = "La apariencia cambió en otra pantalla. " +
-                                        "Cierra y vuelve a abrir el editor para revisar los cambios."
-                                    isSavingVisual = false
-                                    snackbarHostState.showSnackbar("No se sobrescribieron cambios recientes")
-                                }
-                                is PlaylistVisualEditResult.Rejected -> {
-                                    val fieldLabel = if (result.field == "banner") "Banner" else "Portada"
-                                    visualEditError = "$fieldLabel: ${playlistImageImportErrorMessage(result.reason)}"
-                                    isSavingVisual = false
-                                    snackbarHostState.showSnackbar(
-                                        "$fieldLabel sin cambios. ${playlistImageImportErrorMessage(result.reason)}",
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
+        visualSession?.let { editor ->
+            UI9OwnedPlaylistVisualEditor(
+                session = editor,
+                store = visualStore,
+                isCurrentOwner = { visualSession === editor },
+                isTargetCurrent = { editor.matches(currentPlaylist()) },
+                targetPresent = editor.matches((uiState as? PlaylistDetailUiState.Found)?.playlist),
+                onDismiss = { if (visualSession === editor) visualSession = null },
+                onSuccess = { visualScope.launch { snackbarHostState.showSnackbar("Apariencia actualizada") } },
             )
         }
 
-        if (showAddTracksDialog) {
+        appendPrompt?.let { prompt ->
+            androidx.compose.runtime.key(prompt) {
             AddTracksDialog(
                 availableTracks = pickableTracks,
                 isLoadingTracks = isLoadingAvailableTracks,
                 isSaving = isAddingTracks,
-                onConfirm = { selectedIds ->
-                    viewModel.addTracksToPlaylist(playlistId, selectedIds) { success ->
-                        if (success) showAddTracksDialog = false
-                    }
-                },
-                onDismiss = { if (!isAddingTracks) showAddTracksDialog = false },
-            )
-        }
-
-        trackPendingRemoval?.let { track ->
-            RemoveTrackFromPlaylistDialog(
-                trackTitle = track.title,
-                onConfirm = {
-                    viewModel.removeTrackFromPlaylist(playlistId, track.id)
-                    trackPendingRemoval = null
-                },
-                onDismiss = { trackPendingRemoval = null },
-            )
-        }
-
-        if (showDeletePlaylistDialog) {
-            DeletePlaylistDialog(
-                isDeleting = isDeletingPlaylist,
-                onConfirm = {
-                    viewModel.deletePlaylist(playlistId) { success ->
-                        if (success) {
-                            showDeletePlaylistDialog = false
-                            visualScope.launch {
-                                visualStore.clear(playlistId)
-                                onBack()
+                onConfirm = { selection, complete ->
+                    val live = currentPlaylist()
+                    if (appendPrompt !== prompt || live == null || !prompt.matches(live.id, live.name, live.trackCount, live.trackIds)) {
+                        complete(org.michimusic.data.repository.UI9PlaylistEditResult.CONFLICT)
+                    } else viewModel.confirmPlaylistEdit(prompt, org.michimusic.data.repository.UI9PlaylistEdit.Append(selection)) { result ->
+                        if (appendPrompt === prompt) {
+                            val delivered = complete(result)
+                            if (delivered && result == org.michimusic.data.repository.UI9PlaylistEditResult.APPLIED) {
+                                visualScope.launch { snackbarHostState.showSnackbar("Canciones añadidas") }
                             }
                         }
                     }
                 },
-                onDismiss = { showDeletePlaylistDialog = false },
+                onDismiss = { if (appendPrompt === prompt) appendPrompt = null },
             )
+            }
         }
 
-        if (showRenamePlaylistDialog) {
-            val currentName = (uiState as? PlaylistDetailUiState.Found)?.playlist?.name.orEmpty()
-            RenamePlaylistDialog(
-                currentName = currentName,
-                isSaving = isRenamingPlaylist,
-                onConfirm = { newName ->
-                    viewModel.renamePlaylist(playlistId, newName) { success ->
-                        if (success) showRenamePlaylistDialog = false
+        editPrompt?.let { prompt ->
+            UI9PlaylistEditDialog(prompt,
+                current = { editPrompt === prompt && prompt.matches(currentPlaylist()) },
+                ownerCurrent = { editPrompt === prompt },
+                submit = { edit, result -> viewModel.confirmPlaylistEdit(prompt.expected, edit, result) },
+                onDismiss = { if (editPrompt === prompt) editPrompt = null },
+                onSuccess = {
+                    if (editPrompt === prompt) {
+                        editPrompt = null
+                        if (prompt.kind == UI9PlaylistEditKind.DELETE) {
+                            visualScope.launch {
+                                visualStore.clear(prompt.expected.id)
+                                onBack()
+                            }
+                        }
                     }
-                },
-                onDismiss = { showRenamePlaylistDialog = false },
-            )
+                })
         }
     }
 }
 
 @Composable
-private fun PlaylistTracksList(
+internal fun PlaylistTracksList(
     tracks: List<Track>,
     density: PlaylistTrackDensity,
-    activeTrackId: String?,
+    activeTrack: Track?,
     activeTrackPlaying: Boolean,
     removeEnabled: Boolean,
     moveEnabled: Boolean,
     onRemoveClick: (Track) -> Unit,
-    onTrackClick: (Track) -> Unit,
-    onMoveUp: (Track) -> Unit,
-    onMoveDown: (Track) -> Unit,
+    onTrackClick: (Int, Track) -> Unit,
     onReorder: (String, Int, Int, List<String>) -> Unit,
     headerContent: (@Composable () -> Unit)? = null,
+    scrollMemory: UI9ScrollMemory = rememberUI9ScrollMemory("playlist-tracks"),
 ) {
     val headerItemCount = if (headerContent != null) 1 else 0
-    val listState = rememberLazyListState()
     val visibleIds = remember(tracks) { tracks.map { it.id } }
-    // Local CachedPlaylist persists distinct trackIds; this is a defensive UI key,
-    // not a fake PlaylistEntryEntity.entryId or permission to reorder duplicates.
+    // Local CachedPlaylist persists distinct trackIds; visual ordinals are not persistent IDs.
     val rowKeys = remember(tracks) { playlistVisualOccurrenceKeys(tracks) }
-    val uniqueVisibleIds = remember(visibleIds) { visibleIds.size == visibleIds.toSet().size }
-    var activeId by remember(visibleIds) { mutableStateOf<String?>(null) }
-    var fromIndex by remember(visibleIds) { mutableIntStateOf(-1) }
-    var targetIndex by remember(visibleIds) { mutableIntStateOf(-1) }
-    var verticalShift by remember(visibleIds) { mutableFloatStateOf(0f) }
-    var dragEdge by remember(visibleIds) { mutableIntStateOf(0) }
+    val scrollKeys = remember(rowKeys, headerItemCount) {
+        UI9ScrollKeys.from((if (headerItemCount == 1) listOf("playlist_detail_chrome") else emptyList()) +
+            rowKeys + "playlist_detail_bottom")
+    }
+    val listState = rememberUI9AnchoredListState(scrollMemory, scrollKeys, tracks.isNotEmpty())
+    val rows = remember(tracks, rowKeys) { ui9PlaylistRows(tracks, rowKeys) }
+    val observedIndex = remember(tracks, activeTrack) {
+        activeTrack?.let { safeSearchQueueTrackIndex(tracks, it) }
+    }
+    val uniqueVisibleIds = remember(rows) { ui9PlaylistOrderEligible(rows) }
+    val revision = remember(scrollMemory, rows, headerItemCount, density, moveEnabled) { Any() }
+    val currentRevision by androidx.compose.runtime.rememberUpdatedState(revision)
+    val latestRows by androidx.compose.runtime.rememberUpdatedState(rows)
+    val latestClick by androidx.compose.runtime.rememberUpdatedState(onTrackClick)
+    val latestReorder by androidx.compose.runtime.rememberUpdatedState(onReorder)
+    val latestMoveEnabled by androidx.compose.runtime.rememberUpdatedState(moveEnabled)
+    var activeId by remember(revision) { mutableStateOf<String?>(null) }
+    var fromIndex by remember(revision) { mutableIntStateOf(-1) }
+    var targetIndex by remember(revision) { mutableIntStateOf(-1) }
+    var verticalShift by remember(revision) { mutableFloatStateOf(0f) }
+    var dragCenter by remember(revision) { mutableFloatStateOf(0f) }
+    var dragEdge by remember(revision) { mutableIntStateOf(0) }
+    val gestureAuthority = org.michimusic.mobile.ui.components.rememberUI9GestureAuthority()
+    var dragPermit by remember(revision) { mutableStateOf<org.michimusic.mobile.ui.components.UI9GesturePermit?>(null) }
     val thresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
     val autoscrollStepPx = with(LocalDensity.current) { 8.dp.toPx() }
 
     fun resetDrag() {
+        dragPermit?.abandon()
+        dragPermit = null
         activeId = null
         fromIndex = -1
         targetIndex = -1
         verticalShift = 0f
+        dragCenter = 0f
         dragEdge = 0
     }
 
-    // One loop for the whole drag. It starts only while the finger is in an
-    // edge zone and stops on release/cancel/dispose, so no stray job survives.
-    LaunchedEffect(activeId, dragEdge, listState) {
-        if (activeId == null || dragEdge == 0) return@LaunchedEffect
-        while (isActive) {
-            listState.scrollBy(dragEdge * autoscrollStepPx)
+    fun updateDestination(fallbackShift: Float) {
+        val owner = activeId ?: return
+        val layout = listState.layoutInfo
+        val geometry = layout.visibleItemsInfo.mapNotNull { item ->
+            val row = item.index - headerItemCount
+            if (row !in rows.indices || item.key != rows[row].key) null
+            else UI9PlaylistDragRow(row, rows[row].key, item.offset + item.size / 2f)
+        }
+        val result = ui9PlaylistDragGeometry(owner, dragCenter, fallbackShift, geometry,
+            layout.viewportStartOffset.toFloat(), layout.viewportEndOffset.toFloat(), thresholdPx)
+        verticalShift = result.translation
+        targetIndex = result.destination ?: -1
+        dragEdge = result.edge
+    }
+
+    // Re-evaluate the drop target on every consumed scroll, even with a stationary finger.
+    LaunchedEffect(revision, activeId, dragEdge, listState) {
+        val owner = activeId ?: return@LaunchedEffect
+        while (isActive && currentRevision === revision && activeId == owner && dragEdge != 0) {
+            if (dragPermit?.current() != true) { resetDrag(); break }
+            val consumed = listState.scrollBy(dragEdge * autoscrollStepPx)
+            if (currentRevision !== revision || activeId != owner) break
+            if (dragPermit?.current() != true) { resetDrag(); break }
+            updateDestination(verticalShift + consumed)
+            if (consumed == 0f) break
             delay(16)
         }
     }
@@ -635,83 +712,119 @@ private fun PlaylistTracksList(
             }
         }
         itemsIndexed(tracks, key = { index, _ -> rowKeys[index] }) { index, track ->
-            val draggingThis = activeId == track.id
-            val dragModifier = if (moveEnabled && tracks.size > 1 && uniqueVisibleIds) {
-                Modifier.pointerInput(track.id, visibleIds) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = {
-                            if (activeId == null) {
-                                activeId = track.id
-                                fromIndex = index
-                                targetIndex = index
-                                verticalShift = 0f
-                            }
-                        },
-                        onDrag = { change, amount ->
-                            if (activeId != track.id) return@detectDragGesturesAfterLongPress
-                            change.consume()
-                            verticalShift += amount.y
-                            val layout = listState.layoutInfo
-                            val origin = layout.visibleItemsInfo.firstOrNull { it.key == track.id }
-                            if (origin != null) {
-                                val center = origin.offset + origin.size / 2f + verticalShift
-                                val destination = layout.visibleItemsInfo
-                                    .filter { it.key != "playlist_detail_chrome" }
-                                    .minByOrNull {
-                                        kotlin.math.abs(it.offset + it.size / 2f - center)
+            val row = rows[index]
+            val draggingThis = activeId == row.key
+            // The long-press owner must remain composed after autoscroll passes it.
+            val pinnable = androidx.compose.ui.layout.LocalPinnableContainer.current
+            val dragModifier = if (moveEnabled && tracks.size > 1 && uniqueVisibleIds && pinnable != null) {
+                Modifier.pointerInput(row, revision, pinnable, gestureAuthority) {
+                    var pin: androidx.compose.ui.layout.PinnableContainer.PinnedHandle? = null
+                    fun releasePin() {
+                        val handle = pin
+                        pin = null
+                        handle?.release()
+                    }
+                    try {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                if (activeId == null && currentRevision === revision) {
+                                    val origin = listState.layoutInfo.visibleItemsInfo.firstOrNull {
+                                        it.key == row.key && it.index - headerItemCount == index
                                     }
-                                val destinationIndex = destination?.index?.minus(headerItemCount)
-                                if (destinationIndex != null && destinationIndex in tracks.indices) {
-                                    targetIndex = destinationIndex
+                                    val permit = gestureAuthority.capture()
+                                    if (origin != null && permit?.reserve() == true) {
+                                        dragPermit = permit
+                                        pin = pinnable.pin()
+                                        activeId = row.key
+                                        fromIndex = index
+                                        targetIndex = index
+                                        verticalShift = 0f
+                                        dragCenter = origin.offset + origin.size / 2f
+                                    }
                                 }
-                                val direction = when {
-                                    center < layout.viewportStartOffset + thresholdPx -> -1
-                                    center > layout.viewportEndOffset - thresholdPx -> 1
-                                    else -> 0
+                            },
+                            onDrag = { change, amount ->
+                                if (pin == null || activeId != row.key || currentRevision !== revision || dragPermit?.current() != true) {
+                                    if (pin != null && activeId == row.key) resetDrag()
+                                    releasePin()
+                                    return@detectDragGesturesAfterLongPress
                                 }
-                                dragEdge = direction
-                            }
-                        },
-                        onDragEnd = {
-                            val origin = fromIndex
-                            val destination = targetIndex
-                            val id = activeId
-                            resetDrag()
-                            if (id == track.id && origin in tracks.indices &&
-                                destination in tracks.indices && origin != destination
-                            ) onReorder(id, origin, destination, visibleIds)
-                        },
-                        onDragCancel = { resetDrag() },
-                    )
+                                change.consume()
+                                dragCenter += amount.y
+                                updateDestination(verticalShift + amount.y)
+                            },
+                            onDragEnd = {
+                                try {
+                                    if (pin != null && activeId == row.key) {
+                                        // Use the last measured viewport, not a destination cached before scroll.
+                                        updateDestination(verticalShift)
+                                        val origin = fromIndex
+                                        val destination = targetIndex
+                                        val committed = dragPermit?.finish() == true
+                                        resetDrag()
+                                        if (committed && currentRevision === revision && ui9PlaylistDropAllowed(rows, latestRows,
+                                                row.key, origin, destination)) {
+                                            latestReorder(track.id, origin, destination, visibleIds)
+                                        }
+                                    }
+                                } finally {
+                                    releasePin()
+                                }
+                            },
+                            onDragCancel = {
+                                if (pin != null && activeId == row.key) resetDrag()
+                                releasePin()
+                            },
+                        )
+                    } finally {
+                        // pointerInput cancellation/disposal must not leak a pinned lazy item.
+                        if (pin != null && activeId == row.key) resetDrag()
+                        releasePin()
+                    }
                 }
             } else Modifier
-            PlaylistTrackRow(
-                track,
-                density = density,
-                isObservedActive = track.id == activeTrackId,
-                isObservedPlaying = track.id == activeTrackId && activeTrackPlaying,
-                removeEnabled = removeEnabled,
-                moveEnabled = moveEnabled,
-                canMoveUp = index > 0,
-                canMoveDown = index < tracks.lastIndex,
-                onRemoveClick = { onRemoveClick(track) },
-                onClick = { if (activeId == null) onTrackClick(track) },
-                onMoveUp = { onMoveUp(track) },
-                onMoveDown = { onMoveDown(track) },
-                dragModifier = dragModifier
-                    .graphicsLayer {
-                        translationY = if (draggingThis) verticalShift else 0f
-                        scaleX = if (draggingThis) 1.018f else 1f
-                        scaleY = if (draggingThis) 1.018f else 1f
-                        alpha = if (draggingThis) 0.97f else 1f
-                        shadowElevation = if (draggingThis) 12.dp.toPx() else 0f
-                        shape = RoundedCornerShape(16.dp)
-                    }
-                    .zIndex(if (draggingThis) 2f else 0f),
-                dropTarget = activeId != null && targetIndex == index && !draggingThis,
-            )
+            // Recreate the clickable node when this occurrence or its index changes.
+            // Keep the native clickable semantics, ripple, keyboard and scroll cancellation.
+            androidx.compose.runtime.key(row, index) {
+                fun moveStep(step: Int, semantic: Boolean): Boolean {
+                    if (!latestMoveEnabled || activeId != null || currentRevision !== revision) return false
+                    val destination = ui9PlaylistStep(rows, latestRows, row.key, index, step) ?: return false
+                    if (semantic && !gestureAuthority.semantic()) return false
+                    latestReorder(track.id, index, destination, visibleIds)
+                    return true // admitted, not persisted
+                }
+                PlaylistTrackRow(
+                    track,
+                    gestureIdentity = listOf(revision, row.key, ui9RenderedTrackEvidence(track)),
+                    density = density,
+                    isObservedActive = index == observedIndex,
+                    isObservedPlaying = index == observedIndex && activeTrackPlaying,
+                    removeEnabled = removeEnabled,
+                    moveEnabled = moveEnabled && uniqueVisibleIds && activeId == null,
+                    canMoveUp = index > 0,
+                    canMoveDown = index < rows.lastIndex,
+                    onRemoveClick = { if (currentRevision === revision) onRemoveClick(track) },
+                    onClick = {
+                        if (activeId == null && latestRows.getOrNull(index) == row) latestClick(index, track)
+                    },
+                    onMoveUp = { moveStep(-1, false) },
+                    onMoveDown = { moveStep(1, false) },
+                    onSemanticMove = { step -> moveStep(step, true) },
+                    dragModifier = dragModifier
+                        .graphicsLayer {
+                            translationY = if (draggingThis) verticalShift else 0f
+                            scaleX = if (draggingThis) 1.018f else 1f
+                            scaleY = if (draggingThis) 1.018f else 1f
+                            alpha = if (draggingThis) 0.97f else 1f
+                            shadowElevation = if (draggingThis) 12.dp.toPx() else 0f
+                            shape = RoundedCornerShape(16.dp)
+                        }
+                        .zIndex(if (draggingThis) 2f else 0f),
+                    dropTarget = activeId != null && targetIndex == index && !draggingThis,
+                )
+            }
         }
-        item { Spacer(Modifier.height(24.dp)) }
+        item(key = "playlist_detail_bottom") { Spacer(Modifier.height(24.dp)) }
     }
 }
 
@@ -729,10 +842,12 @@ private fun PlaylistTrackRow(
     onClick: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    onSemanticMove: (Int) -> Boolean,
     dragModifier: Modifier = Modifier,
     dropTarget: Boolean = false,
+    gestureIdentity: Any = ui9RenderedTrackEvidence(track),
 ) {
-    var showTrackMenu by remember { mutableStateOf(false) }
+    var menu by remember(gestureIdentity) { mutableStateOf<org.michimusic.mobile.ui.components.UI9MenuLease<Any>?>(null) }
     val rowLayout = playlistTrackLayout(density)
     val emphasis = playlistRowEmphasis(isObservedActive, isObservedPlaying, dropTarget)
     val dropOutline = if (emphasis == PlaylistRowEmphasis.DROP_TARGET) {
@@ -761,7 +876,13 @@ private fun PlaylistTrackRow(
                     Color.Transparent
                 },
             )
-            .clickable(onClick = onClick)
+            .ui9RowClickable(gestureIdentity, onClick = onClick)
+            .semantics {
+                customActions = buildList {
+                    if (moveEnabled && canMoveUp) add(CustomAccessibilityAction("Mover ${track.title} arriba") { onSemanticMove(-1) })
+                    if (moveEnabled && canMoveDown) add(CustomAccessibilityAction("Mover ${track.title} abajo") { onSemanticMove(1) })
+                }
+            }
             .testTag("playlist_detail_track_${track.id}"),
     ) {
         Row(
@@ -837,31 +958,42 @@ private fun PlaylistTrackRow(
                 MichiIconAction(
                     icon = Icons.Filled.MoreVert,
                     contentDescription = "Más opciones para ${track.title}",
-                    onClick = { showTrackMenu = true },
+                    gestureIdentity = listOf(gestureIdentity, "more"),
+                    onClick = { menu = org.michimusic.mobile.ui.components.ui9OpenMenu(menu, gestureIdentity) },
                     tint = TextMuted,
                     iconSize = 18.dp,
                     minTargetSize = MichiSpacing.minTouchTarget,
                     testTag = "playlist_detail_track_options_${track.id}",
                 )
 
+                val lease = menu
+                if (lease != null) androidx.compose.runtime.key(lease) {
+                fun consume(action: () -> Unit) {
+                    if (org.michimusic.mobile.ui.components.ui9MenuCanClaim(menu, lease)) {
+                        menu = null
+                        action()
+                    }
+                }
                 DropdownMenu(
-                    expanded = showTrackMenu,
-                    onDismissRequest = { showTrackMenu = false },
+                    expanded = true,
+                    onDismissRequest = { consume {} },
                     modifier = Modifier
                         .aeroMenuTopLight(LocalVisualPreferences.current.highContrast)
                         .testTag("playlist_detail_track_menu_${track.id}"),
                 ) {
+                    org.michimusic.mobile.ui.components.UI9TouchScope {
+                    Column {
+                    val up = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(lease, "up"), canMoveUp && moveEnabled)
+                    val down = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(lease, "down"), canMoveDown && moveEnabled)
+                    val remove = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(lease, "remove"), removeEnabled)
                     DropdownMenuItem(
                         text = { Text("Mover arriba") },
                         leadingIcon = {
                             Icon(Icons.Filled.KeyboardArrowUp, contentDescription = null, tint = TextMuted)
                         },
                         enabled = canMoveUp && moveEnabled,
-                        onClick = {
-                            showTrackMenu = false
-                            onMoveUp()
-                        },
-                        modifier = Modifier.testTag("playlist_detail_move_up_${track.id}"),
+                        onClick = { up.dispatch { consume(onMoveUp) } },
+                        modifier = Modifier.then(up.modifier).testTag("playlist_detail_move_up_${track.id}"),
                     )
                     DropdownMenuItem(
                         text = { Text("Mover abajo") },
@@ -869,11 +1001,8 @@ private fun PlaylistTrackRow(
                             Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = TextMuted)
                         },
                         enabled = canMoveDown && moveEnabled,
-                        onClick = {
-                            showTrackMenu = false
-                            onMoveDown()
-                        },
-                        modifier = Modifier.testTag("playlist_detail_move_down_${track.id}"),
+                        onClick = { down.dispatch { consume(onMoveDown) } },
+                        modifier = Modifier.then(down.modifier).testTag("playlist_detail_move_down_${track.id}"),
                     )
                     // UI5: one 48dp overflow target instead of two trailing targets.
                     // Removing still invokes the original confirmation dialog callback.
@@ -883,12 +1012,12 @@ private fun PlaylistTrackRow(
                             Icon(Icons.Filled.Delete, contentDescription = null, tint = TextMuted)
                         },
                         enabled = removeEnabled,
-                        onClick = {
-                            showTrackMenu = false
-                            onRemoveClick()
-                        },
-                        modifier = Modifier.testTag("playlist_detail_remove_track_${track.id}"),
+                        onClick = { remove.dispatch { consume(onRemoveClick) } },
+                        modifier = Modifier.then(remove.modifier).testTag("playlist_detail_remove_track_${track.id}"),
                     )
+                    }
+                    }
+                }
                 }
             }
         }

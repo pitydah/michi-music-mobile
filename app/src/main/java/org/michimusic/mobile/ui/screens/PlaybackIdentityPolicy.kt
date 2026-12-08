@@ -22,9 +22,13 @@ internal const val REPEAT_MODE_ALL = 2
 internal fun resolvedQueueIndex(queueSize: Int, reportedIndex: Int): Int? =
     reportedIndex.takeIf { it in 0 until queueSize }
 
-/** Position of [trackId] inside [tracks], or null when it already left that list. */
+/** A bare identifier is only actionable if it identifies a unique visible row. */
 internal fun indexOfTrackOrNull(tracks: List<Track>, trackId: String): Int? =
-    tracks.indexOfFirst { it.id == trackId }.takeIf { it >= 0 }
+    safeSearchQueueTrackIdIndex(tracks.map { it.id }, trackId)
+
+/** Use the same composite identity as Search; occurrence-specific rows need a separate index. */
+internal fun indexOfTrackOrNull(tracks: List<Track>, selected: Track): Int? =
+    safeSearchQueueTrackIndex(tracks, selected)
 
 /**
  * Track the player will advance to, or null when that cannot be promised.

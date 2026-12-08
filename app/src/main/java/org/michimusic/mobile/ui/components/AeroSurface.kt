@@ -64,8 +64,13 @@ fun AeroSurface(
     val border = borderStroke ?: material.takeIf { it.borderWidth > 0.dp }?.let {
         BorderStroke(it.borderWidth, it.outline)
     }
-    val interactionSource = remember { MutableInteractionSource() }
-    val isPressed by interactionSource.collectIsPressedAsState()
+    val interactionSource = remember(role, onClick != null) { MutableInteractionSource() }
+    // The optional native clickable is a target too. Without a stable caller
+    // binding, a replaced callback must not borrow a previous physical contact.
+    val boundAction = onClick as? UI9BoundRowAction
+    val guard = if (boundAction != null) boundAction.guard
+        else if (onClick != null) rememberUI9RowGuard(onClick) else null
+    val isPressed = if (guard != null) rememberUI9PressPhase(interactionSource, guard.enabled).pressed else false
     val isFocused by interactionSource.collectIsFocusedAsState()
     val materialAppearance = aeroResolveMaterial(
         role = role,
@@ -94,11 +99,12 @@ fun AeroSurface(
             .background(material.fill)
             .aeroFinishDrawing(resolvedFinish, interactiveFinishSpec, grain, shape)
             .then(if (visibleBorder != null) Modifier.border(visibleBorder, shape) else Modifier)
-            .then(if (onClick != null) Modifier.clickable(
+            .then(if (onClick != null && guard != null) guard.modifier.clickable(
+                enabled = guard.enabled,
                 interactionSource = interactionSource,
                 indication = ripple(color = PrimaryPinkContainer),
                 role = Role.Button,
-                onClick = onClick,
+                onClick = { if (boundAction != null) boundAction() else guard.dispatch(onClick) },
             ) else Modifier)
             .then(if (contentPadding != null) Modifier.padding(contentPadding) else Modifier),
             contentAlignment = contentAlignment,

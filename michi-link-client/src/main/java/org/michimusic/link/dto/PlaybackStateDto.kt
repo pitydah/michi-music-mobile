@@ -30,6 +30,11 @@ data class PlaybackStateDto(
     @SerialName("is_local") val isLocal: Boolean = false,
     @SerialName("updated_at") val updatedAt: String = "",
     @SerialName("queue_id") val queueId: String = "",
+    @kotlinx.serialization.Transient val ui9Fields: UI9PlaybackFieldEvidence? = null,
+    @SerialName("queue_version") val ui9QueueVersion: Long? = null,
+    @SerialName("server_boot_id") val ui9ServerBootId: String? = null,
+    @SerialName("current_item_id") val ui9CurrentItemId: String? = null,
+    @SerialName("current_index") val ui9CurrentIndex: Int? = null,
 ) {
     val effectiveState: String get() {
         if (state != "stopped") return state

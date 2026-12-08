@@ -6,6 +6,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import org.michimusic.mobile.ui.components.UI9ModalTextAction
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.HorizontalDivider
@@ -100,7 +103,7 @@ internal fun AlbumDetailMenuSheetContent(
                         color = TextSecondary,
                         fontSize = 12.sp,
                     )
-                    TextButton(
+                    UI9ModalTextAction(identity = AlbumDetailModal.QUALITY,
                         modifier = Modifier.testTag("album_quality_close"),
                         onClick = { onModalChange(null) },
                     ) {
@@ -110,30 +113,30 @@ internal fun AlbumDetailMenuSheetContent(
             }
         }
 
-        AlbumDetailModal.MENU -> Column(Modifier.fillMaxWidth().padding(20.dp)) {
+        AlbumDetailModal.MENU -> Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp)) {
             Text("Opciones del álbum", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = PureWhite)
-            TextButton(
+            UI9ModalTextAction(identity = "quality",
                 modifier = Modifier.testTag("album_menu_quality"),
                 onClick = { onModalChange(albumModalForMenuAction(AlbumMenuAction.QUALITY)) },
             ) {
                 Text("Información de calidad", color = PureWhite)
             }
-            TextButton(onClick = { onModalChange(albumModalForMenuAction(AlbumMenuAction.HISTORY)) }) {
+            UI9ModalTextAction(identity = "history", onClick = { onModalChange(albumModalForMenuAction(AlbumMenuAction.HISTORY)) }) {
                 Text("Cronología externa · MusicBrainz", color = PureWhite)
             }
             if (onEditAlbumMetadata != null) {
-                TextButton(
+                UI9ModalTextAction(identity = "metadata",
                     modifier = Modifier.heightIn(min = 48.dp).testTag("album_metadata_editor_action"),
                     onClick = onEditAlbumMetadata,
                 ) { Text("Editar metadatos del álbum", color = PureWhite) }
             }
             if (onHideAlbum != null) {
-                TextButton(
+                UI9ModalTextAction(identity = "hide",
                     modifier = Modifier.heightIn(min = 48.dp).testTag("album_hide_collection_action"),
                     onClick = onHideAlbum,
                 ) { Text("Quitar álbum de biblioteca", color = TextSecondary) }
             }
-            TextButton(onClick = { onModalChange(albumModalForMenuAction(AlbumMenuAction.CLOSE)) }) {
+            UI9ModalTextAction(identity = "close", onClick = { onModalChange(albumModalForMenuAction(AlbumMenuAction.CLOSE)) }) {
                 Text("Cerrar", color = TextSecondary)
             }
         }

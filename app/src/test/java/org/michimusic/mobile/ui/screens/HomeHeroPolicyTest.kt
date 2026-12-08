@@ -10,9 +10,9 @@ import org.michimusic.core.models.Track
 import org.michimusic.data.repository.LocalMediaRepository
 
 class HomeHeroPolicyTest {
-    private val t1 = Track(id = "t1", title = "First", artist = "Artist A", album = "Album A", albumId = "a1", coverId = "c1")
-    private val t2 = Track(id = "t2", title = "Second", artist = "Artist B", album = "Album B", albumId = "a2", coverId = "c2")
-    private val t3 = Track(id = "t3", title = "Third", artist = "Artist A", album = "Album A", albumId = "a1", coverId = "c1")
+    private val t1 = Track(id = "t1", title = "First", artist = "Artist A", album = "Album A", albumId = "a1", coverId = "c1", filepath = "content://ui9/t1")
+    private val t2 = Track(id = "t2", title = "Second", artist = "Artist B", album = "Album B", albumId = "a2", coverId = "c2", filepath = "content://ui9/t2")
+    private val t3 = Track(id = "t3", title = "Third", artist = "Artist A", album = "Album A", albumId = "a1", coverId = "c1", filepath = "content://ui9/t3")
     private val albums = listOf(
         LocalMediaRepository.LocalAlbum(Album(id = "a1", title = "Album A", artist = "Artist A", coverId = "c1"), listOf(t1, t3)),
         LocalMediaRepository.LocalAlbum(Album(id = "a2", title = "Album B", artist = "Artist B", coverId = "c2"), listOf(t2)),

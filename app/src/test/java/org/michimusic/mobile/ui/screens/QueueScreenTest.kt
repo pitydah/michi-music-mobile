@@ -41,14 +41,44 @@ class QueueScreenTest {
         every { mockSession.sessionState } returns MutableStateFlow(PlaybackSessionState())
         val mockAudio = mockk<AudioController>(relaxed = true)
         val tracks = listOf(Track("A", "Canción A", "Artista"), Track("B", "Canción B", "Artista"))
-        every { mockAudio.state } returns MutableStateFlow(PlayerState(queue = tracks, queueIndex = 0))
+        val entries = tracks.mapIndexed { index, track -> org.michimusic.core.models.QueueEntry(
+            entryId = "entry-$index", canonicalTrackId = track.id, track = track, position = index) }
+        every { mockAudio.state } returns MutableStateFlow(PlayerState(queue = tracks, queueIndex = 0, queueEntries = entries))
         every { mockAudio.isReady } returns MutableStateFlow(true)
         val mockFavs = mockk<FavoritesRepository>(relaxed = true)
         every { mockFavs.observeFavoriteTrackIds() } returns MutableStateFlow(emptySet())
         composeTestRule.setContent { QueueScreen(sessionManager = mockSession, controller = mockAudio, favoritesRepo = mockFavs) }
+        val opening = composeTestRule.onNodeWithTag("queue_item_1").fetchSemanticsNode().boundsInRoot
+        val removal = composeTestRule.onNodeWithTag("queue_remove_1").fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(opening.bottom <= removal.top)
+        composeTestRule.onNodeWithTag("queue_move_up_1").performClick()
+        verify(exactly = 1) { mockSession.moveQueueItem(1, 0) }
+        verify(exactly = 0) { mockSession.skipToQueueIndex(any()) }
         composeTestRule.onNodeWithTag("queue_item_1").performClick()
         verify(exactly = 1) { mockSession.skipToQueueIndex(1) }
         verify(exactly = 0) { mockSession.playQueue(any(), any(), any()) }
+    }
+
+    @Test
+    fun clearConfirmationRejectsNewOccurrenceWithSameTrackId() {
+        val mockSession = mockk<PlaybackSessionManager>(relaxed = true)
+        every { mockSession.sessionState } returns MutableStateFlow(PlaybackSessionState())
+        every { mockSession.currentSessionEpoch } returns 1L
+        val mockAudio = mockk<AudioController>(relaxed = true)
+        val track = Track(id = "A", title = "A", filepath = "content://a")
+        fun state(entryId: String) = PlayerState(queue = listOf(track), queueIndex = 0,
+            queueEntries = listOf(org.michimusic.core.models.QueueEntry(entryId = entryId,
+                canonicalTrackId = track.id, track = track, position = 0)))
+        val local = MutableStateFlow(state("first"))
+        every { mockAudio.state } returns local
+        every { mockAudio.isReady } returns MutableStateFlow(true)
+        val mockFavs = mockk<FavoritesRepository>(relaxed = true)
+        every { mockFavs.observeFavoriteTrackIds() } returns MutableStateFlow(emptySet())
+        composeTestRule.setContent { QueueScreen(sessionManager = mockSession, controller = mockAudio, favoritesRepo = mockFavs) }
+        composeTestRule.onNodeWithTag("queue_clear").performClick()
+        composeTestRule.runOnIdle { local.value = state("second") }
+        composeTestRule.onNodeWithText("Vaciar cola").performClick()
+        verify(exactly = 0) { mockSession.clearQueue() }
     }
 
     @Test

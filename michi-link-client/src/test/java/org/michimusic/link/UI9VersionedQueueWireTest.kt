@@ -1,0 +1,148 @@
+package org.michimusic.link
+
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.content.OutgoingContent
+import io.ktor.http.headersOf
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import org.michimusic.link.dto.UI9QueueRevision
+
+class UI9VersionedQueueWireTest {
+    private val revision = UI9QueueRevision("boot", "queue", 7, listOf("item1", "item2"), listOf("song", "song"))
+    private fun client(engine: MockEngine) = LinkClient.createForTest(
+        baseUrl = "http://127.0.0.1:7331", deviceToken = "test_tok", clientDeviceId = "mobile_1",
+        httpClient = HttpClient(engine) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } },
+    )
+
+    @Test fun removeSendsExactOccurrenceAndAllPreconditions() = runTest {
+        var calls = 0
+        val c = client(MockEngine { request ->
+            calls++
+            assertEquals(HttpMethod.Delete, request.method)
+            assertEquals("/api/v1/queue/items/item2", request.url.encodedPath)
+            assertEquals("queue", request.url.parameters["queue_id"])
+            assertEquals("7", request.url.parameters["expected_queue_version"])
+            assertEquals("boot", request.url.parameters["server_boot_id"])
+            respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+        assertTrue(c.ui9RemoveQueueOccurrence(revision, 1).isSuccess)
+        assertEquals(1, calls)
+    }
+
+    @Test fun reorderSendsOccurrencePermutationNotTrackIdsOrIndices() = runTest {
+        val c = client(MockEngine { request ->
+            assertEquals(HttpMethod.Put, request.method)
+            assertEquals("/api/v1/queue/reorder", request.url.encodedPath)
+            val body = Json.parseToJsonElement((request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()).jsonObject
+            assertEquals(listOf("item2", "item1"), body.getValue("item_ids").jsonArray.map { it.jsonPrimitive.content })
+            assertEquals("queue", body.getValue("queue_id").jsonPrimitive.content)
+            assertEquals(7L, body.getValue("expected_queue_version").jsonPrimitive.long)
+            assertEquals("boot", body.getValue("server_boot_id").jsonPrimitive.content)
+            assertFalse("from_index" in body)
+            assertFalse("to_index" in body)
+            respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+        assertTrue(c.ui9ReorderQueueOccurrences(revision, listOf("item2", "item1")).isSuccess)
+    }
+
+    @Test fun addNextPreservesDuplicateTracksAndConflictNeverRetries() = runTest {
+        var calls = 0
+        val c = client(MockEngine { request ->
+            calls++
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/v1/queue/items", request.url.encodedPath)
+            val body = Json.parseToJsonElement((request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()).jsonObject
+            assertEquals(listOf("song", "song"), body.getValue("track_ids").jsonArray.map { it.jsonPrimitive.content })
+            assertEquals("next", body.getValue("position").jsonPrimitive.content)
+            assertEquals("item2", body.getValue("after_item_id").jsonPrimitive.content)
+            assertEquals("queue", body.getValue("queue_id").jsonPrimitive.content)
+            assertEquals(7L, body.getValue("expected_queue_version").jsonPrimitive.long)
+            assertEquals("boot", body.getValue("server_boot_id").jsonPrimitive.content)
+            respond("{}", HttpStatusCode.Conflict, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+        assertTrue(c.ui9InsertQueueOccurrences(revision, listOf("song", "song"), true, "item2").isFailure)
+        assertEquals(1, calls)
+    }
+    @Test fun clearUsesOneDeleteWithAllPreconditions() = runTest {
+        var calls = 0
+        val c = client(MockEngine { request ->
+            calls++
+            assertEquals(HttpMethod.Delete, request.method)
+            assertEquals("/api/v1/queue/queue", request.url.encodedPath)
+            assertEquals("queue", request.url.parameters["queue_id"])
+            assertEquals("7", request.url.parameters["expected_queue_version"])
+            assertEquals("boot", request.url.parameters["server_boot_id"])
+            respond("""{"status":"deleted","queue_id":"queue","queue_version":8,"server_boot_id":"boot"}""",
+                HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+        assertEquals(8L, c.ui9ClearQueueRevision(revision).getOrThrow().version)
+        assertEquals(1, calls)
+    }
+    @Test fun explicitJumpSendsPositionAndRejectsMismatchedReceipt() = runTest {
+        var calls = 0
+        val c = client(MockEngine { request ->
+            calls++
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/v1/queue/jump", request.url.encodedPath)
+            val body = Json.parseToJsonElement((request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()).jsonObject
+            assertEquals("item2", body.getValue("queue_item_id").jsonPrimitive.content)
+            assertEquals(500L, body.getValue("position_ms").jsonPrimitive.long)
+            assertEquals(7L, body.getValue("expected_queue_version").jsonPrimitive.long)
+            respond("""{"status":"ok","queue_id":"queue","queue_item_id":"item1","track_id":"song","index":1,"position_ms":500,"queue_version":8,"server_boot_id":"boot"}""",
+                HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+        assertTrue(c.ui9JumpQueueRevision(revision, 1, 500L).isFailure)
+        assertEquals(1, calls)
+    }
+    @Test fun transferUsesCanonicalAcceptedAndRevisionZero() = runTest {
+        val c = client(MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/v1/queue/transfer", request.url.encodedPath)
+            val body = Json.parseToJsonElement((request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()).jsonObject
+            assertEquals(0L, body.getValue("expected_queue_version").jsonPrimitive.long)
+            assertEquals("boot", body.getValue("server_boot_id").jsonPrimitive.content)
+            respond("""{"accepted":true,"session_id":"session","queue_id":"queue","queue_version":1,"server_boot_id":"boot","item_ids":["new"],"current_index":0,"position_ms":0}""",
+                HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+        val ack = c.transferQueue(org.michimusic.link.dto.QueueTransferRequest(listOf("song"), 0, 0, "mobile", "queue", 0, "boot")).getOrThrow()
+        assertEquals(true, ack.accepted)
+        assertEquals(listOf("new"), ack.itemIds)
+    }
+    @Test fun canonicalIdleStateDecodesNullsAndVersionZero() = runTest {
+        val c = client(MockEngine { _ ->
+            respond("""{"state":"stopped","playing":false,"track_id":null,"duration_ms":null,"queue_id":"queue","queue_version":0,"server_boot_id":"boot","current_index":null,"current_item_id":null}""",
+                HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+        val state = c.getPlaybackState().getOrThrow()
+        assertEquals(0L, state.ui9QueueVersion)
+        assertEquals("boot", state.ui9ServerBootId)
+        assertEquals("", state.trackId)
+        assertNull(state.ui9CurrentItemId)
+    }
+
+    @Test fun explicitHostPlayUsesCanonicalTrackAndPositionNotLegacyCommand() = runTest {
+        val c = client(MockEngine { request ->
+            assertEquals(HttpMethod.Post, request.method)
+            assertEquals("/api/v1/playback/control", request.url.encodedPath)
+            val body = Json.parseToJsonElement((request.body as OutgoingContent.ByteArrayContent).bytes().decodeToString()).jsonObject
+            assertEquals("play", body.getValue("command").jsonPrimitive.content)
+            assertEquals("song", body.getValue("track_id").jsonPrimitive.content)
+            assertEquals(42L, body.getValue("position_ms").jsonPrimitive.long)
+            assertFalse(body.containsKey("value"))
+            respond("""{"status":"accepted","lifecycle":"preparing"}""", HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+        assertTrue(c.ui9PlayExplicitHostTrack("song", 42L).isSuccess)
+    }
+
+}

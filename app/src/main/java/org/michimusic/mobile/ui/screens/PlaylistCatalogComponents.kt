@@ -123,11 +123,14 @@ internal fun PlaylistCatalogSpotlight(
     modifier: Modifier = Modifier,
 ) {
     val fontScale = LocalDensity.current.fontScale
+    val actionEnabled = org.michimusic.mobile.ui.components.LocalUI9DeckAdmission.current?.invoke() != false
+    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(playlist.id, actionEnabled)
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(UI8VisualSpec.playlistHeroCorner))
-            .clickable(onClick = onOpen)
+            .then(guard.modifier)
+            .clickable(enabled = actionEnabled, onClick = { guard.dispatch(onOpen) })
             .testTag("playlist_item_${playlist.id}"),
     ) {
         val widthDp = maxWidth.value

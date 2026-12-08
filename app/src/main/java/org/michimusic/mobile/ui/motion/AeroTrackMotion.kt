@@ -36,10 +36,11 @@ data class AeroTrackArtSnapshot(
     val filePath: String,
     val title: String,
     val source: TrackSource = TrackSource.LOCAL,
+    val sourceId: String = "",
 )
 
 fun aeroTrackArtSnapshot(track: Track?): AeroTrackArtSnapshot? = track?.let {
-    AeroTrackArtSnapshot(it.id, it.coverId, it.filepath, it.title, it.source)
+    AeroTrackArtSnapshot(it.id, it.coverId, it.filepath, it.title, it.source, it.sourceId)
 }
 
 /**
@@ -48,10 +49,8 @@ fun aeroTrackArtSnapshot(track: Track?): AeroTrackArtSnapshot? = track?.let {
  * synced audio against an unrelated local album. For LOCAL only, MediaStore is
  * the authoritative source.
  */
-fun aeroTrackArtworkCoverModel(source: TrackSource, coverId: String): String? {
-    val value = coverId.trim().takeIf { it.isNotBlank() } ?: return null
-    return if (source != TrackSource.LOCAL && value.toLongOrNull() != null) null else value
-}
+fun aeroTrackArtworkCoverModel(source: TrackSource, coverId: String, sourceId: String = ""): String? =
+    ui9ArtworkModel(source, coverId, sourceId)
 
 /** Embedded artwork is eligible only when we really hold an on-device file. */
 fun aeroTrackArtworkLocalFallback(source: TrackSource, filePath: String): String? {
@@ -78,6 +77,11 @@ fun aeroTrackArtworkFallbackUri(source: TrackSource, filePath: String): String? 
 fun aeroTrackArtworkDurationMs(reducedMotion: Boolean, highContrast: Boolean): Int =
     if (reducedMotion || highContrast) 0 else MichiMotion.durationStandard
 
+/** One screen-owned receipt. It is not a cache or an artwork/network authority. */
+class AeroVisibleArtwork(val owner: AeroTrackArtSnapshot) {
+    internal val bitmap = androidx.compose.runtime.mutableStateOf<android.graphics.Bitmap?>(null)
+}
+
 /**
  * One source of artwork transition policy for MiniPlayer and Now Playing.
  * The outgoing cover is a captured immutable Track snapshot, never a mutable
@@ -90,12 +94,17 @@ fun AeroTrackArtworkMotion(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = 12.dp,
     borderWidth: Dp = 0.dp,
+    captureVisibleArtwork: Boolean = false,
+    visibleArtwork: AeroVisibleArtwork? = null,
     onImageResult: ((Boolean) -> Unit)? = null,
 ) {
     val preferences = LocalVisualPreferences.current
     val duration = aeroTrackArtworkDurationMs(preferences.reducedMotion, preferences.highContrast)
+    val current = aeroTrackArtSnapshot(track)
+    val latest = androidx.compose.runtime.rememberUpdatedState(current)
+    val latestCallback = androidx.compose.runtime.rememberUpdatedState(onImageResult)
     Crossfade(
-        targetState = aeroTrackArtSnapshot(track),
+        targetState = current,
         modifier = modifier,
         animationSpec = tween(durationMillis = duration, easing = MichiMotion.easingDecelerate),
         label = "aero_track_artwork_change",
@@ -109,19 +118,22 @@ fun AeroTrackArtworkMotion(
                 modifier = Modifier.fillMaxSize(),
                 cornerRadius = cornerRadius,
                 borderWidth = borderWidth,
-                onImageResult = onImageResult,
+                onImageResult = { success -> if (latest.value == snapshot) latestCallback.value?.invoke(success) },
             )
         } else {
             AlbumArtView(
                 coverStyle = coverStyleFor(snapshot.coverId.ifBlank { snapshot.title }),
-                imageModel = aeroTrackArtworkCoverModel(snapshot.source, snapshot.coverId),
+                imageModel = aeroTrackArtworkCoverModel(snapshot.source, snapshot.coverId, snapshot.sourceId),
+                captureDecodedArtwork = captureVisibleArtwork &&
+                    aeroVisiblePaletteSource(snapshot.source, snapshot.sourceId, snapshot.coverId),
+                paletteBitmap = visibleArtwork?.takeIf { it.owner == snapshot && latest.value == snapshot }?.bitmap,
                 fallbackMediaUri = aeroTrackArtworkFallbackUri(
                     snapshot.source, snapshot.filePath,
                 ),
                 modifier = Modifier.fillMaxSize(),
                 cornerRadius = cornerRadius,
                 borderWidth = borderWidth,
-                onImageResult = onImageResult,
+                onImageResult = { success -> if (latest.value == snapshot) latestCallback.value?.invoke(success) },
             )
         }
     }

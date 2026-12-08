@@ -58,6 +58,8 @@ data class Track(
     @Transient val observedReleaseMbids: List<String> = emptyList(),
     /** True only for a successfully parsed existing tag read; a cache hit is not fresh evidence. */
     @Transient val observedTagsParsed: Boolean = false,
+    /** Existing Room identity clock; local playback evidence only, not a Link field. */
+    @Transient val playbackCatalogRevision: Long? = null,
 ) {
     /**
      * Normalized metadata signature fallback: "title|artist|album|duration_secs".

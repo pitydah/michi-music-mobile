@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ripple
@@ -72,18 +73,23 @@ fun AeroActionButton(
     enabled: Boolean = true,
     testTag: String? = null,
     accessibilityLabel: String? = null,
+    gestureIdentity: Any? = null,
 ) {
     val visual = LocalVisualPreferences.current
     val contrast = visual.highContrast
-    val source = remember { MutableInteractionSource() }
-    val isPressed by source.collectIsPressedAsState()
+    val identity = gestureIdentity ?: listOf(label, accessibilityLabel, testTag, icon, kind)
+    val actionEnabled = enabled && LocalUI9DeckAdmission.current?.invoke() != false
+    val guard = rememberUI9RowGuard(identity, actionEnabled)
+    val source = remember(identity) { MutableInteractionSource() }
+    val phase = rememberUI9PressPhase(source, actionEnabled)
+    val isPressed = phase.pressed
     val scale by animateFloatAsState(
         targetValue = org.michimusic.mobile.ui.motion.aeroPressScale(
             enabled = enabled,
             pressed = isPressed,
             reducedMotion = visual.reducedMotion,
         ),
-        animationSpec = if (visual.reducedMotion) snap() else tween(org.michimusic.mobile.ui.theme.MichiMotion.feedbackDurationMs),
+        animationSpec = if (visual.reducedMotion || phase.immediate) snap() else tween(org.michimusic.mobile.ui.theme.MichiMotion.feedbackDurationMs),
         label = "aero_button_pressed_scale",
     )
     val shape = RoundedCornerShape(16.dp)
@@ -128,7 +134,8 @@ fun AeroActionButton(
     Box(
         modifier = modifier
             .heightIn(min = aeroActionMinimumHeightDp(androidx.compose.ui.platform.LocalConfiguration.current.fontScale).dp)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .widthIn(min = 48.dp)
+            .ui9PressDrawing { scale }
             .then(if (!contrast && kind == AeroActionKind.Primary && enabled)
                 Modifier.shadow(7.dp, shape, ambientColor = PrimaryPinkContainer.copy(alpha = 0.13f))
                 else Modifier)
@@ -136,12 +143,13 @@ fun AeroActionButton(
             .background(Brush.verticalGradient(base))
             .aeroFinishDrawing(resolvedFinish, finishSpec, grain, shape)
             .border(if (contrast) 1.3.dp else 0.8.dp, line, shape)
+            .then(guard.modifier)
             .clickable(
-                enabled = enabled,
+                enabled = guard.enabled,
                 interactionSource = source,
                 indication = ripple(color = if (kind == AeroActionKind.Primary) SurfaceObsidian else PureWhite),
                 role = Role.Button,
-                onClick = onClick,
+                onClick = { guard.dispatch(onClick) },
             )
             .semantics { contentDescription = accessibilityLabel ?: label }
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)

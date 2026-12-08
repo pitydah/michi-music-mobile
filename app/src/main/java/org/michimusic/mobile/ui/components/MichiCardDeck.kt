@@ -2,7 +2,6 @@ package org.michimusic.mobile.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -106,6 +104,13 @@ fun <T> MichiCardDeck(
     val latestKeys by rememberUpdatedState(itemKeys)
     val latestFront by rememberUpdatedState(frontKey)
     val latestSelect by rememberUpdatedState(onSelect)
+    val latestOpen by rememberUpdatedState(onOpenSelected)
+    val semanticAuthority = rememberUI9GestureAuthority()
+    fun openCurrent() {
+        if (isDragging || isSettling || latestFront != frontKey || latestKeys != itemKeys) return
+        val item = latestItems.singleOrNull { latestItemKey(it) == frontKey } ?: return
+        latestOpen?.invoke(item)
+    }
 
     DisposableEffect(itemKeys, frontKey, motionEnabled) {
         // Effect disposal runs when the keyed selection/catalog is replaced or leaves UI.
@@ -130,16 +135,16 @@ fun <T> MichiCardDeck(
         }
     }
 
-    fun advance(step: Int) {
-        if (safeItems.size < 2 || isSettling || isDragging) return
-        michiCardStepKey(safeItems, frontKey, itemKey, step)
-            ?.takeIf { it != frontKey }
-            ?.let { target ->
-                selectionEpoch++
-                transitionJob?.cancel()
-                isSettling = true // Wait for parent acknowledgment; one-frame recovery handles rejected selection.
-                latestSelect(target)
-            }
+    val navigationEpoch = selectionEpoch
+    fun advance(step: Int): Boolean {
+        if (navigationEpoch != selectionEpoch || semanticAuthority.captureLifetime() == null || safeItems.size < 2 || isSettling || isDragging || latestFront != frontKey || latestKeys != itemKeys) return false
+        val target = michiCardStepKey(latestItems, frontKey, latestItemKey, step)?.takeIf { it != frontKey } ?: return false
+        selectionEpoch++
+        transitionJob?.cancel()
+        transitionJob = null
+        isSettling = true // Wait for parent acknowledgment; one-frame recovery handles rejected selection.
+        latestSelect(target)
+        return true
     }
 
     BoxWithConstraints(modifier = modifier) {
@@ -155,7 +160,7 @@ fun <T> MichiCardDeck(
                 enabled = safeItems.size > 1 && !isSettling && !isDragging,
                 onPrevious = { advance(-1) },
                 onNext = { advance(1) },
-                onOpen = onOpenSelected?.let { open -> { open(safeItems[index]) } },
+                onOpen = onOpenSelected?.let { { openCurrent() } },
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
@@ -177,7 +182,7 @@ fun <T> MichiCardDeck(
                     enabled = false,
                     onPrevious = null,
                     onNext = null,
-                    onOpen = onOpenSelected?.let { open -> { open(safeItems[index]) } },
+                    onOpen = onOpenSelected?.let { { openCurrent() } },
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
@@ -204,48 +209,39 @@ fun <T> MichiCardDeck(
                             highContrast = preferences.highContrast,
                         )
                         key(cardKey) {
+                            val touchScope = LocalUI9TouchScope.current
+                            val gestureAuthority = rememberUI9GestureAuthority()
+                            fun blockContact() = !isFront || isSettling || latestFront != frontKey || latestKeys != itemKeys
+                            fun cardAllowed() = !blockContact() && !isDragging
                             Box(
                                 modifier = Modifier.fillMaxSize()
                                     .offset(x = style.offsetX, y = style.offsetY)
-                                    .graphicsLayer {
-                                        scaleX = style.scale
-                                        scaleY = style.scale
-                                        rotationZ = if (isFront && motionEnabled && widthPx > 0f) {
-                                            ((if (isDragging) dragPx else swipeAnim.value) / widthPx * 10f)
-                                                .coerceIn(-10f, 10f)
-                                        } else style.rotation
-                                        translationX = if (isFront && motionEnabled)
-                                            if (isDragging) dragPx else swipeAnim.value else 0f
-                                    }
                                     .zIndex((visibleCount - depth).toFloat())
                                     .then(
                                         if (isFront && safeItems.size > 1) {
-                                            Modifier.pointerInput(frontKey, itemKeys, widthPx, motionEnabled) {
-                                                val tracker = VelocityTracker()
+                                            Modifier.pointerInput(frontKey, itemKeys, widthPx, motionEnabled, gestureAuthority) {
                                                 var gestureKey = frontKey
                                                 var gestureKeys = itemKeys
                                                 var gestureEpoch = selectionEpoch
                                                 var thresholdNotified = false
-                                                detectHorizontalDragGestures(
+                                                ui9DetectDeckDrag(
+                                                    axis = UI9DeckAxis.HORIZONTAL,
+                                                    authority = gestureAuthority,
+                                                    canStart = { touchScope?.blocked != true && !isSettling && latestFront == frontKey && latestKeys == itemKeys && widthPx > 0f },
                                                     onDragStart = {
-                                                        gestureKey = latestFront
-                                                        gestureKeys = latestKeys
+                                                        gestureKey = frontKey
+                                                        gestureKeys = itemKeys
                                                         gestureEpoch = selectionEpoch
-                                                        isDragging = !isSettling && widthPx > 0f
-                                                        if (isDragging) {
-                                                            tracker.resetTracking()
-                                                            dragPx = 0f
-                                                            thresholdNotified = false
-                                                        }
+                                                        isDragging = true
+                                                        dragPx = 0f
+                                                        thresholdNotified = false
                                                     },
-                                                    onHorizontalDrag = { change, delta ->
+                                                    onDrag = { delta ->
                                                         if (!isDragging || isSettling || !michiCardGestureIsCurrent(
                                                                 MichiCardGestureToken(gestureKey, gestureKeys, gestureEpoch),
                                                                 latestFront, latestKeys, selectionEpoch,
-                                                            )) return@detectHorizontalDragGestures
-                                                        change.consume()
+                                                            )) return@ui9DetectDeckDrag
                                                         dragPx = (dragPx + delta).coerceIn(-widthPx, widthPx)
-                                                        tracker.addPosition(change.uptimeMillis, change.position)
                                                         if (!thresholdNotified && abs(dragPx) >= widthPx * 0.20f) {
                                                             if (hapticsEnabled) {
                                                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -253,17 +249,18 @@ fun <T> MichiCardDeck(
                                                             thresholdNotified = true
                                                         }
                                                     },
-                                                    onDragEnd = {
-                                                        if (!isDragging || isSettling) return@detectHorizontalDragGestures
+                                                    onDragEnd = { release ->
+                                                        if (!isDragging || isSettling) return@ui9DetectDeckDrag
                                                         if (!michiCardGestureIsCurrent(
                                                                 MichiCardGestureToken(gestureKey, gestureKeys, gestureEpoch),
                                                                 latestFront, latestKeys, selectionEpoch,
                                                             )) {
                                                             isDragging = false
                                                             dragPx = 0f
-                                                            return@detectHorizontalDragGestures
+                                                            return@ui9DetectDeckDrag
                                                         }
-                                                        val step = michiCardSwipeStep(dragPx, tracker.calculateVelocity().x, widthPx)
+                                                        val step = if (release.isDirectional(UI9DeckAxis.HORIZONTAL))
+                                                            michiCardSwipeStep(release.dx, release.velocityX, widthPx) else 0
                                                         val released = dragPx
                                                         val token = MichiCardGestureToken(gestureKey, gestureKeys, selectionEpoch)
                                                         val capturedEpoch = token.epoch
@@ -272,7 +269,7 @@ fun <T> MichiCardDeck(
                                                         transitionJob?.cancel()
                                                         transitionJob = scope.launch {
                                                             try {
-                                                                if (!michiCardGestureIsCurrent(token, latestFront, latestKeys,
+                                                                if (!release.lifetimeCurrent() || !michiCardGestureIsCurrent(token, latestFront, latestKeys,
                                                                         selectionEpoch)) return@launch
                                                                 swipeAnim.snapTo(if (motionEnabled) released else 0f)
                                                                 if (step != 0) {
@@ -283,13 +280,13 @@ fun <T> MichiCardDeck(
                                                                             easing = MichiMotion.easingDecelerate,
                                                                         ),
                                                                     )
-                                                                    if (michiCardGestureIsCurrent(token, latestFront,
+                                                                    if (release.lifetimeCurrent() && michiCardGestureIsCurrent(token, latestFront,
                                                                             latestKeys, selectionEpoch)) {
                                                                         val next = michiCardStepKey(
                                                                             latestItems, gestureKey, latestItemKey, step,
                                                                         )
                                                                         swipeAnim.snapTo(0f)
-                                                                        if (next != null) latestSelect(next)
+                                                                        if (next != null && release.lifetimeCurrent() && michiCardGestureIsCurrent(token, latestFront, latestKeys, selectionEpoch)) latestSelect(next)
                                                                     }
                                                                 } else if (motionEnabled) {
                                                                     swipeAnim.animateTo(
@@ -299,6 +296,7 @@ fun <T> MichiCardDeck(
                                                                         ),
                                                                     )
                                                                 } else swipeAnim.snapTo(0f)
+                                                                if (!release.lifetimeCurrent() && capturedEpoch == selectionEpoch) swipeAnim.snapTo(0f)
                                                             } catch (cancelled: CancellationException) {
                                                                 throw cancelled
                                                             } finally {
@@ -310,8 +308,13 @@ fun <T> MichiCardDeck(
                                                         }
                                                     },
                                                     onDragCancel = {
-                                                        if (!isDragging) return@detectHorizontalDragGestures
+                                                        if (!isDragging) return@ui9DetectDeckDrag
                                                         isDragging = false
+                                                        if (!michiCardGestureIsCurrent(MichiCardGestureToken(gestureKey, gestureKeys, gestureEpoch),
+                                                                latestFront, latestKeys, selectionEpoch)) {
+                                                            dragPx = 0f
+                                                            return@ui9DetectDeckDrag
+                                                        }
                                                         val capturedEpoch = ++selectionEpoch // Cancels any older commit token.
                                                         isSettling = true
                                                         transitionJob?.cancel()
@@ -336,9 +339,20 @@ fun <T> MichiCardDeck(
                                             }
                                         } else Modifier,
                                     )
+                                    .graphicsLayer {
+                                        scaleX = style.scale
+                                        scaleY = style.scale
+                                        rotationZ = if (isFront && motionEnabled && widthPx > 0f) {
+                                            ((if (isDragging) dragPx else swipeAnim.value) / widthPx * 10f)
+                                                .coerceIn(-10f, 10f)
+                                        } else style.rotation
+                                        translationX = if (isFront && motionEnabled)
+                                            if (isDragging) dragPx else swipeAnim.value else 0f
+                                    }
+                                    .ui9DeckActivationGuard(blocked = ::blockContact, dragOwned = { isFront && isDragging })
                                     .testTag(if (isFront) "michi_card_front" else "michi_card_back_$depth")
-                                    .then(if (isFront) Modifier else Modifier.clearAndSetSemantics {}),
-                            ) { cardContent(item, isFront) }
+                                    .then(if (cardAllowed()) Modifier else Modifier.clearAndSetSemantics {}),
+                            ) { UI9DeckContentAdmission(::cardAllowed) { cardContent(item, isFront) } }
                         }
                     }
                     }
@@ -356,9 +370,9 @@ fun <T> MichiCardDeck(
                     modifier = Modifier.fillMaxWidth().semantics {
                         liveRegion = LiveRegionMode.Polite
                         contentDescription = "${index + 1} de ${safeItems.size} artistas"
-                        customActions = listOf(
-                            CustomAccessibilityAction("Artista siguiente") { advance(1); true },
-                            CustomAccessibilityAction("Artista anterior") { advance(-1); true },
+                        customActions = if (isSettling || isDragging) emptyList() else listOf(
+                            CustomAccessibilityAction("Artista siguiente") { semanticAuthority.semantic() && advance(1) },
+                            CustomAccessibilityAction("Artista anterior") { semanticAuthority.semantic() && advance(-1) },
                         )
                     }.testTag("michi_card_position"),
                 )

@@ -14,6 +14,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import org.michimusic.mobile.ui.components.LocalUI9TouchScope
+import org.michimusic.mobile.ui.components.rememberUI9WindowScope
+import org.michimusic.mobile.ui.components.ui9ObserveTouch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,12 +53,14 @@ fun MichiBottomSheet(
     val topShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     val material = aeroMaterialStyle(AeroSurfaceRole.Floating, highContrast)
 
+    val touch = rememberUI9WindowScope()
+    CompositionLocalProvider(LocalUI9TouchScope provides touch) {
     ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = { if (touch.canDismiss) onDismissRequest() },
         // A border on ModalBottomSheet's full-window root draws outside the sheet and
         // leaves a displaced rounded rectangle while the modal animates. Shape and
         // opaque material fill still define the visible sheet surface.
-        modifier = modifier,
+        modifier = modifier.ui9ObserveTouch(touch),
         sheetState = sheetState,
         shape = topShape,
         // Fully opaque graphite: Material3 tonal elevation must not repaint Aero's token.
@@ -93,6 +99,10 @@ fun MichiBottomSheet(
                 )
             }
         },
-        content = content,
+        content = {
+            org.michimusic.mobile.ui.components.UI9NativeWindowBoundary(touch)
+            content()
+        },
     )
+    }
 }

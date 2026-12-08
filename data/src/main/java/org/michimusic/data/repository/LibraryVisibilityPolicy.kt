@@ -50,13 +50,32 @@ data class LocalVisibilitySelection(
     val trackId: String,
     val uri: String,
     val fingerprint: String,
+    val owner: String,
+    val origin: String,
 ) {
+    fun matches(track: Track): Boolean = trackId.isNotBlank() && uri.isNotBlank() &&
+        origin == "LOCAL" && track.id == trackId && track.sourceId == owner &&
+        track.source.name == origin && track.filepath == uri && libraryVisibilityFingerprint(track) == fingerprint
+
+    override fun toString(): String = "LocalVisibilitySelection(redacted)"
+
     companion object {
         fun capture(track: Track) = LocalVisibilitySelection(
             trackId = track.id,
             uri = track.filepath,
             fingerprint = libraryVisibilityFingerprint(track),
+            owner = track.sourceId,
+            origin = track.source.name,
         )
+    }
+}
+
+/** Never let the last row with a reused ID authorize a collection exclusion. */
+internal fun ui9VerifiedVisibilitySelection(selection: List<LocalVisibilitySelection>, catalog: List<Track>): List<Track>? {
+    if (selection.isEmpty() || selection.map { it.trackId }.distinct().size != selection.size) return null
+    val byId = catalog.groupBy { it.id }
+    return selection.map { expected ->
+        byId[expected.trackId]?.singleOrNull()?.takeIf(expected::matches) ?: return null
     }
 }
 

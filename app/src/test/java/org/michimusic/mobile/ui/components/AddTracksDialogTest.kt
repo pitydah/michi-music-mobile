@@ -1,6 +1,7 @@
 package org.michimusic.mobile.ui.components
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -24,14 +25,14 @@ class AddTracksDialogTest {
     val composeTestRule = createComposeRule()
 
     private val tracks = listOf(
-        Track(id = "t1", title = "Neon Skyline", artist = "Cyber Runner"),
-        Track(id = "t2", title = "Midnight Drive", artist = "Vapor Wave"),
+        Track(id = "t1", title = "Neon Skyline", artist = "Cyber Runner", filepath = "content://media/t1"),
+        Track(id = "t2", title = "Midnight Drive", artist = "Vapor Wave", filepath = "content://media/t2"),
     )
 
     @Test
     fun `shows available tracks with title and artist`() {
         composeTestRule.setContent {
-            AddTracksDialog(availableTracks = tracks, isLoadingTracks = false, isSaving = false, onConfirm = {}, onDismiss = {})
+            AddTracksDialog(availableTracks = tracks, isLoadingTracks = false, isSaving = false, onConfirm = { _, _ -> }, onDismiss = {})
         }
 
         composeTestRule.onNodeWithText("Neon Skyline").assertIsDisplayed()
@@ -43,7 +44,7 @@ class AddTracksDialogTest {
     @Test
     fun `selecting a track updates the selection count`() {
         composeTestRule.setContent {
-            AddTracksDialog(availableTracks = tracks, isLoadingTracks = false, isSaving = false, onConfirm = {}, onDismiss = {})
+            AddTracksDialog(availableTracks = tracks, isLoadingTracks = false, isSaving = false, onConfirm = { _, _ -> }, onDismiss = {})
         }
 
         composeTestRule.onNodeWithTag("add_tracks_dialog_track_t1").performClick()
@@ -59,14 +60,14 @@ class AddTracksDialogTest {
                 availableTracks = tracks,
                 isLoadingTracks = false,
                 isSaving = false,
-                onConfirm = { confirmedIds = it },
+                onConfirm = { selected, _ -> confirmedIds = selected.map { it.id } },
                 onDismiss = {},
             )
         }
 
         composeTestRule.onNodeWithTag("add_tracks_dialog_track_t1").performClick()
         composeTestRule.onNodeWithTag("add_tracks_dialog_track_t1").performClick()
-        composeTestRule.onNodeWithTag("add_tracks_dialog_confirm_button").performClick()
+        composeTestRule.onNodeWithTag("add_tracks_dialog_confirm_button").assertIsNotEnabled()
 
         assertEquals(null, confirmedIds)
     }
@@ -79,12 +80,12 @@ class AddTracksDialogTest {
                 availableTracks = tracks,
                 isLoadingTracks = false,
                 isSaving = false,
-                onConfirm = { confirmedIds = it },
+                onConfirm = { selected, _ -> confirmedIds = selected.map { it.id } },
                 onDismiss = {},
             )
         }
 
-        composeTestRule.onNodeWithTag("add_tracks_dialog_confirm_button").performClick()
+        composeTestRule.onNodeWithTag("add_tracks_dialog_confirm_button").assertIsNotEnabled()
 
         assertEquals(null, confirmedIds)
     }
@@ -97,7 +98,7 @@ class AddTracksDialogTest {
                 availableTracks = tracks,
                 isLoadingTracks = false,
                 isSaving = false,
-                onConfirm = { confirmedIds = it },
+                onConfirm = { selected, _ -> confirmedIds = selected.map { it.id } },
                 onDismiss = {},
             )
         }
@@ -119,7 +120,7 @@ class AddTracksDialogTest {
                 availableTracks = tracks,
                 isLoadingTracks = false,
                 isSaving = false,
-                onConfirm = { confirmCalled = true },
+                onConfirm = { _, _ -> confirmCalled = true },
                 onDismiss = { dismissCalled = true },
             )
         }
@@ -134,7 +135,7 @@ class AddTracksDialogTest {
     @Test
     fun `shows empty state when no tracks are available`() {
         composeTestRule.setContent {
-            AddTracksDialog(availableTracks = emptyList(), isLoadingTracks = false, isSaving = false, onConfirm = {}, onDismiss = {})
+            AddTracksDialog(availableTracks = emptyList(), isLoadingTracks = false, isSaving = false, onConfirm = { _, _ -> }, onDismiss = {})
         }
 
         composeTestRule.onNodeWithTag("add_tracks_dialog_empty").assertIsDisplayed()
@@ -144,9 +145,49 @@ class AddTracksDialogTest {
     @Test
     fun `shows loading indicator while tracks are being fetched`() {
         composeTestRule.setContent {
-            AddTracksDialog(availableTracks = emptyList(), isLoadingTracks = true, isSaving = false, onConfirm = {}, onDismiss = {})
+            AddTracksDialog(availableTracks = emptyList(), isLoadingTracks = true, isSaving = false, onConfirm = { _, _ -> }, onDismiss = {})
         }
 
         composeTestRule.onNodeWithTag("add_tracks_dialog_loading").assertIsDisplayed()
+    }
+
+    @Test fun busyAttemptPreventsDismissAndSecondAdmission() {
+        var calls = 0
+        var dismissed = false
+        var completion: ((org.michimusic.data.repository.UI9PlaylistEditResult) -> Boolean)? = null
+        composeTestRule.setContent {
+            AddTracksDialog(tracks, false, false, onConfirm = { _, done -> calls++; completion = done }, onDismiss = { dismissed = true })
+        }
+        composeTestRule.onNodeWithTag("add_tracks_dialog_track_t1").performClick()
+        composeTestRule.onNodeWithTag("add_tracks_dialog_confirm_button").performClick()
+        composeTestRule.onNodeWithTag("add_tracks_dialog_confirm_button").assertIsNotEnabled()
+        composeTestRule.runOnIdle { assertEquals(1, calls); assertFalse(dismissed); completion!!(org.michimusic.data.repository.UI9PlaylistEditResult.FAILED) }
+        composeTestRule.onNodeWithTag("ui9_append_error").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("add_tracks_dialog_confirm_button").assertIsNotEnabled()
+        composeTestRule.onNodeWithTag("add_tracks_dialog_track_t1").assertIsNotEnabled()
+        composeTestRule.runOnIdle { completion!!(org.michimusic.data.repository.UI9PlaylistEditResult.APPLIED); assertFalse(dismissed); assertEquals(1, calls) }
+        composeTestRule.onNodeWithContentDescription("Cerrar").performClick()
+        assertTrue(dismissed)
+    }
+    @Test fun missingAppendCallbackAllowsReviewEvenWhileExternalWriteIsBusy() {
+        var dismissed = false
+        val saving = androidx.compose.runtime.mutableStateOf(false)
+        lateinit var complete: (org.michimusic.data.repository.UI9PlaylistEditResult) -> Boolean
+        composeTestRule.setContent {
+            AddTracksDialog(tracks, false, saving.value,
+                onConfirm = { _, done -> complete = done; saving.value = true }, onDismiss = { dismissed = true })
+        }
+        composeTestRule.mainClock.autoAdvance = false
+        composeTestRule.onNodeWithTag("add_tracks_dialog_track_t1").performClick()
+        composeTestRule.mainClock.advanceTimeBy(100L)
+        composeTestRule.onNodeWithTag("add_tracks_dialog_confirm_button").performClick()
+        composeTestRule.mainClock.advanceTimeBy(100L)
+        composeTestRule.onNodeWithContentDescription("Cerrar").assertIsNotEnabled()
+        composeTestRule.mainClock.advanceTimeBy(UI9_MODAL_OUTCOME_TIMEOUT_MS + 100L)
+        composeTestRule.onNodeWithTag("ui9_append_error").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("add_tracks_dialog_confirm_button").assertIsNotEnabled()
+        composeTestRule.runOnIdle { assertFalse(complete(org.michimusic.data.repository.UI9PlaylistEditResult.APPLIED)) }
+        composeTestRule.onNodeWithContentDescription("Cerrar").performClick()
+        composeTestRule.runOnIdle { assertTrue(dismissed); assertTrue(saving.value) }
     }
 }

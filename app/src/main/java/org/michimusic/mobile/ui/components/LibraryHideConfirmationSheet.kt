@@ -5,6 +5,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.remember
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,10 +32,15 @@ fun LibraryHideConfirmationSheet(
     error: String?,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    canConfirm: Boolean = true,
+    canDismiss: () -> Boolean = { !busy },
 ) {
-    MichiBottomSheet(onDismissRequest = { if (!busy) onDismiss() }) {
+    val latestDismissAuthority = rememberUpdatedState(canDismiss)
+    val allowTransition = remember { { value: SheetValue -> value != SheetValue.Hidden || latestDismissAuthority.value() } }
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = allowTransition)
+    MichiBottomSheet(onDismissRequest = { if (latestDismissAuthority.value()) onDismiss() }, sheetState = sheet) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)
                 .testTag("library_hide_collection_confirm"),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -43,15 +54,17 @@ fun LibraryHideConfirmationSheet(
                 color = TextSecondary, style = MaterialTheme.typography.bodyMedium,
             )
             if (error != null) Text(error, color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.testTag("library_hide_collection_error"))
+                modifier = ui9LiveStatusModifier().testTag("library_hide_collection_error"))
             // Vertical actions stay readable at 320dp / 200% font scaling.
             AeroActionButton(
                 label = if (busy) "Guardando…" else "Quitar de Michi",
-                onClick = onConfirm, enabled = !busy && trackCount > 0,
+                onClick = onConfirm, enabled = canConfirm && !busy && trackCount > 0,
                 kind = AeroActionKind.Primary,
                 modifier = Modifier.fillMaxWidth(), testTag = "library_hide_collection_commit",
+                gestureIdentity = listOf(collectionLabel, trackCount),
             )
-            TextButton(onClick = onDismiss, enabled = !busy,
+            UI9ModalTextAction(identity = listOf(collectionLabel, trackCount, "cancel"),
+                onClick = { if (latestDismissAuthority.value()) onDismiss() }, enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                 Text("Cancelar", color = TextSecondary)
             }

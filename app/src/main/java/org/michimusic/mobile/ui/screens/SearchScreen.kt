@@ -1,5 +1,10 @@
 package org.michimusic.mobile.ui.screens
 
+import org.michimusic.mobile.ui.components.ui9RowClickable
+import org.michimusic.mobile.ui.components.UI9AnchoredLazyColumn
+import org.michimusic.mobile.ui.components.rememberUI9ScrollMemory
+import org.michimusic.mobile.ui.components.ui9StableKeys
+import org.michimusic.mobile.ui.components.ui9TrackScrollKeys
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -223,6 +228,13 @@ fun SearchScreen(
             rankedPlaylistSearch(playlistEntries, query)
         else emptyList()
     }
+
+    val searchScrollMemory = rememberUI9ScrollMemory("search:${query.length}:$query:${selectedFilter.name}")
+    val artistScrollKeys = remember(visibleArtists) { ui9StableKeys("search-artist", visibleArtists.map { it.artist }) }
+    val albumScrollKeys = remember(visibleAlbums) {
+        ui9StableKeys("search-album", visibleAlbums.map { "${it.artist.length}:${it.artist}${it.album}" })
+    }
+    val trackScrollKeys = remember(visibleTracks) { ui9TrackScrollKeys(visibleTracks.map { it.track }) }
 
     fun playQueueSafe(tracks: List<Track>, index: Int) {
         val validIndex = safeSearchQueueIndex(index, tracks.size) ?: return
@@ -516,7 +528,9 @@ fun SearchScreen(
                     if (visualPreferences.reducedMotion) resultReveal.snapTo(1f)
                     else resultReveal.animateTo(1f, tween(UI8VisualSpec.searchResultMillis))
                 }
-                LazyColumn(
+                UI9AnchoredLazyColumn(
+                    memory = searchScrollMemory,
+                    ready = !isSearching,
                     modifier = Modifier.fillMaxSize()
                         .graphicsLayer {
                             alpha = resultReveal.value
@@ -528,7 +542,7 @@ fun SearchScreen(
                 ) {
                     // Playlist IDs are live, stable navigation destinations.
                     if (visiblePlaylists.isNotEmpty()) {
-                        item {
+                        item(key = "search_playlists_heading") {
                             Text("Playlists", style = MichiTypography.sectionTitle,
                                 modifier = Modifier.testTag("search_playlists_heading"))
                         }
@@ -544,13 +558,14 @@ fun SearchScreen(
                     }
                     // 1. Artistas
                     if (visibleArtists.isNotEmpty()) {
-                        item {
+                        item(key = "search_artists_heading") {
                             Text(
                                 text = "Artistas",
                                 style = MichiTypography.sectionTitle,
                             )
                         }
-                        items(visibleArtists) { artist ->
+                        items(count = visibleArtists.size, key = { artistScrollKeys[it] }) { index ->
+                            val artist = visibleArtists[index]
                             ArtistSearchRow(
                                 artist = artist,
                                 onClick = {
@@ -562,13 +577,14 @@ fun SearchScreen(
 
                     // 2. Álbumes
                     if (visibleAlbums.isNotEmpty()) {
-                        item {
+                        item(key = "search_albums_heading") {
                             Text(
                                 text = "Álbumes",
                                 style = MichiTypography.sectionTitle,
                             )
                         }
-                        items(visibleAlbums) { album ->
+                        items(count = visibleAlbums.size, key = { albumScrollKeys[it] }) { index ->
+                            val album = visibleAlbums[index]
                             AlbumSearchRow(
                                 album = album,
                                 onClick = {
@@ -580,13 +596,14 @@ fun SearchScreen(
 
                     // 3. Canciones
                     if (visibleTracks.isNotEmpty()) {
-                        item {
+                        item(key = "search_tracks_heading") {
                             Text(
                                 text = "Canciones",
                                 style = MichiTypography.sectionTitle,
                             )
                         }
-                        items(visibleTracks) { item ->
+                        items(count = visibleTracks.size, key = { trackScrollKeys[it] }) { index ->
+                            val item = visibleTracks[index]
                             val activeTrack = presentation.currentTrack
                             val isAudioPlaying = presentation.isPlaying
                             val isPlayingThis = sameSearchTrackIdentity(activeTrack, item.track)
@@ -672,10 +689,11 @@ fun SearchScreen(
 
 @Composable
 private fun SearchPlaylistRow(playlist: SearchPlaylistEntry, onClick: () -> Unit) {
+    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf("search_playlist", playlist))
     AeroCard(
         modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
             .testTag("search_playlist_${playlist.id}"),
-        onClick = onClick,
+        onClick = guard.bind(onClick),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -717,7 +735,7 @@ private fun ArtistSearchRow(
     AeroCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .ui9RowClickable(listOf("search_artist", artist), onClick = onClick),
     ) {
         Row(
             modifier = Modifier
@@ -775,7 +793,7 @@ private fun AlbumSearchRow(
     AeroCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick),
+            .ui9RowClickable(listOf("search_album", album), onClick = onClick),
     ) {
         Row(
             modifier = Modifier
@@ -824,7 +842,7 @@ private fun TrackSearchRow(
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .ui9RowClickable(ui9RenderedTrackEvidence(track), onClick = onClick)
             .testTag("search_track_${track.id}"),
         backgroundColor = if (isPlayingThis) GlassFillHigh else GlassFillLow,
         borderColor = if (isPlayingThis) PrimaryPinkContainer.copy(alpha = 0.4f) else GlassBorderLow,
@@ -946,11 +964,14 @@ private fun ArtistDetailDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val revision = remember(artist.tracks) { Any() }
+                    val playGuard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(revision, "play"))
+                    val shuffleGuard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(revision, "shuffle"))
                     Button(
-                        onClick = onPlayAll,
+                        onClick = { playGuard.dispatch(onPlayAll) },
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp),
+                            .heightIn(min = 48.dp).then(playGuard.modifier),
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryPinkContainer),
                         shape = MichiShapes.sm,
                     ) {
@@ -960,10 +981,10 @@ private fun ArtistDetailDialog(
                     }
 
                     OutlinedButton(
-                        onClick = onShuffle,
+                        onClick = { shuffleGuard.dispatch(onShuffle) },
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp),
+                            .heightIn(min = 48.dp).then(shuffleGuard.modifier),
                         shape = MichiShapes.sm,
                     ) {
                         Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp), tint = PureWhite)
@@ -987,7 +1008,8 @@ private fun ArtistDetailDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(MichiShapes.xs)
-                                .clickable { onTrackClick(track) }
+                                .heightIn(min = 48.dp)
+                                .ui9RowClickable(ui9RenderedTrackEvidence(track)) { onTrackClick(track) }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1096,11 +1118,14 @@ private fun AlbumDetailDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val revision = remember(album.tracks) { Any() }
+                    val playGuard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(revision, "play"))
+                    val shuffleGuard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(revision, "shuffle"))
                     Button(
-                        onClick = onPlayAll,
+                        onClick = { playGuard.dispatch(onPlayAll) },
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp),
+                            .heightIn(min = 48.dp).then(playGuard.modifier),
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryPinkContainer),
                         shape = MichiShapes.sm,
                     ) {
@@ -1110,10 +1135,10 @@ private fun AlbumDetailDialog(
                     }
 
                     OutlinedButton(
-                        onClick = onShuffle,
+                        onClick = { shuffleGuard.dispatch(onShuffle) },
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 48.dp),
+                            .heightIn(min = 48.dp).then(shuffleGuard.modifier),
                         shape = MichiShapes.sm,
                     ) {
                         Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp), tint = PureWhite)
@@ -1137,7 +1162,8 @@ private fun AlbumDetailDialog(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(MichiShapes.xs)
-                                .clickable { onTrackClick(track) }
+                                .heightIn(min = 48.dp)
+                                .ui9RowClickable(ui9RenderedTrackEvidence(track)) { onTrackClick(track) }
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,

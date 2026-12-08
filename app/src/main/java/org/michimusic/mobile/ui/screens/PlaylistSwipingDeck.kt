@@ -4,8 +4,17 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import org.michimusic.mobile.ui.components.UI9DeckAxis
+import org.michimusic.mobile.ui.components.ui9DetectDeckDrag
+import org.michimusic.mobile.ui.components.ui9DeckActivationGuard
+import org.michimusic.mobile.ui.components.UI9DeckContentAdmission
+import org.michimusic.mobile.ui.components.LocalUI9TouchScope
+import org.michimusic.mobile.ui.components.ui9PlaylistSwipeAccepted
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -22,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -70,6 +78,10 @@ internal fun <T> PlaylistSwipingDeck(
     var offsetY by remember { mutableFloatStateOf(0f) }
     var settling by remember { mutableStateOf(false) }
     val latestSwipeEnabled by rememberUpdatedState(isSwipeEnabled)
+    var dragging by remember { mutableStateOf(false) }
+    var navigationRevision by remember { mutableStateOf(Any()) }
+    val latestIds by rememberUpdatedState(ids)
+    val latestMotion by rememberUpdatedState(LocalVisualPreferences.current.reducedMotion)
 
     LaunchedEffect(ids) {
         if (lastExternalIds != ids) {
@@ -77,6 +89,8 @@ internal fun <T> PlaylistSwipingDeck(
             // An obsolete animation must never rotate the new deck or leave it offset.
             activeSettleJob?.cancel()
             activeSettleJob = null
+            dragging = false
+            navigationRevision = Any()
             settling = false
             offsetX = 0f
             offsetY = 0f
@@ -98,19 +112,21 @@ internal fun <T> PlaylistSwipingDeck(
     // behind it. The size is read through onSizeChanged because a caller that
     // wraps the deck in a vertical scroll hands down an infinite maxHeight.
     var deckSize by remember { mutableStateOf(IntSize.Zero) }
-    Box(modifier = modifier.onSizeChanged { deckSize = it }) {
+    BoxWithConstraints(modifier = modifier) {
+    val boundedHeight = constraints.hasBoundedHeight
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
         val density = LocalDensity.current.density
         val widthPx = deckSize.width.toFloat().coerceAtLeast(1f)
         val heightPx = deckSize.height.toFloat().coerceAtLeast(1f)
         val visible = order.take(maxVisibleCards).filter { it in byKey }
 
-        fun settle(frontId: Any, commit: Boolean, backward: Boolean = false) {
-            if (settling) return
+        fun settle(frontId: Any, commit: Boolean, backward: Boolean = false, current: () -> Boolean = { true }) {
+            if (settling || latestIds != ids) return
             settling = true
             val vx = offsetX
             val vy = offsetY
             val acceptedCommit = commit && lastExternalIds == ids &&
-                PlaylistDeckPolicy.canAdvance(order, frontId, isSwipeEnabled)
+                PlaylistDeckPolicy.canAdvance(order, frontId, latestSwipeEnabled)
             // Assign the Job before it can run: reduced-motion completion can be immediate.
             val job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
@@ -138,11 +154,13 @@ internal fun <T> PlaylistSwipingDeck(
                     }
                     // The action can become disabled (e.g. playlist overflow menu opens)
                     // while the outgoing card is still animating. Recheck before commit.
-                    if (acceptedCommit && latestSwipeEnabled && lastExternalIds == ids &&
+                    if (acceptedCommit && current() && latestSwipeEnabled && latestIds == ids && lastExternalIds == ids &&
+                        latestMotion == reducedMotion && activeSettleJob === coroutineContext[Job] &&
                         PlaylistDeckPolicy.canAdvance(order, frontId, true)
                     ) {
                         val next = if (backward) PlaylistDeckPolicy.retreat(order, frontId, true)
                             else PlaylistDeckPolicy.advance(order, frontId, true)
+                        navigationRevision = Any()
                         order.clear()
                         order.addAll(next)
                         if (latestHapticsEnabled) {
@@ -163,19 +181,47 @@ internal fun <T> PlaylistSwipingDeck(
             job.start()
         }
 
+        Box(Modifier.fillMaxWidth().then(if (boundedHeight) Modifier.weight(1f, fill = false) else Modifier)
+            .onSizeChanged { deckSize = it }) {
         visible.asReversed().forEachIndexed { reverseIndex, id ->
             val position = visible.size - 1 - reverseIndex
             val item = byKey[id] ?: return@forEachIndexed
             androidx.compose.runtime.key(id) {
                 val isFront = position == 0
-                val canDrag = isFront && !settling && lastExternalIds == ids &&
-                    PlaylistDeckPolicy.canAdvance(order, id, isSwipeEnabled)
+                val cardNavigationRevision = navigationRevision
+                val touchScope = LocalUI9TouchScope.current
+                val gestureAuthority = org.michimusic.mobile.ui.components.rememberUI9GestureAuthority()
+                fun cardAllowed() = cardNavigationRevision === navigationRevision && isFront && !settling && !dragging && latestIds == ids &&
+                    lastExternalIds == ids && order.firstOrNull() == id
+                fun blockContact() = cardNavigationRevision !== navigationRevision || !isFront || settling || latestIds != ids ||
+                    lastExternalIds != ids || order.firstOrNull() != id
+                fun currentDrag() = cardNavigationRevision === navigationRevision && isFront && !settling && deckSize.width > 0 && deckSize.height > 0 &&
+                    latestIds == ids && lastExternalIds == ids && latestMotion == reducedMotion && PlaylistDeckPolicy.canAdvance(order, id, latestSwipeEnabled)
+                val canDrag = currentDrag()
                 val pull = (abs(offsetX) / widthPx).coerceIn(0f, 1f)
                 // Only the front card takes part in measurement; the cards behind it
                 // mirror the measured size instead of imposing one of their own.
                 val layer = Modifier
                     .then(if (isFront) Modifier.fillMaxWidth() else Modifier.matchParentSize())
                     .zIndex((maxVisibleCards - position).toFloat())
+                    .then(if (isFront) Modifier.pointerInput(id, ids, widthPx, heightPx, reducedMotion, gestureAuthority) {
+                        ui9DetectDeckDrag(UI9DeckAxis.HORIZONTAL, { currentDrag() && touchScope?.blocked != true }, gestureAuthority,
+                            onDragStart = { dragging = true },
+                            onDrag = { amount ->
+                                offsetX = (offsetX + amount).coerceIn(-widthPx * 1.4f, widthPx * 1.4f)
+                            },
+                            onDragEnd = { release ->
+                                dragging = false
+                                settle(id, ui9PlaylistSwipeAccepted(release, widthPx, heightPx, density), current = release::lifetimeCurrent)
+                            },
+                            onDragCancel = {
+                                dragging = false
+                                // A cancelled composition/list must not animate the new front.
+                                if (latestIds == ids && lastExternalIds == ids && !settling && order.firstOrNull() == id) settle(id, false)
+                                else if (!settling && latestIds == ids && order.firstOrNull() == id) { offsetX = 0f; offsetY = 0f }
+                            },
+                        )
+                    } else Modifier)
                     .graphicsLayer {
                         val depth = position.toFloat()
                         scaleX = 1f - depth * 0.055f + if (!isFront) pull * 0.01f else 0f
@@ -188,48 +234,53 @@ internal fun <T> PlaylistSwipingDeck(
                             (offsetX / widthPx).coerceIn(-1f, 1f) * 7f else 0f
                         cameraDistance = 12f * density
                     }
-                    .then(if (canDrag) Modifier.pointerInput(id, widthPx, heightPx) {
-                        // Do not steal vertical swipes from the scrollable playlist screen.
-                        // A click on Play/Options stays a click until horizontal slop wins.
-                        detectHorizontalDragGestures(
-                            onDragEnd = { settle(id, PlaylistDeckPolicy.shouldCommit(offsetX, 0f, widthPx, heightPx)) },
-                            onDragCancel = { settle(id, false) },
-                        ) { change, dragX ->
-                            change.consume()
-                            offsetX = (offsetX + dragX).coerceIn(-widthPx * 1.4f, widthPx * 1.4f)
-                        }
-                    } else Modifier)
-                    .then(if (isFront) Modifier
+                    .ui9DeckActivationGuard(blocked = ::blockContact, dragOwned = { isFront && dragging })
+                    .then(if (cardAllowed()) Modifier
                         .testTag("playlist_swiping_front")
                         .semantics {
                             stateDescription = "Playlist ${indexById[id] ?: 1} de ${ids.size}"
                             if (canDrag) customActions = listOf(
                                 CustomAccessibilityAction("Siguiente playlist") {
-                                    if (!latestSwipeEnabled || settling || lastExternalIds != ids ||
-                                        !PlaylistDeckPolicy.canAdvance(order, id, true)
-                                    ) false else { settle(id, true); true }
+                                    val current = gestureAuthority.captureLifetime()
+                                    if (dragging || !currentDrag() || !gestureAuthority.semantic() || current == null) false
+                                    else { settle(id, true, current = current); true }
                                 },
                                 CustomAccessibilityAction("Playlist anterior") {
-                                    if (!latestSwipeEnabled || settling || lastExternalIds != ids ||
-                                        !PlaylistDeckPolicy.canAdvance(order, id, true)
-                                    ) false else { settle(id, true, backward = true); true }
+                                    val current = gestureAuthority.captureLifetime()
+                                    if (dragging || !currentDrag() || !gestureAuthority.semantic() || current == null) false
+                                    else { settle(id, true, backward = true, current = current); true }
                                 },
                             )
                         }
-                        // Back cards are graphics only. Consume their taps at Initial pass
-                        // before child clickable modifiers can open the wrong playlist.
-                        else Modifier
-                            .pointerInput(id) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                                        event.changes.forEach { it.consume() }
-                                    }
-                                }
-                            }
-                            .clearAndSetSemantics { })
-                Box(modifier = layer) { cardContent(item) }
+                        // Rear and in-flight cards are not accessibility targets.
+                        else Modifier.clearAndSetSemantics { })
+                Box(modifier = layer) { UI9DeckContentAdmission(::cardAllowed) { cardContent(item) } }
             }
         }
+        }
+        // The extra drawing clearance separates the rear-card graphics from native hitboxes.
+        if (ids.size > 1) {
+            Spacer(Modifier.height(26.dp))
+            val front = order.firstOrNull()
+            val revision = navigationRevision
+            val authority = org.michimusic.mobile.ui.components.rememberUI9GestureAuthority()
+            if (front != null && front in ids) {
+                fun allowed() = revision === navigationRevision && lastExternalIds == ids &&
+                    latestMotion == reducedMotion && deckSize.width > 0 && deckSize.height > 0 &&
+                    org.michimusic.mobile.ui.components.ui9DeckNavigationCurrent(
+                        front, order.firstOrNull(), ids, latestIds, latestSwipeEnabled, dragging || settling)
+                fun navigate(backward: Boolean) {
+                    val live = authority.captureLifetime() ?: return
+                    if (allowed()) settle(front, true, backward = backward, current = live)
+                }
+                org.michimusic.mobile.ui.components.UI9DeckNavigationControls(
+                    identity = revision, position = indexById[front] ?: 1, count = ids.size,
+                    label = "Playlist", previousLabel = "Playlist anterior", nextLabel = "Siguiente playlist",
+                    enabled = allowed(), tag = "ui9_playlist_deck_nav",
+                    onPrevious = { navigate(true) }, onNext = { navigate(false) },
+                )
+            }
+        }
+    }
     }
 }

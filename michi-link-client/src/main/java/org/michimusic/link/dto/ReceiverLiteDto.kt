@@ -47,6 +47,7 @@ data class ReceiverSessionStateDto(
     val volume: Int = 70,
     val paused: Boolean = false,
     val effective: ReceiverSessionEffectiveDto? = null,
+    @kotlinx.serialization.Transient val ui9PausedObserved: Boolean? = null,
 )
 
 @Serializable

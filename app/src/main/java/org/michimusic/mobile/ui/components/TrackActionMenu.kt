@@ -3,6 +3,8 @@ package org.michimusic.mobile.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,6 +39,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -90,20 +94,58 @@ fun TrackActionBottomSheet(
     onHideSuccess: (() -> Unit)? = null,
     // Optional read-only load receipt for Android UI7 instrumented verification.
     onArtworkLoad: ((Boolean) -> Unit)? = null,
+    owner: Any? = null,
+    isCurrentOwner: () -> Boolean = { true },
 ) {
-    var confirmingHide by remember(track.id) { mutableStateOf(false) }
-    var hideBusy by remember(track.id) { mutableStateOf(false) }
-    var hideError by remember(track.id) { mutableStateOf<String?>(null) }
-    var showExtendedMetadata by remember(track.sourceId, track.id, track.filepath) { mutableStateOf(false) }
+    val identity = UI9ModalTrackIdentity(track.id, track.sourceId, track.source.name, track.filepath, track.size, track.contentHash)
+    val gate = remember(identity, owner) { UI9ModalGate() }
+    DisposableEffect(gate) { onDispose { gate.invalidate() } }
+    var confirmingHide by remember(gate) { mutableStateOf(false) }
+    var hideBusy by remember(gate) { mutableStateOf(false) }
+    var hideDeadline by remember(gate) { mutableStateOf<UI9ModalOutcomeDeadline?>(null) }
+    UI9ModalOutcomeDeadlineEffect(hideDeadline)
+    var consumed by remember(gate) { mutableStateOf(false) }
+    var hideError by remember(gate) { mutableStateOf<String?>(null) }
+    var showExtendedMetadata by remember(gate) { mutableStateOf(false) }
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    val latestHideSuccess by rememberUpdatedState(onHideSuccess)
+    val latestOwner by rememberUpdatedState(isCurrentOwner)
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val editorLauncher = LocalMetadataEditorLauncher.current
     val hideScope = rememberCoroutineScope()
+    val actionEnabled = !hideBusy && !consumed && !confirmingHide
+    fun finishAction(dismissFirst: Boolean = false, action: () -> Unit) {
+        if (!latestOwner() || confirmingHide || !gate.tryClose()) return
+        consumed = true
+        if (dismissFirst) {
+            focusManager.clearFocus(force = true)
+            latestDismiss()
+            action()
+        } else {
+            try { action() } finally { latestDismiss() }
+        }
+    }
+    val confirmSheetChange = remember(gate) {
+        { value: androidx.compose.material3.SheetValue ->
+            value != androidx.compose.material3.SheetValue.Hidden || !gate.isBusy
+        }
+    }
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true, confirmValueChange = confirmSheetChange,
+    )
+    androidx.compose.runtime.key(gate) {
     org.michimusic.mobile.ui.components.premium.MichiBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (latestOwner() && gate.tryClose()) { consumed = true; latestDismiss() }
+        },
+        sheetState = sheetState,
     ) {
+        val admitOutcome = rememberUI9OutcomeAdmission()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("track_action_sheet")
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 8.dp),
         ) {
             // Header: Track preview
@@ -150,47 +192,37 @@ fun TrackActionBottomSheet(
             TrackActionMenuItem(
                 icon = Icons.Default.PlayArrow,
                 title = "Reproducir ahora",
-                onClick = {
-                    onPlayNow()
-                    onDismiss()
-                },
+                enabled = actionEnabled,
+                onClick = { finishAction(action = onPlayNow) },
             )
 
             TrackActionMenuItem(
                 icon = Icons.AutoMirrored.Filled.PlaylistPlay,
                 title = "Reproducir siguiente",
-                onClick = {
-                    onPlayNext()
-                    onDismiss()
-                },
+                enabled = actionEnabled,
+                onClick = { finishAction(action = onPlayNext) },
             )
 
             TrackActionMenuItem(
                 icon = Icons.AutoMirrored.Filled.QueueMusic,
                 title = "Añadir a la cola",
-                onClick = {
-                    onAddToQueue()
-                    onDismiss()
-                },
+                enabled = actionEnabled,
+                onClick = { finishAction(action = onAddToQueue) },
             )
 
             TrackActionMenuItem(
                 icon = Icons.AutoMirrored.Filled.PlaylistAdd,
                 title = "Añadir a playlist",
-                onClick = {
-                    onAddToPlaylist()
-                    onDismiss()
-                },
+                enabled = actionEnabled,
+                onClick = { finishAction(action = onAddToPlaylist) },
             )
 
             TrackActionMenuItem(
                 icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                 title = if (isFavorite) "Quitar de favoritos" else "Añadir a favoritos",
                 tint = if (isFavorite) PrimaryPink else PureWhite,
-                onClick = {
-                    onToggleFavorite()
-                    onDismiss()
-                },
+                enabled = actionEnabled,
+                onClick = { finishAction(action = onToggleFavorite) },
             )
 
             if (onViewSignalTruth != null) {
@@ -198,10 +230,8 @@ fun TrackActionBottomSheet(
                     icon = Icons.Default.GraphicEq,
                     title = "Cadena de audio y señal (Signal Truth)",
                     tint = TertiaryCyan,
-                    onClick = {
-                        onViewSignalTruth()
-                        onDismiss()
-                    },
+                    enabled = actionEnabled,
+                    onClick = { finishAction(action = onViewSignalTruth) },
                 )
             }
 
@@ -216,17 +246,19 @@ fun TrackActionBottomSheet(
                     tint = TextSecondary,
                     highlight = false,
                     testTag = "track_menu_edit_metadata",
+                    enabled = actionEnabled,
                     onClick = {
-                        onDismiss()
-                        editorLauncher(
-                            org.michimusic.mobile.ui.metadata.MetadataEditorLaunchRequest(
-                                sourceId = track.sourceId,
-                                trackId = track.id,
-                                trackUri = track.filepath,
-                                expectedSize = track.size,
-                                origin = org.michimusic.mobile.ui.metadata.MetadataEditorOrigin.TRACK_MENU,
+                        finishAction(dismissFirst = true) {
+                            editorLauncher(
+                                org.michimusic.mobile.ui.metadata.MetadataEditorLaunchRequest(
+                                    sourceId = track.sourceId,
+                                    trackId = track.id,
+                                    trackUri = track.filepath,
+                                    expectedSize = track.size,
+                                    origin = org.michimusic.mobile.ui.metadata.MetadataEditorOrigin.TRACK_MENU,
+                                )
                             )
-                        )
+                        }
                     },
                 )
                 TrackActionMenuItem(
@@ -234,9 +266,10 @@ fun TrackActionBottomSheet(
                     title = if (showExtendedMetadata) "Ocultar información del archivo"
                         else "Ver información del archivo",
                     tint = TertiaryCyan,
-                    onClick = { showExtendedMetadata = !showExtendedMetadata },
+                    enabled = actionEnabled,
+                    onClick = { if (gate.isOpen && !confirmingHide) showExtendedMetadata = !showExtendedMetadata },
                 )
-                if (showExtendedMetadata) TrackExtendedMetadataDetails(track)
+                if (showExtendedMetadata && actionEnabled) TrackExtendedMetadataDetails(track)
             }
 
             if (onHideFromLibrary != null) {
@@ -245,7 +278,13 @@ fun TrackActionBottomSheet(
                         icon = Icons.Default.VisibilityOff,
                         title = "Quitar de biblioteca",
                         tint = TextSecondary,
-                        onClick = { confirmingHide = true },
+                        enabled = actionEnabled,
+                        onClick = {
+                            if (gate.isOpen) {
+                                showExtendedMetadata = false
+                                confirmingHide = true
+                            }
+                        },
                     )
                 } else {
                     Text("Quitar de biblioteca", color = PureWhite,
@@ -256,37 +295,63 @@ fun TrackActionBottomSheet(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall)
                     // 320dp and large font: controls stack instead of compressing the labels.
-                    TextButton(
+                    UI9ModalTextAction(identity = listOf(gate, "hide"),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        enabled = !hideBusy,
+                        enabled = !hideBusy && !consumed && gate.isOpen,
                         onClick = {
-                            hideBusy = true
-                            hideScope.launch {
-                                try {
-                                    when (val result = onHideFromLibrary()) {
-                                        org.michimusic.data.repository.LocalVisibilityResult.Hidden -> {
-                                            onHideSuccess?.invoke()
-                                            onDismiss()
-                                        }
-                                        is org.michimusic.data.repository.LocalVisibilityResult.Rejected ->
-                                            hideError = result.message
-                                        else -> hideError = "La canción ya no estaba oculta. Vuelve a Biblioteca."
+                            val attempt = if (confirmingHide && latestOwner()) gate.begin() else null
+                            if (attempt != null) {
+                                val outcomeFeedback = admitOutcome()
+                                hideBusy = true
+                                hideError = null
+                                fun uncertain() {
+                                    if (gate.finishUncertain(attempt, latestOwner())) {
+                                        hideDeadline = null
+                                        hideBusy = false
+                                        outcomeFeedback(null)
+                                        hideError = "No se pudo verificar el cambio. Cierra y revisa Biblioteca antes de repetirlo."
                                     }
-                                } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                                catch (_: Exception) { hideError = "No se pudo ocultar la canción." }
-                                finally { hideBusy = false }
+                                }
+                                hideDeadline = UI9ModalOutcomeDeadline(::uncertain)
+                                hideScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                    val result = try { onHideFromLibrary() }
+                                    catch (cancel: kotlinx.coroutines.CancellationException) { uncertain(); throw cancel }
+                                    catch (_: Exception) { uncertain(); return@launch }
+                                    try {
+                                        if (result == org.michimusic.data.repository.LocalVisibilityResult.Hidden) {
+                                            if (latestOwner() && gate.finish(attempt, success = true)) {
+                                                hideDeadline = null
+                                                hideBusy = false
+                                                consumed = true
+                                                outcomeFeedback(org.michimusic.mobile.playback.UI9ResultFeedback.CONFIRMED)
+                                                try { latestHideSuccess?.invoke() } finally { latestDismiss() }
+                                            }
+                                        } else if (result is org.michimusic.data.repository.LocalVisibilityResult.Rejected) {
+                                            if (gate.finish(attempt, success = false, ownerCurrent = latestOwner())) {
+                                                hideDeadline = null
+                                                hideBusy = false
+                                                outcomeFeedback(org.michimusic.mobile.playback.UI9ResultFeedback.REJECTED)
+                                                hideError = result.message
+                                            }
+                                        } else uncertain()
+                                    } finally { uncertain() }
+                                }
                             }
                         },
                     ) { Text(if (hideBusy) "Guardando…" else "Quitar de Michi") }
-                    TextButton(
+                    UI9ModalTextAction(identity = listOf(gate, "cancel_hide"),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        enabled = !hideBusy,
-                        onClick = { confirmingHide = false; hideError = null },
+                        enabled = !hideBusy && !consumed,
+                        onClick = {
+                            if (gate.isOpen) { confirmingHide = false; hideError = null }
+                            else if (gate.tryClose(latestOwner())) { consumed = true; latestDismiss() }
+                        },
                     ) { Text("Cancelar") }
                 }
             }
             Spacer(Modifier.height(32.dp))
         }
+    }
     }
 }
 
@@ -297,17 +362,18 @@ private fun TrackActionMenuItem(
     tint: androidx.compose.ui.graphics.Color = PureWhite,
     highlight: Boolean = false,
     testTag: String? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(8.dp))
             .then(if (highlight) Modifier.background(PrimaryPink.copy(alpha = 0.14f)) else Modifier)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .ui9RowClickable(identity = listOf(title, testTag), enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -341,15 +407,33 @@ fun AddToPlaylistDialog(
     onDismiss: () -> Unit,
     playlistRepo: PlaylistRepository = koinInject(),
     onSuccess: (() -> Unit)? = null,
+    owner: Any? = null,
+    isCurrentOwner: () -> Boolean = { true },
+    isSelectionCurrent: () -> Boolean = { true },
+    dialogTag: String = "add_to_playlist_dialog",
 ) {
+    val identities = tracks.map { UI9ModalTrackIdentity(it.id, it.sourceId, it.source.name, it.filepath, it.size, it.contentHash) }
+    val gate = remember(identities, playlistRepo, owner) { UI9ModalGate() }
+    DisposableEffect(gate) { onDispose { gate.invalidate() } }
     val coroutineScope = rememberCoroutineScope()
     val playlists by playlistRepo.observePlaylists().collectAsStateWithLifecycle(initialValue = emptyList())
-    var isAdding by remember { mutableStateOf(false) }
-    var addError by remember { mutableStateOf<String?>(null) }
+    val latestPlaylists by rememberUpdatedState(playlists)
+    val latestDismiss by rememberUpdatedState(onDismiss)
+    val latestSuccess by rememberUpdatedState(onSuccess)
+    val latestOwner by rememberUpdatedState(isCurrentOwner)
+    val latestSelection by rememberUpdatedState(isSelectionCurrent)
+    val feedbackContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    var isAdding by remember(gate) { mutableStateOf(false) }
+    var addDeadline by remember(gate) { mutableStateOf<UI9ModalOutcomeDeadline?>(null) }
+    UI9ModalOutcomeDeadlineEffect(addDeadline)
+    var consumed by remember(gate) { mutableStateOf(false) }
+    var addError by remember(gate) { mutableStateOf<String?>(null) }
+    val selection = tracks.map(org.michimusic.data.repository.UI9PlaylistTrackEvidence.Companion::capture)
+    fun dismiss() { if (latestOwner() && gate.tryClose()) { consumed = true; latestDismiss() } }
 
-    Dialog(onDismissRequest = {
-        if (!isAdding) onDismiss()
-    }) {
+    androidx.compose.runtime.key(gate) {
+    UI9ScopedDialog(onDismissRequest = { dismiss() }) {
+        val admitOutcome = rememberUI9OutcomeAdmission()
         // Same smoked floating material as other Aero dialogs; no independent
         // opaque popup skin or additional nested framing.
         AeroSurface(
@@ -357,12 +441,10 @@ fun AddToPlaylistDialog(
             finish = AeroFinish.Smoked,
             shape = RoundedCornerShape(20.dp),
             borderStroke = BorderStroke(1.dp, GlassBorderHigh),
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(16.dp).testTag(dialogTag),
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            UI9ModalListViewport(listTag = "ui9_context_playlist_list", header = {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "Añadir a playlist",
                     style = MaterialTheme.typography.titleMedium,
@@ -385,10 +467,25 @@ fun AddToPlaylistDialog(
                         text = addError.orEmpty(),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
+                        modifier = ui9LiveStatusModifier(),
                     )
                 }
-
+                }
+            }, footer = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    UI9ModalTextAction(identity = listOf(gate, "cancel_add"),
+                        onClick = { dismiss() },
+                        enabled = !isAdding && !consumed,
+                    ) {
+                        Text(text = "Cancelar", color = TextSecondary)
+                    }
+                }
+            }) {
                 if (isAdding) {
+                    item(key = "ui9_append_pending") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -408,52 +505,72 @@ fun AddToPlaylistDialog(
                             color = TextSecondary,
                         )
                     }
+                    }
                 } else if (playlists.isEmpty()) {
-                    Text(
+                    item(key = "ui9_append_empty") { Text(
                         text = "No tienes playlists creadas.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextMuted,
                         modifier = Modifier.padding(vertical = 12.dp),
-                    )
+                    ) }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height((playlists.size * 56).coerceAtMost(240).dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        items(playlists, key = { it.id }) { pl ->
+                        items(playlists, key = { "playlist:${it.id}" }) { pl ->
+                            val playlistIdentity = listOf(pl.id, pl.sourceId, pl.name, pl.trackCount, pl.trackIds.toList())
+                            val guard = rememberUI9RowGuard(listOf(gate, playlistIdentity), !isAdding && !consumed && gate.isOpen)
                             AeroCard(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                                 finish = AeroFinish.Plain,
-                                onClick = {
-                                    if (!isAdding) {
+                                onClick = guard.bind {
+                                    val current = latestPlaylists.filter { it.id == pl.id }.singleOrNull()
+                                    val valid = latestOwner() && latestSelection() && selection.isNotEmpty() && current != null &&
+                                        selection.all { it.valid() } &&
+                                        listOf(current.id, current.sourceId, current.name, current.trackCount, current.trackIds) == playlistIdentity
+                                    if (!valid && latestOwner() && gate.isOpen) {
+                                        addError = "La selección o la playlist ya no es verificable. Vuelve a abrir el menú."
+                                        admitOutcome()(org.michimusic.mobile.playback.UI9ResultFeedback.REJECTED)
+                                    }
+                                    val attempt = if (valid) gate.begin() else null
+                                    if (attempt != null) {
+                                        val outcomeFeedback = admitOutcome()
                                         isAdding = true
                                         addError = null
-                                        coroutineScope.launch {
-                                            try {
-                                                val result = playlistRepo.addTracksToPlaylist(pl.id, tracks.map { it.id })
-                                                if (result is PlaylistRepository.PlaylistAddResult.Success) {
-                                                    if (result.addedCount > 0) {
-                                                        onSuccess?.invoke()
-                                                        onDismiss()
-                                                    } else {
-                                                        addError = if (tracks.size == 1) {
-                                                            "La canción ya estaba en esta playlist"
-                                                        } else {
-                                                            "Las canciones ya estaban en esta playlist"
-                                                        }
-                                                    }
-                                                } else {
-                                                    addError = "No se pudieron añadir las canciones a la playlist"
-                                                }
-                                            } catch (c: kotlinx.coroutines.CancellationException) {
-                                                throw c
-                                            } catch (e: Exception) {
-                                                addError = "Error al añadir a playlist: ${e.message}"
-                                            } finally {
+                                        fun uncertain() {
+                                            if (gate.finishUncertain(attempt, latestOwner())) {
+                                                addDeadline = null
                                                 isAdding = false
+                                                outcomeFeedback(null)
+                                                addError = "No se pudo verificar el resultado. Cierra y revisa la playlist antes de repetirlo."
                                             }
+                                        }
+                                        addDeadline = UI9ModalOutcomeDeadline(::uncertain)
+                                        coroutineScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                            val result = try {
+                                                val expected = org.michimusic.data.repository.UI9PlaylistEditSnapshot(pl.id, pl.name, pl.trackCount, pl.trackIds)
+                                                playlistRepo.editConfirmed(expected, org.michimusic.data.repository.UI9PlaylistEdit.Append(selection))
+                                            } catch (c: kotlinx.coroutines.CancellationException) { uncertain(); throw c }
+                                            catch (_: Exception) { uncertain(); return@launch }
+                                            try {
+                                                if (result == org.michimusic.data.repository.UI9PlaylistEditResult.APPLIED) {
+                                                    if (latestOwner() && gate.finish(attempt, true)) {
+                                                        addDeadline = null
+                                                        isAdding = false
+                                                        consumed = true
+                                                        outcomeFeedback(org.michimusic.mobile.playback.UI9ResultFeedback.CONFIRMED)
+                                                        try {
+                                                            val success = latestSuccess
+                                                            if (success != null) success() else android.widget.Toast.makeText(feedbackContext,
+                                                                "Canciones añadidas a playlist", android.widget.Toast.LENGTH_SHORT).show()
+                                                        } finally { latestDismiss() }
+                                                    }
+                                                } else if (result == org.michimusic.data.repository.UI9PlaylistEditResult.FAILED) {
+                                                    uncertain()
+                                                } else if (gate.finish(attempt, false, latestOwner())) {
+                                                    addDeadline = null
+                                                    isAdding = false
+                                                    outcomeFeedback(org.michimusic.mobile.playback.UI9ResultFeedback.REJECTED)
+                                                    addError = "La selección o la playlist cambió, o contiene canciones ya presentes. Revisa antes de añadir."
+                                                }
+                                            } finally { uncertain() }
                                         }
                                     }
                                 },
@@ -463,10 +580,11 @@ fun AddToPlaylistDialog(
                                         .fillMaxWidth()
                                         .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
                                         text = pl.name,
+                                        modifier = Modifier.weight(1f),
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = PureWhite,
@@ -479,21 +597,9 @@ fun AddToPlaylistDialog(
                                 }
                             }
                         }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(
-                        onClick = onDismiss,
-                        enabled = !isAdding,
-                    ) {
-                        Text(text = "Cancelar", color = TextSecondary)
-                    }
                 }
             }
         }
+    }
     }
 }

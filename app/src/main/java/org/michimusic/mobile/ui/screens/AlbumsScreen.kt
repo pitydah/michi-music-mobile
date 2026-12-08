@@ -1,5 +1,11 @@
 package org.michimusic.mobile.ui.screens
 
+import org.michimusic.mobile.ui.components.ui9RowClickable
+import org.michimusic.mobile.ui.components.UI9AnchoredLazyColumn
+import org.michimusic.mobile.ui.components.rememberUI9ScrollMemory
+import org.michimusic.mobile.ui.components.rememberUI9AnchoredGridState
+import org.michimusic.mobile.ui.components.ui9AlbumScrollKeys
+import org.michimusic.mobile.ui.components.ui9TrackScrollKeys
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -171,11 +177,15 @@ fun AlbumsScreen(
     }
 
     val audioController: AudioController = koinInject()
-    val sessionState by sessionManager.sessionState.collectAsStateWithLifecycle()
-    val playerState by audioController.state.collectAsStateWithLifecycle()
-    val presentation = resolvePlaybackPresentation(sessionState, playerState)
-    val currentTrack = presentation.currentTrack
-    val isPlaying = presentation.isPlaying
+    val sessionState = sessionManager.sessionState.collectAsStateWithLifecycle()
+    val playerState = audioController.state.collectAsStateWithLifecycle()
+    // Observe just the fields rendered by this collection. Progress ticks must not
+    // invalidate the complete library layout or its expensive derived collections.
+    val marker by org.michimusic.mobile.ui.components.rememberUI9CollectionProjection(sessionState, playerState) { session, local ->
+        val playback = resolvePlaybackPresentation(session, local)
+        playback.currentTrack to playback.isPlaying
+    }
+    val (currentTrack, isPlaying) = marker
 
     fun playQueueSafe(tracks: List<Track>, index: Int) {
         sessionManager.playQueue(tracks, index)
@@ -219,15 +229,17 @@ fun AlbumsScreen(
     // Keep genre exploration state while switching Biblioteca tabs, but reset it
     // when the owning library scope changes (never bleed another owner's state).
     val genreViewState = key(activeScope) { androidx.compose.runtime.saveable.rememberSaveableStateHolder() }
-    // A library change must never inherit another scope's scroll index.
-    val albumGridState = key(activeScope) { rememberLazyGridState() }
-    val albumListState = key(activeScope) { rememberLazyListState() }
+    // Separate anchors for each view; changing the owning library resets them.
+    val albumGridMemory = rememberUI9ScrollMemory("library:album-grid:$activeScope")
+    val albumListMemory = rememberUI9ScrollMemory("library:album-list:$activeScope")
+    val songMemory = rememberUI9ScrollMemory("library:songs:$activeScope:$selectedFilter")
     var selectedAlbumId by rememberSaveable(activeScope) { mutableStateOf<String?>(null) }
     var selectedAlbumContinuityKey by rememberSaveable(activeScope) { mutableStateOf<String?>(null) }
+    val coverFlowMemory = rememberUI9ScrollMemory("library:coverflow:$activeScope:$selectedAlbumId")
 
-    var albumToAddToPlaylist by remember { mutableStateOf<org.michimusic.data.repository.LocalMediaRepository.LocalAlbum?>(null) }
-    var selectedTrackForMenu by remember { mutableStateOf<Track?>(null) }
-    var trackToAddToPlaylist by remember { mutableStateOf<Track?>(null) }
+    var albumToAddToPlaylist by remember(activeScope, selectedTab) { mutableStateOf<UI9AlbumAppendRequest?>(null) }
+    var selectedTrackForMenu by remember(activeScope, selectedTab, selectedFilter) { mutableStateOf<org.michimusic.mobile.ui.components.UI9MenuLease<Track>?>(null) }
+    var trackToAddToPlaylist by remember(activeScope, selectedTab, selectedFilter) { mutableStateOf<org.michimusic.mobile.ui.components.UI9MenuLease<Track>?>(null) }
     val rootAuthority: org.michimusic.mobile.library.MusicRootAuthority = koinInject()
     val favoritesRepo: FavoritesRepository = koinInject()
     val favoriteIds by favoritesRepo.observeFavoriteTrackIds().collectAsStateWithLifecycle(initialValue = emptySet())
@@ -260,6 +272,20 @@ fun AlbumsScreen(
 
     val scopedAlbums = scopedArtistCollection?.takeIf { it.ready }?.albums.orEmpty()
     val identityCounts = remember(scopedAlbums, activeScope) { albumNavigationIdentityCounts(scopedAlbums, activeScope) }
+    val albumScrollKeys = remember(scopedAlbums, activeScope) { ui9AlbumScrollKeys(scopedAlbums, activeScope) }
+    val liveAppendAlbums by androidx.compose.runtime.rememberUpdatedState(scopedAlbums)
+    val liveAppendPlayable by androidx.compose.runtime.rememberUpdatedState(scopedArtistCollection?.playableTrackIds.orEmpty())
+    fun albumAppendCurrent(request: UI9AlbumAppendRequest): Boolean {
+        if (libraryScopeStore.activeScope.value != activeScope || request.scopeGeneration != rootAuthority.revision.value) return false
+        val album = liveAppendAlbums.singleOrNull { it.album.id == request.albumKey } ?: return false
+        return request.matches(album.album.id, canonicalPlayableAlbumTracks(album.tracks, liveAppendPlayable))
+    }
+    fun openAlbumAppend(key: String, rendered: List<Track>) {
+        if (albumToAddToPlaylist != null) return
+        val request = UI9AlbumAppendRequest(key, rendered, rootAuthority.revision.value)
+        if (albumAppendCurrent(request)) albumToAddToPlaylist = request
+        else android.widget.Toast.makeText(context, "El álbum cambió o no se puede verificar", android.widget.Toast.LENGTH_SHORT).show()
+    }
     // Ambiguous duplicate identities fail closed: a carousel selection must always
     // map back to exactly one album and must never persist an index as identity.
     val coverFlowPresentation = remember(scopedAlbums, activeScope) {
@@ -295,6 +321,18 @@ fun AlbumsScreen(
                 LibraryFilter.DOWNLOADED -> track.id in downloadedTrackIds
             }
         }
+    }
+
+    val songScrollKeys = remember(filteredTracks) { ui9TrackScrollKeys(filteredTracks) }
+    val latestFiltered by androidx.compose.runtime.rememberUpdatedState(filteredTracks)
+    fun menuTrack(expected: Track): Track? = latestFiltered.singleOrNull {
+        ui9RenderedTrackEvidence(it) == ui9RenderedTrackEvidence(expected)
+    }
+    LaunchedEffect(filteredTracks, selectedTrackForMenu, trackToAddToPlaylist) {
+        val menu = selectedTrackForMenu
+        if (menu != null && menuTrack(menu.identity) == null && selectedTrackForMenu === menu) selectedTrackForMenu = null
+        val picker = trackToAddToPlaylist
+        if (picker != null && menuTrack(picker.identity) == null && trackToAddToPlaylist === picker) trackToAddToPlaylist = null
     }
 
     Box(
@@ -551,7 +589,9 @@ fun AlbumsScreen(
             } else {
                 when (selectedTab) {
                     LibraryTab.SONGS -> {
-                        LazyColumn(
+                        UI9AnchoredLazyColumn(
+                            memory = songMemory,
+                            ready = !isLoading && filteredTracks.isNotEmpty(),
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(start = 20.dp, end = 12.dp, bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -574,17 +614,16 @@ fun AlbumsScreen(
                                     }
                                 }
                             }
-                            items(filteredTracks, key = { it.id }) { track ->
-                                val isCurrent = currentTrack?.id == track.id
+                            itemsIndexed(filteredTracks, key = { index, _ -> songScrollKeys[index] }) { index, track ->
+                                val isCurrent = sameSearchTrackIdentity(currentTrack, track)
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(MichiShapes.sm)
                                         .background(if (isCurrent) TertiaryCyan.copy(alpha = 0.075f) else androidx.compose.ui.graphics.Color.Transparent)
-                                        .clickable(role = Role.Button) {
-                                            // The list can change under an open row; a -1 coerced to 0
-                                            // would play the first track instead of the tapped one.
-                                            indexOfTrackOrNull(filteredTracks, track.id)?.let { idx ->
+                                        .ui9RowClickable(listOf(activeScope, songScrollKeys[index], ui9RenderedTrackEvidence(track)), role = Role.Button) {
+                                            // Resolve the tapped source/file, not the first matching ID.
+                                            indexOfTrackOrNull(filteredTracks, track)?.let { idx ->
                                                 playQueueSafe(filteredTracks, idx)
                                             }
                                         },
@@ -636,7 +675,9 @@ fun AlbumsScreen(
                                         MichiIconAction(
                                             icon = Icons.Default.MoreVert,
                                             contentDescription = "Opciones para ${track.title}",
-                                            onClick = { selectedTrackForMenu = track },
+                                            gestureIdentity = listOf(activeScope, ui9RenderedTrackEvidence(track)),
+                                            metadataFocusKey = org.michimusic.mobile.navigation.ui9MetadataFocusKey(track, listOf("songs", activeScope)),
+                                            onClick = { menuTrack(track)?.let { selectedTrackForMenu = org.michimusic.mobile.ui.components.ui9OpenMenu(selectedTrackForMenu, it) } },
                                             tint = TextSecondary,
                                             iconSize = 20.dp,
                                             minTargetSize = MichiSpacing.minTouchTarget,
@@ -704,7 +745,7 @@ fun AlbumsScreen(
                                         scope = activeScope,
                                         onOpenAlbum = onNavigateToAlbum,
                                         modifier = Modifier.fillMaxSize(),
-                                        state = albumGridState,
+                                        state = rememberUI9AnchoredGridState(albumGridMemory, albumScrollKeys),
                                     )
                                 },
                                 cardsContent = {
@@ -805,7 +846,7 @@ fun AlbumsScreen(
                                                         playQueueSafe(playableAlbumTracks.shuffled(), 0)
                                                     }
                                                 },
-                                                onAddToPlaylist = { albumToAddToPlaylist = currentAlbum },
+                                                onAddToPlaylist = { openAlbumAppend(currentAlbum.album.id, playableAlbumTracks) },
                                             )
                                         }
                                         Spacer(Modifier.height(12.dp))
@@ -838,12 +879,12 @@ fun AlbumsScreen(
                                         )
                                     } ?: emptyList()
                                 }
-                                val coverFlowScrollState = rememberLazyListState()
-                                LaunchedEffect(selectedAlbumId, activeScope) {
-                                    coverFlowScrollState.scrollToItem(0)
+                                val coverFlowTrackKeys = remember(currentPresentation) {
+                                    ui9TrackScrollKeys(currentPresentation?.tracks.orEmpty().map { it.track })
                                 }
-                                LazyColumn(
-                                    state = coverFlowScrollState,
+                                UI9AnchoredLazyColumn(
+                                    memory = coverFlowMemory,
+                                    ready = currentAlbum != null,
                                     modifier = Modifier.fillMaxSize().testTag("coverflow_page_scroll"),
                                     contentPadding = PaddingValues(bottom = 24.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -866,11 +907,8 @@ fun AlbumsScreen(
                                             selectedAlbumId = selection?.id
                                             selectedAlbumContinuityKey = selection?.continuityKey
                                         },
-                                        onAlbumClick = { index ->
-                                            val selected = coverFlowAlbums.getOrNull(index)
-                                            if (selected != null && identityCounts[selected.id] == 1) {
-                                                onNavigateToAlbum(selected.id)
-                                            }
+                                        onAlbumClickById = { id ->
+                                            if (identityCounts[id] == 1) onNavigateToAlbum(id)
                                         },
                                         modifier = Modifier.fillMaxSize(),
                                     )
@@ -942,7 +980,7 @@ fun AlbumsScreen(
                                                     playQueueSafe(playableAlbumTracks.shuffled(), 0)
                                                 }
                                             },
-                                            onAddToPlaylist = { albumToAddToPlaylist = currentAlbum },
+                                            onAddToPlaylist = { openAlbumAppend(currentAlbum.album.id, playableAlbumTracks) },
                                         )
                                     }
 
@@ -958,11 +996,11 @@ fun AlbumsScreen(
                                     if (currentPresentation != null) {
                                         itemsIndexed(
                                             currentPresentation.tracks,
-                                            key = { _, presented -> presented.track.id },
+                                            key = { index, _ -> coverFlowTrackKeys[index] },
                                         ) { index, presented ->
                                             val track = presented.track
                                             val available = track.id in scopedArtistCollection.playableTrackIds
-                                            val isCurrentPlaying = presentation.currentTrack?.id == track.id
+                                            val isCurrentPlaying = sameSearchTrackIdentity(currentTrack, track)
                                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                                 val disc = presented.position?.discNumber
                                                 val previousDisc = currentPresentation.tracks
@@ -979,9 +1017,11 @@ fun AlbumsScreen(
                                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)
                                                         .clip(MichiShapes.sm)
                                                         .heightIn(min = 52.dp).background(GlassFillLow, MichiShapes.sm)
-                                                        .clickable(enabled = available) {
-                                                            val exact = playableAlbumTracks.indexOfFirst { it.id == track.id }
-                                                            if (exact >= 0) playQueueSafe(playableAlbumTracks, exact)
+                                                        .ui9RowClickable(listOf(activeScope, coverFlowTrackKeys[index],
+                                                            ui9RenderedTrackEvidence(track)), enabled = available) {
+                                                            indexOfTrackOrNull(playableAlbumTracks, track)?.let { exact ->
+                                                                playQueueSafe(playableAlbumTracks, exact)
+                                                            }
                                                         }.padding(horizontal = 12.dp, vertical = 8.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                 ) {
@@ -1029,13 +1069,13 @@ fun AlbumsScreen(
                             }
                                 },
                                 listContent = {
-                            LazyColumn(
-                                state = albumListState,
+                            UI9AnchoredLazyColumn(
+                                memory = albumListMemory,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                itemsIndexed(scopedAlbums, key = { index, group -> "${albumNavigationIdentity(group, activeScope)}#$index" }) { _, localAlbum ->
+                                itemsIndexed(scopedAlbums, key = { index, _ -> albumScrollKeys[index] }) { _, localAlbum ->
                                     val identity = albumNavigationIdentity(localAlbum, activeScope)
                                     val uniqueAlbum = identityCounts[identity] == 1
                                     val playableTracks = canonicalPlayableAlbumTracks(
@@ -1100,7 +1140,7 @@ fun AlbumsScreen(
                                                 MichiIconAction(
                                                     icon = Icons.Default.Add,
                                                      contentDescription = "Añadir ${localAlbum.album.title} a playlist",
-                                                     onClick = { albumToAddToPlaylist = localAlbum },
+                                                     onClick = { openAlbumAppend(localAlbum.album.id, playableTracks) },
                                                      enabled = playableTracks.isNotEmpty(),
                                                      tint = TextSecondary,
                                                     iconSize = 20.dp,
@@ -1388,178 +1428,51 @@ fun AlbumsScreen(
             }
         }
 
-        albumToAddToPlaylist?.let { targetAlbum ->
-            val tracksToAdd = remember(targetAlbum.tracks, scopedArtistCollection?.playableTrackIds) {
-                canonicalPlayableAlbumTracks(
-                    targetAlbum.tracks,
-                    scopedArtistCollection?.playableTrackIds.orEmpty(),
-                )
-            }
-            var isAddingToPlaylist by remember { mutableStateOf(false) }
-            var addError by remember { mutableStateOf<String?>(null) }
-
-            androidx.compose.ui.window.Dialog(onDismissRequest = {
-                if (!isAddingToPlaylist) {
-                    albumToAddToPlaylist = null
-                }
-            }) {
-                androidx.compose.material3.Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = SurfaceObsidian,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, GlassBorderHigh),
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = "Añadir a playlist",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = PureWhite,
-                        )
-                        Text(
-                            text = pluralStringResource(
-                                R.plurals.select_playlist_for_album,
-                                tracksToAdd.size,
-                                targetAlbum.album.title,
-                                tracksToAdd.size,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
-
-                        if (addError != null) {
-                            Text(
-                                text = addError.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = androidx.compose.material3.MaterialTheme.colorScheme.error,
-                            )
-                        }
-
-                        if (isAddingToPlaylist) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                androidx.compose.material3.CircularProgressIndicator(
-                                    modifier = Modifier.size(24.dp),
-                                    color = PrimaryPink,
-                                    strokeWidth = 2.dp,
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    text = "Añadiendo canciones...",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
-                                )
-                            }
-                        } else if (playlists.isEmpty()) {
-                            Text(
-                                text = "Todavía no tienes playlists. Puedes crear una desde la sección Playlists.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = TextMuted,
-                                modifier = Modifier.padding(vertical = 12.dp),
-                            )
-                        } else {
-                            LazyColumn(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height((playlists.size * 56).coerceAtMost(240).dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                items(playlists, key = { it.id }) { pl ->
-                                    AeroCard(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        onClick = {
-                                            if (!isAddingToPlaylist) {
-                                                isAddingToPlaylist = true
-                                                addError = null
-                                                viewModel.addAlbumToPlaylist(pl.id, tracksToAdd) { success ->
-                                                    isAddingToPlaylist = false
-                                                    if (success) {
-                                                        albumToAddToPlaylist = null
-                                                    } else {
-                                                        addError = "No se pudieron añadir las canciones a la playlist"
-                                                    }
-                                                }
-                                            }
-                                        },
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                        ) {
-                                            Text(
-                                                text = pl.name,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = PureWhite,
-                                            )
-                                            Text(
-                                                text = pluralStringResource(R.plurals.themes_count, pl.trackCount, pl.trackCount),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = TextSecondary,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            androidx.compose.material3.TextButton(
-                                onClick = { albumToAddToPlaylist = null },
-                                enabled = !isAddingToPlaylist,
-                            ) {
-                                Text("Cancelar", color = TextSecondary)
-                            }
-                        }
-                    }
-                }
-            }
+        albumToAddToPlaylist?.let { request ->
+            AddToPlaylistDialog(
+                tracks = request.tracks,
+                owner = request,
+                isCurrentOwner = { albumToAddToPlaylist === request },
+                isSelectionCurrent = { albumAppendCurrent(request) },
+                onDismiss = { if (albumToAddToPlaylist === request) albumToAddToPlaylist = null },
+            )
         }
 
-        selectedTrackForMenu?.let { track ->
+        selectedTrackForMenu?.let { owner ->
+            val track = menuTrack(owner.identity) ?: return@let
+            fun current() = selectedTrackForMenu === owner && menuTrack(owner.identity) != null
             TrackActionBottomSheet(
                 track = track,
                 isFavorite = favoriteIds.contains(track.id),
-                onDismiss = { selectedTrackForMenu = null },
+                owner = owner,
+                isCurrentOwner = ::current,
+                onDismiss = { if (selectedTrackForMenu === owner) selectedTrackForMenu = null },
                 onPlayNow = {
                     // "Play now" must not fall back to the first track when the filter changed
                     // while the sheet was open and the song is no longer in that list.
-                    indexOfTrackOrNull(filteredTracks, track.id)?.let { idx ->
-                        playQueueSafe(filteredTracks, idx)
+                    if (current()) indexOfTrackOrNull(latestFiltered, track)?.let { idx ->
+                        playQueueSafe(latestFiltered, idx)
                     }
                 },
                 onPlayNext = {
-                    sessionManager.playNext(track)
+                    if (current()) sessionManager.playNext(track)
                 },
                 onAddToQueue = {
-                    sessionManager.addToQueue(track)
+                    if (current()) sessionManager.addToQueue(track)
                 },
                 onAddToPlaylist = {
-                    trackToAddToPlaylist = track
+                    if (current()) trackToAddToPlaylist = org.michimusic.mobile.ui.components.ui9OpenMenu(trackToAddToPlaylist, track)
                 },
                 onHideFromLibrary = if (track.id.startsWith("local_") || track.id.startsWith("safroot_")) ({
-                    rootAuthority.hideLocalTrack(track.id, track.filepath,
+                    if (!current()) org.michimusic.data.repository.LocalVisibilityResult.Rejected("La canción cambió; abre nuevamente el menú.")
+                    else rootAuthority.hideLocalTrack(track.id, track.filepath,
                         org.michimusic.data.repository.libraryVisibilityFingerprint(track))
                 }) else null,
                 onHideSuccess = { viewModel.loadMedia(forceRefresh = true) },
                 onToggleFavorite = {
                     // The write can fail; an unhandled throw here would take the screen
                     // scope down with it and the sheet would stay open with a stale heart.
-                    coroutineScope.launch {
+                    if (current()) coroutineScope.launch {
                         try {
                             favoritesRepo.toggleFavorite(track.id)
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -1572,10 +1485,12 @@ fun AlbumsScreen(
             )
         }
 
-        trackToAddToPlaylist?.let { track ->
+        trackToAddToPlaylist?.let { owner ->
+            val track = menuTrack(owner.identity) ?: return@let
             AddToPlaylistDialog(
-                tracks = listOf(track),
-                onDismiss = { trackToAddToPlaylist = null },
+                tracks = listOf(track), owner = owner,
+                isCurrentOwner = { trackToAddToPlaylist === owner && menuTrack(owner.identity) != null },
+                onDismiss = { if (trackToAddToPlaylist === owner) trackToAddToPlaylist = null },
             )
         }
     }

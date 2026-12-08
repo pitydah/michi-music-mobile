@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -20,7 +21,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -31,7 +31,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import org.michimusic.mobile.ui.components.BottomNavBar
-import org.michimusic.mobile.ui.components.MiniPlayer
+import org.michimusic.mobile.ui.components.MiniPlayerContent
 import org.michimusic.mobile.ui.motion.LocalAeroAlbumShareEnabled
 import org.michimusic.mobile.ui.motion.LocalAeroAnimatedVisibilityScope
 import org.michimusic.mobile.ui.motion.LocalAeroSharedTransitionScope
@@ -59,7 +59,6 @@ import org.michimusic.mobile.ui.screens.SyncScreen
 import org.michimusic.mobile.ui.screens.SyncedTracksScreen
 import org.michimusic.mobile.onboarding.OnboardingSnapshot
 import org.michimusic.mobile.ui.theme.SurfaceObsidian
-import org.michimusic.mobile.ui.theme.MichiSpacing
 import org.michimusic.mobile.ui.theme.MichiMotion
 import org.michimusic.mobile.ui.theme.LocalVisualPreferences
 import org.michimusic.mobile.playback.PlaybackSessionManager
@@ -100,29 +99,18 @@ fun MichiNavHost(
     )
     val immersive = chrome.level == MichiScreenLevel.IMMERSIVE
     val miniPlayerVisible = chrome.showMiniPlayer
-    // Reserve mini player height only when a track actually exists.
     val sessionManager: PlaybackSessionManager = koinInject()
     val sessionState by sessionManager.sessionState.collectAsStateWithLifecycle()
     val pendingConfirmation by sessionManager.pendingQueueConfirmation.collectAsStateWithLifecycle()
     val audioController: AudioController = koinInject()
     val localState by audioController.state.collectAsStateWithLifecycle()
-    val presentation = resolvePlaybackPresentation(sessionState, localState)
-    val hasMiniPlayer = presentation.hasActiveTrack
+    org.michimusic.mobile.ui.components.UI9RemoteOutcomeFeedback(sessionManager, backStackEntry)
+    val selectionPending by audioController.selectionPending.collectAsStateWithLifecycle()
+    val presentation = resolvePlaybackPresentation(sessionState, localState, selectionPending)
+    val transportTarget = org.michimusic.mobile.playback.ui9TransportTarget(sessionManager.currentSessionEpoch, presentation)
     val reducedMotion = LocalVisualPreferences.current.reducedMotion || LocalVisualPreferences.current.highContrast
     val rootAuthority: MusicRootAuthority = koinInject()
-    val editorLauncher: (MetadataEditorLaunchRequest) -> Unit = remember(navController, rootAuthority) {
-        { request ->
-            // Scope is stamped at the navigation boundary; origins never need Koin
-            // just to read the revision, and the destination still re-validates it.
-            val generation = if (request.scopeGeneration > 0L) {
-                request.scopeGeneration
-            } else {
-                rootAuthority.revision.value
-            }
-            MetadataEditorLaunchHolder.offer(request.copy(scopeGeneration = generation))
-            navController.navigate(METADATA_EDITOR_ROUTE) { launchSingleTop = true }
-        }
-    }
+    UI9MetadataHandoffLifecycle(navController)
 
     Scaffold(
         containerColor = SurfaceObsidian,
@@ -134,6 +122,7 @@ fun MichiNavHost(
         ),
         bottomBar = {
             if (chrome.showDock) {
+                val dockLease = rememberUI9NavigationLease(navController, backStackEntry)
                 BottomNavBar(
                     currentRoute = currentRoute,
                     selectedRoute = chrome.selectedPrimaryTab,
@@ -143,10 +132,7 @@ fun MichiNavHost(
                         // (e.g. "settings", "playlist/{playlistId}") would otherwise get cached
                         // and incorrectly restored the next time that tab is reselected.
                         // Always land on the tab's root instead.
-                        navController.navigate(route) {
-                            popUpTo(navController.graph.findStartDestination().id)
-                            launchSingleTop = true
-                        }
+                        dockLease.navigate(route, rootTab = true)
                     },
                 )
             }
@@ -161,8 +147,7 @@ fun MichiNavHost(
             // A single shared coordinate space includes the NavHost and the
             // persistent MiniPlayer chrome. Album transitions keep their existing scope.
             SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalMetadataEditorLauncher provides editorLauncher) {
+                Column(modifier = Modifier.fillMaxSize()) {
             NavHost(
                 navController = navController,
                 startDestination = "home",
@@ -173,16 +158,19 @@ fun MichiNavHost(
                 popEnterTransition = { EnterTransition.None },
                 popExitTransition = { ExitTransition.None },
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = if (miniPlayerVisible && hasMiniPlayer) MichiSpacing.miniPlayerSpace else 0.dp),
+                    .weight(1f)
+                    .fillMaxSize(),
             ) {
-                composable("home") {
-                    HomeScreen(
-                        onNavigateToSearch = { navController.navigate("search") },
-                        onNavigateToSettings = { navController.navigate("settings") },
-                        onNavigateToDevices = { navController.navigate("devices") },
-                        onNavigateToPlaylist = { id -> navController.navigate("playlist/$id") },
-                    )
+                composable("home") { entry ->
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        HomeScreen(
+                            onNavigateToSearch = { lease.navigate("search") },
+                            onNavigateToSettings = { lease.navigate("settings") },
+                            onNavigateToDevices = { lease.navigate("devices") },
+                            onNavigateToPlaylist = { id -> lease.navigate("playlist/$id") },
+                        )
+                    }
                 }
                 // Route-local transitions only; all other destinations retain the M52 hard cut.
                 composable(
@@ -207,16 +195,18 @@ fun MichiNavHost(
                             fadeOut(animationSpec = tween(MichiMotion.durationEmphasized))
                         else ExitTransition.None
                     },
-                ) {
+                ) { entry ->
+                    val lease = rememberUI9NavigationLease(navController, entry)
                     CompositionLocalProvider(
+                        LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority),
                         LocalAeroSharedTransitionScope provides this@SharedTransitionLayout,
                         LocalAeroAnimatedVisibilityScope provides this@composable,
                         LocalAeroAlbumShareEnabled provides true,
                     ) {
                         AlbumsScreen(
-                            onNavigateToPlaylists = { navController.navigate("playlist") },
-                            onNavigateToAlbum = { id -> navController.navigate("album/${android.net.Uri.encode(id)}") },
-                            onNavigateToArtist = { credit -> navController.navigate("artist/${encodeArtistCredit(credit)}?enrich=false") },
+                            onNavigateToPlaylists = { lease.navigate("playlist") },
+                            onNavigateToAlbum = { id -> lease.navigate("album/${android.net.Uri.encode(id)}") },
+                            onNavigateToArtist = { credit -> lease.navigate("artist/${encodeArtistCredit(credit)}?enrich=false") },
                             sessionManager = sessionManager,
                         )
                     }
@@ -248,14 +238,16 @@ fun MichiNavHost(
                     val albumId = entry.arguments?.getString("albumId") ?: return@composable
                     // Artists can also open albums, but they have no matching mosaic tile.
                     val openedFromLibrary = navController.previousBackStackEntry?.destination?.route == "library"
+                    val lease = rememberUI9NavigationLease(navController, entry)
                     CompositionLocalProvider(
+                        LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority),
                         LocalAeroSharedTransitionScope provides this@SharedTransitionLayout,
                         LocalAeroAnimatedVisibilityScope provides this@composable,
                         LocalAeroAlbumShareEnabled provides openedFromLibrary,
                     ) {
                         AlbumDetailScreen(
                             albumId = albumId,
-                            onBack = { navController.popBackStack() },
+                            onBack = { lease.pop() },
                             backLabel = albumDetailBackLabel(navController.previousBackStackEntry?.destination?.route),
                             sessionManager = sessionManager,
                         )
@@ -269,26 +261,34 @@ fun MichiNavHost(
                     ),
                 ) { entry ->
                     val artistCredit = decodeArtistCredit(entry.arguments?.getString("artistKey")) ?: return@composable
-                    ArtistDetailScreen(
-                        artistCredit = artistCredit,
-                        onBack = { navController.popBackStack() },
-                        onNavigateToAlbum = { id -> navController.navigate("album/${android.net.Uri.encode(id)}") },
-                        initialEnrichment = entry.arguments?.getBoolean("enrich") ?: false,
-                        sessionManager = sessionManager,
-                    )
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        ArtistDetailScreen(
+                            artistCredit = artistCredit,
+                            onBack = { lease.pop() },
+                            onNavigateToAlbum = { id -> lease.navigate("album/${android.net.Uri.encode(id)}") },
+                            initialEnrichment = entry.arguments?.getBoolean("enrich") ?: false,
+                            sessionManager = sessionManager,
+                        )
+                    }
                 }
-                composable("search") {
-                    SearchScreen(
-                        sessionManager = sessionManager,
-                    )
+                composable("search") { entry ->
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        SearchScreen(
+                            sessionManager = sessionManager,
+                        )
+                    }
                 }
-                composable("devices") {
-                    DevicesScreen(
-                        onNavigateToSettings = { navController.navigate("settings") },
-                        onNavigateToSynced = { navController.navigate("synced") },
-                        onNavigateToSyncWizard = { deviceId -> navController.navigate("sync_wizard/$deviceId") },
-                        onNavigateToRemote = { navController.navigate("remote") },
-                    )
+                composable("devices") { entry ->
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        DevicesScreen(
+                            onNavigateToSettings = { lease.navigate("settings") },
+                            onNavigateToSynced = { lease.navigate("synced") },
+                            onNavigateToSyncWizard = { deviceId -> lease.navigate("sync_wizard/$deviceId") },
+                            onNavigateToRemote = { lease.navigate("remote") },
+                        )
+                    }
                 }
                 composable(
                     route = "sync_wizard/{deviceId}",
@@ -302,6 +302,7 @@ fun MichiNavHost(
                         syncVm.loadWizardData(deviceId)
                     }
 
+                    val syncLease = rememberUI9NavigationLease(navController, backStackEntry)
                     org.michimusic.mobile.ui.screens.sync.SyncWizardScreen(
                         endpointId = deviceId,
                         endpointName = wizardState.deviceName.ifEmpty { "Micro Server" },
@@ -316,109 +317,177 @@ fun MichiNavHost(
                         existingPartials = wizardState.existingPartials,
                         isLoading = wizardState.isLoading,
                         errorMessage = wizardState.error,
-                        onRetry = { syncVm.loadWizardData(deviceId) },
+                        onRetry = { if (syncLease.current()) syncVm.loadWizardData(deviceId) },
                         onStartSync = { plan ->
-                            syncVm.syncPlannedLibrary(plan)
-                            navController.popBackStack()
+                            if (syncLease.current()) {
+                                syncVm.syncPlannedLibrary(plan)
+                                syncLease.pop()
+                            }
                         },
-                        onBack = { navController.popBackStack() },
+                        onBack = { syncLease.pop() },
                     )
                 }
-                composable("nowplaying") {
-                    NowPlayingScreen(onBack = { navController.popBackStack() })
+                composable("nowplaying") { entry ->
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        NowPlayingScreen(onBack = { lease.pop() })
+                    }
                 }
-                composable(METADATA_EDITOR_ROUTE) {
+                composable(METADATA_EDITOR_ROUTE) { entry ->
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    val presentedRequest = remember(entry) { MetadataEditorLaunchHolder.peek() }
                     MetadataEditorScreen(onClose = {
-                        MetadataEditorLaunchHolder.clear()
-                        navController.popBackStack()
+                        if (lease.pop()) ui9ClearMetadataHandoff(presentedRequest)
                     })
                 }
-                composable("settings") {
-                    SettingsScreen(
-                        onNavigateToDiagnostics = { navController.navigate("diagnostics") },
-                        onNavigateBack = { navController.popBackStack() },
-                        onReopenOnboarding = onReopenOnboarding,
-                        onboardingSnapshot = onboardingSnapshot,
-                        onNavigateToDevices = { navController.navigate("devices") },
-                        onNavigateToAudioRoute = { navController.navigate("audio-route") },
-                    )
+                composable("settings") { entry ->
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        SettingsScreen(
+                            onNavigateToDiagnostics = { lease.navigate("diagnostics") },
+                            onNavigateBack = { lease.pop() },
+                            onReopenOnboarding = { if (lease.current()) onReopenOnboarding() },
+                            onboardingSnapshot = onboardingSnapshot,
+                            onNavigateToDevices = { lease.navigate("devices") },
+                            onNavigateToAudioRoute = { lease.navigate("audio-route") },
+                        )
+                    }
                 }
-                composable("settings/privacy") {
-                    SettingsScreen(
-                        initialSection = org.michimusic.mobile.ui.screens.SettingsSection.PRIVACY,
-                        onNavigateToDiagnostics = { navController.navigate("diagnostics") },
-                        onNavigateBack = { navController.popBackStack() },
-                        onReopenOnboarding = onReopenOnboarding,
-                        onboardingSnapshot = onboardingSnapshot,
-                        onNavigateToDevices = { navController.navigate("devices") },
-                        onNavigateToAudioRoute = { navController.navigate("audio-route") },
-                    )
+                composable("settings/privacy") { entry ->
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        SettingsScreen(
+                            initialSection = org.michimusic.mobile.ui.screens.SettingsSection.PRIVACY,
+                            onNavigateToDiagnostics = { lease.navigate("diagnostics") },
+                            onNavigateBack = { lease.pop() },
+                            onReopenOnboarding = { if (lease.current()) onReopenOnboarding() },
+                            onboardingSnapshot = onboardingSnapshot,
+                            onNavigateToDevices = { lease.navigate("devices") },
+                            onNavigateToAudioRoute = { lease.navigate("audio-route") },
+                        )
+                    }
                 }
-                composable("playlist") {
-                    PlaylistScreen(
-                        onNavigateToPlaylist = { playlistId -> navController.navigate("playlist/$playlistId") },
-                        sessionManager = sessionManager,
-                    )
+                composable("playlist") { entry ->
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        PlaylistScreen(
+                            onNavigateToPlaylist = { playlistId -> lease.navigate("playlist/$playlistId") },
+                            sessionManager = sessionManager,
+                        )
+                    }
                 }
                 composable(
                     route = "playlist/{playlistId}",
                     arguments = listOf(navArgument("playlistId") { type = NavType.StringType }),
                 ) { backStackEntry ->
                     val playlistId = backStackEntry.arguments?.getString("playlistId") ?: return@composable
-                    PlaylistDetailScreen(
-                        playlistId = playlistId,
-                        onBack = { navController.popBackStack() },
-                        sessionManager = sessionManager,
-                    )
+                    val lease = rememberUI9NavigationLease(navController, backStackEntry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, backStackEntry, rootAuthority)) {
+                        PlaylistDetailScreen(
+                            playlistId = playlistId,
+                            onBack = { lease.pop() },
+                            sessionManager = sessionManager,
+                        )
+                    }
                 }
-                composable("queue") {
-                    QueueScreen(
-                        sessionManager = sessionManager,
-                        onNavigateToPlaylists = {
-                            navController.navigate(queuePlaylistsDestination()) { launchSingleTop = true }
-                        },
-                    )
+                composable("queue") { entry ->
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        QueueScreen(
+                            sessionManager = sessionManager,
+                            onNavigateToPlaylists = {
+                                lease.navigate(queuePlaylistsDestination(), singleTop = true)
+                            },
+                        )
+                    }
                 }
-                composable("synced") { SyncedTracksScreen() }
-                composable("diagnostics") { DiagnosticsScreen() }
-                composable("audio-route") {
-                    AudioRouteScreen(
-                        onBack = { navController.popBackStack() },
-                        onNavigateToDevices = {
-                            navController.navigate("devices") { launchSingleTop = true }
-                        },
-                    )
+                composable("synced") { entry ->
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        SyncedTracksScreen()
+                    }
                 }
-                composable("remote") {
-                    RemoteScreen(
-                        onNavigateToSync = { navController.navigate("devices") },
-                        onBack = { navController.popBackStack() },
-                    )
+                composable("diagnostics") { entry ->
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        DiagnosticsScreen()
+                    }
                 }
-                composable("sync") { SyncScreen(onNavigateToSynced = { navController.navigate("synced") }) }
+                composable("audio-route") { entry ->
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        AudioRouteScreen(
+                            onBack = { lease.pop() },
+                            onNavigateToDevices = {
+                                lease.navigate("devices", singleTop = true)
+                            },
+                        )
+                    }
+                }
+                composable("remote") { entry ->
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        RemoteScreen(
+                            onNavigateToSync = { lease.navigate("devices") },
+                            onBack = { lease.pop() },
+                        )
+                    }
+                }
+                composable("sync") { entry ->
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        SyncScreen(onNavigateToSynced = { lease.navigate("synced") })
+                    }
+                }
             }
 
-                    // Player artwork uses local transitions only. The shared
-                    // coordinate space remains solely for the album route pair.
-                    MiniPlayer(
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                        onClick = {
-                            if (currentRoute != "nowplaying") {
-                                navController.navigate("nowplaying") { launchSingleTop = true }
-                            }
-                        },
-                        visible = miniPlayerVisible && hasMiniPlayer,
-                    )
+                    // Measure the real chrome height in the same column as the NavHost.
+                    // Immersive routes remove chrome immediately, never overlay their controls.
+                    if (miniPlayerVisible) {
+                        val originEntry = backStackEntry
+                        val chromeLease = rememberUI9NavigationLease(navController, originEntry)
+                        val emptyNotice = org.michimusic.mobile.playback.ui9EmptyPlaybackNotice(
+                            presentation.hasActiveTrack, presentation.isRemoteActive, selectionPending,
+                            (localState.playbackStatus as? org.michimusic.player.PlaybackStatus.Error)?.message)
+                        if (emptyNotice != null) {
+                            androidx.compose.material3.Text(
+                                text = emptyNotice,
+                                color = org.michimusic.mobile.ui.theme.TextSecondary,
+                                style = org.michimusic.mobile.ui.theme.MichiTypography.microLabel,
+                                modifier = Modifier.then(org.michimusic.mobile.ui.components.ui9LiveStatusModifier())
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            )
+                        }
+                        MiniPlayerContent(
+                            presentation = presentation,
+                            visible = presentation.hasActiveTrack,
+                            onClick = {
+                                val liveEntry = navController.currentBackStackEntry
+                                if (ui9MayOpenNowPlaying(originEntry, liveEntry, liveEntry?.destination?.route,
+                                        sessionManager.currentTransportPresentation().hasActiveTrack)) {
+                                    chromeLease.navigate("nowplaying", singleTop = true)
+                                }
+                            },
+                            onPlayPause = {
+                                if (chromeLease.current())
+                                    sessionManager.dispatchTransportIfCurrent(transportTarget,
+                                        org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE, presentation.isPlaying)
+                            },
+                            onNext = {
+                                if (chromeLease.current())
+                                    sessionManager.dispatchTransportIfCurrent(transportTarget,
+                                        org.michimusic.mobile.playback.UI9TransportAction.NEXT)
+                            },
+                            gestureIdentity = transportTarget,
+                        )
+                    }
                 }
-            }
             }
 
             pendingConfirmation?.let { conf ->
                 org.michimusic.mobile.ui.components.RemoteQueueConfirmationDialog(
                     confirmation = conf,
-                    onConfirmReplace = { sessionManager.resolvePendingQueueConfirmation(org.michimusic.mobile.playback.RemoteQueueAction.REPLACE) },
-                    onConfirmAppend = { sessionManager.resolvePendingQueueConfirmation(org.michimusic.mobile.playback.RemoteQueueAction.APPEND) },
-                    onDismiss = { sessionManager.resolvePendingQueueConfirmation(org.michimusic.mobile.playback.RemoteQueueAction.CANCEL) },
+                    onConfirmReplace = { sessionManager.resolvePendingQueueConfirmation(org.michimusic.mobile.playback.RemoteQueueAction.REPLACE, conf) },
+                    onConfirmAppend = { sessionManager.resolvePendingQueueConfirmation(org.michimusic.mobile.playback.RemoteQueueAction.APPEND, conf) },
+                    onDismiss = { sessionManager.resolvePendingQueueConfirmation(org.michimusic.mobile.playback.RemoteQueueAction.CANCEL, conf) },
                 )
             }
         }

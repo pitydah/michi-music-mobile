@@ -78,20 +78,24 @@ object RemoteQueuePreflightPolicy {
         sessionEpoch: Long = 0L,
         snapshotFingerprint: String? = null,
     ): RemoteQueuePreflightDecision {
-        if (proposedTracks.isEmpty()) {
+        val snapshot = java.util.Collections.unmodifiableList(ArrayList(proposedTracks))
+        if (snapshot.isEmpty()) {
             return RemoteQueuePreflightDecision.Rejected("La cola solicitada no contiene pistas")
+        }
+        if (proposedStartIndex !in snapshot.indices) {
+            return RemoteQueuePreflightDecision.Rejected("La selección no existe en la cola solicitada")
         }
 
         // If the target host has an active queue (> 0 tracks) or is actively playing,
         // an unprompted REPLACE would destroy existing listening state. Require explicit confirmation!
         if (remoteQueueSize > 0 || remotePlaying) {
-            val safeIndex = proposedStartIndex.coerceIn(0, proposedTracks.lastIndex)
+            val safeIndex = proposedStartIndex
             val ticket = RemoteQueueAuthorizationTicket(
                 endpointId = destinationId,
                 sessionEpoch = sessionEpoch,
                 snapshotTrackCount = remoteQueueSize,
                 snapshotTrackFingerprint = snapshotFingerprint ?: remoteActiveTrackTitle,
-                proposedTracksFingerprint = proposedTracks.joinToString(",") { it.id },
+                proposedTracksFingerprint = ui9QueueProposalFingerprint(snapshot),
                 proposedStartIndex = safeIndex,
             )
             return RemoteQueuePreflightDecision.ConfirmationRequired(
@@ -99,7 +103,7 @@ object RemoteQueuePreflightPolicy {
                 destinationName = destinationName,
                 remoteActiveTrackTitle = remoteActiveTrackTitle,
                 remoteQueueSize = remoteQueueSize,
-                proposedTracks = proposedTracks,
+                proposedTracks = snapshot,
                 proposedStartIndex = safeIndex,
                 ticket = ticket,
             )

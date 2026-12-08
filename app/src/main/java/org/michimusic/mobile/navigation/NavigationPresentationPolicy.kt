@@ -46,3 +46,8 @@ fun navigationPresentationFor(route: String?): MichiNavigationPresentation {
 
 /** The queue owns Track IDs, never a specific playlist provenance. */
 fun queuePlaylistsDestination(): String = "playlist"
+
+/** A second tap from a previous entry may not push another player destination. */
+internal fun ui9MayOpenNowPlaying(expectedEntry: Any?, currentEntry: Any?, route: String?, hasTrack: Boolean): Boolean =
+    expectedEntry != null && expectedEntry === currentEntry && route != null && hasTrack &&
+        navigationPresentationFor(route).showMiniPlayer

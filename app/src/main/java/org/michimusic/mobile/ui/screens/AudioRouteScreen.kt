@@ -102,6 +102,53 @@ fun AudioRouteScreen(
     })
 
     var pendingUsbConfirmation by remember { mutableStateOf<UsbPhysicalDescriptor?>(null) }
+    val routeSession: org.michimusic.mobile.playback.PlaybackSessionManager? = runCatching {
+        org.koin.compose.koinInject<org.michimusic.mobile.playback.PlaybackSessionManager>()
+    }.getOrNull()
+    val routeSessionState by (routeSession?.sessionState?.collectAsStateWithLifecycle() ?: remember {
+        mutableStateOf(org.michimusic.mobile.playback.PlaybackSessionState())
+    })
+    var outputAttempt by remember { mutableStateOf<org.michimusic.mobile.ui.components.UI9PhysicalRouteAttempt?>(null) }
+    var outputNotice by remember { mutableStateOf<String?>(null) }
+    val admitOutput = org.michimusic.mobile.ui.components.rememberUI9OutcomeAdmission()
+    fun requestOutput(id: Int) {
+        val manager = usbDacManager ?: return
+        outputAttempt?.finish?.invoke(null)
+        val attempt = org.michimusic.mobile.ui.components.UI9PhysicalRouteAttempt(id, manager.routeStatus.value,
+            routeSession?.currentSessionEpoch, System.currentTimeMillis(), admitOutput())
+        outputAttempt = attempt
+        outputNotice = "Salida solicitada; esperando observación de Android"
+        try { manager.selectDevice(id) }
+        catch (error: kotlinx.coroutines.CancellationException) { throw error }
+        catch (_: Exception) {
+            if (outputAttempt === attempt) { outputAttempt = null; outputNotice = "Cambio de salida no verificado"; attempt.finish(null) }
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(outputAttempt, selectedUsbId, routeStatus,
+        routeSessionState.activeEndpoint.id, routeSessionState.isRemoteActive) {
+        val attempt = outputAttempt ?: return@LaunchedEffect
+        val result = org.michimusic.mobile.ui.components.ui9PhysicalRouteResult(attempt, selectedUsbId,
+            routeStatus, routeSession != null && routeSessionState.activeEndpoint.isLocal && !routeSessionState.isRemoteActive,
+            routeSession?.currentSessionEpoch) ?: return@LaunchedEffect
+        if (outputAttempt === attempt) {
+            outputAttempt = null
+            outputNotice = result.message
+            val live = routeSession?.sessionState?.value
+            val current = usbDacManager?.routeStatus?.value == routeStatus &&
+                usbDacManager?.selectedDeviceId?.value == selectedUsbId && routeSession?.currentSessionEpoch == attempt.epoch &&
+                live?.activeEndpoint?.isLocal == true && !live.isRemoteActive
+            attempt.finish(if (current) result.feedback else null)
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(outputAttempt) {
+        val attempt = outputAttempt ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(5000L)
+        if (outputAttempt === attempt) {
+            outputAttempt = null
+            outputNotice = "Salida solicitada; enrutamiento todavía no verificado"
+            attempt.finish(null)
+        }
+    }
     // UI-only disclosure: never persists route preferences or changes playback.
     var showTechnicalSpecs by rememberSaveable { mutableStateOf(false) }
     var systemDevices by remember {
@@ -153,6 +200,10 @@ fun AudioRouteScreen(
                 style = MichiTypography.screenTitle,
                 color = TextPrimary,
             )
+            outputNotice?.let { notice ->
+                Text(notice, style = MaterialTheme.typography.bodySmall, color = TextSecondary,
+                    modifier = org.michimusic.mobile.ui.components.ui9LiveStatusModifier().testTag("ui9_audio_output_notice"))
+            }
             Spacer(Modifier.height(12.dp))
             Text("ESTADO DE LA RUTA", style = MichiTypography.screenEyebrowTechnical,
                 modifier = Modifier.testTag("audio_route_truth_heading"))
@@ -318,7 +369,7 @@ fun AudioRouteScreen(
                             )) {
                             if (matchingUsbDescriptor(displayed, live)) {
                                 if (usbNeedsConfirmation(displayed)) pendingUsbConfirmation = displayed
-                                else usbDacManager.selectDevice(device.id)
+                                else requestOutput(device.id)
                             }
                         }
                     }) else null,
@@ -399,8 +450,8 @@ fun AudioRouteScreen(
                         val managed = usbDacManager?.outputDevices?.value.orEmpty()
                             .any { it.id == candidate.id && (it.isUsbDac || it.isUsbHeadset) }
                         if (managed && matchingUsbDescriptor(candidate, liveDesc)) {
-                            usbDacManager?.selectDevice(candidate.id)
-                        }
+                            requestOutput(candidate.id)
+                        } else outputNotice = "La salida USB cambió; solicitud no enviada"
                         pendingUsbConfirmation = null
                     }, modifier = Modifier.testTag("audio_route_confirm_usb")) { Text("Solicitar salida") }
                 },

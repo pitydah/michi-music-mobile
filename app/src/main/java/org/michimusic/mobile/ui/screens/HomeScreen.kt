@@ -1,5 +1,10 @@
 package org.michimusic.mobile.ui.screens
 
+import org.michimusic.mobile.ui.components.UI9AnchoredLazyColumn
+import org.michimusic.mobile.ui.components.rememberUI9ScrollMemory
+import org.michimusic.mobile.ui.components.ui9TrackScrollKeys
+import org.michimusic.mobile.ui.components.UI9ScrollKeys
+import org.michimusic.mobile.ui.components.rememberUI9AnchoredListState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -222,6 +227,8 @@ fun HomeScreen(
 
     val playerState by audioController.state.collectAsStateWithLifecycle()
     val presentation = resolvePlaybackPresentation(sessionState, playerState)
+    val homeTransportTarget = org.michimusic.mobile.playback.ui9TransportTarget(sessionManager.currentSessionEpoch, presentation)
+    val homeScrollMemory = rememberUI9ScrollMemory("home")
     val currentTrack = presentation.currentTrack
     val isPlaying = presentation.isPlaying
     // The hero already represents the active song. Avoid repeating it below.
@@ -290,9 +297,10 @@ fun HomeScreen(
         if (isLoading || errorMessage == null) retryPending = false
     }
 
-    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var createPlaylistOwner by remember { mutableStateOf<org.michimusic.mobile.ui.components.UI9ModalGate?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val requestHandoff = org.michimusic.mobile.ui.components.rememberUI9HandoffAction(sessionManager, snackbarHostState)
     val launchHistoryStore = remember(appContext) { PlaylistLaunchHistoryStore(appContext) }
     var lastAcceptedPlaylistId by remember { mutableStateOf<String?>(null) }
 
@@ -415,7 +423,9 @@ fun HomeScreen(
             }
 
             // Editorial music-first composition; only content scrolls, dock stays global.
-            LazyColumn(
+            UI9AnchoredLazyColumn(
+                memory = homeScrollMemory,
+                ready = !isLoading,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("home_scroll_list"),
@@ -424,22 +434,22 @@ fun HomeScreen(
             ) {
                 // M52: editorial collection hero; the current local track already lives
                 // in the MiniPlayer and must not occupy a second redundant hero.
-                item {
+                item(key = "home_hero") {
                     if (homeHeroItems.isNotEmpty()) {
                         AeroHomeHeroCarousel(
                             items = homeHeroItems,
                             onPrimary = { item ->
                                 when (item.kind) {
                                     HomeHeroKind.TRACK -> {
-                                        val index = allTracks.indexOfFirst { it.id == item.sourceId }
-                                        if (index >= 0) sessionManager.playQueue(allTracks, index)
+                                        val index = ui9HomeHeroTrackIndex(item, allTracks)
+                                        if (index != null) sessionManager.playQueue(allTracks, index)
                                         else scope.launch {
                                             snackbarHostState.showSnackbar("La pista ya no está disponible")
                                         }
                                     }
                                     HomeHeroKind.ALBUM -> {
-                                        val albumTracks = item.trackIds.mapNotNull(tracksById::get)
-                                        if (albumTracks.isNotEmpty()) {
+                                        val albumTracks = ui9HomeHeroAlbumQueue(item, allTracks)
+                                        if (albumTracks != null) {
                                             sessionManager.playQueue(albumTracks, 0)
                                         } else {
                                             scope.launch {
@@ -447,7 +457,10 @@ fun HomeScreen(
                                             }
                                         }
                                     }
-                                    HomeHeroKind.PLAYLIST -> onNavigateToPlaylist(item.sourceId)
+                                    HomeHeroKind.PLAYLIST -> {
+                                        if (ui9HomeHeroPlaylistCurrent(item, playlists)) onNavigateToPlaylist(item.sourceId)
+                                        else scope.launch { snackbarHostState.showSnackbar("La playlist ya no está disponible") }
+                                    }
                                 }
                             },
                             onPlayAll = { sessionManager.playQueue(allTracks, 0) },
@@ -460,17 +473,16 @@ fun HomeScreen(
                 // Remote playback has distinct handoff semantics and retains a
                 // contextual control card rather than duplicating local controls.
                 if (currentTrack != null && sessionState.isRemoteActive) {
-                    item {
+                    item(key = "home_remote") {
                         ContinueListeningCard(
                             track = currentTrack,
                             endpoint = activeEndpoint,
                             isPlaying = isPlaying,
                             isRemote = true,
-                            onPlayPause = { sessionManager.playPause() },
+                            onPlayPause = { sessionManager.dispatchTransportIfCurrent(homeTransportTarget,
+                                org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE, isPlaying) },
                             onContinueHere = {
-                                sessionManager.handoffTo(PlaybackEndpoint.LocalPhone) { _, msg ->
-                                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                                }
+                                requestHandoff(PlaybackEndpoint.LocalPhone)
                             },
                         )
                     }
@@ -478,16 +490,16 @@ fun HomeScreen(
 
                 // 2. Recently Played Carousel (Honest labels: "Recientemente Escuchadas" strictly for history, or "De tu biblioteca" as general suggestions)
                 if (visibleRecent.isNotEmpty()) {
-                    item {
+                    item(key = "home_recent") {
                         RecentlyPlayedSection(
                             title = "Recientemente Escuchadas",
                             tracks = visibleRecent,
                             currentTrack = currentTrack,
                             isPlaying = isPlaying,
                             onTrackClick = { track ->
-                                val index = allTracks.indexOfFirst { it.id == track.id }
+                                val index = indexOfTrackOrNull(allTracks, track)
                                 // A stale suggestion must never play the first unrelated track.
-                                if (index >= 0) {
+                                if (index != null) {
                                     sessionManager.playQueue(allTracks, index)
                                 } else {
                                     scope.launch { snackbarHostState.showSnackbar("Esta canción ya no está disponible en la biblioteca") }
@@ -496,16 +508,16 @@ fun HomeScreen(
                         )
                     }
                 } else if (recentTracks.isEmpty() && allTracks.any { it.id != currentTrack?.id }) {
-                    item {
+                    item(key = "home_library_recommendations") {
                         RecentlyPlayedSection(
                             title = "De tu biblioteca",
                             tracks = allTracks.filterNot { it.id == currentTrack?.id }.take(8),
                             currentTrack = currentTrack,
                             isPlaying = isPlaying,
                             onTrackClick = { track ->
-                                val index = allTracks.indexOfFirst { it.id == track.id }
+                                val index = indexOfTrackOrNull(allTracks, track)
                                 // A stale suggestion must never play the first unrelated track.
-                                if (index >= 0) {
+                                if (index != null) {
                                     sessionManager.playQueue(allTracks, index)
                                 } else {
                                     scope.launch { snackbarHostState.showSnackbar("Esta canción ya no está disponible en la biblioteca") }
@@ -516,7 +528,7 @@ fun HomeScreen(
                 }
 
                 // 3. Your Music / Playlists Grid
-                item {
+                item(key = "home_playlists") {
                     YourPlaylistsSection(
                         totalTracks = allTracks.size,
                         favoritesCount = favoriteTracks.size,
@@ -524,7 +536,7 @@ fun HomeScreen(
                         recentTracksCount = recentTracks.size,
                         playlists = playlists,
                         pinnedPlaylistIds = pinnedPlaylistIds,
-                        onCreatePlaylist = { showCreatePlaylist = true },
+                        onCreatePlaylist = { if (createPlaylistOwner == null) createPlaylistOwner = org.michimusic.mobile.ui.components.UI9ModalGate() },
                         onPlaylistClick = { type ->
                             when (type) {
                                 "favorites" -> if (favoriteTracks.isNotEmpty()) sessionManager.playQueue(favoriteTracks, 0)
@@ -750,15 +762,15 @@ fun HomeScreen(
                 }
                 // Original editorial discovery remains the OFF/cold-start fallback.
                 if (authorizedIntelligenceSections.isEmpty() && libraryPicks.isNotEmpty()) {
-                    item {
+                    item(key = "home_quick_picks") {
                         QuickPicksSection(
                             tracks = libraryPicks,
                             currentTrack = currentTrack,
                             isPlaying = isPlaying,
                             onTrackClick = { track ->
-                                val index = allTracks.indexOfFirst { it.id == track.id }
+                                val index = indexOfTrackOrNull(allTracks, track)
                                 // A stale suggestion must never play the first unrelated track.
-                                if (index >= 0) {
+                                if (index != null) {
                                     sessionManager.playQueue(allTracks, index)
                                 } else {
                                     scope.launch { snackbarHostState.showSnackbar("Esta canción ya no está disponible en la biblioteca") }
@@ -777,25 +789,67 @@ fun HomeScreen(
                 .padding(bottom = 72.dp),
         )
 
-        if (showCreatePlaylist) {
+        createPlaylistOwner?.let { owner -> androidx.compose.runtime.key(owner) {
             val isCreatingPlaylist by viewModel.isCreatingPlaylist.collectAsStateWithLifecycle()
-            val createPlaylistError by viewModel.createPlaylistError.collectAsStateWithLifecycle()
+            var busy by remember { mutableStateOf(false) }
+            var deadline by remember { mutableStateOf<org.michimusic.mobile.ui.components.UI9ModalOutcomeDeadline?>(null) }
+            org.michimusic.mobile.ui.components.UI9ModalOutcomeDeadlineEffect(deadline)
+            var error by remember { mutableStateOf<String?>(null) }
+            androidx.compose.runtime.DisposableEffect(owner) { onDispose { owner.invalidate() } }
             CreatePlaylistDialog(
-                isCreating = isCreatingPlaylist,
-                errorMessage = createPlaylistError,
-                onCreate = { name ->
-                    viewModel.createPlaylist(name) { result ->
-                        if (result is org.michimusic.mobile.screens.CreatePlaylistResult.Success) {
-                            showCreatePlaylist = false
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Playlist \"$name\" creada")
-                            }
+                isCreating = busy || (isCreatingPlaylist && !owner.requiresReview),
+                errorMessage = error,
+                canSubmit = owner.isOpen,
+                onCreate = {},
+                onCreateWithReceipt = create@{ name, receipt ->
+                    if (createPlaylistOwner !== owner || viewModel.isCreatingPlaylist.value) return@create
+                    val attempt = owner.begin() ?: return@create
+                    busy = true
+                    error = null
+                    fun uncertain() {
+                        if (createPlaylistOwner === owner && owner.finishUncertain(attempt)) {
+                            deadline = null
+                            busy = false
+                            receipt(null)
+                            error = "No se pudo verificar la creación. Cierra y revisa tus playlists."
                         }
                     }
+                    deadline = org.michimusic.mobile.ui.components.UI9ModalOutcomeDeadline(::uncertain)
+                    try { viewModel.createPlaylist(name) { result ->
+                        val applied = result is org.michimusic.mobile.screens.CreatePlaylistResult.Success
+                        val finished = if (createPlaylistOwner !== owner) false
+                            else if (result is org.michimusic.mobile.screens.CreatePlaylistResult.Error) owner.finishUncertain(attempt)
+                            else owner.finish(attempt, applied)
+                        if (finished) {
+                            deadline = null
+                            busy = false
+                            receipt(when (result) {
+                                is org.michimusic.mobile.screens.CreatePlaylistResult.Success -> true
+                                org.michimusic.mobile.screens.CreatePlaylistResult.BlankName,
+                                org.michimusic.mobile.screens.CreatePlaylistResult.AlreadyInProgress -> false
+                                else -> null
+                            })
+                            when (result) {
+                                is org.michimusic.mobile.screens.CreatePlaylistResult.Success -> {
+                                    createPlaylistOwner = null
+                                    scope.launch { snackbarHostState.showSnackbar("Playlist creada") }
+                                }
+                                org.michimusic.mobile.screens.CreatePlaylistResult.BlankName -> error = "Ingresa un nombre"
+                                org.michimusic.mobile.screens.CreatePlaylistResult.AlreadyInProgress -> error = "Hay una creación en curso"
+                                is org.michimusic.mobile.screens.CreatePlaylistResult.Error -> error = "No se pudo verificar la creación. Cierra y revisa tus playlists. " + result.message
+                            }
+                        }
+                    } } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        uncertain()
+                        throw cancelled
+                    } catch (failure: Exception) {
+                        if (!owner.isBusy) throw failure
+                        uncertain()
+                    }
                 },
-                onDismiss = { showCreatePlaylist = false },
+                onDismiss = { if (createPlaylistOwner === owner && owner.tryClose(externalBusy = viewModel.isCreatingPlaylist.value)) createPlaylistOwner = null },
             )
-        }
+        } }
     }
 }
 
@@ -1073,12 +1127,17 @@ private fun RecentlyPlayedSection(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        val trackScrollKeys = remember(tracks) { ui9TrackScrollKeys(tracks) }
+        val recentScrollMemory = rememberUI9ScrollMemory("home-rail:$title")
         LazyRow(
+            state = rememberUI9AnchoredListState(recentScrollMemory,
+                remember(trackScrollKeys) { UI9ScrollKeys.from(trackScrollKeys) }),
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(horizontal = 4.dp),
         ) {
-            items(tracks) { track ->
-                val isCurrent = currentTrack?.id == track.id
+            items(count = tracks.size, key = { trackScrollKeys[it] }) { index ->
+                val track = tracks[index]
+                val isCurrent = sameSearchTrackIdentity(currentTrack, track)
                 RecentTrackCard(
                     track = track,
                     isCurrent = isCurrent,
@@ -1097,13 +1156,16 @@ private fun RecentTrackCard(
     isPlaying: Boolean,
     onClick: () -> Unit,
 ) {
+    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(ui9RenderedTrackEvidence(track))
     Column(
         modifier = Modifier
             .width(132.dp)
+            .then(guard.modifier)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(color = PrimaryPinkContainer),
-                onClick = onClick,
+                role = androidx.compose.ui.semantics.Role.Button,
+                onClick = { guard.dispatch(onClick) },
             )
             .testTag("recent_track_${track.id}"),
     ) {
@@ -1238,14 +1300,20 @@ private fun YourPlaylistsSection(
                 // than an orphan half-card; multiple lists retain a horizontal rail.
                 val cardWidth = if (playlists.size == 1) maxWidth - 8.dp
                     else MichiSpacing.albumTileWidth
+                val ordered = remember(playlists, pinnedPlaylistIds) {
+                    playlists.sortedWith(compareBy<Playlist> { it.id !in pinnedPlaylistIds }
+                        .thenBy { it.name.lowercase() })
+                }
+                val playlistKeys = remember(ordered) { UI9ScrollKeys.from(ordered.map { it.id }) }
                 LazyRow(
+                    state = rememberUI9AnchoredListState(rememberUI9ScrollMemory("home-playlists"), playlistKeys),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(horizontal = 4.dp),
                     modifier = Modifier.testTag("your_playlists_list"),
                 ) {
-                    items(playlists.sortedWith(compareBy<Playlist> { it.id !in pinnedPlaylistIds }
-                        .thenBy { it.name.lowercase() }), key = { it.id }) { playlist ->
+                    items(ordered, key = { it.id }) { playlist ->
                         PlaylistTile(
+                            gestureIdentity = playlist.id,
                             title = playlist.name,
                             subtitle = if (playlist.id in pinnedPlaylistIds)
                                 "Fijada · ${playlist.trackCount} canciones" else "${playlist.trackCount} canciones",
@@ -1265,6 +1333,7 @@ private fun YourPlaylistsSection(
 
 @Composable
 private fun PlaylistTile(
+    gestureIdentity: Any,
     title: String,
     subtitle: String,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
@@ -1273,10 +1342,11 @@ private fun PlaylistTile(
     onClick: () -> Unit,
 ) {
     // Tiles stay Plain: each icon brings the color, not a competing noisy plate.
+    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(gestureIdentity)
     AeroCard(
         modifier = modifier.heightIn(min = 82.dp),
         finish = AeroFinish.Plain,
-        onClick = onClick,
+        onClick = guard.bind(onClick),
     ) {
         Row(
             modifier = Modifier
@@ -1384,13 +1454,17 @@ private fun QuickPickTrackRow(
     onClick: () -> Unit,
     onDismiss: (() -> Unit)? = null,
 ) {
+    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(
+        ui9RenderedTrackEvidence(track),
+    )
     GlassCard(
         modifier = Modifier
             .fillMaxWidth()
+            .then(guard.modifier)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(color = PrimaryPinkContainer),
-                onClick = onClick,
+                onClick = { guard.dispatch(onClick) },
             ),
         backgroundColor = if (isCurrent) GlassFillHigh else GlassFillLow,
         borderColor = if (isCurrent) PrimaryPinkContainer.copy(alpha = 0.4f) else GlassBorderLow,

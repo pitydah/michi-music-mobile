@@ -169,6 +169,8 @@ fun DiagnosticsScreen() {
             }
 
             Spacer(Modifier.height(20.dp))
+            UI9PlaybackDiagnosticsCard()
+            Spacer(Modifier.height(20.dp))
 
             // Telemetry Cards Grid
             Row(

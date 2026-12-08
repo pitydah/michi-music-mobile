@@ -46,6 +46,9 @@ import org.michimusic.mobile.ui.theme.PureWhite
 import org.michimusic.mobile.ui.theme.TextMuted
 import org.michimusic.mobile.ui.theme.TextSecondary
 
+internal fun ui9AlbumScrollKeys(albums: List<LocalAlbum>, scope: LibraryScope): List<String> =
+    ui9StableKeys("album", albums.map { albumNavigationIdentity(it, scope) })
+
 /** Album identity, artwork and count all come from the same local MediaStore group. */
 @Composable
 fun AlbumMosaicGrid(
@@ -56,6 +59,7 @@ fun AlbumMosaicGrid(
     state: LazyGridState = rememberLazyGridState(),
 ) {
     val identityCounts = remember(albums, scope) { albumNavigationIdentityCounts(albums, scope) }
+    val scrollKeys = remember(albums, scope) { ui9AlbumScrollKeys(albums, scope) }
     val reducedMotion = LocalVisualPreferences.current.reducedMotion || LocalVisualPreferences.current.highContrast
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 132.dp),
@@ -67,19 +71,16 @@ fun AlbumMosaicGrid(
     ) {
         itemsIndexed(
             items = albums,
-            key = { index, group ->
-                val identity = albumNavigationIdentity(group, scope)
-                albumMosaicMotionKey(identity, identityCounts[identity] ?: 0, index)
-            },
+            key = { index, _ -> scrollKeys[index] },
         ) { _, group ->
             val album = group.album
             val identity = albumNavigationIdentity(group, scope)
             val navigable = identityCounts[identity] == 1
             val interactions = remember(identity, navigable) { MutableInteractionSource() }
-            val pressed by interactions.collectIsPressedAsState()
+            val phase = rememberUI9PressPhase(interactions, navigable)
             val pressScale by animateFloatAsState(
-                targetValue = albumMosaicPressScale(pressed, navigable, reducedMotion),
-                animationSpec = if (reducedMotion) snap() else tween(
+                targetValue = albumMosaicPressScale(phase.pressed, navigable, reducedMotion),
+                animationSpec = if (reducedMotion || phase.immediate) snap() else tween(
                     durationMillis = MichiMotion.durationFast,
                     easing = MichiMotion.easingDecelerate,
                 ),

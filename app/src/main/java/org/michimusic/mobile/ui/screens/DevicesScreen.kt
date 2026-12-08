@@ -173,6 +173,7 @@ fun DevicesScreen(
     // so both report the same real outcome instead of a local generic failure.
     val trustAdmin = remember(homeEnrollment) { MichiLinkTrustAdmin(homeEnrollment) }
     val sessionManager: PlaybackSessionManager = koinInject()
+    val requestHandoff = org.michimusic.mobile.ui.components.rememberUI9HandoffAction(sessionManager, snackbarHostState)
     val playbackSession by sessionManager.sessionState.collectAsStateWithLifecycle()
 
     var showQrDialog by remember { mutableStateOf(false) }
@@ -332,9 +333,7 @@ fun DevicesScreen(
                 }
             }
             org.michimusic.mobile.sync.DeviceActionType.CONTINUE_PLAYBACK_HERE -> {
-                sessionManager.handoffTo(org.michimusic.mobile.playback.PlaybackEndpoint.LocalPhone) { success, msg ->
-                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                }
+                requestHandoff(org.michimusic.mobile.playback.PlaybackEndpoint.LocalPhone)
             }
             org.michimusic.mobile.sync.DeviceActionType.PLAY_ON_DEVICE -> {
                 val endpoint = org.michimusic.mobile.playback.PlaybackEndpoint(
@@ -344,9 +343,7 @@ fun DevicesScreen(
                     isLocal = false,
                     isConnected = true,
                 )
-                sessionManager.handoffTo(endpoint) { success, msg ->
-                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                }
+                requestHandoff(endpoint)
             }
             org.michimusic.mobile.sync.DeviceActionType.VIEW_DETAILS -> {
                 selectedDeviceForDetails = org.michimusic.mobile.ui.screens.devices.DeviceUiItem.fromUnifiedDevice(device)

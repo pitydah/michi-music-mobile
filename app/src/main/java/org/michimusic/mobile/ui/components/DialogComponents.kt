@@ -52,6 +52,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
@@ -106,17 +107,13 @@ fun QueueDialog(
                 .padding(8.dp)
                 .testTag("queue_dialog"),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-            ) {
+            UI9ModalListViewport(listTag = "ui9_queue_dialog_list", header = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.QueueMusic,
                             contentDescription = null,
@@ -140,24 +137,17 @@ fun QueueDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
-
+            }) {
                 if (queue.isEmpty()) {
-                    Box(
+                    item(key = "ui9_queue_empty") { Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(160.dp),
+                            .heightIn(min = 96.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("No hay canciones en cola", color = OnSurfaceVariant, fontSize = 14.sp)
-                    }
+                    } }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = (LocalConfiguration.current.screenHeightDp.dp * 0.56f).coerceAtLeast(180.dp)),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
                         itemsIndexed(queue) { index, track ->
                             // A song can appear twice in the same queue, so the highlighted row is
                             // the one at the active position, not every row sharing the track id.
@@ -180,6 +170,7 @@ fun QueueDialog(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -221,7 +212,6 @@ fun QueueDialog(
                                 }
                             }
                         }
-                    }
                 }
             }
         }
@@ -1158,12 +1148,15 @@ fun CreatePlaylistDialog(
     errorMessage: String? = null,
     onCreate: (name: String) -> Unit,
     onDismiss: () -> Unit,
+    onCreateWithReceipt: ((String, (Boolean?) -> Unit) -> Unit)? = null,
+    canSubmit: Boolean = true,
 ) {
     var playlistName by remember { mutableStateOf("") }
 
     Dialog(onDismissRequest = {
         if (!isCreating) onDismiss()
-    }) {
+    }, properties = androidx.compose.ui.window.DialogProperties(
+        dismissOnBackPress = !isCreating, dismissOnClickOutside = !isCreating)) {
         AeroFloatingSurface(
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier
@@ -1188,9 +1181,11 @@ fun CreatePlaylistDialog(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                     )
+                    val close = rememberUI9RowGuard("create_playlist_close", !isCreating)
                     IconButton(
-                        onClick = onDismiss,
-                        enabled = !isCreating,
+                        onClick = { close.dispatch(onDismiss) },
+                        enabled = close.enabled,
+                        modifier = Modifier.size(48.dp).then(close.modifier),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
@@ -1206,7 +1201,7 @@ fun CreatePlaylistDialog(
                     value = playlistName,
                     onValueChange = { playlistName = it },
                     placeholder = { Text("Ej. Cyberpunk Chill", color = OnSurfaceVariant) },
-                    enabled = !isCreating,
+                    enabled = canSubmit && !isCreating,
                     singleLine = true,
                     isError = errorMessage != null,
                     shape = AeroDialogFieldShape,
@@ -1220,23 +1215,33 @@ fun CreatePlaylistDialog(
                         text = errorMessage,
                         color = androidx.compose.ui.graphics.Color(0xFFFF5252),
                         fontSize = 12.sp,
-                        modifier = Modifier.padding(start = 4.dp),
+                        modifier = ui9LiveStatusModifier().padding(start = 4.dp),
                     )
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
-
+                val admitOutcome = rememberUI9OutcomeAdmission()
+                val guard = rememberUI9RowGuard(listOf("create_playlist", playlistName), canSubmit && !isCreating && playlistName.isNotBlank())
                 Button(
-                    onClick = {
+                    onClick = { guard.dispatch {
                         val trimmed = playlistName.trim()
-                        if (trimmed.isNotBlank() && !isCreating) {
-                            onCreate(trimmed)
+                        if (canSubmit && trimmed.isNotBlank() && !isCreating) {
+                            if (onCreateWithReceipt == null) onCreate(trimmed)
+                            else {
+                                val receipt = admitOutcome()
+                                onCreateWithReceipt(trimmed) { success -> receipt(when (success) {
+                                    true -> org.michimusic.mobile.playback.UI9ResultFeedback.CONFIRMED
+                                    false -> org.michimusic.mobile.playback.UI9ResultFeedback.REJECTED
+                                    null -> null
+                                }) }
+                            }
                         }
-                    },
-                    enabled = !isCreating && playlistName.isNotBlank(),
+                    } },
+                    enabled = guard.enabled,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
+                        .then(guard.modifier)
                         .testTag("create_playlist_confirm_button"),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = PrimaryPinkContainer,
@@ -1287,11 +1292,59 @@ fun AudioRouteDialog(
                 .padding(4.dp)
                 .testTag("audio_route_dialog"),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-            ) {
+            val transferGate = remember { UI9ModalGate() }
+            var transferAttempt by remember { mutableStateOf<Any?>(null) }
+            var routeNotice by remember { mutableStateOf<String?>(null) }
+            var handoffReceipt by remember { mutableStateOf<org.michimusic.mobile.playback.UI9HandoffReceipt?>(null) }
+            androidx.compose.runtime.LaunchedEffect(sessionState.activeEndpoint.id, sessionManager?.currentSessionEpoch, handoffReceipt) {
+                val receipt = handoffReceipt ?: return@LaunchedEffect
+                if (sessionManager?.ui9HandoffReceiptCurrent(receipt) != true) {
+                    handoffReceipt = null
+                    routeNotice = null
+                }
+            }
+            var physicalAttempt by remember { mutableStateOf<UI9PhysicalRouteAttempt?>(null) }
+            val admitOutcome = rememberUI9OutcomeAdmission()
+            androidx.compose.runtime.DisposableEffect(transferGate) {
+                onDispose { transferGate.invalidate() }
+            }
+            androidx.compose.runtime.LaunchedEffect(transferAttempt) {
+                val token = transferAttempt ?: return@LaunchedEffect
+                kotlinx.coroutines.delay(10000L)
+                if (transferAttempt === token && transferGate.isBusy) {
+                    // The handoff may still finish. Do not resend or call it rejected.
+                    routeNotice = "Traspaso aún no confirmado; puedes cerrar este panel"
+                }
+            }
+            androidx.compose.runtime.LaunchedEffect(physicalAttempt, selectedId, routeStatus,
+                sessionState.activeEndpoint.id, sessionState.isRemoteActive) {
+                val attempt = physicalAttempt ?: return@LaunchedEffect
+                val result = ui9PhysicalRouteResult(attempt, selectedId, routeStatus,
+                    sessionState.activeEndpoint.isLocal && !sessionState.isRemoteActive,
+                    sessionManager?.currentSessionEpoch)
+                if (result != null && physicalAttempt === attempt) {
+                    physicalAttempt = null
+                    routeNotice = result.message
+                    val live = usbDacManager?.routeStatus?.value
+                    val actualSelected = usbDacManager?.selectedDeviceId?.value
+                    val actualSession = sessionManager?.sessionState?.value
+                    val stillObserved = live == routeStatus && actualSelected == selectedId &&
+                        sessionManager?.currentSessionEpoch == attempt.epoch &&
+                        actualSession?.activeEndpoint?.isLocal != false && actualSession?.isRemoteActive != true
+                    attempt.finish(if (stillObserved) result.feedback else null)
+                }
+            }
+            androidx.compose.runtime.LaunchedEffect(physicalAttempt) {
+                val attempt = physicalAttempt ?: return@LaunchedEffect
+                kotlinx.coroutines.delay(5000L)
+                if (physicalAttempt === attempt) {
+                    physicalAttempt = null
+                    routeNotice = "Salida solicitada; enrutamiento todavía no verificado"
+                    attempt.finish(null)
+                }
+            }
+            UI9ModalListViewport(listTag = "ui9_audio_route_list", header = {
+                Column(Modifier.fillMaxWidth()) {
                 // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1299,6 +1352,7 @@ fun AudioRouteDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -1348,14 +1402,19 @@ fun AudioRouteDialog(
                     color = TextSecondary,
                     fontSize = 12.sp,
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(
-                        max = (LocalConfiguration.current.screenHeightDp.dp - 180.dp).coerceAtLeast(240.dp),
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
+                }
+            }, footer = {
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ui9_audio_route_done"),
+                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryPinkContainer),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("Listo", color = PureWhite, fontWeight = FontWeight.Bold) }
+                routeNotice?.let { notice ->
+                    Text(notice, color = TextSecondary, fontSize = 12.sp,
+                        modifier = ui9LiveStatusModifier().testTag("ui9_audio_route_notice"))
+                }
+            }) {
                     // Section 1: Endpoints Michi
                     item {
                         Text(
@@ -1387,8 +1446,35 @@ fun AudioRouteDialog(
                                     if (isCurrent) PrimaryPink else GlassBorderLow,
                                     RoundedCornerShape(14.dp),
                                 )
-                                .clickable {
-                                    sessionManager?.handoffTo(endpoint) { _, _ -> }
+                                .heightIn(min = 48.dp)
+                                .ui9RowClickable(listOf("output_host", endpoint, sessionManager?.currentSessionEpoch),
+                                    enabled = sessionManager != null && transferAttempt == null) {
+                                    val manager = sessionManager ?: return@ui9RowClickable
+                                    val token = transferGate.begin() ?: return@ui9RowClickable
+                                    physicalAttempt?.finish?.invoke(null)
+                                    physicalAttempt = null
+                                    transferAttempt = token
+                                    val finish = admitOutcome()
+                                    handoffReceipt = null
+                                    routeNotice = "Traspaso en curso; destino pendiente de verificar"
+                                    try {
+                                        manager.handoffWithReceipt(endpoint) { receipt ->
+                                            if (transferGate.finish(token, success = false)) {
+                                                transferAttempt = null
+                                                val current = manager.ui9HandoffReceiptCurrent(receipt)
+                                                handoffReceipt = receipt.takeIf { current }
+                                                routeNotice = if (current) ui9TypedHandoffNotice(receipt)
+                                                    else "Traspaso sustituido; resultado retirado"
+                                                finish(if (current) manager.ui9HandoffFeedback(receipt) else null)
+                                            }
+                                        }
+                                    } catch (error: Exception) {
+                                        if (transferGate.finish(token, success = false)) {
+                                            transferAttempt = null
+                                            routeNotice = ui9HandoffNotice(false, "")
+                                            finish(null)
+                                        }
+                                    }
                                 }
                                 .padding(12.dp),
                         ) {
@@ -1534,7 +1620,30 @@ fun AudioRouteDialog(
                                         if (isCurrentSelected) TertiaryCyan else GlassBorderLow,
                                         RoundedCornerShape(14.dp),
                                     )
-                                    .clickable { usbDacManager?.selectDevice(device.id) }
+                                    .heightIn(min = 48.dp)
+                                    .ui9RowClickable(listOf("output_usb", device, sessionManager?.currentSessionEpoch),
+                                        enabled = usbDacManager != null && transferAttempt == null) {
+                                        val manager = usbDacManager ?: return@ui9RowClickable
+                                        if (sessionManager?.sessionState?.value?.activeEndpoint?.isLocal == false ||
+                                            sessionManager?.sessionState?.value?.isRemoteActive == true || transferGate.isBusy) return@ui9RowClickable
+                                        val finish = admitOutcome()
+                                        physicalAttempt?.finish?.invoke(null)
+                                        handoffReceipt = null
+                                        val prior = manager.routeStatus.value
+                                        val attempt = UI9PhysicalRouteAttempt(device.id, prior, sessionManager?.currentSessionEpoch,
+                                            System.currentTimeMillis(), finish)
+                                        physicalAttempt = attempt
+                                        routeNotice = "Salida solicitada; esperando observación de Android"
+                                        try {
+                                            manager.selectDevice(device.id)
+                                        } catch (error: Exception) {
+                                            if (physicalAttempt === attempt) {
+                                                physicalAttempt = null
+                                                routeNotice = "No se pudo verificar el cambio de salida"
+                                                finish(null)
+                                            }
+                                        }
+                                    }
                                     .padding(12.dp),
                             ) {
                                 Row(
@@ -1597,18 +1706,6 @@ fun AudioRouteDialog(
                             }
                         }
                     }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryPinkContainer),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    Text("Listo", color = PureWhite, fontWeight = FontWeight.Bold)
-                }
             }
         }
     }
@@ -2014,14 +2111,71 @@ fun AddTracksDialog(
     availableTracks: List<Track>,
     isLoadingTracks: Boolean,
     isSaving: Boolean,
-    onConfirm: (List<String>) -> Unit,
+    onConfirm: (List<org.michimusic.data.repository.UI9PlaylistTrackEvidence>, (org.michimusic.data.repository.UI9PlaylistEditResult) -> Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    // Ordered, not a Set: preserves the order the user tapped tracks in, which becomes
-    // the order they're appended to the playlist.
-    val selectedIds = remember { mutableStateListOf<String>() }
+    val gate = remember { UI9ModalGate() }
+    var busy by remember { mutableStateOf(false) }
+    var deadline by remember { mutableStateOf<UI9ModalOutcomeDeadline?>(null) }
+    UI9ModalOutcomeDeadlineEffect(deadline)
+    var error by remember { mutableStateOf<String?>(null) }
+    val selected = remember { mutableStateListOf<org.michimusic.data.repository.UI9PlaylistTrackEvidence>() }
+    val catalog = remember(availableTracks) { org.michimusic.data.repository.UI9PlaylistCatalogEvidence(availableTracks) }
+    val latestCatalog by androidx.compose.runtime.rememberUpdatedState(catalog)
+    val latestSaving by androidx.compose.runtime.rememberUpdatedState(isSaving)
+    val latestLoading by androidx.compose.runtime.rememberUpdatedState(isLoadingTracks)
+    val latestConfirm by androidx.compose.runtime.rememberUpdatedState(onConfirm)
+    val latestDismiss by androidx.compose.runtime.rememberUpdatedState(onDismiss)
+    val uniqueTracks = catalog.uniqueTracks
+    androidx.compose.runtime.DisposableEffect(gate) { onDispose { gate.invalidate() } }
+    val dismissible = !busy && gate.canDismiss(externalBusy = isSaving)
+    fun dismiss() { if (gate.tryClose(externalBusy = latestSaving)) latestDismiss() }
+    fun confirm(admit: () -> (org.michimusic.mobile.playback.UI9ResultFeedback?) -> Unit) {
+        if (latestSaving || latestLoading || !gate.isOpen || selected.isEmpty()) return
+        val snapshot = selected.toList()
+        if (!latestCatalog.matches(snapshot)) {
+            error = "La selección cambió. Desmarca las canciones y vuelve a seleccionarlas."
+            return
+        }
+        val token = gate.begin() ?: return
+        val receipt = admit()
+        busy = true
+        error = null
+        fun complete(result: org.michimusic.data.repository.UI9PlaylistEditResult): Boolean {
+            val applied = result == org.michimusic.data.repository.UI9PlaylistEditResult.APPLIED
+            val finished = if (result == org.michimusic.data.repository.UI9PlaylistEditResult.FAILED)
+                gate.finishUncertain(token) else gate.finish(token, applied)
+            if (!finished) return false
+            deadline = null
+            busy = false
+            receipt(when (result) {
+                org.michimusic.data.repository.UI9PlaylistEditResult.APPLIED -> org.michimusic.mobile.playback.UI9ResultFeedback.CONFIRMED
+                org.michimusic.data.repository.UI9PlaylistEditResult.CONFLICT,
+                org.michimusic.data.repository.UI9PlaylistEditResult.INVALID -> org.michimusic.mobile.playback.UI9ResultFeedback.REJECTED
+                else -> null
+            })
+            if (applied) latestDismiss()
+            else error = if (result == org.michimusic.data.repository.UI9PlaylistEditResult.CONFLICT)
+                "La playlist o la biblioteca cambió. Cierra y vuelve a abrir para revisar."
+            else if (result == org.michimusic.data.repository.UI9PlaylistEditResult.FAILED)
+                "No se pudo verificar el resultado. Cierra y revisa la playlist antes de repetirlo."
+            else "No se pudieron añadir las canciones. Revisa la selección."
+            return true
+        }
+        deadline = UI9ModalOutcomeDeadline { complete(org.michimusic.data.repository.UI9PlaylistEditResult.FAILED) }
+        try { latestConfirm(snapshot, ::complete) }
+        catch (cancelled: kotlinx.coroutines.CancellationException) {
+            complete(org.michimusic.data.repository.UI9PlaylistEditResult.FAILED)
+            throw cancelled
+        }
+        catch (error: Exception) {
+            if (!gate.isBusy) throw error
+            complete(org.michimusic.data.repository.UI9PlaylistEditResult.FAILED)
+        }
+    }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(onDismissRequest = { dismiss() }, properties = androidx.compose.ui.window.DialogProperties(
+        dismissOnBackPress = dismissible, dismissOnClickOutside = dismissible)) {
         AeroFloatingSurface(
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier
@@ -2029,32 +2183,31 @@ fun AddTracksDialog(
                 .padding(8.dp)
                 .testTag("add_tracks_dialog"),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-            ) {
+            val admit = rememberUI9OutcomeAdmission()
+            UI9ModalListViewport(listTag = "add_tracks_dialog_list", header = {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Column {
+                    Column(Modifier.weight(1f)) {
                         Text(
                             text = "Añadir Canciones",
                             color = PureWhite,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                         )
-                        if (selectedIds.isNotEmpty()) {
+                        if (selected.isNotEmpty()) {
                             Text(
-                                text = "${selectedIds.size} seleccionadas",
+                                text = "${selected.size} seleccionadas",
                                 color = TertiaryCyan,
                                 fontSize = 12.sp,
                             )
                         }
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                    val close = rememberUI9RowGuard(listOf(gate, "close"), dismissible)
+                    IconButton(onClick = { close.dispatch { dismiss() } }, enabled = close.enabled,
+                        modifier = Modifier.size(48.dp).then(close.modifier)) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Cerrar",
@@ -2063,15 +2216,57 @@ fun AddTracksDialog(
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
+            }, footer = {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val stale = selected.isNotEmpty() && !catalog.matches(selected.toList())
+                val canConfirm = gate.isOpen && selected.isNotEmpty() && !busy && !isSaving && !isLoadingTracks && !stale
+                val confirmation = rememberUI9RowGuard(listOf(gate, selected.toList()), canConfirm)
+                Button(
+                    onClick = { confirmation.dispatch { confirm(admit) } },
+                    enabled = confirmation.enabled,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .then(confirmation.modifier)
+                        .testTag("add_tracks_dialog_confirm_button"),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (canConfirm) PrimaryPinkContainer else PrimaryPinkContainer.copy(alpha = 0.4f),
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    if (busy || (isSaving && !gate.requiresReview)) {
+                        CircularProgressIndicator(
+                            color = PureWhite,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    } else {
+                        Text(
+                            text = if (selected.isEmpty()) "Añadir" else "Añadir (${selected.size})",
+                            color = PureWhite,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                if (stale && !busy) Text("Hay canciones que cambiaron. Revisa la selección.",
+                    color = MaterialTheme.colorScheme.error, modifier = ui9LiveStatusModifier())
+                error?.let { message ->
+                    Text(message, color = MaterialTheme.colorScheme.error,
+                        modifier = ui9LiveStatusModifier().testTag("ui9_append_error"))
+                }
+                if (gate.isOpen && selected.isNotEmpty() && !busy && !isSaving) {
+                    UI9ModalTextAction(identity = listOf(gate, "clear", selected.toList()),
+                        onClick = { if (gate.isOpen && !latestSaving) { selected.clear(); error = null } },
+                        modifier = Modifier.heightIn(min = 48.dp)) { Text("Limpiar selección") }
+                }
+                }
+            }) {
                 when {
-                    isLoadingTracks -> {
+                    isLoadingTracks -> item(key = "ui9_append_loading") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(220.dp)
+                                .heightIn(min = 96.dp)
                                 .testTag("add_tracks_dialog_loading"),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -2079,11 +2274,11 @@ fun AddTracksDialog(
                         }
                     }
 
-                    availableTracks.isEmpty() -> {
+                    uniqueTracks.isEmpty() -> item(key = "ui9_append_empty") {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(220.dp)
+                                .heightIn(min = 96.dp)
                                 .testTag("add_tracks_dialog_empty"),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -2108,53 +2303,22 @@ fun AddTracksDialog(
                     }
 
                     else -> {
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp)
-                                .testTag("add_tracks_dialog_list"),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            items(availableTracks, key = { it.id }) { track ->
-                                val isSelected = track.id in selectedIds
+                            items(uniqueTracks, key = { "track:${it.id}" }) { track ->
+                                val evidence = org.michimusic.data.repository.UI9PlaylistTrackEvidence.capture(track)
+                                val isSelected = selected.any { it.id == track.id }
                                 AddTracksDialogRow(
                                     track = track,
                                     isSelected = isSelected,
+                                    enabled = gate.isOpen && !busy && !isSaving && !isLoadingTracks,
                                     onToggle = {
-                                        if (isSelected) selectedIds.remove(track.id) else selectedIds.add(track.id)
+                                        if (gate.isOpen && !latestSaving && !latestLoading) {
+                                            if (selected.any { it.id == evidence.id }) selected.removeAll { it.id == evidence.id }
+                                            else if (latestCatalog.contains(evidence)) selected.add(evidence)
+                                            error = null
+                                        }
                                     },
                                 )
                             }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                val canConfirm = selectedIds.isNotEmpty() && !isSaving
-                Button(
-                    onClick = { if (canConfirm) onConfirm(selectedIds.toList()) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("add_tracks_dialog_confirm_button"),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (canConfirm) PrimaryPinkContainer else PrimaryPinkContainer.copy(alpha = 0.4f),
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                ) {
-                    if (isSaving) {
-                        CircularProgressIndicator(
-                            color = PureWhite,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    } else {
-                        Text(
-                            text = if (selectedIds.isEmpty()) "Añadir" else "Añadir (${selectedIds.size})",
-                            color = PureWhite,
-                            fontWeight = FontWeight.Bold,
-                        )
                     }
                 }
             }
@@ -2411,15 +2575,19 @@ fun RenamePlaylistDialog(
 private fun AddTracksDialogRow(
     track: Track,
     isSelected: Boolean,
+    enabled: Boolean,
     onToggle: () -> Unit,
 ) {
+    val guard = rememberUI9RowGuard(org.michimusic.data.repository.UI9PlaylistTrackEvidence.capture(track), enabled)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(if (isSelected) SecondaryPurple.copy(alpha = 0.15f) else GlassFillLow)
             .border(1.dp, if (isSelected) SecondaryPurple else GlassBorderLow, RoundedCornerShape(12.dp))
-            .clickable(onClick = onToggle)
+            .heightIn(min = 48.dp)
+            .then(guard.modifier)
+            .clickable(enabled = guard.enabled, onClick = { guard.dispatch(onToggle) })
             .padding(10.dp)
             .testTag("add_tracks_dialog_track_${track.id}"),
     ) {
@@ -2485,7 +2653,14 @@ fun RemoteQueueConfirmationDialog(
     onConfirmAppend: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onDismiss) {
+    val gate = remember(confirmation.ticket.ticketId) { UI9ModalGate() }
+    androidx.compose.runtime.DisposableEffect(gate) { onDispose { gate.invalidate() } }
+    var resolved by remember(gate) { mutableStateOf(false) }
+    fun resolve(action: () -> Unit) {
+        if (gate.tryClose()) { resolved = true; action() }
+    }
+    androidx.compose.runtime.key(gate) {
+    Dialog(onDismissRequest = { resolve(onDismiss) }) {
         AeroFloatingSurface(
             shape = RoundedCornerShape(20.dp),
             modifier = Modifier
@@ -2493,9 +2668,14 @@ fun RemoteQueueConfirmationDialog(
                 .padding(8.dp)
                 .testTag("remote_queue_confirmation_dialog"),
         ) {
+            val closeGuard = rememberUI9RowGuard(listOf(gate, "close"), !resolved)
+            val replaceGuard = rememberUI9RowGuard(listOf(gate, "replace"), !resolved)
+            val appendGuard = rememberUI9RowGuard(listOf(gate, "append"), !resolved)
+            val cancelGuard = rememberUI9RowGuard(listOf(gate, "cancel"), !resolved)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(20.dp),
             ) {
                 Row(
@@ -2524,8 +2704,9 @@ fun RemoteQueueConfirmationDialog(
                         )
                     }
                     IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("remote_queue_close_button"),
+                        onClick = { closeGuard.dispatch { resolve(onDismiss) } },
+                        enabled = !resolved,
+                        modifier = Modifier.then(closeGuard.modifier).testTag("remote_queue_close_button"),
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
@@ -2563,8 +2744,10 @@ fun RemoteQueueConfirmationDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Button(
-                        onClick = onConfirmReplace,
+                        onClick = { replaceGuard.dispatch { resolve(onConfirmReplace) } },
+                        enabled = !resolved,
                         modifier = Modifier
+                            .then(replaceGuard.modifier)
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("remote_queue_replace_button"),
@@ -2582,8 +2765,10 @@ fun RemoteQueueConfirmationDialog(
                     }
 
                     OutlinedButton(
-                        onClick = onConfirmAppend,
+                        onClick = { appendGuard.dispatch { resolve(onConfirmAppend) } },
+                        enabled = !resolved,
                         modifier = Modifier
+                            .then(appendGuard.modifier)
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("remote_queue_append_button"),
@@ -2599,8 +2784,10 @@ fun RemoteQueueConfirmationDialog(
                     }
 
                     OutlinedButton(
-                        onClick = onDismiss,
+                        onClick = { cancelGuard.dispatch { resolve(onDismiss) } },
+                        enabled = !resolved,
                         modifier = Modifier
+                            .then(cancelGuard.modifier)
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .testTag("remote_queue_cancel_button"),
@@ -2617,6 +2804,7 @@ fun RemoteQueueConfirmationDialog(
                 }
             }
         }
+    }
     }
 }
 

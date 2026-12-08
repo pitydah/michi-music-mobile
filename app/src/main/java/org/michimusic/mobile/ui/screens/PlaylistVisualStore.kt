@@ -207,11 +207,14 @@ internal class PlaylistVisualStore(
     suspend fun applyVisualEdit(
         id: String,
         request: PlaylistVisualEditRequest,
+        isAuthorized: () -> Boolean = { true },
+        authorizeCommit: () -> Boolean = isAuthorized,
     ): PlaylistVisualEditResult = withContext(io) {
         require(id.isNotBlank())
         // Serialized with pruning and direct imports. This intentionally holds
         // a global short-lived IO lock while the bounded 25 MB copies are staged.
         synchronized(mutationLock) {
+            if (!isAuthorized()) return@synchronized PlaylistVisualEditResult.Conflict
             // Reject a stale draft BEFORE importing any private image or changing prefs.
             // The lock also protects other store instances and pruning.
             val expected = request.expectedVisual
@@ -276,6 +279,13 @@ internal class PlaylistVisualStore(
                 playlistVisualKey(id, "banner_scale"),
                 safePlaylistScale(request.bannerScale),
             )
+            // The modal may have been retired while bounded image copies were staged.
+            // No rollback of an already committed write; clean only the staged copies.
+            if (!authorizeCommit()) {
+                (coverImport as? PlaylistImageImportResult.Success)?.let { importer.delete(it.token) }
+                (bannerImport as? PlaylistImageImportResult.Success)?.let { importer.delete(it.token) }
+                return@synchronized PlaylistVisualEditResult.Conflict
+            }
             if (!editor.commit()) {
                 (coverImport as? PlaylistImageImportResult.Success)?.let { importer.delete(it.token) }
                 (bannerImport as? PlaylistImageImportResult.Success)?.let { importer.delete(it.token) }

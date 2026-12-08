@@ -132,6 +132,14 @@ interface TrackDao {
     @Query("SELECT * FROM cached_tracks WHERE id = :id ORDER BY sourceId")
     suspend fun getTracksById(id: String): List<CachedTrack>
 
+    /** Bounded playback lookup; caller chunks ID lists below SQLite bind limits. */
+    @Query("SELECT * FROM cached_tracks WHERE id IN (:ids) ORDER BY id, sourceId")
+    suspend fun getTracksByIds(ids: List<String>): List<CachedTrack>
+
+    @Transaction
+    suspend fun getPlaybackTracksByIds(ids: List<String>): List<CachedTrack> =
+        ids.distinct().chunked(400).flatMap { getTracksByIds(it) }
+
     // K16-01: a track ID is unique only inside one library. Callers that already
     // know the owner must query with both halves of the composite key.
     @Query("SELECT * FROM cached_tracks WHERE sourceId = :sourceId AND id = :id")

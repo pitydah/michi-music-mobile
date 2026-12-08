@@ -14,10 +14,16 @@ import org.michimusic.core.models.Track
 import org.michimusic.core.models.TrackSource
 
 import org.michimusic.data.repository.LocalMediaRepository
+import org.michimusic.data.cache.toTrack as toCatalogTrack
 
 class LibraryProvider(
     private val context: Context,
     private val repository: LocalMediaRepository,
+    private val currentLocalCatalog: (suspend () -> List<Track>?)? = null,
+    private val requireIndexedAuthority: Boolean = false,
+    private val indexedLookup: (suspend (List<String>) -> List<Track>)? = null,
+    private val localReferenceCurrent: ((List<Track>) -> Boolean)? = null,
+    private val selectedFileReadable: ((Track) -> Boolean)? = null,
 ) {
 
     companion object {
@@ -68,11 +74,7 @@ class LibraryProvider(
             return if (parts.size >= 2 && parts[0] == PLAYLIST) parts[1] else null
         }
 
-        fun extractSongId(mediaId: String): String? {
-            val parts = mediaId.split(SEP)
-            val idx = parts.indexOf(SONG_PREFIX)
-            return if (idx >= 0 && idx + 1 < parts.size) parts[idx + 1] else null
-        }
+        fun extractSongId(mediaId: String): String? = ui9SongMediaId(mediaId)
 
         private fun coverUri(albumId: String): Uri =
             "content://media/external/audio/albumart/$albumId".toUri()
@@ -112,9 +114,16 @@ class LibraryProvider(
      * coroutine; returns the original item when the file has no picture.
      */
     suspend fun withEmbeddedArtwork(item: MediaItem): MediaItem {
-        val songId = extractSongId(item.mediaId)?.toString() ?: return item
-        val track = cachedTracks.firstOrNull { it.id == songId } ?: return item
+        val songId = extractSongId(item.mediaId) ?: return item
+        val evidence = catalogEvidence(listOf(songId)) ?: return item
+        val track = resolveSongTrack(item, evidence) ?: return item
+        if (item.mediaMetadata.extras?.containsKey(PlaybackMediaMetadata.EXTRA_CATALOG_REVISION) == true &&
+            !ui9CatalogRevisionMatches(track, item)) return item
+        if (!catalogStillCurrent(evidence) ||
+            ui9ItemIndexRevision(item) != ui9IndexRevisionValue(track.playbackCatalogRevision)) return item
         val bytes = EmbeddedArtwork.load(context, track) ?: return item
+        // Never publish artwork read after its catalog authorization changed.
+        if (!catalogStillCurrent(evidence)) return item
         return item.buildUpon()
             .setMediaMetadata(PlaybackMediaMetadata.build(track, bytes))
             .build()
@@ -206,7 +215,7 @@ class LibraryProvider(
             val albumCoverId = extractAlbumCoverId(parentId)
             if (albumCoverId != null) {
                 cachedAlbums
-                    .firstOrNull { it.album.coverId == albumCoverId }
+                    .singleOrNull { it.album.coverId == albumCoverId }
                     ?.tracks?.map { track ->
                         track.toPlayableSong(buildAlbumId(albumCoverId))
                     } ?: emptyList()
@@ -215,14 +224,14 @@ class LibraryProvider(
                 if (artistId != null) {
                     val artistAlbumCoverId = extractArtistAlbumCoverId(parentId)
                     if (artistAlbumCoverId != null) {
-                        cachedAlbums
-                            .firstOrNull { it.album.coverId == artistAlbumCoverId }
+                        cachedArtists.singleOrNull { it.first.id == artistId }?.second
+                            ?.singleOrNull { it.album.coverId == artistAlbumCoverId }
                             ?.tracks?.map { track ->
                                 track.toPlayableSong(buildArtistAlbumId(artistId, artistAlbumCoverId))
                             } ?: emptyList()
                     } else {
                         cachedArtists
-                            .firstOrNull { it.first.id == artistId }
+                            .singleOrNull { it.first.id == artistId }
                             ?.second?.map { album ->
                                 MediaItem.Builder()
                                     .setMediaId(buildArtistAlbumId(artistId, album.album.coverId))
@@ -243,7 +252,7 @@ class LibraryProvider(
                     val playlistId = extractPlaylistId(parentId)
                     if (playlistId != null) {
                         cachedPlaylists
-                            .firstOrNull { it.first.id == playlistId }
+                            .singleOrNull { it.first.id == playlistId }
                             ?.second?.map { track ->
                                 track.toPlayableSong(buildPlaylistId(playlistId))
                             } ?: emptyList()
@@ -255,34 +264,164 @@ class LibraryProvider(
 
     fun getItem(mediaId: String): MediaItem? {
         val songId = extractSongId(mediaId)
+        if (songId == null && !ui9CollectionMediaId(mediaId)) return null
         if (songId != null) {
-            return cachedTracks.firstOrNull { it.id == songId }?.toPlayableSong()
+            return songCandidates(mediaId, cachedTracks.filter { it.id == songId })
+                .distinctBy(::songIdentity).singleOrNull()
+                ?.toPlayableSong()?.buildUpon()?.setMediaId(mediaId)?.build()
         }
         val albumCoverId = extractAlbumCoverId(mediaId)
         if (albumCoverId != null) {
-            return cachedAlbums.firstOrNull { it.album.coverId == albumCoverId }?.toBrowsableAlbum()
+            return cachedAlbums.singleOrNull { it.album.coverId == albumCoverId }?.toBrowsableAlbum()
         }
         val artistId = extractArtistId(mediaId)
         if (artistId != null) {
-            val artist = cachedArtists.firstOrNull { it.first.id == artistId }?.first
+            val artist = cachedArtists.singleOrNull { it.first.id == artistId }?.first
             if (artist != null && extractArtistAlbumCoverId(mediaId) == null) return artist.toBrowsableArtist()
             val artistAlbumCoverId = extractArtistAlbumCoverId(mediaId)
             if (artistAlbumCoverId != null) {
-                return cachedAlbums.firstOrNull { it.album.coverId == artistAlbumCoverId }?.toBrowsableAlbum()
+                return cachedArtists.singleOrNull { it.first.id == artistId }?.second
+                    ?.singleOrNull { it.album.coverId == artistAlbumCoverId }?.toBrowsableAlbum()
             }
         }
         val playlistId = extractPlaylistId(mediaId)
         if (playlistId != null) {
-            return cachedPlaylists.firstOrNull { it.first.id == playlistId }?.toBrowsablePlaylist()
+            return cachedPlaylists.singleOrNull { it.first.id == playlistId }?.toBrowsablePlaylist()
         }
         return null
     }
 
-    suspend fun resolveForPlayback(mediaItems: List<MediaItem>): List<MediaItem> {
+    // Contextual song IDs are song requests, not folder expansion requests.
+    // Only candidates already present in the appropriate catalog may be played.
+    private fun songCandidates(mediaId: String, bareCandidates: List<Track>): List<Track> {
+        val songId = extractSongId(mediaId) ?: return emptyList()
+        val artistId = extractArtistId(mediaId)
+        val artistAlbumId = extractArtistAlbumCoverId(mediaId)
+        val albumId = extractAlbumCoverId(mediaId)
+        val playlistId = extractPlaylistId(mediaId)
+        val candidates = when {
+            artistId != null -> {
+                val albums = cachedArtists.singleOrNull { it.first.id == artistId }?.second ?: return emptyList()
+                if (artistAlbumId == null) albums.flatMap { it.tracks }
+                else albums.singleOrNull { it.album.coverId == artistAlbumId }?.tracks ?: return emptyList()
+            }
+            albumId != null -> {
+                val albums = cachedAlbums.filter { it.album.coverId == albumId }
+                if (albums.size > 1) return emptyList()
+                albums.singleOrNull()?.tracks.orEmpty() +
+                    bareCandidates.filter { it.coverId == albumId } // legacy SONGS contextual IDs
+            }
+            playlistId != null -> cachedPlaylists.singleOrNull { it.first.id == playlistId }?.second ?: return emptyList()
+            else -> bareCandidates
+        }
+        return candidates.filter { it.id == songId }
+    }
+
+    private fun songIdentity(track: Track): List<String> =
+        listOf(track.source.name, track.sourceId, track.id, track.filepath, track.size.toString(), track.contentHash,
+            ui9IndexRevisionValue(track.playbackCatalogRevision).toString())
+
+    private fun playbackUri(path: String): Uri =
+        ui9CanonicalUri(path).toUri()
+
+    private data class CatalogEvidence(
+        val local: List<Track>?,
+        val candidates: Map<String, List<Track>>,
+        val publishedById: Map<String, List<Track>>,
+    )
+
+    private suspend fun catalogEvidence(ids: List<String>): CatalogEvidence? {
+        val local = if (currentLocalCatalog != null) currentLocalCatalog.invoke() else cachedTracks
+        val unique = ids.distinct()
+        val dao = PlayerDependencies.trackDao
+        val lookup = indexedLookup
+        val indexed = when {
+            lookup != null -> unique.chunked(400).flatMap { lookup(it) }
+            dao != null -> dao.getPlaybackTracksByIds(unique).map { it.toCatalogTrack() }
+            requireIndexedAuthority -> return null
+            else -> null // standalone repository/test: no durable index configured
+        }
+        val wanted = unique.toHashSet()
+        val current = ui9CurrentCatalogCandidates(local.orEmpty().filter { it.id in wanted }, indexed,
+            org.michimusic.data.cache.MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID)
+        val published = cachedTracks.filter { it.id in wanted }.groupBy { it.id }
+        return CatalogEvidence(local, current.groupBy { it.id }, published)
+    }
+
+    private suspend fun catalogStillCurrent(evidence: CatalogEvidence): Boolean =
+        currentLocalCatalog?.let { it() === evidence.local } ?: true
+
+    private fun resolveSongTrack(item: MediaItem, evidence: CatalogEvidence,
+                                 requireContextMembership: Boolean = true): Track? {
+        val songId = extractSongId(item.mediaId) ?: return null
+        val extras = item.mediaMetadata.extras
+        val suppliedId = extras?.getString(PlaybackMediaMetadata.EXTRA_TRACK_ID)
+        if (suppliedId != null && suppliedId != songId) return null
+        val owner = extras?.getString(PlaybackMediaMetadata.EXTRA_SOURCE_ID)
+        val origin = extras?.getString(PlaybackMediaMetadata.EXTRA_ORIGIN)
+        if ((extras?.containsKey(PlaybackMediaMetadata.EXTRA_TRACK_ID) == true && suppliedId == null) ||
+            (extras?.containsKey(PlaybackMediaMetadata.EXTRA_SOURCE_ID) == true && owner == null) ||
+            (extras?.containsKey(PlaybackMediaMetadata.EXTRA_ORIGIN) == true && origin == null)) return null
+        // MediaController IPC may omit LocalConfiguration. RequestMetadata carries
+        // the URI hint explicitly; never open a URI merely because a client supplied it.
+        val localUri = item.localConfiguration?.uri?.toString()?.let(::playbackUri)
+        val requestUri = item.requestMetadata.mediaUri?.toString()?.let(::playbackUri)
+        if (localUri != null && requestUri != null && localUri != requestUri) return null
+        val wantedUri = requestUri ?: localUri
+        fun matches(track: Track): Boolean = track.id == songId && track.filepath.isNotBlank() &&
+            (owner == null || track.sourceId == owner) &&
+            (origin == null || track.source.name == origin) &&
+            (wantedUri == null || playbackUri(track.filepath) == wantedUri) &&
+            (extras?.containsKey(PlaybackMediaMetadata.EXTRA_INDEX_REVISION) != true ||
+                ui9ItemIndexRevision(item)?.let { ui9IndexRevisionMatches(it.takeIf { v -> v >= 0L }, track.playbackCatalogRevision) } == true)
+
+        val contextual = extractAlbumCoverId(item.mediaId) != null ||
+            extractArtistId(item.mediaId) != null || extractPlaylistId(item.mediaId) != null
+        val candidates = evidence.candidates[songId].orEmpty()
+        val membership = if (contextual && requireContextMembership) songCandidates(item.mediaId, candidates)
+            .mapNotNull(::ui9TrackIdentity).toSet() else null
+        val chosen = candidates.filter { track ->
+            matches(track) && (membership == null || ui9TrackIdentity(track) in membership)
+        }.distinctBy(::songIdentity).singleOrNull() ?: return null
+        // Partial hints (owner only, URI only, origin only) must not silently
+        // retarget a published binding when another row becomes unique.
+        if (owner == null || origin == null || wantedUri == null) {
+            val published = songCandidates(item.mediaId, evidence.publishedById[songId].orEmpty())
+            if (!ui9PartialPublishedBindingMatches(published, chosen, owner, origin, wantedUri?.toString())) return null
+        }
+        return chosen
+    }
+
+    /** A resolved service item must carry complete file identity, not only its mediaId. */
+    internal suspend fun resolveVerifiedTrack(item: MediaItem): Track? {
+        val identity = savedTrackIdentity(item) ?: return null
+        if (ui9ObservedIdentity(item) != identity) return null
+        ensureLoaded()
+        val evidence = catalogEvidence(listOf(identity.trackId)) ?: return null
+        val track = resolveSongTrack(item, evidence) ?: return null
+        if (!catalogStillCurrent(evidence)) return null
+        return track.takeIf {
+            it.id == identity.trackId && it.sourceId == identity.sourceId &&
+                it.source.name == identity.origin && playbackUri(it.filepath).toString() == identity.uri &&
+                ui9CatalogRevisionMatches(it, item) &&
+                ui9ItemIndexRevision(item) == ui9IndexRevisionValue(it.playbackCatalogRevision)
+        }
+    }
+
+    suspend fun resolveForPlayback(mediaItems: List<MediaItem>): List<MediaItem> =
+        resolveForPlayback(mediaItems, null)
+
+    internal suspend fun resolveForPlayback(mediaItems: List<MediaItem>,
+                                            savedCatalog: UI9SavedCatalogEvidence?): List<MediaItem> {
         val resolved = mutableListOf<MediaItem>()
+        val explicit = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<MediaItem, Boolean>())
         for (item in mediaItems) {
+            val previousSize = resolved.size
             val mediaId = item.mediaId
+            val songId = extractSongId(mediaId)
+            if (songId == null && !ui9CollectionMediaId(mediaId)) return emptyList()
             when {
+                songId != null -> { explicit.add(item); resolved.add(item) }
                 mediaId == ALBUMS -> {
                     cachedAlbums.forEach { album ->
                         album.tracks.forEach { track ->
@@ -323,7 +462,8 @@ class LibraryProvider(
                 }
                 extractAlbumCoverId(mediaId) != null -> {
                     val albumCoverId = extractAlbumCoverId(mediaId)
-                    cachedAlbums.firstOrNull { it.album.coverId == albumCoverId }?.tracks?.forEach { track ->
+                    val album = cachedAlbums.singleOrNull { it.album.coverId == albumCoverId } ?: return emptyList()
+                    album.tracks.forEach { track ->
                         resolved.add(track.toPlayableSong(mediaId))
                     }
                 }
@@ -331,11 +471,14 @@ class LibraryProvider(
                     val artistId = extractArtistId(mediaId)!!
                     val artistAlbumCoverId = extractArtistAlbumCoverId(mediaId)
                     if (artistAlbumCoverId != null) {
-                        cachedAlbums.firstOrNull { it.album.coverId == artistAlbumCoverId }?.tracks?.forEach { track ->
+                        val album = cachedArtists.singleOrNull { it.first.id == artistId }?.second
+                            ?.singleOrNull { it.album.coverId == artistAlbumCoverId } ?: return emptyList()
+                        album.tracks.forEach { track ->
                             resolved.add(track.toPlayableSong(mediaId))
                         }
                     } else {
-                        cachedArtists.firstOrNull { it.first.id == artistId }?.second?.forEach { album ->
+                        val albums = cachedArtists.singleOrNull { it.first.id == artistId }?.second ?: return emptyList()
+                        albums.forEach { album ->
                             album.tracks.forEach { track ->
                                 resolved.add(track.toPlayableSong(buildArtistAlbumId(artistId, album.album.coverId)))
                             }
@@ -344,23 +487,59 @@ class LibraryProvider(
                 }
                 extractPlaylistId(mediaId) != null -> {
                     val playlistId = extractPlaylistId(mediaId)
-                    cachedPlaylists.firstOrNull { it.first.id == playlistId }?.second?.forEach { track ->
+                    val playlist = cachedPlaylists.singleOrNull { it.first.id == playlistId } ?: return emptyList()
+                    playlist.second.forEach { track ->
                         resolved.add(track.toPlayableSong(mediaId))
                     }
                 }
-                extractSongId(mediaId) != null -> {
-                    extractSongId(mediaId)?.let { songId ->
-                        val track = cachedTracks.firstOrNull { it.id == songId }
-                            ?: PlayerDependencies.trackDao?.getTracksById(songId)
-                                ?.singleOrNull()?.toTrack()
-                        if (track != null) {
-                            resolved.add(track.toPlayableSong())
-                        }
-                    }
-                }
             }
+            if (resolved.size == previousSize) return emptyList()
         }
-        return resolved
+        if (resolved.isEmpty()) return emptyList()
+        val ids = resolved.map { extractSongId(it.mediaId) ?: return emptyList() }
+        val evidence = catalogEvidence(ids) ?: return emptyList()
+        val used = HashSet<String>(resolved.size)
+        if (savedCatalog != null && resolved.size != savedCatalog.count) return emptyList()
+        val verified = resolved.mapIndexed { index, item ->
+            val track = resolveSongTrack(item, evidence, requireContextMembership = item in explicit)
+                ?: return emptyList()
+            // A supplied revision is corroboration, never authority to bypass catalog lookup.
+            if (item.mediaMetadata.extras?.containsKey(PlaybackMediaMetadata.EXTRA_CATALOG_REVISION) == true &&
+                !ui9CatalogRevisionMatches(track, item)) return emptyList()
+            if (savedCatalog != null && !savedCatalog.matches(index, track.size, track.contentHash,
+                    track.playbackCatalogRevision)) return emptyList()
+            val token = ui9ResolvedOccurrence(item) ?: return emptyList()
+            if (!used.add(token)) return emptyList()
+            track.toPlayableSong().buildUpon().setMediaId(item.mediaId)
+                .setRequestMetadata(ui9RequestMetadata(track.filepath, token)).build()
+        }
+        return if (catalogStillCurrent(evidence)) verified else emptyList()
+    }
+
+    /** Second, batched identity read immediately before a service-side commit.
+     * No new provider scan. Preserve occurrence, mediaId and latest catalog metadata.
+     * A fresh local reference is checked again synchronously on Main; Room/provider
+     * changes after this read still require a stronger cross-resource contract.
+     */
+    internal suspend fun revalidateForCommit(items: List<MediaItem>, selectedIndex: Int? = null): UI9QueueCommitReceipt? {
+        val identities = ui9CommitIdentities(items) ?: return null
+        if (selectedIndex != null && selectedIndex !in items.indices) return null
+        val evidence = catalogEvidence(identities.map { it.identity.trackId }) ?: return null
+        val rebuilt = items.mapIndexed { index, item ->
+            val track = resolveSongTrack(item, evidence, requireContextMembership = false) ?: return null
+            if (ui9TrackIdentity(track) != identities[index].identity) return null
+            if (index == selectedIndex && selectedFileReadable?.invoke(track) == false) return null
+            track.toPlayableSong().buildUpon().setMediaId(item.mediaId)
+                .setRequestMetadata(ui9RequestMetadata(track.filepath, identities[index].occurrence)).build()
+        }
+        if (ui9CommitIdentities(rebuilt) != identities || !catalogStillCurrent(evidence)) return null
+        val hasLocal = identities.any { it.identity.origin == TrackSource.LOCAL.name }
+        val local = evidence.local
+        val fence = localReferenceCurrent
+        if (hasLocal && fence != null && local == null) return null
+        return UI9QueueCommitReceipt(rebuilt) {
+            !hasLocal || fence == null || (local != null && fence(local))
+        }
     }
 
     private fun LocalMediaRepository.LocalAlbum.toBrowsableAlbum(): MediaItem =
@@ -405,12 +584,7 @@ class LibraryProvider(
             .build()
 
     private fun Track.toPlayableSong(contextMediaId: String? = null): MediaItem {
-        val uri = when {
-            filepath.startsWith("content://") || filepath.startsWith("http://") || filepath.startsWith("https://") ->
-                filepath.toUri()
-            filepath.startsWith("/") -> "file://$filepath".toUri()
-            else -> filepath.toUri()
-        }
+        val uri = playbackUri(filepath)
         val mediaId = contextMediaId?.let { "$it$SEP$SONG_PREFIX$SEP${this.id}" } ?: "${SONG_PREFIX}$SEP${this.id}"
         return MediaItem.Builder()
             .setMediaId(mediaId)

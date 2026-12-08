@@ -102,6 +102,116 @@ class MichiMediaLibrarySessionCallbackTest {
     }
 
     @Test
+    fun `UI9 rejects a queue when a missing predecessor would shift the selected song`() {
+        val a = Track(id = "ui9-missing-a", title = "A", filepath = "content://ui9/a")
+        val b = Track(id = "ui9-present-b", title = "B", filepath = "content://ui9/b")
+        val c = Track(id = "ui9-present-c", title = "C", filepath = "content://ui9/c")
+        val callback = buildCallback(listOf(b, c))
+        val queue = listOf(a, b, c).map { track ->
+            MediaItem.Builder().setMediaId(LibraryProvider.buildSongId(track.id))
+                .setUri(track.filepath).setMediaMetadata(PlaybackMediaMetadata.build(track)).build()
+        }
+        for (selectedIndex in listOf(0, 1)) {
+            val future = callback.onSetMediaItems(
+                mockk<MediaSession>(relaxed = true), mockk<MediaSession.ControllerInfo>(relaxed = true),
+                queue, selectedIndex, 0L,
+            )
+            assertTrue(future.isDone)
+            try {
+                future.get()
+                org.junit.Assert.fail("Missing item must not shift or replace an explicit selection")
+            } catch (error: java.util.concurrent.ExecutionException) {
+                assertTrue(error.cause is IllegalArgumentException)
+            }
+        }
+    }
+
+    @Test
+    fun `UI9 preserves the index of the second occurrence and different owner with same id`() {
+        val a = Track(id = "ui9-shared", title = "A", sourceId = "root-a", filepath = "content://ui9/a")
+        val b = a.copy(title = "B", sourceId = "root-b", filepath = "content://ui9/b")
+        val callback = buildCallback(listOf(a, b))
+        val queue = listOf(b, a, b).map { track ->
+            MediaItem.Builder().setMediaId(LibraryProvider.buildSongId(track.id))
+                .setRequestMetadata(MediaItem.RequestMetadata.Builder()
+                    .setMediaUri(android.net.Uri.parse(track.filepath)).build())
+                .setMediaMetadata(PlaybackMediaMetadata.build(track)).build()
+        }
+        val future = callback.onSetMediaItems(
+            mockk<MediaSession>(relaxed = true), mockk<MediaSession.ControllerInfo>(relaxed = true),
+            queue, 2, 0L,
+        )
+        assertTrue(future.isDone)
+        val result = future.get()
+        assertEquals(2, result.startIndex)
+        assertEquals(listOf(b.filepath, a.filepath, b.filepath),
+            result.mediaItems.map { it.localConfiguration?.uri.toString() })
+    }
+
+    @Test
+    @kotlinx.coroutines.ExperimentalCoroutinesApi
+    fun `UI9 obsolete replacement and append cannot publish after newer replacement`() {
+        val a = Track(id = "ui9-a", title = "A", filepath = "content://ui9/a")
+        val b = Track(id = "ui9-b", title = "B", filepath = "content://ui9/b")
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val dispatcher = kotlinx.coroutines.test.StandardTestDispatcher()
+        val callback = MichiMediaLibrarySessionCallback(
+            LibraryProvider(context, FakeLocalMediaRepository(listOf(a, b))),
+            mockk<PlaybackStateStore>(relaxed = true), CoroutineScope(dispatcher),
+        )
+        val session = mockk<MediaSession>(relaxed = true)
+        val caller = mockk<MediaSession.ControllerInfo>(relaxed = true)
+        fun item(track: Track) = MediaItem.Builder()
+            .setMediaId(LibraryProvider.buildSongId(track.id)).setUri(track.filepath).build()
+        val old = callback.onSetMediaItems(session, caller, listOf(item(a)), 0, 0L)
+        val append = callback.onAddMediaItems(session, caller, listOf(item(a)))
+        val latest = callback.onSetMediaItems(session, caller, listOf(item(b)), 0, 0L)
+        dispatcher.scheduler.runCurrent()
+        assertTrue(old.isDone && append.isDone && latest.isDone)
+        for (obsolete in listOf(old, append)) {
+            try {
+                obsolete.get()
+                org.junit.Assert.fail("Obsolete request was published")
+            } catch (error: java.util.concurrent.ExecutionException) {
+                assertTrue(error.cause is IllegalStateException)
+            }
+        }
+        assertEquals("song/ui9-b", latest.get().mediaItems.single().mediaId)
+    }
+
+    @Test
+    fun `UI9 nonempty invalid append is exceptional rather than a successful empty queue`() {
+        val a = Track(id = "present", title = "A", filepath = "content://ui9/a")
+        val callback = buildCallback(listOf(a))
+        val future = callback.onAddMediaItems(
+            mockk<MediaSession>(relaxed = true), mockk<MediaSession.ControllerInfo>(relaxed = true),
+            listOf(MediaItem.Builder().setMediaId("song/missing").build()),
+        )
+        try {
+            future.get()
+            org.junit.Assert.fail("Invalid append must fail")
+        } catch (error: java.util.concurrent.ExecutionException) {
+            assertTrue(error.cause is IllegalArgumentException)
+        }
+    }
+
+    @Test
+    fun `UI9 nonexistent folder cannot replace an existing queue with empty success`() {
+        val a = Track(id = "present", title = "A", filepath = "content://ui9/a")
+        val callback = buildCallback(listOf(a))
+        val future = callback.onSetMediaItems(
+            mockk<MediaSession>(relaxed = true), mockk<MediaSession.ControllerInfo>(relaxed = true),
+            listOf(MediaItem.Builder().setMediaId("album/missing").build()), 0, 0L,
+        )
+        try {
+            future.get()
+            org.junit.Assert.fail("Invalid collection must fail")
+        } catch (error: java.util.concurrent.ExecutionException) {
+            assertTrue(error.cause is IllegalArgumentException)
+        }
+    }
+
+    @Test
     fun `onAddMediaItems resolves a local track even though LibraryProvider was never manually refreshed`() {
         val track = Track(
             id = "local_999",

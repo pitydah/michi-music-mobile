@@ -126,7 +126,7 @@ class PlaylistNoopRegressionTest {
 
         composeTestRule.onNodeWithTag("playlist_play_lofi_chill").assertIsDisplayed().performClick()
 
-        io.mockk.verify { mockViewModel.playPlaylist("lofi_chill", mockAudioController) }
+        io.mockk.verify { mockViewModel.playPlaylist("lofi_chill", mockAudioController, null, emptyList(), any()) }
     }
 
     @Test

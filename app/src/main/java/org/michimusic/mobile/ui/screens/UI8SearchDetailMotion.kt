@@ -54,7 +54,7 @@ internal fun UI8SearchDetailDialog(
         if (closing && visibility.isIdle && !visibility.currentState) latestOnDismiss()
     }
 
-    Dialog(onDismissRequest = {
+    org.michimusic.mobile.ui.components.UI9ScopedDialog(onDismissRequest = {
         if (!closing) {
             closing = true
             visibility.targetState = false
@@ -71,6 +71,9 @@ internal fun UI8SearchDetailDialog(
                     targetScale = 0.98f, animationSpec = tween(timing.exitMs),
                 ),
         ) {
+            val touchScope = org.michimusic.mobile.ui.components.LocalUI9TouchScope.current
+            // Keep the frame through exit, but permanently revoke its action authority.
+            androidx.compose.runtime.SideEffect { if (closing) touchScope?.retire() }
             Box(Modifier.testTag("ui8_search_detail_motion_frame")) { content() }
         }
     }

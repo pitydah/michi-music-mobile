@@ -106,13 +106,15 @@ data class HistoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val trackId: String,
     val playedAt: Long = System.currentTimeMillis(),
+    @ColumnInfo(defaultValue = "''") val ownerKey: String = "",
 )
 
-@Entity(tableName = "play_counts")
+@Entity(tableName = "play_counts", primaryKeys = ["trackId", "ownerKey"])
 data class PlayCountEntity(
-    @PrimaryKey val trackId: String,
+    val trackId: String,
     val playCount: Int = 0,
     val lastPlayed: Long = 0L,
+    @ColumnInfo(defaultValue = "''") val ownerKey: String = "",
 )
 
 @Entity(tableName = "saved_queue")

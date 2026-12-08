@@ -1,0 +1,213 @@
+package org.michimusic.player
+
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import io.mockk.verifyOrder
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.michimusic.core.models.Track
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class UI9LocalQueueCommitTest {
+    private val a = Track(id = "shared", title = "A", sourceId = "root-a", filepath = "content://ui9/a")
+    private val b = a.copy(title = "B", sourceId = "root-b", filepath = "content://ui9/b")
+    private val entries = ui9SelectionEntries(listOf(a, b, a))
+    private val resolved = ui9SelectionItems(entries)
+
+    private fun player(install: Boolean = true): Player {
+        val p = mockk<Player>(relaxed = true)
+        var items = emptyList<MediaItem>()
+        var index = -1
+        every { p.mediaItemCount } answers { items.size }
+        every { p.currentMediaItemIndex } answers { index }
+        every { p.currentMediaItem } answers { items.getOrNull(index) }
+        every { p.getMediaItemAt(any()) } answers { items[firstArg<Int>()] }
+        every { p.playerError } returns null
+        every { p.playbackState } returns Player.STATE_READY
+        every { p.setMediaItems(any<List<MediaItem>>(), any(), any()) } answers {
+            if (install) { items = firstArg(); index = secondArg() }
+        }
+        return p
+    }
+
+    @Test fun selectionPlaybackProofWaitsForPlayingAndRevokesOnRevisionOrGeneration() {
+        val p = player()
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, true) { true })
+        var current = true
+        every { p.isPlaying } returns false
+        val proof = ui9CaptureSelectionPlaybackProof(p, ui9CommitIdentities(resolved)!!, 2) { current }!!
+        assertFalse(proof())
+        every { p.isPlaying } returns true
+        assertTrue(proof())
+        every { p.currentMediaItem } returns resolved[0]
+        assertFalse(proof())
+        every { p.currentMediaItem } returns resolved[2]
+        assertFalse(proof()) // an observed contradiction cannot be resurrected
+        current = false
+        assertFalse(proof())
+    }
+
+    @Test fun selectionProofDoesNotConfirmBufferingEvenWithPlayingFlag() {
+        val p = player()
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, true) { true })
+        every { p.isPlaying } returns true
+        every { p.playbackState } returns Player.STATE_BUFFERING
+        val proof = ui9CaptureSelectionPlaybackProof(p, ui9CommitIdentities(resolved)!!, 2) { true }!!
+        assertFalse(proof())
+        every { p.playbackState } returns Player.STATE_READY
+        assertTrue(proof())
+    }
+    @Test fun selectionPlaybackProofRejectsChangedNonActiveQueueMember() {
+        val p = player()
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, true) { true })
+        every { p.isPlaying } returns true
+        val proof = ui9CaptureSelectionPlaybackProof(p, ui9CommitIdentities(resolved)!!, 2) { true }!!
+        every { p.getMediaItemAt(1) } returns resolved[0]
+        assertFalse(proof())
+    }
+
+    @Test fun exactSecondOccurrenceIsInstalledBeforePlay() {
+        val p = player()
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, true) { true })
+        assertEquals(entries[2].entryId, ui9Occurrence(p.currentMediaItem!!))
+        verifyOrder { p.pause(); p.setMediaItems(resolved, 2, 0L); p.prepare(); p.play() }
+    }
+
+    @Test fun missingOrReorderedFilesDoNotTouchOldQueue() {
+        val p = player()
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved.drop(1), 1, 0L, true) { true })
+        assertFalse(ui9InstallVerifiedQueue(p, entries, listOf(resolved[1], resolved[0], resolved[2]), 0, 0L, true) { true })
+        verify(exactly = 0) { p.setMediaItems(any<List<MediaItem>>(), any(), any()); p.play(); p.pause() }
+    }
+
+    @Test fun wrongPhysicalFileWithSameIdIsRejected() {
+        val p = player()
+        val wrong = resolved.toMutableList().apply { this[1] = this[1].buildUpon().setUri(a.filepath).build() }
+        assertFalse(ui9InstallVerifiedQueue(p, entries, wrong, 1, 0L, true) { true })
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun absentInstallationNeverPlaysPreviousQueue() {
+        val p = player(install = false)
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, true) { true })
+        verify(exactly = 0) { p.play(); p.prepare() }
+    }
+
+    @Test fun handoffInstallsPositionWithoutStartingAudio() {
+        val p = player()
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 1, 41_000L, false) { true })
+        verify { p.setMediaItems(resolved, 1, 41_000L); p.prepare() }
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun staleAndInvalidIndexAreRejectedWithoutMutation() {
+        val p = player()
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, true) { false })
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, -1, 0L, true) { true })
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, entries.size, 0L, true) { true })
+        verify(exactly = 0) { p.setMediaItems(any<List<MediaItem>>(), any(), any()); p.play() }
+    }
+
+    @Test fun revocationDuringPauseDoesNotReplaceQueue() {
+        val p = player()
+        var current = true
+        every { p.pause() } answers { current = false }
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, true) { current })
+        verify(exactly = 0) { p.setMediaItems(any<List<MediaItem>>(), any(), any()); p.play() }
+    }
+
+    @Test fun revocationDuringPrepareDoesNotPlay() {
+        val p = player()
+        var current = true
+        every { p.prepare() } answers { current = false }
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, true) { current })
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun prepareCannotStartDifferentCurrentItem() {
+        val p = player()
+        every { p.prepare() } answers {
+            every { p.currentMediaItem } returns resolved[0]
+        }
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, true) { true })
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun reentrantPlayCannotReportOldSelectionInstalled() {
+        val p = player()
+        var current = true
+        every { p.play() } answers { current = false }
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, true) { current })
+        verify(exactly = 1) { p.play() }
+    }
+    @Test fun separateResumeRejectsRevisionChangeAtSameIndex() {
+        val p = player()
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, false) { true })
+        val different = ui9SelectionItems(listOf(entries[1].copy(track = entries[1].track.copy(size = 123L)))).single()
+        every { p.currentMediaItem } returns different
+        every { p.getMediaItemAt(1) } returns different
+        assertFalse(ui9ResumeObservedQueue(p, entries[1], 1, entries.size) { true })
+        verify(exactly = 0) { p.play() }
+    }
+    @Test fun separateResumeRequiresActualOccurrenceAndFile() {
+        val p = player()
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, false) { true })
+        assertFalse(ui9ResumeObservedQueue(p, entries[0], 2, 3) { true })
+        assertFalse(ui9ResumeObservedQueue(p, entries[2], 0, 3) { true })
+        assertFalse(ui9ResumeObservedQueue(p, entries[2], 2, 2) { true })
+        assertFalse(ui9ResumeObservedQueue(p, entries[2], 2, 3) { false })
+        verify(exactly = 0) { p.play() }
+        assertTrue(ui9ResumeObservedQueue(p, entries[2], 2, 3) { true })
+        verify(exactly = 1) { p.play() }
+    }
+
+    @Test fun maskedActiveItemCannotAuthorizeServiceResume() {
+        val p = player()
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, false) { true })
+        every { p.currentMediaItem } returns resolved[1].buildUpon().setUri(a.filepath).build()
+        assertFalse(ui9ResumeObservedQueue(p, entries[1], 1, 3) { true })
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun revokedAuthorityAtFinalResumeGuardDoesNotPlay() {
+        val p = player()
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, false) { true })
+        var checks = 0
+        assertFalse(ui9ResumeObservedQueue(p, entries[1], 1, 3) { ++checks == 1 })
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun lostAuthorityAfterInstallKeepsPlayerPaused() {
+        val p = player()
+        var checks = 0
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, true) { ++checks <= 3 })
+        verify { p.pause(); p.setMediaItems(resolved, 1, 0L) }
+        verify(exactly = 0) { p.play() }
+    }
+    @Test fun replacementUnderSameUriAndOccurrenceIsRejectedBeforeMutation() {
+        val p = player()
+        val changed = resolved.toMutableList().apply {
+            this[1] = this[1].buildUpon().setMediaMetadata(PlaybackMediaMetadata.build(b.copy(contentHash = "replacement"))).build()
+        }
+        assertFalse(ui9InstallVerifiedQueue(p, entries, changed, 1, 0L, true) { true })
+        verify(exactly = 0) { p.setMediaItems(any<List<MediaItem>>(), any(), any()); p.pause(); p.play() }
+    }
+    @Test fun replacementDuringPrepareCannotStartPlayback() {
+        val p = player()
+        every { p.prepare() } answers {
+            every { p.currentMediaItem } returns resolved[1].buildUpon()
+                .setMediaMetadata(PlaybackMediaMetadata.build(b.copy(size = b.size + 1L))).build()
+        }
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, true) { true })
+        verify(exactly = 0) { p.play() }
+    }
+}

@@ -53,6 +53,8 @@ class PlayerController(
     private val controllerScope = CoroutineScope(controllerJob + Dispatchers.Main.immediate)
     private val artworkScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val queueGeneration = AtomicLong(0L)
+    private val observedOccurrences = UI9OccurrenceLedger<UI9CommitIdentity>()
+    private var installingEntries = emptyList<org.michimusic.core.models.QueueEntry>()
 
     private fun nextQueueGeneration(): Long = queueGeneration.incrementAndGet()
 
@@ -257,122 +259,34 @@ class PlayerController(
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                val status = if (isPlaying) {
-                    PlaybackStatus.Playing
-                } else {
-                    when (player.playbackState) {
-                        Player.STATE_BUFFERING -> PlaybackStatus.Buffering
-                        Player.STATE_ENDED -> PlaybackStatus.Ended
-                        Player.STATE_IDLE -> player.playerError?.let { PlaybackErrorMapper.mapPlaybackError(it) } ?: PlaybackStatus.Idle
-                        else -> PlaybackStatus.Paused
-                    }
-                }
-                _state.value = _state.value.copy(
-                    isPlaying = isPlaying,
-                    playbackStatus = status,
-                )
-                routeObserver?.onPlaybackStateChanged(isPlaying)
-                signalTruthTracker?.setPlaybackActive(isPlaying)
-                if (isPlaying) startPositionUpdates() else stopPositionUpdates()
+                reconcilePlayerTimeline()
+                val actual = player.isPlaying
+                routeObserver?.onPlaybackStateChanged(actual)
+                signalTruthTracker?.setPlaybackActive(actual)
+                if (actual) startPositionUpdates() else stopPositionUpdates()
             }
 
             override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
-                val count = player.mediaItemCount
-                if (count == 0) {
-                    if (_state.value.queue.isNotEmpty()) {
-                        _state.value = _state.value.copy(queue = emptyList(), queueEntries = emptyList(), queueIndex = -1)
-                    }
-                    return
-                }
-                val currentQueue = _state.value.queue
-                val remainingQueueTracks = currentQueue.toMutableList()
-                val reconciled = mutableListOf<Track>()
-                for (i in 0 until count) {
-                    val item = player.getMediaItemAt(i)
-                    val existingIndex = remainingQueueTracks.indexOfFirst { it.id == item.mediaId }
-                    if (existingIndex >= 0) {
-                        reconciled.add(remainingQueueTracks.removeAt(existingIndex))
-                    } else {
-                        reconciled.add(
-                            Track(
-                                id = item.mediaId,
-                                title = item.mediaMetadata.title?.toString() ?: "",
-                                artist = item.mediaMetadata.artist?.toString() ?: "",
-                                album = item.mediaMetadata.albumTitle?.toString() ?: "",
-                                filepath = item.localConfiguration?.uri?.toString() ?: "",
-                                duration = 0L,
-                            )
-                        )
-                    }
-                }
-                if (reconciled != currentQueue) {
-                    val activeIndex = player.currentMediaItemIndex
-                    val existingEntries = _state.value.queueEntries.toMutableList()
-                    val reconciledEntries = reconciled.mapIndexed { idx, trk ->
-                        val matchIdx = existingEntries.indexOfFirst { it.canonicalTrackId == trk.id }
-                        if (matchIdx >= 0) {
-                            existingEntries.removeAt(matchIdx).copy(position = idx)
-                        } else {
-                            org.michimusic.core.models.QueueEntry(canonicalTrackId = trk.id, track = trk, position = idx)
-                        }
-                    }
-                    _state.value = _state.value.copy(
-                        queue = reconciled,
-                        queueEntries = reconciledEntries,
-                        queueIndex = activeIndex,
-                        currentTrack = reconciled.getOrNull(activeIndex) ?: _state.value.currentTrack,
-                    )
-                }
+                reconcilePlayerTimeline()
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val count = player.mediaItemCount
-                val queue = _state.value.queue
-                val index = player.currentMediaItemIndex
-                if (index in queue.indices) {
-                    val track = queue[index]
-                    _state.value = _state.value.copy(
-                        currentTrack = track,
-                        queueIndex = index,
-                        position = 0L,
-                    )
-                }
+                reconcilePlayerTimeline()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_READY) {
-                    // A new AudioTrack may have been installed during a seamless item
-                    // transition without another onIsPlayingChanged(true) event.
+                reconcilePlayerTimeline()
+                if (player.playbackState == Player.STATE_READY) {
                     routeObserver?.onPlaybackStateChanged(player.isPlaying)
-                    _state.value = _state.value.copy(
-                        duration = player.duration.coerceAtLeast(0L),
-                        playbackStatus = if (_state.value.isPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused,
-                    )
-                    if (player.audioSessionId != 0) {
-                        audioEffects?.bindAudioSession(player.audioSessionId)
-                    }
-                } else if (playbackState == Player.STATE_BUFFERING) {
-                    _state.value = _state.value.copy(playbackStatus = PlaybackStatus.Buffering)
-                } else if (playbackState == Player.STATE_ENDED) {
+                    if (player.audioSessionId != 0) audioEffects?.bindAudioSession(player.audioSessionId)
+                } else if (player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_IDLE) {
                     signalTruthTracker?.onPlaybackStopped()
-                    _state.value = _state.value.copy(playbackStatus = PlaybackStatus.Ended, isPlaying = false)
-                } else if (playbackState == Player.STATE_IDLE) {
-                    signalTruthTracker?.onPlaybackStopped()
-                    val err = player.playerError?.let { PlaybackErrorMapper.mapPlaybackError(it) }
-                    _state.value = _state.value.copy(
-                        playbackStatus = err ?: PlaybackStatus.Idle,
-                        isPlaying = false,
-                    )
                 }
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                val mapped = PlaybackErrorMapper.mapPlaybackError(error)
-                _state.value = _state.value.copy(
-                    isPlaying = false,
-                    playbackStatus = mapped,
-                    lastError = mapped,
-                )
+                if (player.playerError !== error) return
+                reconcilePlayerTimeline()
                 stopPositionUpdates()
             }
 
@@ -445,7 +359,11 @@ class PlayerController(
         stopPositionUpdates()
         positionJob = controllerScope.launch {
             while (isActive) {
-                _state.value = _state.value.copy(position = player.currentPosition)
+                val live = _state.value
+                val active = live.queueEntries.getOrNull(live.queueIndex)
+                if (active != null && ui9EngineOccurrenceMatches(player, active, live.queueIndex, live.queueEntries.size)) {
+                    _state.value = live.copy(position = player.currentPosition.coerceAtLeast(0L))
+                } else reconcilePlayerTimeline()
                 delay(250)
             }
         }
@@ -472,30 +390,41 @@ class PlayerController(
         }
     }
 
+    private fun reconcilePlayerTimeline() {
+        val snapshot = _state.value
+        val observed = ui9EnginePresentation(player, snapshot.queueEntries + installingEntries, observedOccurrences)
+        val error = player.playerError?.let { PlaybackErrorMapper.mapPlaybackError(it) }
+        _state.value = if (observed == null) snapshot.copy(queue = emptyList(), queueEntries = emptyList(),
+            queueIndex = -1, currentTrack = null, position = 0L, duration = 0L, isPlaying = false,
+            playbackStatus = error ?: PlaybackStatus.Idle, lastError = error)
+        else snapshot.copy(queue = observed.entries.map { it.track }, queueEntries = observed.entries,
+            queueIndex = observed.index, currentTrack = observed.entries.getOrNull(observed.index)?.track,
+            position = observed.position, duration = observed.duration, isPlaying = observed.playing,
+            playbackStatus = observed.status, repeatMode = observed.repeat, shuffleMode = observed.shuffle,
+            lastError = error)
+    }
+
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
+        if (startIndex !in tracks.indices) return
         val generation = nextQueueGeneration()
-        val mediaItems = tracks.map { track ->
+        val entries = tracks.mapIndexed { idx, t -> org.michimusic.core.models.QueueEntry(track = t, position = idx) }
+        val mediaItems = tracks.mapIndexed { index, track ->
             MediaItem.Builder()
-                .setMediaId(track.id)
+                .setMediaId(LibraryProvider.buildSongId(track.id))
                 .setUri(resolveUri(track))
+                .setRequestMetadata(ui9RequestMetadata(resolveUri(track).toString(), entries[index].entryId))
                 .setMediaMetadata(PlaybackMediaMetadata.build(track))
                 .build()
         }
-        player.setMediaItems(mediaItems, startIndex, 0L)
-        enrichArtworkWindow(tracks, startIndex, generation)
-        val entries = tracks.mapIndexed { idx, t -> org.michimusic.core.models.QueueEntry(track = t, position = idx) }
-        val state = PlayerState(
-            currentTrack = tracks.getOrNull(startIndex),
-            queue = tracks,
-            queueEntries = entries,
-            queueIndex = startIndex,
-            isPlaying = false,
-            duration = tracks.getOrNull(startIndex)?.duration ?: 0L,
-            playbackStatus = PlaybackStatus.Buffering,
-        )
-        _state.value = state
-        player.prepare()
-        player.play()
+        installingEntries = entries
+        try {
+            if (ui9InstallVerifiedQueue(player, entries, mediaItems, startIndex, 0L, true) {
+                    queueGeneration.get() == generation
+                }) enrichArtworkWindow(tracks, startIndex, generation)
+        } finally {
+            if (installingEntries === entries) installingEntries = emptyList()
+            reconcilePlayerTimeline()
+        }
     }
 
     /**
@@ -517,139 +446,143 @@ class PlayerController(
     }
 
     private fun enrichArtworkAt(index: Int, track: Track, generation: Long) {
-        if (track.filepath.isBlank()) return
-        val expected = ArtworkOwner(
-            sourceId = track.sourceId,
-            trackId = track.id,
-            canonicalUri = resolveUri(track).toString(),
-            queueGeneration = generation,
-            position = index,
-        )
+        if (track.filepath.isBlank() || index !in 0 until player.mediaItemCount || queueGeneration.get() != generation) return
+        val initial = player.getMediaItemAt(index)
+        val expected = ui9CommitIdentities(listOf(initial))?.singleOrNull() ?: return
+        if (ui9ObservedIdentity(initial) != ui9TrackIdentity(track) || !ui9CatalogRevisionMatches(track, initial) ||
+            !ui9IndexRevisionMatches(track.playbackCatalogRevision, ui9ItemIndexRevision(initial)?.takeIf { it >= 0L })) return
         artworkScope.launch {
             val bytes = EmbeddedArtwork.load(context, track) ?: return@launch
             withContext(Dispatchers.Main.immediate) {
-                if (index !in 0 until player.mediaItemCount) return@withContext
+                if (index !in 0 until player.mediaItemCount || queueGeneration.get() != generation) return@withContext
                 val current = player.getMediaItemAt(index)
-                if (!current.matchesArtworkRequest(expected, queueGeneration.get(), index)) {
-                    return@withContext
-                }
-                player.replaceMediaItem(
-                    index,
-                    current.buildUpon()
-                        .setMediaMetadata(PlaybackMediaMetadata.build(track, bytes))
-                        .build(),
-                )
+                if (ui9CommitIdentities(listOf(current))?.singleOrNull() != expected) return@withContext
+                player.replaceMediaItem(index, current.buildUpon().setMediaMetadata(
+                    current.mediaMetadata.buildUpon().setArtworkData(bytes,
+                        androidx.media3.common.MediaMetadata.PICTURE_TYPE_FRONT_COVER).build()).build())
             }
         }
+    }
+
+    private fun currentDirectSelection(): Boolean {
+        val state = _state.value
+        val active = state.queueEntries.getOrNull(state.queueIndex) ?: return false
+        return ui9EngineOccurrenceMatches(player, active, state.queueIndex, state.queueEntries.size) &&
+            ui9ExpectedEngineVector(player, state.queueEntries) != null
     }
 
     fun play() {
+        if (!currentDirectSelection()) return
+        nextQueueGeneration()
         player.play()
+        reconcilePlayerTimeline()
     }
 
     fun pause() {
+        nextQueueGeneration()
         player.pause()
+        reconcilePlayerTimeline()
     }
 
     fun skipNext() {
+        if (!currentDirectSelection()) return
+        nextQueueGeneration()
         player.seekToNextMediaItem()
+        reconcilePlayerTimeline()
     }
 
     fun skipPrevious() {
+        if (!currentDirectSelection()) return
+        nextQueueGeneration()
         player.seekToPreviousMediaItem()
+        reconcilePlayerTimeline()
     }
 
     fun seekTo(position: Long) {
+        val live = _state.value
+        val active = live.queueEntries.getOrNull(live.queueIndex) ?: return
+        if (position < 0L || !ui9EngineOccurrenceMatches(player, active, live.queueIndex, live.queueEntries.size)) return
+        nextQueueGeneration()
         player.seekTo(position)
-        _state.value = _state.value.copy(position = position)
+        reconcilePlayerTimeline()
     }
 
     fun addToQueue(track: Track) {
-        val generation = nextQueueGeneration()
-        val newQueue = _state.value.queue + track
-        val newEntries = _state.value.queueEntries + org.michimusic.core.models.QueueEntry(track = track, position = newQueue.size - 1)
-        player.addMediaItem(
-            MediaItem.Builder()
-                .setMediaId(track.id)
-                .setUri(resolveUri(track))
-                .setMediaMetadata(PlaybackMediaMetadata.build(track))
-                .build(),
-        )
-        enrichArtworkAt(player.mediaItemCount - 1, track, generation)
-        _state.value = _state.value.copy(queue = newQueue, queueEntries = newEntries)
+        insertDirect(track, next = false)
     }
 
     fun playNext(track: Track) {
+        insertDirect(track, next = true)
+    }
+
+    private fun insertDirect(track: Track, next: Boolean) {
+        val snapshot = _state.value
+        val entries = snapshot.queueEntries
+        if (ui9ExpectedEngineVector(player, entries) == null) return
+        if (next && entries.isNotEmpty() && !currentDirectSelection()) return
+        val index = if (next) (snapshot.queueIndex + 1).coerceIn(0, entries.size) else entries.size
+        val entry = org.michimusic.core.models.QueueEntry(track = track, position = index)
+        val item = MediaItem.Builder()
+            .setMediaId(LibraryProvider.buildSongId(track.id))
+            .setUri(resolveUri(track))
+            .setRequestMetadata(ui9RequestMetadata(resolveUri(track).toString(), entry.entryId))
+            .setMediaMetadata(PlaybackMediaMetadata.build(track))
+            .build()
+        if (!ui9EntryMatches(entry, item)) return
         val generation = nextQueueGeneration()
-        val currentQueue = _state.value.queue.toMutableList()
-        val currentEntries = _state.value.queueEntries.toMutableList()
-        val insertIndex = (_state.value.queueIndex + 1).coerceIn(0, currentQueue.size)
-        currentQueue.add(insertIndex, track)
-        currentEntries.add(insertIndex, org.michimusic.core.models.QueueEntry(track = track, position = insertIndex))
-        val reindexedEntries = currentEntries.mapIndexed { idx, entry -> entry.copy(position = idx) }
-        player.addMediaItem(
-            insertIndex,
-            MediaItem.Builder()
-                .setMediaId(track.id)
-                .setUri(resolveUri(track))
-                .setMediaMetadata(PlaybackMediaMetadata.build(track))
-                .build(),
-        )
-        enrichArtworkAt(insertIndex, track, generation)
-        _state.value = _state.value.copy(queue = currentQueue, queueEntries = reindexedEntries)
+        val pending = listOf(entry)
+        installingEntries = pending
+        try {
+            player.addMediaItem(index, item)
+            if (queueGeneration.get() == generation) enrichArtworkAt(index, track, generation)
+        } finally {
+            if (installingEntries === pending) installingEntries = emptyList()
+            reconcilePlayerTimeline()
+        }
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
-        val currentQueue = _state.value.queue.toMutableList()
-        val currentEntries = _state.value.queueEntries.toMutableList()
-        if (fromIndex in currentQueue.indices && toIndex in currentQueue.indices && fromIndex != toIndex) {
-            nextQueueGeneration()
-            val item = currentQueue.removeAt(fromIndex)
-            val entry = currentEntries.removeAt(fromIndex)
-            currentQueue.add(toIndex, item)
-            currentEntries.add(toIndex, entry)
-            val reindexedEntries = currentEntries.mapIndexed { idx, e -> e.copy(position = idx) }
-            player.moveMediaItem(fromIndex, toIndex)
-            val newCurrentIndex = when (_state.value.queueIndex) {
-                fromIndex -> toIndex
-                in (fromIndex + 1)..toIndex -> _state.value.queueIndex - 1
-                in toIndex until fromIndex -> _state.value.queueIndex + 1
-                else -> _state.value.queueIndex
-            }
-            _state.value = _state.value.copy(queue = currentQueue, queueEntries = reindexedEntries, queueIndex = newCurrentIndex)
-        }
+        val entries = _state.value.queueEntries
+        if (fromIndex !in entries.indices || toIndex !in entries.indices || fromIndex == toIndex ||
+            ui9ExpectedEngineVector(player, entries) == null) return
+        nextQueueGeneration()
+        player.moveMediaItem(fromIndex, toIndex)
+        reconcilePlayerTimeline()
     }
 
     fun removeFromQueue(index: Int) {
-        val newQueue = _state.value.queue.toMutableList()
-        val newEntries = _state.value.queueEntries.toMutableList()
-        if (index in newQueue.indices) {
-            nextQueueGeneration()
-            newQueue.removeAt(index)
-            newEntries.removeAt(index)
-            val reindexedEntries = newEntries.mapIndexed { idx, e -> e.copy(position = idx) }
-            player.removeMediaItem(index)
-            _state.value = _state.value.copy(queue = newQueue, queueEntries = reindexedEntries)
-        }
+        val entries = _state.value.queueEntries
+        if (index !in entries.indices || ui9ExpectedEngineVector(player, entries) == null) return
+        nextQueueGeneration()
+        player.removeMediaItem(index)
+        reconcilePlayerTimeline()
     }
 
     fun clearQueue() {
-        nextQueueGeneration()
+        val generation = nextQueueGeneration()
+        installingEntries = emptyList()
         signalTruthTracker?.onPlaybackStopped()
         player.stop()
+        if (queueGeneration.get() != generation) return
         player.clearMediaItems()
-        _state.value = PlayerState()
+        reconcilePlayerTimeline()
     }
 
     fun setRepeatMode(mode: Int) {
+        nextQueueGeneration()
         player.repeatMode = mode
+        reconcilePlayerTimeline()
     }
 
     fun toggleShuffle() {
+        nextQueueGeneration()
         player.shuffleModeEnabled = !player.shuffleModeEnabled
+        reconcilePlayerTimeline()
     }
 
     fun release() {
+        nextQueueGeneration()
+        artworkScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         signalTruthTracker?.onPlaybackStopped()
         stopPositionUpdates()
         usbDacManager?.onUsbDisconnectedListener = null

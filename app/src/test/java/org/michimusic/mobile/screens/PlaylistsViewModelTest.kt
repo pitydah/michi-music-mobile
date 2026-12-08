@@ -719,12 +719,17 @@ class PlaylistsViewModelTest {
         val recordingRepo = RecordingPlaylistRepo(initialTracks = tracks)
         val vm = PlaylistsViewModel(recordingRepo, LocalMediaRepository(), testDispatcher)
         val mockAudioController = mockk<org.michimusic.player.AudioController>(relaxed = true)
+        io.mockk.coEvery { mockAudioController.requestDeferredPlaylistQueue(any(), any()) } coAnswers {
+            assertEquals(tracks, firstArg<suspend () -> List<Track>>().invoke())
+            true
+        }
         var result: PlayPlaylistResult? = null
 
         vm.playPlaylist("p1", mockAudioController) { result = it }
         advanceUntilIdle()
 
-        io.mockk.verify { mockAudioController.playQueue(tracks, 0) }
+        io.mockk.coVerify { mockAudioController.requestDeferredPlaylistQueue(any(), any()) }
+        io.mockk.verify(exactly = 0) { mockAudioController.playQueue(any(), any()) }
         assertEquals(PlayPlaylistResult.Success(2), result)
     }
 
@@ -733,6 +738,10 @@ class PlaylistsViewModelTest {
         val recordingRepo = RecordingPlaylistRepo(initialTracks = emptyList())
         val vm = PlaylistsViewModel(recordingRepo, LocalMediaRepository(), testDispatcher)
         val mockAudioController = mockk<org.michimusic.player.AudioController>(relaxed = true)
+        io.mockk.coEvery { mockAudioController.requestDeferredPlaylistQueue(any(), any()) } coAnswers {
+            assertTrue(firstArg<suspend () -> List<Track>>().invoke().isEmpty())
+            false
+        }
         var result: PlayPlaylistResult? = null
 
         vm.playPlaylist("p1", mockAudioController) { result = it }
@@ -747,6 +756,10 @@ class PlaylistsViewModelTest {
         val recordingRepo = RecordingPlaylistRepo(initialTracks = emptyList())
         val vm = PlaylistsViewModel(recordingRepo, LocalMediaRepository(), testDispatcher)
         val mockAudioController = mockk<org.michimusic.player.AudioController>(relaxed = true)
+        io.mockk.coEvery { mockAudioController.requestDeferredPlaylistQueue(any(), any()) } coAnswers {
+            assertTrue(firstArg<suspend () -> List<Track>>().invoke().isEmpty())
+            false
+        }
         var result: PlayPlaylistResult? = null
 
         vm.playPlaylist("non-existent-id", mockAudioController) { result = it }
@@ -762,7 +775,8 @@ class PlaylistsViewModelTest {
         val recordingRepo = RecordingPlaylistRepo(initialTracks = tracks)
         val vm = PlaylistsViewModel(recordingRepo, LocalMediaRepository(), testDispatcher)
         val mockSessionManager = mockk<org.michimusic.mobile.playback.PlaybackSessionManager>(relaxed = true)
-        io.mockk.coEvery { mockSessionManager.requestQueuePlayback(tracks, 0) } returns
+        io.mockk.coEvery { mockSessionManager.requestDeferredPlaylistPlayback(any()) } coAnswers {
+            assertEquals(tracks, firstArg<suspend () -> List<Track>>().invoke())
             org.michimusic.mobile.playback.QueuePlaybackOutcome.Rejected(
                 operationId = "op-1",
                 endpointId = "remote-1",
@@ -770,6 +784,7 @@ class PlaylistsViewModelTest {
                 requestedIndex = 0,
                 reason = "Pista local no disponible en host remoto"
             )
+        }
 
         var result: PlayPlaylistResult? = null
         vm.playPlaylist("p1", sessionManager = mockSessionManager) { result = it }
@@ -786,7 +801,8 @@ class PlaylistsViewModelTest {
         val recordingRepo = RecordingPlaylistRepo(initialTracks = tracks)
         val vm = PlaylistsViewModel(recordingRepo, LocalMediaRepository(), testDispatcher)
         val mockSessionManager = mockk<org.michimusic.mobile.playback.PlaybackSessionManager>(relaxed = true)
-        io.mockk.coEvery { mockSessionManager.requestQueuePlayback(tracks, 0) } returns
+        io.mockk.coEvery { mockSessionManager.requestDeferredPlaylistPlayback(any()) } coAnswers {
+            assertEquals(tracks, firstArg<suspend () -> List<Track>>().invoke())
             org.michimusic.mobile.playback.QueuePlaybackOutcome.Confirmed(
                 operationId = "op-1",
                 endpointId = "remote-1",
@@ -794,6 +810,7 @@ class PlaylistsViewModelTest {
                 requestedIndex = 0,
                 message = "Cola confirmada"
             )
+        }
 
         var result: PlayPlaylistResult? = null
         vm.playPlaylist("p1", sessionManager = mockSessionManager) { result = it }
@@ -817,7 +834,8 @@ class PlaylistsViewModelTest {
             proposedTracks = tracks,
             proposedStartIndex = 0,
         )
-        io.mockk.coEvery { mockSessionManager.requestQueuePlayback(tracks, 0) } returns
+        io.mockk.coEvery { mockSessionManager.requestDeferredPlaylistPlayback(any()) } coAnswers {
+            assertEquals(tracks, firstArg<suspend () -> List<Track>>().invoke())
             org.michimusic.mobile.playback.QueuePlaybackOutcome.PendingConfirmation(
                 operationId = "op-1",
                 endpointId = "remote-1",
@@ -825,6 +843,7 @@ class PlaylistsViewModelTest {
                 requestedIndex = 0,
                 confirmation = confirmation
             )
+        }
 
         var result: PlayPlaylistResult? = null
         vm.playPlaylist("p1", sessionManager = mockSessionManager) { result = it }
@@ -841,7 +860,8 @@ class PlaylistsViewModelTest {
         val recordingRepo = RecordingPlaylistRepo(initialTracks = tracks)
         val vm = PlaylistsViewModel(recordingRepo, LocalMediaRepository(), testDispatcher)
         val mockSessionManager = mockk<org.michimusic.mobile.playback.PlaybackSessionManager>(relaxed = true)
-        io.mockk.coEvery { mockSessionManager.requestQueuePlayback(tracks, 0) } returns
+        io.mockk.coEvery { mockSessionManager.requestDeferredPlaylistPlayback(any()) } coAnswers {
+            assertEquals(tracks, firstArg<suspend () -> List<Track>>().invoke())
             org.michimusic.mobile.playback.QueuePlaybackOutcome.Cancelled(
                 operationId = "op-1",
                 endpointId = "remote-1",
@@ -849,6 +869,7 @@ class PlaylistsViewModelTest {
                 requestedIndex = 0,
                 reason = "Transferencia cancelada por el usuario"
             )
+        }
 
         var result: PlayPlaylistResult? = null
         vm.playPlaylist("p1", sessionManager = mockSessionManager) { result = it }
@@ -859,6 +880,22 @@ class PlaylistsViewModelTest {
         assertEquals("Transferencia cancelada por el usuario", (result as PlayPlaylistResult.Cancelled).reason)
     }
 
+
+    @Test
+    fun playPlaylist_rejectsChangedPresentedOrderBeforeDispatch() = runTest(testDispatcher) {
+        val tracks = listOf(Track(id = "a", title = "A"), Track(id = "b", title = "B"))
+        val vm = PlaylistsViewModel(RecordingPlaylistRepo(initialTracks = tracks), LocalMediaRepository(), testDispatcher)
+        val controller = mockk<org.michimusic.player.AudioController>(relaxed = true)
+        io.mockk.coEvery { controller.requestDeferredPlaylistQueue(any(), any()) } coAnswers {
+            assertTrue(firstArg<suspend () -> List<Track>>().invoke().isEmpty())
+            false
+        }
+        var result: PlayPlaylistResult? = null
+        vm.playPlaylist("p1", controller, expectedTrackIds = listOf("b", "a")) { result = it }
+        advanceUntilIdle()
+        assertTrue(result is PlayPlaylistResult.Error)
+        io.mockk.verify(exactly = 0) { controller.playQueue(any(), any()) }
+    }
 
     @Test
     fun createPlaylist_validName_callsRepositoryAndInvokesCallback() = runTest(testDispatcher) {
@@ -983,7 +1020,8 @@ private class RecordingPlaylistRepo(
         return Playlist(id = "new_pl", name = name, trackCount = trackIds.size)
     }
 
-    override suspend fun getById(id: String) = if (id == "non-existent-id") null else Playlist(id = id, name = currentName, trackCount = currentTracks.size)
+    override suspend fun getById(id: String) = if (id == "non-existent-id") null else Playlist(id = id,
+        name = currentName, trackCount = currentTracks.size, trackIds = currentTracks.map { it.id })
 
     override suspend fun getTracksForPlaylist(playlist: Playlist): List<Track> = currentTracks
 

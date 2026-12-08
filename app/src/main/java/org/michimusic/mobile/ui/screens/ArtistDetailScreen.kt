@@ -1,5 +1,10 @@
 package org.michimusic.mobile.ui.screens
 
+import org.michimusic.mobile.ui.components.UI9AnchoredLazyColumn
+import org.michimusic.mobile.ui.components.rememberUI9ScrollMemory
+import org.michimusic.mobile.ui.components.ui9AlbumScrollKeys
+import org.michimusic.mobile.ui.components.UI9ScrollKeys
+import org.michimusic.mobile.ui.components.rememberUI9AnchoredListState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -160,8 +165,15 @@ fun ArtistDetailScreen(
         if (!scoped.ready) emptyList()
         else scoped.albums.filter { it.album.artist == artistCredit }
     }
-    val tracks = remember(localAlbums) { localAlbums.flatMap { it.tracks }.distinctBy { it.id } }
-    val playableTrackIds = scoped.playableTrackIds
+    val rawTracks = remember(localAlbums) { localAlbums.flatMap { it.tracks } }
+    val tracks = remember(rawTracks) { rawTracks.distinctBy(::ui9RenderedTrackEvidence) }
+    val detailScrollMemory = rememberUI9ScrollMemory("artist-detail:$activeScope:$artistCredit")
+    val discographyMemory = rememberUI9ScrollMemory("artist-discography:$activeScope:$artistCredit")
+    val ambiguousArtistIds = remember(tracks) { tracks.groupingBy { it.id }.eachCount().filterValues { it != 1 }.keys }
+    val playableTrackIds = remember(scoped.playableTrackIds, ambiguousArtistIds) { scoped.playableTrackIds - ambiguousArtistIds }
+    val liveRaw by androidx.compose.runtime.rememberUpdatedState(rawTracks)
+    val liveTracks by androidx.compose.runtime.rememberUpdatedState(tracks)
+    val livePlayableIds by androidx.compose.runtime.rememberUpdatedState(playableTrackIds)
     val unavailableCount = tracks.count { it.id !in playableTrackIds }
     val collectionPhase = artistDetailCollectionPhase(
         scopeReady = scoped.ready, scopeError = scoped.errorMessage,
@@ -169,13 +181,10 @@ fun ArtistDetailScreen(
         hasAlbums = localAlbums.isNotEmpty(),
     )
     var playbackNotice by remember(artistCredit, activeScope) { mutableStateOf<String?>(null) }
-    var showArtistHideConfirm by remember(artistCredit, activeScope) { mutableStateOf(false) }
-    var artistHideBusy by remember(artistCredit, activeScope) { mutableStateOf(false) }
-    var artistHideError by remember(artistCredit, activeScope) { mutableStateOf<String?>(null) }
-    var artistHideSource by remember(artistCredit, activeScope) { mutableStateOf("") }
-    var artistHideSnapshot by remember(artistCredit, activeScope) {
-        mutableStateOf<List<org.michimusic.data.repository.LocalVisibilitySelection>>(emptyList())
+    var artistHideRequest by remember(artistCredit, activeScope) {
+        mutableStateOf<org.michimusic.mobile.ui.components.UI9CollectionHideRequest?>(null)
     }
+    var artistHideRunning by remember(artistCredit, activeScope) { mutableStateOf(false) }
 
     fun playEligible(selection: org.michimusic.mobile.library.ArtistQueueSelection?) {
         if (selection == null) {
@@ -443,7 +452,9 @@ fun ArtistDetailScreen(
                     )
                 }
             } else {
-                LazyColumn(
+                UI9AnchoredLazyColumn(
+                    memory = detailScrollMemory,
+                    ready = scoped.ready && localAlbums.isNotEmpty(),
                     modifier = Modifier.fillMaxSize().testTag("artist_detail_collection"),
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -570,12 +581,15 @@ fun ArtistDetailScreen(
                             ArtistDetailSectionHeader("DISCOGRAFÍA")
                         }
                         item("artist_discography_row") {
+                            val scrollKeys = remember(localAlbums, activeScope) { ui9AlbumScrollKeys(localAlbums, activeScope) }
                             LazyRow(
+                                state = rememberUI9AnchoredListState(discographyMemory,
+                                    remember(scrollKeys) { UI9ScrollKeys.from(scrollKeys) }),
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                                 contentPadding = PaddingValues(end = 4.dp),
                                 modifier = Modifier.fillMaxWidth().testTag("artist_discography"),
                             ) {
-                                itemsIndexed(localAlbums, key = { index, group -> "${albumNavigationIdentity(group, activeScope)}#$index" }) { _, group ->
+                                itemsIndexed(localAlbums, key = { index, _ -> scrollKeys[index] }) { _, group ->
                                     val identity = albumNavigationIdentity(group, activeScope)
                                     val uniqueAlbum = albumIdentityCounts[identity] == 1
                                     Column(
@@ -643,17 +657,19 @@ fun ArtistDetailScreen(
                                 if (tracks.isNotEmpty() && tracks.all {
                                     it.source == TrackSource.LOCAL && it.filepath.isNotBlank()
                                 }) {
-                                    TextButton(
+                                    org.michimusic.mobile.ui.components.UI9ModalTextAction(
+                                        identity = listOf("hide_artist", artistCredit, activeScope, tracks),
                                         modifier = Modifier.fillMaxWidth()
                                             .heightIn(min = 48.dp)
                                             .testTag("artist_hide_collection_action"),
                                         onClick = {
-                                            artistHideSnapshot = tracks.map(
-                                                org.michimusic.data.repository.LocalVisibilitySelection::capture,
-                                            )
-                                            artistHideSource = rootAuthority.currentLocalVisibilitySource()
-                                            artistHideError = null
-                                            showArtistHideConfirm = true
+                                            if (artistHideRequest == null && !artistHideRunning) {
+                                                artistHideRequest = org.michimusic.mobile.ui.components.UI9CollectionHideRequest(
+                                                    tracks.map(org.michimusic.data.repository.LocalVisibilitySelection::capture),
+                                                    rootAuthority.currentLocalVisibilitySource(),
+                                                    rootAuthority.revision.value,
+                                                )
+                                            } else if (artistHideRunning) playbackNotice = "Hay una ocultación en curso; revisa la biblioteca cuando termine."
                                         },
                                     ) {
                                         Text("Quitar artista de biblioteca", color = TextSecondary)
@@ -661,13 +677,18 @@ fun ArtistDetailScreen(
                                 }
                             }
                         }
-                        itemsIndexed(tracks, key = { _, track -> track.id }) { index, track ->
+                        itemsIndexed(tracks, key = { _, track -> org.michimusic.mobile.playback.ui9ActionIdentity(track).stableKey() + ":${track.size}:${track.contentHash}" }) { index, track ->
                             ArtistDetailTrackRow(
                                 track = track,
                                 albumTitle = trackToAlbumTitle[track.id].orEmpty(),
-                                isPlayable = track.id in playableTrackIds,
+                                isPlayable = track.id in playableTrackIds &&
+                                    track.id !in ambiguousArtistIds,
                                 onClick = {
-                                    playEligible(artistQueueSelection(tracks, track.id, playableTrackIds))
+                                    val current = org.michimusic.mobile.playback.ui9ExactActionTrack(liveRaw, liveTracks, track)
+                                    val selection = current?.let { artistQueueSelection(liveTracks, it.id, livePlayableIds) }
+                                    playEligible(selection?.takeIf {
+                                        current != null && ui9RenderedTrackEvidence(current) == ui9RenderedTrackEvidence(it.tracks[it.index])
+                                    })
                                 },
                             )
                         }
@@ -675,40 +696,19 @@ fun ArtistDetailScreen(
                 }
             }
         }
-        if (showArtistHideConfirm) {
-            org.michimusic.mobile.ui.components.LibraryHideConfirmationSheet(
-                collectionLabel = "artista",
-                trackCount = artistHideSnapshot.size,
-                busy = artistHideBusy,
-                error = artistHideError,
-                onDismiss = { if (!artistHideBusy) showArtistHideConfirm = false },
-                onConfirm = {
-                    if (!artistHideBusy) {
-                        artistHideBusy = true
-                        controllerScope.launch {
-                            try {
-                                when (
-                                    val result = rootAuthority.hideLocalSelection(
-                                        artistHideSnapshot,
-                                        artistHideSource,
-                                    )
-                                ) {
-                                    is org.michimusic.data.repository.LocalVisibilityBatchResult.Hidden -> {
-                                        showArtistHideConfirm = false
-                                        viewModel.loadMedia(forceRefresh = true)
-                                        onBack()
-                                    }
-                                    is org.michimusic.data.repository.LocalVisibilityBatchResult.Rejected ->
-                                        artistHideError = result.message
-                                }
-                            } catch (cancel: CancellationException) {
-                                throw cancel
-                            } catch (_: Exception) {
-                                artistHideError = "No se pudo ocultar el artista."
-                            } finally {
-                                artistHideBusy = false
-                            }
-                        }
+        artistHideRequest?.let { request ->
+            org.michimusic.mobile.ui.components.UI9OwnedLibraryHideConfirmationSheet(
+                request = request, collectionLabel = "artista", scope = controllerScope,
+                isCurrentOwner = { artistHideRequest === request },
+                running = { artistHideRunning },
+                onRunningChanged = { artistHideRunning = it },
+                hide = { rootAuthority.hideLocalSelection(request.selection, request.source, request.revision) },
+                onDismiss = { if (artistHideRequest === request) artistHideRequest = null },
+                onSuccess = {
+                    if (artistHideRequest === request) {
+                        artistHideRequest = null
+                        viewModel.loadMedia(forceRefresh = true)
+                        onBack()
                     }
                 },
             )

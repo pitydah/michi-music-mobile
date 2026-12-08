@@ -1,21 +1,12 @@
 package org.michimusic.mobile.ui.screens
 
-import kotlin.math.abs
+import org.michimusic.mobile.ui.components.UI9DeckRelease
+import org.michimusic.mobile.ui.components.ui9PlaylistSwipeAccepted
 
 /** Pure contracts for the circular playlist deck; no playback or data mutation. */
 internal object PlaylistDeckPolicy {
-    private const val horizontalCommitFraction = 0.20f
-
-    fun shouldCommit(offsetX: Float, offsetY: Float, widthPx: Float, heightPx: Float): Boolean {
-        // Zero-size containers and invalid pointer coordinates must not rotate cards.
-        if (!offsetX.isFinite() || !offsetY.isFinite() ||
-            !widthPx.isFinite() || !heightPx.isFinite() ||
-            widthPx <= 0f || heightPx <= 0f
-        ) return false
-        // Vertical scroll belongs to the parent catalog; reject diagonal ambiguity.
-        return abs(offsetX) >= horizontalCommitFraction * widthPx &&
-            abs(offsetX) >= abs(offsetY) * 1.25f
-    }
+    fun shouldCommit(offsetX: Float, offsetY: Float, widthPx: Float, heightPx: Float): Boolean =
+        ui9PlaylistSwipeAccepted(UI9DeckRelease(offsetX, offsetY, 0f, 0f), widthPx, heightPx, 1f)
 
     fun <K> canAdvance(order: List<K>, expectedFront: K, enabled: Boolean): Boolean =
         enabled && order.size > 1 && order.firstOrNull() == expectedFront

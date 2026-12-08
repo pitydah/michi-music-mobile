@@ -7,7 +7,8 @@
     AEADBadTagException/KeyStoreException before the app can even read its own values. Excluding
     them here removes that failure mode at the source, instead of only recovering from it after
     the fact (see MichiIdentity.openIdentityPrefs()/IdentityStorageRecovery). Everything else
-    (Room databases, playlists, other prefs) keeps the default backup behavior.
+    (Room databases, playlists, other prefs) keeps the default backup behavior, except
+    playback_state.xml: per-device file URIs and private playback verification evidence.
 -->
 <data-extraction-rules>
     <cloud-backup>
@@ -15,11 +16,13 @@
         <exclude domain="sharedpref" path="michi_link_secure.xml" />
         <exclude domain="sharedpref" path="michi_link_registry_secure.xml" />
         <exclude domain="sharedpref" path="michi_aircat_home_anchors_secure.xml" />
+        <exclude domain="sharedpref" path="playback_state.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="michi_identity_store.xml" />
         <exclude domain="sharedpref" path="michi_link_secure.xml" />
         <exclude domain="sharedpref" path="michi_link_registry_secure.xml" />
         <exclude domain="sharedpref" path="michi_aircat_home_anchors_secure.xml" />
+        <exclude domain="sharedpref" path="playback_state.xml" />
     </device-transfer>
 </data-extraction-rules>

@@ -4,6 +4,8 @@ import org.michimusic.core.models.Playlist
 import org.michimusic.core.models.Track
 import org.michimusic.data.repository.LocalMediaRepository
 import java.util.Locale
+import org.michimusic.mobile.playback.UI9ActionFileEvidence
+import org.michimusic.mobile.playback.ui9ActionFileEvidence
 
 /** A hero page backed by one real library item. No generated recommendation. */
 internal enum class HomeHeroKind { TRACK, ALBUM, PLAYLIST }
@@ -20,6 +22,8 @@ internal data class HomeHeroItem(
     val trackIds: List<String>,
     val primaryLabel: String,
     val primaryAccessibilityLabel: String = primaryLabel,
+    val trackEvidence: List<UI9ActionFileEvidence> = emptyList(),
+    val playlistOwner: String? = null,
 )
 
 /** Build the editorial carousel only from the current local library snapshot. */
@@ -32,16 +36,20 @@ internal fun buildHomeHeroItems(
     limit: Int = 5,
 ): List<HomeHeroItem> {
     if (allTracks.isEmpty() || limit <= 0) return emptyList()
-    val indexed = allTracks.associateBy { it.id }
+    val eligible = allTracks.filter { it.id.isNotBlank() && it.filepath.isNotBlank() }
+    val indexed = eligible.groupBy { it.id }.mapNotNull { (id, rows) -> rows.singleOrNull()?.let { id to it } }.toMap()
+    val byEvidence = eligible.groupBy(::ui9ActionFileEvidence)
+    val playlistIdCounts = playlists.groupingBy { it.id }.eachCount()
     val result = ArrayList<HomeHeroItem>(limit)
     val seenKeys = HashSet<String>()
     fun add(item: HomeHeroItem) {
-        if (result.size < limit && item.trackIds.any(indexed::containsKey) && seenKeys.add(item.key)) {
+        if (result.size < limit && (if (item.kind == HomeHeroKind.PLAYLIST) item.trackIds.any(indexed::containsKey)
+            else item.trackEvidence.isNotEmpty() && item.trackEvidence.size == item.trackIds.size) && seenKeys.add(item.key)) {
             result += item
         }
     }
 
-    val featuredId = homeFeaturedTrackId(allTracks.map { it.id }, recentIds, currentTrackId)
+    val featuredId = homeFeaturedTrackId(eligible.map { it.id }.filter(indexed::containsKey), recentIds, currentTrackId)
     val featured = featuredId?.let(indexed::get)
     if (featured != null) {
         add(
@@ -55,6 +63,7 @@ internal fun buildHomeHeroItems(
                 coverIds = listOf(featured.coverId),
                 fallbackMediaUri = featured.filepath,
                 trackIds = listOf(featured.id),
+                trackEvidence = listOf(ui9ActionFileEvidence(featured)),
                 primaryLabel = "Escuchar",
                 primaryAccessibilityLabel = "Escuchar ${featured.title}",
             ),
@@ -65,7 +74,9 @@ internal fun buildHomeHeroItems(
         "${title.trim().lowercase(Locale.ROOT)}\u0000${artist.trim().lowercase(Locale.ROOT)}"
     val featuredAlbumIdentity = featured?.let { albumIdentity(it.album, it.artist) }
     albums.asSequence()
-        .filter { it.tracks.isNotEmpty() }
+        .filter { album -> album.tracks.isNotEmpty() && album.tracks.all { track ->
+            byEvidence[ui9ActionFileEvidence(track)]?.singleOrNull() != null
+        } }
         .distinctBy { albumIdentity(it.album.title, it.album.artist) }
         .filter { albumIdentity(it.album.title, it.album.artist) != featuredAlbumIdentity }
         .take(2)
@@ -81,6 +92,7 @@ internal fun buildHomeHeroItems(
                     coverIds = listOf(album.album.coverId),
                     fallbackMediaUri = album.tracks.firstOrNull()?.filepath,
                     trackIds = album.tracks.map { it.id },
+                    trackEvidence = album.tracks.map(::ui9ActionFileEvidence),
                     primaryLabel = "Escuchar",
                     primaryAccessibilityLabel = "Reproducir álbum ${album.album.title}",
                 ),
@@ -89,7 +101,7 @@ internal fun buildHomeHeroItems(
 
     playlists.asSequence()
         .filter { it.trackCount > 0 && it.trackIds.any(indexed::containsKey) }
-        .distinctBy { it.id }
+        .filter { playlistIdCounts[it.id] == 1 }
         .take(2)
         .forEach { playlist ->
             add(
@@ -104,6 +116,7 @@ internal fun buildHomeHeroItems(
                     fallbackMediaUri = null,
                     trackIds = playlist.trackIds.filter(indexed::containsKey),
                     primaryLabel = "Abrir",
+                    playlistOwner = playlist.sourceId,
                     primaryAccessibilityLabel = "Abrir playlist ${playlist.name}",
                 ),
             )

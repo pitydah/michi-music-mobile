@@ -180,11 +180,15 @@ class PlayerControllerTest {
 
         val exo = controller.getExoPlayer()
         assertEquals(3, exo.mediaItemCount)
+        val original = controller.state.value.queueEntries.map { it.entryId }
 
-        // Trigger timeline update by moving media item
-        exo.moveMediaItem(1, 0)
+        // Move the second occurrence of A before the first, then move B to the front.
+        exo.moveMediaItem(2, 0)
+        assertEquals(listOf(original[2], original[0], original[1]), controller.state.value.queueEntries.map { it.entryId })
+        exo.moveMediaItem(2, 0)
         assertEquals(3, controller.state.value.queue.size)
         assertEquals(listOf("other_id", "repeat_id", "repeat_id"), controller.state.value.queue.map { it.id })
+        assertEquals(listOf(original[1], original[2], original[0]), controller.state.value.queueEntries.map { it.entryId })
     }
 
     @Test

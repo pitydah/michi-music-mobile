@@ -9,6 +9,8 @@ data class QueueDto(
     @SerialName("current_index") val currentIndex: Int = -1,
     @SerialName("total_duration") val totalDuration: Long = 0L,
     @SerialName("queue_id") val queueId: String = "",
+    @kotlinx.serialization.Transient val ui9Revision: UI9QueueRevision? = null,
+    @kotlinx.serialization.Transient val ui9CurrentItemId: String? = null,
 )
 
 @Serializable

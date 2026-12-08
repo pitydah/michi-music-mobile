@@ -32,7 +32,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ApprovedSyncPlanEntity::class,
         LibraryExclusionEntity::class,
     ],
-    version = 14,
+    version = 15,
     exportSchema = true,
 )
 abstract class MichiDatabase : RoomDatabase() {
@@ -55,6 +55,10 @@ abstract class MichiDatabase : RoomDatabase() {
 
     companion object {
         const val DEFAULT_DEVICE_LIBRARY_ID = "lib_device_local"
+
+        val MIGRATION_14_15 = Migration(14, 15) { db ->
+            ui9HistoryMigrationSql.forEach { db.execSQL(it) }
+        }
 
         /**
          * Installs, or re-installs, the durable metadata revision infrastructure.
