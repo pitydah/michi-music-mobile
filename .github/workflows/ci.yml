@@ -244,7 +244,16 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace
+          # Run the motion-canvas test first, on a fresh device. It collects
+          # software-rendered frames while the Compose clock is frozen; after a
+          # long suite the emulator graphics process can die and UTP records an
+          # empty failure. Both invocations must pass: the class is excluded from
+          # the second run so every other test still executes exactly once.
+          script: |
+            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace \
+              -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMotionComposeTest
+            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace \
+              -Pandroid.testInstrumentationRunnerArguments.notClass=org.michimusic.mobile.ui.motion.AeroMotionComposeTest
       - name: Upload instrumented test reports
         if: always()
         uses: actions/upload-artifact@v4
