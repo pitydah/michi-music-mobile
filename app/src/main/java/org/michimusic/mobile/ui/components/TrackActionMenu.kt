@@ -53,6 +53,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -386,7 +388,8 @@ private fun TrackActionMenuItem(
             .clip(RoundedCornerShape(8.dp))
             .then(if (highlight) Modifier.background(PrimaryPink.copy(alpha = 0.14f)) else Modifier)
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
-            .ui9RowClickable(identity = listOf(title, testTag), enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { if (!enabled) disabled() }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),

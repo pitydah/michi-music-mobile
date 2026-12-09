@@ -72,6 +72,9 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -627,10 +630,17 @@ internal fun PlaylistTracksList(
         moveEnabled = moveEnabled,
         onRemoveClick = onRemoveClick,
         onTrackClick = { track -> onTrackClick(tracks.indexOf(track).coerceAtLeast(0), track) },
-        onMoveUp = {},
-        onMoveDown = {},
+        onMoveUp = { track ->
+            val from = tracks.indexOfFirst { it.id == track.id }
+            if (from > 0) onReorder(track.id, from, from - 1, tracks.map { it.id })
+        },
+        onMoveDown = { track ->
+            val from = tracks.indexOfFirst { it.id == track.id }
+            if (from in 0 until tracks.lastIndex) onReorder(track.id, from, from + 1, tracks.map { it.id })
+        },
         onReorder = onReorder,
         headerContent = headerContent,
+        semanticScrollMemory = scrollMemory,
     )
 }
 
@@ -648,6 +658,7 @@ private fun PlaylistTracksListLegacy(
     onMoveDown: (Track) -> Unit,
     onReorder: (String, Int, Int, List<String>) -> Unit,
     headerContent: (@Composable () -> Unit)? = null,
+    semanticScrollMemory: org.michimusic.mobile.ui.components.UI9ScrollMemory? = null,
 ) {
     val headerItemCount = if (headerContent != null) 1 else 0
     val listState = rememberLazyListState()
@@ -768,6 +779,8 @@ private fun PlaylistTracksListLegacy(
                 onClick = { if (activeId == null) onTrackClick(track) },
                 onMoveUp = { onMoveUp(track) },
                 onMoveDown = { onMoveDown(track) },
+                semanticScrollMemory = semanticScrollMemory,
+                semanticOrder = visibleIds,
                 dragModifier = dragModifier
                     .graphicsLayer {
                         translationY = if (draggingThis) verticalShift else 0f
@@ -799,6 +812,8 @@ private fun PlaylistTrackRow(
     onClick: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
+    semanticScrollMemory: org.michimusic.mobile.ui.components.UI9ScrollMemory?,
+    semanticOrder: List<String>,
     dragModifier: Modifier = Modifier,
     dropTarget: Boolean = false,
 ) {
@@ -808,11 +823,37 @@ private fun PlaylistTrackRow(
     val dropOutline = if (emphasis == PlaylistRowEmphasis.DROP_TARGET) {
         playlistRowOutline(emphasis, highContrast = LocalVisualPreferences.current.highContrast)
     } else null
+    val latestSemanticOwner = androidx.compose.runtime.rememberUpdatedState(semanticScrollMemory)
+    val latestSemanticOrder = androidx.compose.runtime.rememberUpdatedState(semanticOrder)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .then(dragModifier)
+            .semantics {
+                if (moveEnabled && (canMoveUp || canMoveDown)) {
+                    customActions = buildList {
+                        if (canMoveUp) add(CustomAccessibilityAction("Mover ${track.title} arriba") {
+                            if (latestSemanticOwner.value !== semanticScrollMemory ||
+                                latestSemanticOrder.value != semanticOrder) {
+                                false
+                            } else {
+                                onMoveUp()
+                                true
+                            }
+                        })
+                        if (canMoveDown) add(CustomAccessibilityAction("Mover ${track.title} abajo") {
+                            if (latestSemanticOwner.value !== semanticScrollMemory ||
+                                latestSemanticOrder.value != semanticOrder) {
+                                false
+                            } else {
+                                onMoveDown()
+                                true
+                            }
+                        })
+                    }
+                }
+            }
             .then(
                 dropOutline?.let { outline ->
                     Modifier.border(

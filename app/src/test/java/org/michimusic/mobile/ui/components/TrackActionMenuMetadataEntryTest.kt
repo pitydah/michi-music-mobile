@@ -4,7 +4,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
@@ -83,7 +85,7 @@ class TrackActionMenuMetadataEntryTest {
             }
         }
         compose.runOnIdle { ownerCurrent = false }
-        compose.onNodeWithText("Reproducir ahora").performClick()
+        compose.onNodeWithText("Reproducir ahora").performSemanticsAction(SemanticsActions.OnClick)
         compose.runOnIdle { assertEquals(0, actions); assertEquals(0, dismissals) }
     }
 
@@ -96,7 +98,8 @@ class TrackActionMenuMetadataEntryTest {
                     onDismiss = { dismissals++ }, onPlayNow = { actions++ }, onAddToQueue = { actions++ })
             }
         }
-        compose.onNodeWithText("Reproducir ahora").performClick()
+        compose.onNodeWithText("Reproducir ahora").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
         compose.onNodeWithText("Añadir a la cola").assertIsNotEnabled()
         assertEquals(1, actions)
         assertEquals(1, dismissals)

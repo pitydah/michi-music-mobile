@@ -37,7 +37,7 @@ internal suspend fun PointerInputScope.ui9DetectDeckDrag(
     var previous = 0f
     try {
         while (true) {
-            val event = awaitPointerEvent(PointerEventPass.Main)
+            val event = awaitPointerEvent(PointerEventPass.Initial)
             val change = event.changes.firstOrNull { it.id == down.id } ?: break
             if (!permit.current() || !canStart() || size != geometry || change.isConsumed ||
                 event.changes.count { it.pressed || it.previousPressed } != 1) break
