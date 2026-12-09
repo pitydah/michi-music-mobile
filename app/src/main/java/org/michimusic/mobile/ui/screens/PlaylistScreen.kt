@@ -157,7 +157,11 @@ fun PlaylistScreen(
                         },
                     )
                 } else {
-                    viewModel.playPlaylist(playlist.id, audioController = audioController)
+                    viewModel.playPlaylist(
+                        playlist.id,
+                        audioController = audioController,
+                        expectedTrackIds = emptyList(),
+                    )
                 }
             },
             tint = PureWhite,

@@ -74,6 +74,8 @@ fun AeroActionButton(
     testTag: String? = null,
     accessibilityLabel: String? = null,
     gestureIdentity: Any? = null,
+    /** Modal actions already own a lease; do not require a second pointer admission. */
+    directAction: Boolean = false,
 ) {
     val visual = LocalVisualPreferences.current
     val contrast = visual.highContrast
@@ -143,13 +145,13 @@ fun AeroActionButton(
             .background(Brush.verticalGradient(base))
             .aeroFinishDrawing(resolvedFinish, finishSpec, grain, shape)
             .border(if (contrast) 1.3.dp else 0.8.dp, line, shape)
-            .then(guard.modifier)
+            .then(if (directAction) Modifier else guard.modifier)
             .clickable(
-                enabled = guard.enabled,
+                enabled = if (directAction) enabled && LocalUI9DeckAdmission.current?.invoke() != false else guard.enabled,
                 interactionSource = source,
                 indication = ripple(color = if (kind == AeroActionKind.Primary) SurfaceObsidian else PureWhite),
                 role = Role.Button,
-                onClick = { guard.dispatch(onClick) },
+                onClick = { if (directAction) onClick() else guard.dispatch(onClick) },
             )
             .semantics { contentDescription = accessibilityLabel ?: label }
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)

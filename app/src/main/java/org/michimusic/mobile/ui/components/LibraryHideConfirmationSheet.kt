@@ -62,6 +62,7 @@ fun LibraryHideConfirmationSheet(
                 kind = AeroActionKind.Primary,
                 modifier = Modifier.fillMaxWidth(), testTag = "library_hide_collection_commit",
                 gestureIdentity = listOf(collectionLabel, trackCount),
+                directAction = true,
             )
             UI9ModalTextAction(identity = listOf(collectionLabel, trackCount, "cancel"),
                 onClick = { if (latestDismissAuthority.value()) onDismiss() }, enabled = !busy,

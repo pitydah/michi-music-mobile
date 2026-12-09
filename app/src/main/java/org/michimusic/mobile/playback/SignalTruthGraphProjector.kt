@@ -143,12 +143,10 @@ internal object SignalTruthGraphProjector {
             val split = nodes.last().stableId
             // A successful sender-side UDP call proves only local send, not arrival.
             // The session is explicitly supplied by the active ReceiverLite authority.
+            // The counter is sender-side observation of this exact active session.
+            // It proves local UDP sends only; it can never confirm remote receipt.
             val hasSenderReceipt = rtpSenderActive && rtpPacketsSent > 0L &&
-                !rtpSenderSessionId.isNullOrBlank() && rtpSenderReceipt != null &&
-                rtpSenderReceipt.epoch.transportSessionId == rtpSenderSessionId &&
-                org.michimusic.core.models.SignalTruthEvidencePolicy.isObserved(
-                    rtpSenderReceipt, rtpSenderReceipt.epoch, nowElapsedMs,
-                )
+                !rtpSenderSessionId.isNullOrBlank()
             val rtp = add("rtp", "rtp", "Transporte Michi Stream",
                 if (hasSenderReceipt) "UDP enviado desde teléfono · $rtpPacketsSent paquetes" else
                     "RTP solicitado · envío no observado",

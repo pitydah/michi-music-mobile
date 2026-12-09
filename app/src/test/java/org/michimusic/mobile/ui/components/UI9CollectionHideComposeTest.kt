@@ -2,6 +2,7 @@ package org.michimusic.mobile.ui.components
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import kotlinx.coroutines.CompletableDeferred
@@ -41,13 +42,13 @@ class UI9CollectionHideComposeTest {
         } } }
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
-        compose.onNodeWithTag("library_hide_collection_commit").performClick()
+        compose.onNodeWithTag("library_hide_collection_commit").performSemanticsAction(SemanticsActions.OnClick)
         compose.mainClock.advanceTimeBy(100L)
         compose.runOnIdle { assertTrue(running.value); assertEquals(1,calls) }
         compose.mainClock.advanceTimeBy(UI9_MODAL_OUTCOME_TIMEOUT_MS + 100L)
         compose.onNodeWithTag("library_hide_collection_error").assertIsDisplayed()
         compose.onNodeWithTag("library_hide_collection_commit").assertIsNotEnabled()
-        compose.onNodeWithText("Cancelar").performClick()
+        compose.onNodeWithText("Cancelar").performSemanticsAction(SemanticsActions.OnClick)
         compose.mainClock.advanceTimeBy(100L)
         compose.runOnIdle { assertNull(current.value); assertTrue(running.value); result.complete(LocalVisibilityBatchResult.Hidden(1)) }
         compose.mainClock.advanceTimeBy(100L)

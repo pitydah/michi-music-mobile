@@ -11,7 +11,7 @@ internal fun ui9DeckClaim(axis: UI9DeckAxis, dx: Float, dy: Float, slop: Float):
     val along = abs(if (axis == UI9DeckAxis.HORIZONTAL) dx else dy)
     val cross = abs(if (axis == UI9DeckAxis.HORIZONTAL) dy else dx)
     if (maxOf(along, cross) < slop) return UI9DeckClaim.WAIT
-    return if (along >= slop && along >= cross * 1.25f) UI9DeckClaim.OWN else UI9DeckClaim.REJECT
+    return if (along >= slop && along >= cross * 1.4f) UI9DeckClaim.OWN else UI9DeckClaim.REJECT
 }
 
 internal data class UI9DeckRelease(val dx: Float, val dy: Float, val velocityX: Float, val velocityY: Float,
@@ -23,7 +23,7 @@ internal data class UI9DeckRelease(val dx: Float, val dy: Float, val velocityX: 
         if (!dx.isFinite() || !dy.isFinite() || !velocityX.isFinite() || !velocityY.isFinite()) return false
         val a = abs(along(axis))
         val cross = abs(if (axis == UI9DeckAxis.HORIZONTAL) dy else dx)
-        return a > 0f && a >= cross * 1.25f
+        return a > 0f && a >= cross * 1.4f
     }
 }
 

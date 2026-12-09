@@ -6,7 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -284,6 +287,12 @@ internal fun <T> MichiVinylCrate(
                 onPrevious = { if (navigationAuthority.captureLifetime() != null) requestStep(-1) },
                 onNext = { if (navigationAuthority.captureLifetime() != null) requestStep(1) },
             )
+            }
+            if (cards.size > 1) {
+                Box(
+                    Modifier.fillMaxWidth().height(48.dp).align(Alignment.TopCenter)
+                        .pointerInput(Unit) { detectTapGestures { } },
+                )
             }
         }
     }

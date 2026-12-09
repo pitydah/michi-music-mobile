@@ -867,8 +867,11 @@ fun QrScannerDialog(
         (obj?.get("type") as? kotlinx.serialization.json.JsonPrimitive)?.content ==
             "michi.aircat.home.enrollment.v1"
     }.getOrDefault(false)
+    val looksLikeLegacyUuid = Regex(
+        "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    ).matches(trimmedCode)
     val validForMode = if (purpose == QrScannerPurpose.HOME_ADMIN)
-        looksLikeHomeQr else looksLikePairingLink
+        looksLikeHomeQr else looksLikePairingLink || looksLikeLegacyUuid
     // Camera capture is optional: a tablet without a sensor, a denied permission or
     // an emulator without a virtual scene must still be able to paste the link.
     val context = LocalContext.current
@@ -998,7 +1001,7 @@ fun QrScannerDialog(
                     Text(
                         text = if (purpose == QrScannerPurpose.HOME_ADMIN)
                             "El código debe ser un QR de administración Home válido."
-                        else "El enlace de Michi Link empieza con michi://pair",
+                        else "El QR no es Home, ni michi://pair, ni un código legacy autorizado.",
                         color = ErrorColor,
                         fontSize = 12.sp,
                     )

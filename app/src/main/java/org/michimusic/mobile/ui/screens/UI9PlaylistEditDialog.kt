@@ -19,7 +19,6 @@ import org.michimusic.data.repository.UI9PlaylistEditResult
 import org.michimusic.mobile.ui.components.UI9ModalGate
 import org.michimusic.mobile.ui.components.UI9ModalOutcomeDeadline
 import org.michimusic.mobile.ui.components.UI9ModalOutcomeDeadlineEffect
-import org.michimusic.mobile.ui.components.rememberUI9RowGuard
 import org.michimusic.mobile.ui.components.premium.AeroFloatingSurface
 import org.michimusic.mobile.ui.theme.PrimaryPinkContainer
 import org.michimusic.mobile.ui.theme.PureWhite
@@ -141,11 +140,9 @@ internal fun UI9PlaylistEditDialog(prompt: UI9PlaylistEditPrompt,
                         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     // Stacked controls remain full-width at 320dp, landscape and large font.
                     val enabled = !busy && !conflict && (prompt.kind != UI9PlaylistEditKind.RENAME || name.isNotBlank())
-                    val commit = rememberUI9RowGuard(listOf(prompt, "confirm", name), enabled)
-                    val cancel = rememberUI9RowGuard(listOf(prompt, "cancel"), !busy)
                     val admit = org.michimusic.mobile.ui.components.rememberUI9OutcomeAdmission()
-                    Button(onClick = { commit.dispatch { confirm(admit) } }, enabled = commit.enabled,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(commit.modifier).testTag(tag + "_confirm_button"),
+                    Button(onClick = { confirm(admit) }, enabled = enabled,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag + "_confirm_button"),
                         colors = ButtonDefaults.buttonColors(containerColor = PrimaryPinkContainer)) {
                         Text(when (prompt.kind) {
                             UI9PlaylistEditKind.RENAME -> "Guardar"
@@ -153,8 +150,8 @@ internal fun UI9PlaylistEditDialog(prompt: UI9PlaylistEditPrompt,
                             UI9PlaylistEditKind.REMOVE -> "Quitar"
                         })
                     }
-                    OutlinedButton(onClick = { cancel.dispatch { dismiss() } }, enabled = cancel.enabled,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(cancel.modifier).testTag(tag + "_cancel_button")) {
+                    OutlinedButton(onClick = { dismiss() }, enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag(tag + "_cancel_button")) {
                         Text("Cancelar")
                     }
                 }

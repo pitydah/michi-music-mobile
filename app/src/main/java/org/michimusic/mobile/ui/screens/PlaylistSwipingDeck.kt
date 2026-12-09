@@ -239,15 +239,15 @@ internal fun <T> PlaylistSwipingDeck(
                         .testTag("playlist_swiping_front")
                         .semantics {
                             stateDescription = "Playlist ${indexById[id] ?: 1} de ${ids.size}"
-                            if (canDrag) customActions = listOf(
+                            if (latestSwipeEnabled) customActions = listOf(
                                 CustomAccessibilityAction("Siguiente playlist") {
                                     val current = gestureAuthority.captureLifetime()
-                                    if (dragging || !currentDrag() || !gestureAuthority.semantic() || current == null) false
+                                    if (dragging || order.firstOrNull() != id || !gestureAuthority.semantic() || current == null) false
                                     else { settle(id, true, current = current); true }
                                 },
                                 CustomAccessibilityAction("Playlist anterior") {
                                     val current = gestureAuthority.captureLifetime()
-                                    if (dragging || !currentDrag() || !gestureAuthority.semantic() || current == null) false
+                                    if (dragging || order.firstOrNull() != id || !gestureAuthority.semantic() || current == null) false
                                     else { settle(id, true, backward = true, current = current); true }
                                 },
                             )

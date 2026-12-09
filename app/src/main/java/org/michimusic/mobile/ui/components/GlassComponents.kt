@@ -433,10 +433,8 @@ fun GradientProgressBar(
             }
             .focusable(enabled = canSeek)
             .semantics {
-                contentDescription = "Posición de reproducción"
-                aeroSeekerFallbackDescription(aeroStyle, seekerStyle, prefs.highContrast)?.let {
-                    contentDescription = "Posición de reproducción. $it"
-                }
+                val fallback = aeroSeekerFallbackDescription(aeroStyle, seekerStyle, prefs.highContrast)
+                contentDescription = fallback ?: "Posición de reproducción"
                 progressBarRangeInfo = if (fraction != null) ProgressBarRangeInfo(progress, 0f..1f)
                 else ProgressBarRangeInfo.Indeterminate
                 if (canSeek) {

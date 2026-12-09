@@ -83,8 +83,12 @@ internal class SignalTruthHeadphoneCoordinator(
                 "Selecciona auriculares y espera a que Android confirme su ruta.")
         // Route/authority can change between checkbox tap, composition and CTA.
         // A boolean alone must never authorize a *different* generic USB DAC.
+        if (SignalTruthHeadphoneRoutePolicy.requiresGenericUsbConsent(confirmed) && !genericDacConsent) {
+            return HeadphoneQuickResult(HeadphoneQuickStatus.REJECTED,
+                "Un DAC USB genérico no prueba que haya auriculares conectados; confirma la ruta explícitamente.")
+        }
         if (SignalTruthHeadphoneRoutePolicy.requiresGenericUsbConsent(confirmed) &&
-            (!genericDacConsent || consentedRoute != confirmed || lease == null ||
+            (consentedRoute != confirmed || lease == null ||
                 consentedAuthorityRevision != lease.revision)) {
             return HeadphoneQuickResult(HeadphoneQuickStatus.OUTPUT_CHANGED,
                 "Confirma de nuevo los auriculares para la ruta USB actual.")

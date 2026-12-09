@@ -186,7 +186,7 @@ fun MiniPlayerContent(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = ripple(color = PrimaryPinkContainer),
                                     role = Role.Button,
-                                    onClick = { openGuard.dispatch { if (latestInteractive.value) latestOpen.value() } },
+                                    onClick = { openGuard.dispatch { if (latestInteractive.value) { latestOpen.value() } } },
                                 )
                                 .semantics(mergeDescendants = true) {
                                     contentDescription = "Abrir reproductor: ${currentTrack.title}, ${currentTrack.artist}"
@@ -254,7 +254,7 @@ fun MiniPlayerContent(
                             MichiIconAction(
                                 icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                 contentDescription = if (isPlaying) "Pausar" else "Reproducir",
-                                onClick = { if (latestTransport.value && latestActionRevision.value === actionRevision) latestToggle.value() },
+                                onClick = { if (latestTransport.value && latestActionRevision.value === actionRevision) { latestToggle.value() } },
                                 enabled = canTransport,
                                 isLoading = interactive && presentation.transportLoading,
                                 tint = PureWhite,
@@ -266,7 +266,7 @@ fun MiniPlayerContent(
                             MichiIconAction(
                                 icon = Icons.Filled.SkipNext,
                                 contentDescription = "Siguiente Canción",
-                                onClick = { if (latestTransport.value && latestActionRevision.value === actionRevision) latestNext.value() },
+                                onClick = { if (latestTransport.value && latestActionRevision.value === actionRevision) { latestNext.value() } },
                                 enabled = canTransport,
                                 tint = PureWhite,
                                 iconSize = 22.dp,

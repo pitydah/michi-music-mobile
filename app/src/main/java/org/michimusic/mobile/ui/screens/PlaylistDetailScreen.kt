@@ -660,6 +660,8 @@ private fun PlaylistTracksListLegacy(
     var fromIndex by remember(visibleIds) { mutableIntStateOf(-1) }
     var targetIndex by remember(visibleIds) { mutableIntStateOf(-1) }
     var verticalShift by remember(visibleIds) { mutableFloatStateOf(0f) }
+    var dragViewportY by remember(visibleIds) { mutableFloatStateOf(0f) }
+    var dragStartCenter by remember(visibleIds) { mutableFloatStateOf(0f) }
     var dragEdge by remember(visibleIds) { mutableIntStateOf(0) }
     val thresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
     val autoscrollStepPx = with(LocalDensity.current) { 8.dp.toPx() }
@@ -672,13 +674,32 @@ private fun PlaylistTracksListLegacy(
         dragEdge = 0
     }
 
+    // Recompute the destination while autoscroll advances without new pointer
+    // events; otherwise the commit targets a stale pre-scroll row.
+    fun updateDragTarget() {
+        if (activeId == null) return
+        val layout = listState.layoutInfo
+        val center = dragViewportY
+        val destination = layout.visibleItemsInfo
+            .filter { it.key != "playlist_detail_chrome" }
+            .minByOrNull { kotlin.math.abs(it.offset + it.size / 2f - center) }
+        val destinationIndex = destination?.index?.minus(headerItemCount)
+        if (destinationIndex != null && destinationIndex in tracks.indices) targetIndex = destinationIndex
+        dragEdge = when {
+            center < layout.viewportStartOffset + thresholdPx -> -1
+            center > layout.viewportEndOffset - thresholdPx -> 1
+            else -> 0
+        }
+    }
+
     // One loop for the whole drag. It starts only while the finger is in an
     // edge zone and stops on release/cancel/dispose, so no stray job survives.
     LaunchedEffect(activeId, dragEdge, listState) {
         if (activeId == null || dragEdge == 0) return@LaunchedEffect
         while (isActive) {
             listState.scrollBy(dragEdge * autoscrollStepPx)
-            delay(16)
+            updateDragTarget()
+            androidx.compose.runtime.withFrameNanos { }
         }
     }
 
@@ -693,6 +714,7 @@ private fun PlaylistTracksListLegacy(
             }
         }
         itemsIndexed(tracks, key = { index, _ -> rowKeys[index] }) { index, track ->
+            val rowKey = rowKeys[index]
             val draggingThis = activeId == track.id
             val dragModifier = if (moveEnabled && tracks.size > 1 && uniqueVisibleIds) {
                 Modifier.pointerInput(track.id, visibleIds) {
@@ -703,34 +725,24 @@ private fun PlaylistTracksListLegacy(
                                 fromIndex = index
                                 targetIndex = index
                                 verticalShift = 0f
+                                val info = listState.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.key == rowKey }
+                                dragStartCenter = info?.let { it.offset + it.size / 2f } ?: 0f
+                                dragViewportY = dragStartCenter
                             }
                         },
                         onDrag = { change, amount ->
                             if (activeId != track.id) return@detectDragGesturesAfterLongPress
                             change.consume()
                             verticalShift += amount.y
-                            val layout = listState.layoutInfo
-                            val origin = layout.visibleItemsInfo.firstOrNull { it.key == track.id }
-                            if (origin != null) {
-                                val center = origin.offset + origin.size / 2f + verticalShift
-                                val destination = layout.visibleItemsInfo
-                                    .filter { it.key != "playlist_detail_chrome" }
-                                    .minByOrNull {
-                                        kotlin.math.abs(it.offset + it.size / 2f - center)
-                                    }
-                                val destinationIndex = destination?.index?.minus(headerItemCount)
-                                if (destinationIndex != null && destinationIndex in tracks.indices) {
-                                    targetIndex = destinationIndex
-                                }
-                                val direction = when {
-                                    center < layout.viewportStartOffset + thresholdPx -> -1
-                                    center > layout.viewportEndOffset - thresholdPx -> 1
-                                    else -> 0
-                                }
-                                dragEdge = direction
-                            }
+                            val rowInfo = listState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.key == rowKey }
+                            dragViewportY = rowInfo?.let { it.offset + change.position.y }
+                                ?: (dragViewportY + amount.y)
+                            updateDragTarget()
                         },
                         onDragEnd = {
+                            updateDragTarget()
                             val origin = fromIndex
                             val destination = targetIndex
                             val id = activeId
