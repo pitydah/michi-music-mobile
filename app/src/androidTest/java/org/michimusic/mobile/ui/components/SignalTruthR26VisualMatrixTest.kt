@@ -44,7 +44,7 @@ class SignalTruthR26VisualMatrixTest {
     }
 
     private fun capturePopup(caseName: String) {
-        checkRequestedFontScale()
+        checkRequestedConfiguration()
         val args = InstrumentationRegistry.getArguments()
         val width = args.getString("matrix_width_dp") ?: "device"
         val scale = args.getString("matrix_font_scale") ?: "system"

@@ -324,7 +324,7 @@ class M71RealClientControlLabTest {
             michiId = anchor.sourceMichiId,
         )
         val attached = CompletableDeferred<Pair<Boolean, String>>()
-        session.attachRemote(endpoint, peer) { ok, message -> attached.complete(ok to message) }
+        session.attachRemote(endpoint) { ok, message -> attached.complete(ok to message) }
         val (ok, message) = withTimeout(15_000) { attached.await() }
         assertTrue("attachRemote with a live peer failed: $message", ok)
         waitUntil("The server endpoint must become active with its SSE transport") {
@@ -545,7 +545,7 @@ class M71RealClientControlLabTest {
             serverTlsPort = proxyUri.port,
         )
         val attached = CompletableDeferred<Pair<Boolean, String>>()
-        manager.attachRemote(endpoint, peer) { ok, message -> attached.complete(ok to message) }
+        manager.attachRemote(endpoint) { ok, message -> attached.complete(ok to message) }
         val (ok, message) = withTimeout(15_000) { attached.await() }
         assertTrue("The production manager must attach the SSE peer: $message", ok)
         waitUntil("The production manager must own the remote session") {
@@ -825,7 +825,9 @@ class M71RealClientControlLabTest {
                 session.pendingQueueConfirmation.value != null
             }
             withContext(Dispatchers.Main) {
-                session.resolvePendingQueueConfirmation(RemoteQueueAction.REPLACE)
+                val expected = session.pendingQueueConfirmation.value
+                    ?: error("No displayed queue confirmation to resolve")
+                session.resolvePendingQueueConfirmation(RemoteQueueAction.REPLACE, expected)
             }
         }
 
