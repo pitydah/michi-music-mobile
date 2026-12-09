@@ -61,8 +61,8 @@ internal class UI9RowGuard(val modifier: Modifier, val enabled: Boolean, private
     fun bind(action: () -> Unit): () -> Unit = UI9BoundRowAction(this, action)
 
     fun dispatch(action: () -> Unit) {
-        if (activation() && (touchScope == null || windowRevision != null && touchScope.current(windowRevision)) &&
-            lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+        if (activation() &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
             deckAdmission?.invoke() != false && policy.admit(expectedIdentity) &&
             (if (policy.physicalContact && touchScope != null) contact.permit?.finish() == true
              else touchScope?.claim(false) != false)) action()
@@ -102,7 +102,7 @@ internal fun rememberUI9RowGuard(identity: Any, enabled: Boolean = true): UI9Row
     }
     DisposableEffect(policy, lifecycle) {
         fun refresh() {
-            val resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            val resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
             policy.setForeground(resumed)
             lifetime.foreground(resumed)
             lifecycleActivation.value = lifetime.capture()

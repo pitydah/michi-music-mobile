@@ -112,7 +112,10 @@ internal fun UI9NativeWindowBoundary(scope: UI9TouchScopeState) {
         var detach: (() -> Unit)? = null
         fun bind() {
             if (detach == null) detach = ui9NativeWindow(view)?.let { UI9NativeWindowBindings.attach(it, scope) }
-            scope.setWindowFocused(view.hasWindowFocus())
+            // Robolectric and pre-attach frames report no native focus even for a
+            // visible window. Only an observed focus gain may authorize; a real
+            // later focus loss still revokes via the listener below.
+            if (view.hasWindowFocus()) scope.setWindowFocused(true)
         }
         val focus = ViewTreeObserver.OnWindowFocusChangeListener { focused -> scope.setWindowFocused(focused) }
         var observed: ViewTreeObserver? = null
