@@ -22,6 +22,7 @@ class LibraryVisibilityBatchPolicyTest {
     private fun setup(tracks: List<Track>): Pair<LocalMediaRepository, LibraryExclusionDao> {
         val root = mockk<MusicRootPreferences>()
         every { root.currentRoot() } returns MusicRoot.Default
+        every { root.currentRootStamp() } returns MusicRootStamp("device_music_root", 0L)
         val dao = mockk<LibraryExclusionDao>()
         coEvery { dao.forSource(any()) } returns emptyList()
         coEvery { dao.hideBatch(any()) } answers { (firstArg<List<LibraryExclusionEntity>>()).indices.map { it.toLong() + 1 } }

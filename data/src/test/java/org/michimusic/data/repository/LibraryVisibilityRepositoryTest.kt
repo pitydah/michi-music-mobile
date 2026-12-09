@@ -20,6 +20,7 @@ class LibraryVisibilityRepositoryTest {
             album = "Álbum", size = 8000, filepath = uri, duration = 120000)
         val preferences = mockk<MusicRootPreferences>()
         every { preferences.currentRoot() } returns MusicRoot.Default
+        every { preferences.currentRootStamp() } returns MusicRootStamp("device_music_root", 0L)
         val dao = mockk<LibraryExclusionDao>()
         var excluded: LibraryExclusionEntity? = null
         coEvery { dao.forSource(any()) } answers { listOfNotNull(excluded) }
@@ -52,6 +53,7 @@ class LibraryVisibilityRepositoryTest {
             album = "Álbum", size = 9000, filepath = uri, duration = 180000)
         val preferences = mockk<MusicRootPreferences>()
         every { preferences.currentRoot() } returns MusicRoot.Default
+        every { preferences.currentRootStamp() } returns MusicRootStamp("device_music_root", 0L)
         val source = libraryVisibilitySource(MusicRoot.Default)
         val exclusion = LibraryExclusionEntity(source, track.id,
             libraryVisibilityFingerprint(track), track.title, track.artist, track.album)
