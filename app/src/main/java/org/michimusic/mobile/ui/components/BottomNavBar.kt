@@ -191,7 +191,6 @@ private fun DockTab(
     modifier: Modifier,
     preserveFullLabelSize: Boolean,
 ) {
-    val guard = rememberUI9RowGuard(listOf(tab.route, isSelected))
     val reducedMotion = org.michimusic.mobile.ui.theme.LocalVisualPreferences.current.reducedMotion
     val emphasis = aeroDockSelectionEmphasis(isSelected)
     val itemColor by animateColorAsState(
@@ -221,13 +220,12 @@ private fun DockTab(
                 stateDescription = if (isSelected) "Sección actual" else "Otra sección"
                 contentDescription = tab.label
             }
-            .then(guard.modifier)
             .clickable(
-                enabled = guard.enabled,
+                enabled = true,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = ripple(bounded = true, color = PrimaryPinkContainer),
                 role = Role.Tab,
-                onClick = { guard.dispatch { if (!isSelected) onTabSelected(tab.route) } },
+                onClick = { if (!isSelected) onTabSelected(tab.route) },
             )
             .testTag("nav_tab_${tab.route}"),
         contentAlignment = Alignment.Center,

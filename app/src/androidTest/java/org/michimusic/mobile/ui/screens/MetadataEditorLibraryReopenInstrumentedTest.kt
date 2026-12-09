@@ -85,6 +85,14 @@ class MetadataEditorLibraryReopenInstrumentedTest {
             put(MediaStore.Audio.Media.DISPLAY_NAME, "me13-t48-${UUID.randomUUID()}.mp3")
             put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
             put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/ME13T48")
+            // The library reads MediaStore columns, not ID3 tags. Keep the
+            // visible title deterministic on emulators whose media scanner
+            // does not extract the synthetic MP3 metadata.
+            put(MediaStore.Audio.Media.TITLE, "ME13 T48 Original")
+            put(MediaStore.Audio.Media.ARTIST, "Artista T48")
+            put(MediaStore.Audio.Media.ALBUM, "Album ME13 T48")
+            put(MediaStore.Audio.Media.GENRE, "Rock")
+            put(MediaStore.Audio.Media.IS_MUSIC, 1)
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
         val uri = requireNotNull(context.contentResolver.insert(
@@ -114,7 +122,7 @@ class MetadataEditorLibraryReopenInstrumentedTest {
         compose.waitUntil(60_000) {
             compose.onAllNodesWithText("Biblioteca").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Biblioteca").performClick()
+        compose.onNodeWithTag("nav_tab_library").performClick()
         compose.waitUntil(90_000) {
             compose.onAllNodesWithContentDescription("Opciones para ME13 T48 Original")
                 .fetchSemanticsNodes().isNotEmpty()
@@ -183,7 +191,7 @@ class MetadataEditorLibraryReopenInstrumentedTest {
         compose.waitUntil(60_000) {
             compose.onAllNodesWithText("Biblioteca").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Biblioteca").performClick()
+        compose.onNodeWithTag("nav_tab_library").performClick()
         compose.waitUntil(60_000) {
             compose.onAllNodesWithContentDescription("Opciones para ME13 T48 Final")
                 .fetchSemanticsNodes().isNotEmpty()

@@ -122,7 +122,6 @@ fun MichiNavHost(
         ),
         bottomBar = {
             if (chrome.showDock) {
-                val dockLease = rememberUI9NavigationLease(navController, backStackEntry)
                 BottomNavBar(
                     currentRoute = currentRoute,
                     selectedRoute = chrome.selectedPrimaryTab,
@@ -132,7 +131,13 @@ fun MichiNavHost(
                         // (e.g. "settings", "playlist/{playlistId}") would otherwise get cached
                         // and incorrectly restored the next time that tab is reselected.
                         // Always land on the tab's root instead.
-                        dockLease.navigate(route, rootTab = true)
+                        // The dock is already the user's current composition; navigate
+                        // directly so a stale NavBackStackEntry lifecycle cannot
+                        // silently swallow a tab tap. The flat graph keeps one root.
+                        navController.navigate(route) {
+                            popUpTo(navController.graph.findStartDestination().id)
+                            launchSingleTop = true
+                        }
                     },
                 )
             }
