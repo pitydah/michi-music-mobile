@@ -88,6 +88,8 @@ class PlaybackSessionManager(
     @Volatile private var boundRemoteDeviceId: String? = null
     @Volatile private var boundHomeGeneration: Long = 0L
     private val remoteSnapshotBarrier = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile private var pendingLegacySeekMs: Long? = null
+    private var legacySeekJob: Job? = null
 
     /** Explicit refresh on opening Michi Control. Bounded, not repeated by recomposition. */
     fun refreshControlPreviews() {
@@ -2507,7 +2509,20 @@ class PlaybackSessionManager(
 
     fun seekTo(positionMs: Long) {
         if (isRemotePlaybackHost) {
-            seekToIfCurrent(currentSeekTarget(), positionMs)
+            val state = _sessionState.value
+            if (state.ui9QueueRevision == null) {
+                val client = currentClient(state.activeEndpoint.id) ?: return
+                pendingLegacySeekMs = positionMs
+                if (legacySeekJob?.isActive == true) return
+                legacySeekJob = scope.launch {
+                    kotlinx.coroutines.yield()
+                    val target = pendingLegacySeekMs ?: return@launch
+                    pendingLegacySeekMs = null
+                    withContext(Dispatchers.IO) { client.sendSeek(target) }
+                }
+            } else {
+                seekToIfCurrent(currentSeekTarget(), positionMs)
+            }
         } else {
             audioController?.seekTo(positionMs)
         }
@@ -2985,6 +3000,11 @@ class PlaybackSessionManager(
             val currentQ = _sessionState.value.queue
             if (index in currentQ.indices) {
                 val item = currentQ[index]
+                if (_sessionState.value.ui9QueueRevision == null) {
+                    val queueItemId = _sessionState.value.queueItemIds.getOrNull(index) ?: item.id
+                    removeFromQueueLegacy(index, queueItemId, _sessionState.value)
+                    return
+                }
                 if (ui9DispatchVersionedEdit(org.michimusic.link.dto.UI9VersionedQueueMutation.Remove(index))) return
                 if (!remoteQueueRemovalUnambiguous(currentQ.map { it.id }, index)) {
                     _sessionState.value = _sessionState.value.copy(
@@ -3039,13 +3059,176 @@ class PlaybackSessionManager(
         }
     }
 
+    private fun playNowLegacy(track: Track, state: PlaybackSessionState) {
+        val endpoint = state.activeEndpoint
+        val epoch = _sessionEpoch.get()
+        val client = currentClient(endpoint.id)
+        val base = RemoteCommandRecord(
+            endpointId = endpoint.id, epoch = epoch, action = "play_track", param = track.id,
+            status = if (client == null) RemoteCommandStatus.DISCONNECTED else RemoteCommandStatus.PENDING,
+            resultMessage = if (client == null) "Cliente no disponible o desconectado" else "",
+        )
+        _sessionState.value = _sessionState.value.copy(
+            lastRemoteCommand = base,
+            statusMessage = if (client == null) base.resultMessage else "Selección remota en curso",
+        )
+        if (client == null) return
+        scope.launch(ioDispatcher) {
+            val result = client.sendPlaybackCommand("play", "", track.id)
+            if (!isRemoteSelected || _sessionState.value.activeEndpoint.id != endpoint.id) return@launch
+            if (result.isFailure) {
+                val (status, message) = resolveFailureStatus(client, result)
+                _sessionState.value = _sessionState.value.copy(
+                    lastRemoteCommand = base.copy(status = status, resultMessage = message),
+                    statusMessage = message,
+                )
+                return@launch
+            }
+            val playback = client.getPlaybackState().getOrNull()
+            val queue = client.getQueue().getOrNull()
+            withContext(Dispatchers.Main.immediate) {
+                if (!isRemoteSelected || _sessionState.value.activeEndpoint.id != endpoint.id) return@withContext
+                if (playback == null) {
+                    val message = "Comando aceptado; sincronización de estado pendiente"
+                    _sessionState.value = _sessionState.value.copy(
+                        lastRemoteCommand = base.copy(status = RemoteCommandStatus.ACCEPTED, resultMessage = message),
+                        statusMessage = message,
+                    )
+                    return@withContext
+                }
+                applyRemoteState(null, playback, queue, endpoint.id)
+                if (queue != null && _sessionState.value.currentTrack == null) {
+                    val index = playback.queueIndex?.takeIf { it in queue.effectiveTracks.indices }
+                        ?: queue.currentIndex?.takeIf { it in queue.effectiveTracks.indices }
+                    val row = index?.let { queue.effectiveTracks.getOrNull(it) }
+                    if (row != null) {
+                        _sessionState.value = _sessionState.value.copy(
+                            currentTrack = ui9HostQueueTrack(row, endpoint.id),
+                            queueIndex = index,
+                            isPlaying = playback.playing,
+                        )
+                    }
+                }
+                val confirmed = playback.playing && queue != null
+                val message = if (confirmed) {
+                    "Reproducción confirmada por ${endpoint.name}"
+                } else {
+                    "Comando aceptado; sincronización de estado pendiente"
+                }
+                _sessionState.value = _sessionState.value.copy(
+                    lastRemoteCommand = base.copy(
+                        status = if (confirmed) RemoteCommandStatus.CONFIRMED else RemoteCommandStatus.ACCEPTED,
+                        resultMessage = message,
+                    ),
+                    statusMessage = message,
+                )
+            }
+        }
+    }
+
+    private fun removeFromQueueLegacy(index: Int, queueItemId: String, state: PlaybackSessionState) {
+        val endpoint = state.activeEndpoint
+        val epoch = _sessionEpoch.get()
+        val client = currentClient(endpoint.id)
+        val base = RemoteCommandRecord(
+            endpointId = endpoint.id, epoch = epoch, action = "remove_queue_item", param = queueItemId,
+            status = if (client == null) RemoteCommandStatus.DISCONNECTED else RemoteCommandStatus.PENDING,
+            resultMessage = if (client == null) "Cliente no disponible o desconectado" else "",
+        )
+        _sessionState.value = _sessionState.value.copy(
+            lastRemoteCommand = base,
+            statusMessage = if (client == null) base.resultMessage else "Cambio de cola remoto en curso",
+        )
+        if (client == null) return
+        scope.launch(ioDispatcher) {
+            // Legacy hosts do not version commands. Capture the pre-delete queue
+            // before mutating, then require a fresh post-delete observation.
+            client.getQueue().getOrNull()
+            val result = client.removeQueueItem(queueItemId)
+            if (!isRemoteSelected || _sessionState.value.activeEndpoint.id != endpoint.id) return@launch
+            if (result.isFailure) {
+                val (status, message) = resolveFailureStatus(client, result)
+                _sessionState.value = _sessionState.value.copy(
+                    lastRemoteCommand = base.copy(status = status, resultMessage = message),
+                    statusMessage = message,
+                )
+                return@launch
+            }
+            val playback = client.getPlaybackState().getOrNull()
+            val queue = client.getQueue().getOrNull()
+            withContext(Dispatchers.Main.immediate) {
+                if (!isRemoteSelected || _sessionState.value.activeEndpoint.id != endpoint.id) return@withContext
+                if (playback != null) {
+                    applyRemoteState(null, playback, queue, endpoint.id)
+                } else if (queue != null) {
+                    applyRemoteQueueOnly(queue, endpoint.id)
+                }
+                val removed = queue != null && queueItemId !in queue.effectiveItemIds
+                val message = if (removed) "Elemento eliminado de la cola remota"
+                    else "Comando aceptado; eliminación exacta no confirmada"
+                _sessionState.value = _sessionState.value.copy(
+                    lastRemoteCommand = base.copy(
+                        status = if (removed) RemoteCommandStatus.CONFIRMED else RemoteCommandStatus.ACCEPTED,
+                        resultMessage = message,
+                    ),
+                    statusMessage = message,
+                )
+            }
+        }
+    }
+
+    private fun setRepeatModeLegacy(mode: Int, state: PlaybackSessionState) {
+        val endpoint = state.activeEndpoint
+        val epoch = _sessionEpoch.get()
+        val client = currentClient(endpoint.id)
+        val wire = when (mode) {
+            1 -> "one"
+            2 -> "all"
+            else -> "off"
+        }
+        val base = RemoteCommandRecord(
+            endpointId = endpoint.id, epoch = epoch, action = "set_repeat_mode", param = wire,
+            status = if (client == null) RemoteCommandStatus.DISCONNECTED else RemoteCommandStatus.PENDING,
+            resultMessage = if (client == null) "Cliente no disponible o desconectado" else "",
+        )
+        _sessionState.value = _sessionState.value.copy(
+            lastRemoteCommand = base,
+            statusMessage = if (client == null) base.resultMessage else "Cambio de repetición remoto en curso",
+        )
+        if (client == null) return
+        scope.launch(ioDispatcher) {
+            val result = client.setQueueRepeatMode(wire, null, null)
+            if (!isRemoteSelected || _sessionState.value.activeEndpoint.id != endpoint.id) return@launch
+            if (result.isFailure) {
+                val (status, message) = resolveFailureStatus(client, result)
+                _sessionState.value = _sessionState.value.copy(
+                    lastRemoteCommand = base.copy(status = status, resultMessage = message),
+                    statusMessage = message,
+                )
+                return@launch
+            }
+            withContext(Dispatchers.Main.immediate) {
+                val message = "Repetición remota confirmada"
+                _sessionState.value = _sessionState.value.copy(
+                    repeatMode = mode,
+                    lastRemoteCommand = base.copy(status = RemoteCommandStatus.CONFIRMED, resultMessage = message),
+                    statusMessage = message,
+                )
+            }
+        }
+    }
+
     fun playNow(track: Track) {
         if (isRemotePlaybackHost) {
             val state = _sessionState.value
-            if (!ui9CanSendHostTrack(track, state.activeEndpoint)) return
             val revision = state.ui9QueueRevision
-            if (revision?.valid() != true || revision.trackIds != state.queue.map { it.id }) {
-                _sessionState.value = state.copy(statusMessage = "El host no ofrece revisión verificable; selección no enviada")
+            if (revision == null) {
+                playNowLegacy(track, state)
+                return
+            }
+            if (!ui9CanSendHostTrack(track, state.activeEndpoint)) return
+            if (revision.valid() != true || revision.trackIds != state.queue.map { it.id }) {
+                _sessionState.value = state.copy(statusMessage = "La revisión de cola no es verificable; selección no enviada")
                 return
             }
             // Play Now is explicit selection, not permission to replace a different queue.
@@ -4417,8 +4600,11 @@ class PlaybackSessionManager(
     }
 
     fun setRepeatMode(mode: Int) {
-        if (isRemotePlaybackHost) enqueueHostTransport(UI9HostAction.SET_REPEAT, mode)
-        else {
+        if (isRemotePlaybackHost) {
+            val state = _sessionState.value
+            if (state.ui9QueueRevision == null) setRepeatModeLegacy(mode, state)
+            else enqueueHostTransport(UI9HostAction.SET_REPEAT, mode)
+        } else {
             _sessionState.value = _sessionState.value.copy(repeatMode = mode)
             audioController?.setRepeatMode(mode)
             ui9ReportLocalControl(ui9LocalMode(repeat = true, value = mode))
