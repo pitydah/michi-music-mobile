@@ -12,6 +12,7 @@ import java.nio.ByteBuffer
  * Supports independent observations or an explicit host-estimate lab lease; no AudioTrack receives
  * PCM from this class. No production enablement or physical proof is implied.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class Wave2UsbMedia3AudioOutput(
     private val bridge: Wave2UsbDecodedPcmBridge,
     private val sampleRateHz: Int,

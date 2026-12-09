@@ -248,6 +248,7 @@ internal object Wave2ExclusiveLabAccess {
     suspend fun prepareTier2(entry: Wave2Tier2LabEntry): Boolean = withContext(Dispatchers.Main.immediate) {
         val b = binding ?: return@withContext false
         if (!enabled() || b.sessionId != entry.consent.serviceSessionId) return@withContext false
+        if (android.os.Build.VERSION.SDK_INT < 34) return@withContext false
         b.controller.prepareTier2FromLab(entry) && binding === b
     }
 }

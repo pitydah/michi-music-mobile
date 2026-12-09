@@ -7,6 +7,7 @@ import org.michimusic.core.models.PcmFormat
 import org.michimusic.data.cache.AppDao
 import org.michimusic.data.cache.ReplayGainDao
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object PlayerDependencies {
     @JvmStatic
     var trackDao: org.michimusic.data.cache.TrackDao? = null

@@ -18,6 +18,7 @@ data class DspStageBenchmarkResult(
     val meetsRealTimeBudget: Boolean get() = p99Us < (budgetUs * 0.20)
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object Wave2DspLatencyBenchmark {
     fun measureProcessor(
         stageName: String,

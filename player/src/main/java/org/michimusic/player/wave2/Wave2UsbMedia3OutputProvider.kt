@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.audio.AudioOutputProvider
  * an output: a new renderer/provider must be built under a new user-authorized
  * queue/route epoch. This avoids double PCM fanout and old-output resurrection.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class Wave2UsbMedia3OutputProvider(
     private val androidOutput: AudioOutputProvider,
     private val onExclusiveLeaseClosed: () -> Unit = {},

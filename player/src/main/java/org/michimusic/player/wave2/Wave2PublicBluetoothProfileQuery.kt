@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** Read-only, short-lived public profile proxy. No pairing, discovery or codec control. */
+@android.annotation.SuppressLint("MissingPermission") // Every profile access is gated by permitted() and runCatching(SecurityException).
 class Wave2PublicBluetoothProfileQuery(context: Context) {
     private val app = context.applicationContext
     data class Snapshot(val connectionState: Int, val a2dpStreaming: Boolean?, val observedAtMs: Long)
@@ -74,6 +75,9 @@ class Wave2PublicBluetoothProfileQuery(context: Context) {
                 if (disconnected.get() || !permitted()) return@withContext null
                 val result = runCatching {
                     val peer = adapter.getRemoteDevice(address.uppercase(java.util.Locale.ROOT))
+                    // permitted() above gates this read; SecurityException is also
+                    // caught by the enclosing runCatching. Lint cannot see the dynamic gate.
+                    @android.annotation.SuppressLint("MissingPermission")
                     fun read(): Triple<Int, Boolean?, Int> {
                         val state = proxy.getConnectionState(peer)
                         val playing = if (proxy is BluetoothA2dp && state == BluetoothProfile.STATE_CONNECTED)

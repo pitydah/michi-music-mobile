@@ -1278,6 +1278,7 @@ class PlayerController(
     /** Explicit HAL-only diagnostic. Stop the canonical renderer, wait for exact
      * native release, then hold an in-process allocation fence through readback
      * and cleanup. Never create an output, admit PCM or resume automatically. */
+    @androidx.annotation.RequiresApi(34)
     internal suspend fun qualifyTier2Hal(
         profile: org.michimusic.player.wave2.Tier2MixerProfileSpec,
         routeGeneration: Long, deviceId: Int, bindingCurrent: () -> Boolean,
@@ -1467,6 +1468,7 @@ class PlayerController(
      * MediaSession Play or the production mixer. Stop, wait for the playback-thread
      * barrier and exact native release receipts, then negotiate HAL off-main.
      * No timeout or user consent can manufacture a native release receipt. */
+    @androidx.annotation.RequiresApi(34)
     internal suspend fun prepareTier2FromLab(entry: org.michimusic.player.wave2.Wave2Tier2LabEntry): Boolean =
         withContext(Dispatchers.Main.immediate) {
             val manager = usbDacManager ?: return@withContext false

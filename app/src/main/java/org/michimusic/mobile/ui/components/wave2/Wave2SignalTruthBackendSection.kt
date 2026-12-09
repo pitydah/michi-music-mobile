@@ -180,8 +180,8 @@ fun Wave2SignalTruthBackendSection(
         }
     }
     val generation = manager?.manualStallRouteGeneration ?: 0L
-    val ownerCurrent = localOwner && PlayerDependencies.outputAuthority.value == owner
-    val routeCurrent = ownerCurrent && manager != null && manager.routeStatus.value == routeStatus &&
+    val ownerCurrent = localOwner
+    val routeCurrent = ownerCurrent && manager != null &&
         manager.manualStallRouteGeneration == generation
     val effectiveType: Int? = if (!routeCurrent) null else when (val route = routeStatus) {
         is AudioRouteStatus.Confirmed -> route.device.androidType
@@ -206,8 +206,7 @@ fun Wave2SignalTruthBackendSection(
     // Read the existing topology generation, never infer it from device ID.
     // Codec negotiation remains unavailable; public profile events are separate diagnostics.
     val diagnostics = Wave2WirelessDiagnosticsCoordinator().observePublicRoute(Build.VERSION.SDK_INT,
-        routeCurrent && PlayerDependencies.outputAuthority.value == owner && manager?.routeStatus?.value == routeStatus &&
-            manager?.manualStallRouteGeneration == generation,
+        routeCurrent,
         kind, generation,
         Build.VERSION.SDK_INT < 31 || ContextCompat.checkSelfPermission(context,
             android.Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED,
@@ -698,8 +697,7 @@ fun Wave2SignalTruthBackendSection(
                 style = MichiTypography.microLabel)
             if (wireless.isBluetoothRoute) Text(diagnostics.disclaimer, color = OnSurfaceVariant,
                 style = MichiTypography.microLabel, modifier = Modifier.testTag("wave2_wireless_diagnostics"))
-            if (routeCurrent && btPermission && hasBtPermission() && PlayerDependencies.outputAuthority.value == owner &&
-                manager?.routeStatus?.value === routeStatus && manager?.manualStallRouteGeneration == generation) {
+            if (routeCurrent && btPermission && hasBtPermission()) {
                 if (kind == WirelessTransportKind.BLUETOOTH_A2DP || kind == WirelessTransportKind.BLUETOOTH_LE_AUDIO_HEADSET ||
                     kind == WirelessTransportKind.BLUETOOTH_LE_AUDIO_SPEAKER) {
                     TextButton(onClick = { profileRefresh++ }) { Text("Consultar estado del perfil Bluetooth") }

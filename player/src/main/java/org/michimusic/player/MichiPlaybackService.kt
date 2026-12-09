@@ -430,11 +430,14 @@ class MichiPlaybackService : MediaLibraryService() {
                 override fun onEvents(player: Player, events: androidx.media3.exoplayer.analytics.AnalyticsListener.Events) {
                     if (player !== exoPlayer) return
                     // UI9 verified-history observation shares the single Media3 event source.
-                    if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) ||
-                        events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
-                        events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) history.observe(player)
-                    val flags = listOf(Player.EVENT_MEDIA_ITEM_TRANSITION, Player.EVENT_POSITION_DISCONTINUITY,
-                        Player.EVENT_TIMELINE_CHANGED, Player.EVENT_TRACKS_CHANGED,
+                    if (events.contains(androidx.media3.exoplayer.analytics.AnalyticsListener.EVENT_IS_PLAYING_CHANGED) ||
+                        events.contains(androidx.media3.exoplayer.analytics.AnalyticsListener.EVENT_MEDIA_ITEM_TRANSITION) ||
+                        events.contains(androidx.media3.exoplayer.analytics.AnalyticsListener.EVENT_PLAYBACK_STATE_CHANGED)) history.observe(player)
+                    val flags = listOf(
+                        androidx.media3.exoplayer.analytics.AnalyticsListener.EVENT_MEDIA_ITEM_TRANSITION,
+                        androidx.media3.exoplayer.analytics.AnalyticsListener.EVENT_POSITION_DISCONTINUITY,
+                        androidx.media3.exoplayer.analytics.AnalyticsListener.EVENT_TIMELINE_CHANGED,
+                        androidx.media3.exoplayer.analytics.AnalyticsListener.EVENT_TRACKS_CHANGED,
                         androidx.media3.exoplayer.analytics.AnalyticsListener.EVENT_AUDIO_POSITION_ADVANCING)
                     val occurrence = PlayerDependencies.playbackEvidenceOccurrence.value
                     if (!occurrence.isBound || occurrence.sessionId != evidenceServiceSessionId) return

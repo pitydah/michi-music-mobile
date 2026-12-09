@@ -144,6 +144,7 @@ class SystemAudioDeviceSource(
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class UsbDacManager(
     context: Context,
     deviceSource: AudioDeviceSource? = null,
@@ -296,7 +297,9 @@ class UsbDacManager(
         ?.singleOrNull { it.id == id && isUsbAudioType(it.type) }
 
     /** Called only by the canonical manager/owner. Never clear another transport's preference. */
+    @android.annotation.SuppressLint("NewApi") // Every API34 call below is behind the SDK guard.
     @Synchronized fun clearOwnedDefaultMixerPreference(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 34) return true
         val identity = defaultMixerLease.identity ?: return true
         mixerReadback.beginWrite() // revoke even if cleanup cannot be verified
         val manager = audioManager ?: return false
@@ -323,6 +326,7 @@ class UsbDacManager(
         expected: org.michimusic.player.wave2.Wave2Tier2OwnerRuntime.Context,
         stillStopped: () -> Boolean,
     ): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 34) return false
         fun current(): Boolean = runCatching {
             val owner = PlayerDependencies.outputAuthority.value
             expected.valid() && !mixerManagerReleased && PlayerDependencies.usbDacManager === this &&
@@ -543,6 +547,7 @@ class UsbDacManager(
         return UsbMixerReadbackFence.Context(owner.revision, manualStallRouteGeneration, observed.androidDeviceId)
     }
 
+    @androidx.annotation.RequiresApi(34)
     private fun mixerProfileKey(profile: AudioMixerAttributes): UsbMixerReadbackFence.Profile =
         UsbMixerReadbackFence.Profile(profile.format.sampleRate, profile.format.encoding,
             profile.format.channelMask, profile.format.channelIndexMask,

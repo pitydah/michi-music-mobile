@@ -72,6 +72,7 @@ object Wave2Tier2UiControls {
     suspend fun qualifyHal(offer: QualificationOffer): org.michimusic.player.wave2.Tier2HalQualification =
         withContext(Dispatchers.Main.immediate) {
             val rejected = org.michimusic.player.wave2.Tier2HalQualification.REJECTED
+            if (android.os.Build.VERSION.SDK_INT < 34) return@withContext rejected
             val b = offer.binding
             val manager = offer.manager
             fun bindingCurrent() = Wave2ExclusiveLabAccess.tier2QualificationBinding() === b &&
@@ -112,6 +113,7 @@ object Wave2Tier2UiControls {
     }
 
     suspend fun confirm(offer: Offer): Boolean = withContext(Dispatchers.Main.immediate) {
+        if (android.os.Build.VERSION.SDK_INT < 34) return@withContext false
         if (attempt?.offer?.binding === offer.binding || !isCurrent(offer) ||
             !offer.oneShot.consume(SystemClock.elapsedRealtime())) return@withContext false
         val entry = Wave2Tier2LabEntry(offer.profile, offer.consent, offer.probe)
