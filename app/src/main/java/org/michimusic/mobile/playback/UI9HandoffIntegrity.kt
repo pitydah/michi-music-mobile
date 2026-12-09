@@ -37,17 +37,21 @@ internal class UI9HandoffSource private constructor(
     private val endpoint: String, private val remote: Boolean, private val files: List<UI9HandoffFile>,
     val index: Int, private val occurrence: String?, private val playing: Boolean,
 ) {
-    fun matches(live: ActivePlaybackPresentation): Boolean = live.transportAuthorityReady && !live.transportLoading &&
-        live.endpoint.id == endpoint && live.isRemoteActive == remote && live.isPlaying == playing &&
-        live.queueIndex == index && live.occurrenceId == occurrence && live.position >= 0L &&
-        live.currentTrack?.handoffFile() == files[index] && live.queue.map { it.handoffFile() } == files
+    fun matches(live: ActivePlaybackPresentation): Boolean {
+        val selected = live.currentTrack ?: live.queue.getOrNull(live.queueIndex)
+        return live.transportAuthorityReady && !live.transportLoading &&
+            live.endpoint.id == endpoint && live.isRemoteActive == remote && live.isPlaying == playing &&
+            live.queueIndex == index && live.occurrenceId == occurrence && live.position >= 0L &&
+            selected?.handoffFile() == files[index] && live.queue.map { it.handoffFile() } == files
+    }
 
     companion object {
         fun capture(presentation: ActivePlaybackPresentation): UI9HandoffSource? {
             val index = presentation.queueIndex
             val files = presentation.queue.map { it.handoffFile() }
+            val selected = presentation.currentTrack ?: presentation.queue.getOrNull(index)
             if (!presentation.transportAuthorityReady || presentation.transportLoading || index !in files.indices || presentation.position < 0L ||
-                files.any { it.identity.id.isBlank() } || presentation.currentTrack?.handoffFile() != files[index]) return null
+                files.any { it.identity.id.isBlank() } || selected?.handoffFile() != files[index]) return null
             // Repeated entries need an actual occurrence token, not just an index.
             if (files.count { it == files[index] } > 1 &&
                 presentation.occurrenceId.isNullOrBlank()) return null
