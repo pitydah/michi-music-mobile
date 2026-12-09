@@ -112,6 +112,16 @@ fun <T> MichiCardDeck(
         latestOpen?.invoke(item)
     }
 
+    LaunchedEffect(frontKey, itemKeys) {
+        // An external selection while the finger is still down invalidates the
+        // old card's release; it must never commit the previous front.
+        if (isDragging) {
+            selectionEpoch++
+            isDragging = false
+            dragPx = 0f
+        }
+    }
+
     DisposableEffect(itemKeys, frontKey, motionEnabled) {
         // Effect disposal runs when the keyed selection/catalog is replaced or leaves UI.
         onDispose {
@@ -218,7 +228,7 @@ fun <T> MichiCardDeck(
                                     .offset(x = style.offsetX, y = style.offsetY)
                                     .zIndex((visibleCount - depth).toFloat())
                                     .then(
-                                        if (isFront && safeItems.size > 1) {
+                                        if (isFront && safeItems.size > 1 && !isSettling) {
                                             Modifier.pointerInput(frontKey, itemKeys, widthPx, motionEnabled, gestureAuthority) {
                                                 var gestureKey = frontKey
                                                 var gestureKeys = itemKeys
@@ -236,6 +246,7 @@ fun <T> MichiCardDeck(
                                                         dragPx = 0f
                                                         thresholdNotified = false
                                                     },
+                                                    permissiveRelease = true,
                                                     onDrag = { delta ->
                                                         if (!isDragging || isSettling || !michiCardGestureIsCurrent(
                                                                 MichiCardGestureToken(gestureKey, gestureKeys, gestureEpoch),
@@ -349,7 +360,7 @@ fun <T> MichiCardDeck(
                                         translationX = if (isFront && motionEnabled)
                                             if (isDragging) dragPx else swipeAnim.value else 0f
                                     }
-                                    .ui9DeckActivationGuard(blocked = ::blockContact, dragOwned = { isFront && isDragging })
+                                    .ui9DeckActivationGuard(blocked = ::blockContact, dragOwned = { isFront && isDragging }, suppressGuardedRelease = false)
                                     .testTag(if (isFront) "michi_card_front" else "michi_card_back_$depth")
                                     .then(if (cardAllowed()) Modifier else Modifier.clearAndSetSemantics {}),
                             ) { UI9DeckContentAdmission(::cardAllowed) { cardContent(item, isFront) } }

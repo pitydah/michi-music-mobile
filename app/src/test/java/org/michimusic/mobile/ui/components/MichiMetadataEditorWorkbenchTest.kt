@@ -14,6 +14,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -22,13 +26,38 @@ import org.robolectric.annotation.Config
 import org.michimusic.core.metadata.MetadataField
 import org.michimusic.core.metadata.MetadataSnapshot
 import org.michimusic.core.metadata.MetadataTarget
+import org.michimusic.data.cache.MichiDatabase
 import org.michimusic.mobile.ui.theme.AeroTheme
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
 
 /** Robolectric/Compose source tests for the single two-action metadata editor. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], qualifiers = "w411dp-h891dp-xhdpi", application = android.app.Application::class)
 class MichiMetadataEditorWorkbenchTest {
     @get:Rule val compose = createComposeRule()
+
+    @Before
+    fun startDatabase() {
+        startKoin {
+            androidContext(ApplicationProvider.getApplicationContext())
+            modules(module {
+                single<MichiDatabase> {
+                    Room.inMemoryDatabaseBuilder(
+                        ApplicationProvider.getApplicationContext(),
+                        MichiDatabase::class.java,
+                    ).allowMainThreadQueries().build()
+                }
+            })
+        }
+    }
+
+    @After
+    fun stopDatabase() {
+        stopKoin()
+    }
 
     private val evidence = MetadataSnapshot(
         MetadataTarget("", "test", "content://fixture/test", "test-evidence"), true,

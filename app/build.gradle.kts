@@ -392,3 +392,11 @@ listOf(verifyUi7MosaicCertification, verifyUi7EditorialCertification).forEach { 
         )
     }
 }
+
+
+// Each Robolectric class gets its own JVM: static Koin/Main state from one
+// class must not mask or contaminate another class's contracts.
+tasks.withType<Test>().configureEach {
+    forkEvery = 1
+    maxParallelForks = 1
+}

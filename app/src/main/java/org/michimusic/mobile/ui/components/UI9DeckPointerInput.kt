@@ -23,6 +23,7 @@ internal suspend fun PointerInputScope.ui9DetectDeckDrag(
     onDrag: (Float) -> Unit,
     onDragEnd: (UI9DeckRelease) -> Unit,
     onDragCancel: () -> Unit,
+    permissiveRelease: Boolean = false,
 ) = awaitEachGesture {
     // Child clickable can consume down; do not steal taps before directional slop.
     val down = awaitFirstDown(requireUnconsumed = false)
@@ -35,21 +36,31 @@ internal suspend fun PointerInputScope.ui9DetectDeckDrag(
     var owned = false
     var completed = false
     var previous = 0f
+    var lastEventUptime = down.uptimeMillis
     try {
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-            if (!permit.current() || !canStart() || size != geometry || change.isConsumed ||
+            val previousUptime = lastEventUptime
+            lastEventUptime = change.uptimeMillis
+            if (!permit.current() || !canStart() || size != geometry ||
+                (!permissiveRelease && change.isConsumed) ||
                 event.changes.count { it.pressed || it.previousPressed } != 1) break
             val delta = change.position - down.position
             if (!delta.x.isFinite() || !delta.y.isFinite()) break
             tracker.addPosition(change.uptimeMillis, change.position)
             val along = if (axis == UI9DeckAxis.HORIZONTAL) delta.x else delta.y
             if (!change.pressed) {
+                val v = runCatching { tracker.calculateVelocity() }.getOrNull()
+                // ACTION_CANCEL is delivered as a release with no velocity and
+                // no time delta; a real up (even a slow one) advances the clock.
+                if (permissiveRelease && owned &&
+                    (v == null || (v.x == 0f && v.y == 0f && change.uptimeMillis == previousUptime))) {
+                    break
+                }
                 if (owned && permit.finish()) {
                     change.consume()
                     onDrag(along - previous)
-                    val v = runCatching { tracker.calculateVelocity() }.getOrNull()
                     val release = UI9DeckRelease(delta.x, delta.y, v?.x ?: 0f, v?.y ?: 0f, permit)
                     completed = true
                     onDragEnd(release)
@@ -57,11 +68,14 @@ internal suspend fun PointerInputScope.ui9DetectDeckDrag(
                 break
             }
             if (!owned) {
-                when (ui9DeckClaim(axis, delta.x, delta.y, viewConfiguration.touchSlop)) {
+                val claim = ui9DeckClaim(axis, delta.x, delta.y, viewConfiguration.touchSlop)
+                when (claim) {
                     UI9DeckClaim.REJECT -> break
                     UI9DeckClaim.WAIT -> {
-                        val final = awaitPointerEvent(PointerEventPass.Final)
-                        if (final.changes.any { it.isConsumed }) break
+                        if (!permissiveRelease) {
+                            val final = awaitPointerEvent(PointerEventPass.Final)
+                            if (final.changes.any { it.isConsumed }) break
+                        }
                         continue
                     }
                     UI9DeckClaim.OWN -> {
@@ -87,6 +101,7 @@ internal suspend fun PointerInputScope.ui9DetectDeckDrag(
 internal fun androidx.compose.ui.Modifier.ui9DeckActivationGuard(
     blocked: () -> Boolean,
     dragOwned: () -> Boolean = { false },
+    suppressGuardedRelease: Boolean = true,
 ): androidx.compose.ui.Modifier = composed {
     val latestBlocked = rememberUpdatedState(blocked)
     val latestDragOwned = rememberUpdatedState(dragOwned)
@@ -108,7 +123,7 @@ internal fun androidx.compose.ui.Modifier.ui9DeckActivationGuard(
                         event.changes.count { it.pressed || it.previousPressed },
                         primary?.let { (it.position - down.position).getDistance() } ?: Float.NaN,
                         viewConfiguration.touchSlop)
-                    if (gate.suppressRelease(latestDragOwned.value())) {
+                    if (suppressGuardedRelease && gate.suppressRelease(latestDragOwned.value())) {
                         event.changes.filter { !it.pressed && it.previousPressed }.forEach { it.consume() }
                     }
                     awaitPointerEvent(PointerEventPass.Final)

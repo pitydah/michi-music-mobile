@@ -1,12 +1,14 @@
 package org.michimusic.mobile.ui.components
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -291,7 +294,22 @@ internal fun <T> MichiVinylCrate(
             if (cards.size > 1) {
                 Box(
                     Modifier.fillMaxWidth().height(48.dp).align(Alignment.TopCenter)
-                        .pointerInput(Unit) { detectTapGestures { } },
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                                var moved = false
+                                var last: androidx.compose.ui.input.pointer.PointerEvent? = null
+                                do {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    last = event
+                                    val change = event.changes.firstOrNull { it.id == down.id }
+                                    if (change != null && change.position != down.position) moved = true
+                                } while (event.changes.any { it.pressed })
+                                if (!moved) {
+                                    last?.changes?.filter { !it.pressed && it.previousPressed }?.forEach { it.consume() }
+                                }
+                            }
+                        },
                 )
             }
         }

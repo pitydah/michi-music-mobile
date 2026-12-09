@@ -1,16 +1,23 @@
 package org.michimusic.mobile.sync
 
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -116,6 +123,19 @@ class EndToEndSyncFlowTest {
         )
     )
 
+    private suspend fun cancelAndDrain(viewModel: SyncViewModel) {
+        withContext(Dispatchers.IO) { linkDiscovery.stop() }
+        val job = viewModel.viewModelScope.coroutineContext[Job]
+        viewModel.viewModelScope.cancel()
+        testDispatcher.scheduler.advanceUntilIdle()
+        withContext(Dispatchers.Default) {
+            withTimeoutOrNull(2_000L) {
+                while (job?.isCompleted != true) delay(10L)
+            }
+        }
+        testDispatcher.scheduler.advanceUntilIdle()
+    }
+
     @Before
     fun setup() {
         context = ApplicationProvider.getApplicationContext()
@@ -197,7 +217,7 @@ class EndToEndSyncFlowTest {
             checkpointRepository = checkpointRepo,
         )
 
-        backgroundScope.launch { viewModel.wizardUiState.collect { } }
+        val uiCollector = backgroundScope.launch { viewModel.wizardUiState.collect { } }
 
         // Initial state before loading
         assertTrue(viewModel.wizardUiState.value.candidateTracks.isEmpty())
@@ -226,6 +246,8 @@ class EndToEndSyncFlowTest {
 
         assertTrue("BALANCED (AAC) must be available because server announced aac", balanced.isAvailable)
         assertFalse("LOW_STORAGE (Opus) must NOT be available because server did not announce opus", lowStorage.isAvailable)
+        uiCollector.cancel()
+        cancelAndDrain(viewModel)
     }
 
     @Test
@@ -359,6 +381,7 @@ class EndToEndSyncFlowTest {
         }
 
         assertTrue("Empty selection under ALBUMS scope must evaluate to 0 candidate tracks", evaluatedCandidates.isEmpty())
+        cancelAndDrain(viewModel)
     }
 
     @Test
