@@ -129,6 +129,14 @@ android {
     }
 }
 
+// Robolectric classes share process-wide Dispatchers.Main and static Koin state.
+// A per-class JVM keeps a leaked coroutine or fixture from deciding another
+// class's contracts; the suites are still fast enough for the CI unit job.
+tasks.withType<Test>().configureEach {
+    forkEvery = 1
+    maxParallelForks = 1
+}
+
 tasks.withType<AbstractArchiveTask>().configureEach {
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true

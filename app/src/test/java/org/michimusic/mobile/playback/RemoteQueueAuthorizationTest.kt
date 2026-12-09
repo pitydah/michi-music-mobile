@@ -4,7 +4,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -39,6 +42,7 @@ import org.michimusic.player.PlayerState
 class RemoteQueueAuthorizationTest {
 
     private val testDispatcher = StandardTestDispatcher()
+    private val testScope = CoroutineScope(SupervisorJob() + testDispatcher)
 
     @Before
     fun setup() {
@@ -48,6 +52,8 @@ class RemoteQueueAuthorizationTest {
 
     @After
     fun tearDown() {
+        testScope.cancel()
+        testDispatcher.scheduler.advanceUntilIdle()
         PlayerDependencies.resetTestingOverrides()
         Dispatchers.resetMain()
     }
@@ -154,6 +160,7 @@ class RemoteQueueAuthorizationTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
+            scope = testScope,
         )
 
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
@@ -214,6 +221,7 @@ class RemoteQueueAuthorizationTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
+            scope = testScope,
         )
 
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
@@ -278,6 +286,7 @@ class RemoteQueueAuthorizationTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
+            scope = testScope,
         )
 
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
@@ -332,7 +341,9 @@ class RemoteQueueAuthorizationTest {
         every { discovery.peers } returns MutableStateFlow(emptyMap())
         val registry = mockk<PairedDeviceRegistry>(relaxed = true)
         every { registry.getAllDevices() } returns emptyList()
-        val manager = PlaybackSessionManager(controller, connections, discovery, registry)
+        val manager = PlaybackSessionManager(controller, connections, discovery, registry,
+            scope = testScope,
+        )
         manager.attachRemote(PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER,
             isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))) { _, _ -> }
         val outcome = manager.requestQueuePlayback(listOf(track), 0, RemoteQueueAction.REPLACE)
@@ -364,6 +375,7 @@ class RemoteQueueAuthorizationTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
+            scope = testScope,
         )
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
         manager.attachRemote(targetEp) { _, _ -> }
@@ -417,6 +429,7 @@ class RemoteQueueAuthorizationTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
+            scope = testScope,
         )
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
         manager.attachRemote(targetEp) { _, _ -> }
@@ -460,7 +473,9 @@ class RemoteQueueAuthorizationTest {
         every { discovery.peers } returns MutableStateFlow(emptyMap())
         val registry = mockk<PairedDeviceRegistry>(relaxed = true)
         every { registry.getAllDevices() } returns emptyList()
-        val manager = PlaybackSessionManager(controller, connections, discovery, registry)
+        val manager = PlaybackSessionManager(controller, connections, discovery, registry,
+            scope = testScope,
+        )
         manager.attachRemote(PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER,
             isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))) { _, _ -> }
 
@@ -503,7 +518,9 @@ class RemoteQueueAuthorizationTest {
         every { discovery.peers } returns MutableStateFlow(emptyMap())
         val registry = mockk<PairedDeviceRegistry>(relaxed = true)
         every { registry.getAllDevices() } returns emptyList()
-        val manager = PlaybackSessionManager(controller, connections, discovery, registry)
+        val manager = PlaybackSessionManager(controller, connections, discovery, registry,
+            scope = testScope,
+        )
         manager.attachRemote(PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER,
             isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))) { _, _ -> }
 
@@ -557,7 +574,9 @@ class RemoteQueueAuthorizationTest {
         every { discovery.peers } returns MutableStateFlow(emptyMap())
         val registry = mockk<PairedDeviceRegistry>(relaxed = true)
         every { registry.getAllDevices() } returns emptyList()
-        val manager = PlaybackSessionManager(controller, connections, discovery, registry)
+        val manager = PlaybackSessionManager(controller, connections, discovery, registry,
+            scope = testScope,
+        )
         manager.attachRemote(PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER,
             isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))) { _, _ -> }
 
@@ -597,6 +616,7 @@ class RemoteQueueAuthorizationTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
+            scope = testScope,
         )
         val targetEp = PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
         manager.attachRemote(targetEp) { _, _ -> }
@@ -653,6 +673,7 @@ class RemoteQueueAuthorizationTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
+            scope = testScope,
         )
         val targetEp = PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
         manager.attachRemote(targetEp) { _, _ -> }
@@ -707,6 +728,7 @@ class RemoteQueueAuthorizationTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
+            scope = testScope,
         )
         val localTrack = Track("local_1", "Local Track", "Artist", source = TrackSource.LOCAL)
         dummyPlayerState.value = dummyPlayerState.value.copy(queue = listOf(localTrack), queueIndex = 0)
@@ -754,6 +776,7 @@ class RemoteQueueAuthorizationTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
+            scope = testScope,
         )
         val localTrack = Track("local_1", "Local Track", "Artist", source = TrackSource.LOCAL)
         dummyPlayerState.value = dummyPlayerState.value.copy(queue = listOf(localTrack), queueIndex = 0)

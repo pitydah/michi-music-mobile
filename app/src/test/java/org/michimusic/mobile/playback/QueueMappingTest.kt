@@ -1,7 +1,10 @@
 package org.michimusic.mobile.playback
 
 import io.mockk.*
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
@@ -25,6 +28,7 @@ import org.michimusic.player.PlayerState
 class QueueMappingTest {
 
     private val testDispatcher = StandardTestDispatcher()
+    private val testScope = CoroutineScope(SupervisorJob() + testDispatcher)
 
     @Before
     fun setUp() {
@@ -33,6 +37,8 @@ class QueueMappingTest {
 
     @After
     fun tearDown() {
+        testScope.cancel()
+        testDispatcher.scheduler.advanceUntilIdle()
         Dispatchers.resetMain()
     }
 
@@ -92,7 +98,8 @@ class QueueMappingTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
-            ioDispatcher = testDispatcher
+            ioDispatcher = testDispatcher,
+            scope = testScope,
         )
 
         val serverEndpoint = PlaybackEndpoint(
@@ -163,7 +170,8 @@ class QueueMappingTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
-            ioDispatcher = testDispatcher
+            ioDispatcher = testDispatcher,
+            scope = testScope,
         )
 
         val serverEndpoint = PlaybackEndpoint(
@@ -222,7 +230,8 @@ class QueueMappingTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
-            ioDispatcher = testDispatcher
+            ioDispatcher = testDispatcher,
+            scope = testScope,
         )
 
         val serverEndpoint = PlaybackEndpoint(
@@ -278,7 +287,8 @@ class QueueMappingTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
-            ioDispatcher = testDispatcher
+            ioDispatcher = testDispatcher,
+            scope = testScope,
         )
 
         val serverEndpoint = PlaybackEndpoint(
@@ -337,7 +347,8 @@ class QueueMappingTest {
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
             registry = registry,
-            ioDispatcher = testDispatcher
+            ioDispatcher = testDispatcher,
+            scope = testScope,
         )
 
         val serverEndpoint = PlaybackEndpoint(

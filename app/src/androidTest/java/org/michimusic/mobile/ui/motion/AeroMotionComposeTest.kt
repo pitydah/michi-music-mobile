@@ -12,9 +12,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.graphics.toPixelMap
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.platform.testTag
@@ -112,37 +109,40 @@ class AeroMotionComposeTest {
             android.graphics.Color.rgb(220, 180, 40),
         ))
         val track = mutableStateOf<Track?>(null)
+        val palette = java.util.concurrent.atomic.AtomicReference(AeroDefaultDynamicPalette)
         rule.setContent {
             AeroTheme(VisualPreferences(reducedMotion = true)) {
                 AeroDynamicMeshBackground(
                     track = track.value,
                     playing = true,
                     modifier = Modifier.width(180.dp).height(280.dp),
+                    onPaletteResolved = { palette.set(it) },
                 )
             }
         }
 
-        val fallback = meshSignature()
+        val fallback = palette.get()
         rule.runOnIdle {
             track.value = localTrack("first", firstArtwork)
         }
-        val first = waitForDifferentMesh(fallback)
+        rule.waitUntil(timeoutMillis = 5_000) { palette.get() != fallback }
+        val first = palette.get()
         assertNotEquals(fallback, first)
 
         rule.runOnIdle {
             track.value = localTrack("intermediate", firstArtwork)
             track.value = localTrack("latest", latestArtwork)
         }
-        val latest = waitForDifferentMesh(first)
+        rule.waitUntil(timeoutMillis = 5_000) { palette.get() != first }
+        val latest = palette.get()
         assertNotEquals(first, latest)
 
         // Re-selecting the latest identity must resolve to the same cached colors,
         // never a stale palette from the superseded request.
         rule.runOnIdle { track.value = null }
-        rule.waitForIdle()
         rule.runOnIdle { track.value = localTrack("latest-again", latestArtwork) }
-        rule.waitUntil(timeoutMillis = 5_000) { meshSignature() == latest }
-        assertEquals(latest, meshSignature())
+        rule.waitUntil(timeoutMillis = 5_000) { palette.get() == latest }
+        assertEquals(latest, palette.get())
     }
 
     @Test fun dynamicMeshMovesOnlyDuringActiveForegroundPlayback() {
@@ -230,25 +230,34 @@ class AeroMotionComposeTest {
         val secondReceipt = AeroVisibleArtwork(requireNotNull(aeroTrackArtSnapshot(second)))
         val shown = mutableStateOf(first)
         val receipt = mutableStateOf(firstReceipt)
+        val palette = java.util.concurrent.atomic.AtomicReference(AeroDefaultDynamicPalette)
         try {
             rule.setContent {
                 AeroTheme(VisualPreferences(reducedMotion = true)) {
-                    AeroDynamicMeshBackground(shown.value, false, Modifier.width(180.dp).height(280.dp), receipt.value)
+                    AeroDynamicMeshBackground(
+                        shown.value,
+                        false,
+                        Modifier.width(180.dp).height(280.dp),
+                        receipt.value,
+                        onPaletteResolved = { palette.set(it) },
+                    )
                 }
             }
-            val fallback = meshSignature()
+            val fallback = palette.get()
             rule.runOnIdle { firstReceipt.bitmap.value = red }
-            val firstColor = waitForDifferentMesh(fallback)
+            rule.waitUntil(timeoutMillis = 5_000) { palette.get() != fallback }
+            val firstColor = palette.get()
             rule.runOnIdle { shown.value = second } // still holds A's receipt; reject it
-            rule.waitUntil(timeoutMillis = 5_000) { meshSignature() == fallback }
+            rule.waitUntil(timeoutMillis = 5_000) { palette.get() == fallback }
             rule.runOnIdle { firstReceipt.bitmap.value = blue } // late old image must not change B
             rule.waitForIdle()
-            assertEquals(fallback, meshSignature())
+            assertEquals(fallback, palette.get())
             rule.runOnIdle { receipt.value = secondReceipt; secondReceipt.bitmap.value = blue }
-            val secondColor = waitForDifferentMesh(fallback)
+            rule.waitUntil(timeoutMillis = 5_000) { palette.get() != fallback }
+            val secondColor = palette.get()
             assertNotEquals(firstColor, secondColor)
             rule.runOnIdle { secondReceipt.bitmap.value = null }
-            rule.waitUntil(timeoutMillis = 5_000) { meshSignature() == fallback }
+            rule.waitUntil(timeoutMillis = 5_000) { palette.get() == fallback }
             org.junit.Assert.assertFalse(red.isRecycled)
             org.junit.Assert.assertFalse(blue.isRecycled)
         } finally {
@@ -315,26 +324,6 @@ class AeroMotionComposeTest {
         title = id,
         coverId = Uri.fromFile(artwork).toString(),
     )
-
-    private fun waitForDifferentMesh(previous: Long): Long {
-        rule.waitUntil(timeoutMillis = 5_000) { meshSignature() != previous }
-        return meshSignature()
-    }
-
-    private fun meshSignature(): Long {
-        val pixels = rule.onNodeWithTag("aero_dynamic_mesh_background")
-            .captureToImage()
-            .toPixelMap()
-        var hash = 17L
-        val stepX = (pixels.width / 12).coerceAtLeast(1)
-        val stepY = (pixels.height / 18).coerceAtLeast(1)
-        for (y in 0 until pixels.height step stepY) {
-            for (x in 0 until pixels.width step stepX) {
-                hash = hash * 31 + pixels[x, y].toArgb()
-            }
-        }
-        return hash
-    }
 
     private class TestLifecycleOwner : LifecycleOwner {
         val registry = LifecycleRegistry(this)

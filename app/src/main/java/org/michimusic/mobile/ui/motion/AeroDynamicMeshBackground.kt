@@ -49,6 +49,11 @@ fun AeroDynamicMeshBackground(
      * so lifecycle/motion gating is asserted on this exact rendered phase instead.
      */
     onFramePhase: ((Float) -> Unit)? = null,
+    /**
+     * Test/debug seam: reports the resolved target palette. Production leaves
+     * it null; the Canvas still reads the blended frame palette during draw.
+     */
+    onPaletteResolved: ((AeroDynamicPalette) -> Unit)? = null,
 ) {
     val prefs = LocalVisualPreferences.current
     val context = LocalContext.current.applicationContext
@@ -142,6 +147,8 @@ fun AeroDynamicMeshBackground(
     // Frame state is read in draw only, not in composition or layout.
     val frame = remember { mutableStateOf(AeroFluidFrame(AeroDefaultDynamicPalette)) }
     val framePhaseObserver by rememberUpdatedState(onFramePhase)
+    val paletteObserver by rememberUpdatedState(onPaletteResolved)
+    LaunchedEffect(palette) { paletteObserver?.invoke(palette) }
     LaunchedEffect(palette, canTransition, animate) {
         if (!canTransition) {
             frame.value = frame.value.copy(palette = palette)

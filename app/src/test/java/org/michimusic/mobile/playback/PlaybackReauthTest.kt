@@ -5,7 +5,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -37,6 +40,7 @@ import org.michimusic.player.PlayerState
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackReauthTest {
     private val dispatcher = StandardTestDispatcher()
+    private val testScope = CoroutineScope(SupervisorJob() + dispatcher)
     private val homeId = "H".repeat(43)
     private val serverId = "S".repeat(43)
     private val origin = "https://music.local:8443"
@@ -58,6 +62,8 @@ class PlaybackReauthTest {
 
     @After
     fun tearDown() {
+        testScope.cancel()
+        dispatcher.scheduler.advanceUntilIdle()
         PlayerDependencies.resetTestingOverrides()
         Dispatchers.resetMain()
     }
@@ -116,6 +122,7 @@ class PlaybackReauthTest {
             homeTrust = trust,
             homeSession = homeSession,
             ioDispatcher = dispatcher,
+            scope = testScope,
         )
         manager.attachRemote(
             PlaybackEndpoint("remote_1", "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false),
