@@ -147,15 +147,20 @@ internal fun SignalTruthReplayGainControls() {
             } finally { pending = false }
         }
     }
-    val observedMode by remember(context) { ReplayGainPreferenceModeObserver(context) }.observe()
-        .collectAsStateWithLifecycle(initialValue = ReplayGainMode.OFF)
-    val active = PlayerDependencies.replayGainProcessor?.let { observedMode }
+    val preferenceObserver = remember(context) { ReplayGainPreferenceModeObserver(context) }
+    // Saved preference and effective processor configuration are separate facts.
+    val savedPreferenceMode by produceState<ReplayGainMode?>(initialValue = null, preferenceObserver) {
+        preferenceObserver.observe().collect { value = it }
+    }
+    val active = PlayerDependencies.replayGainMode
+        .takeIf { PlayerDependencies.replayGainProcessor != null }
     val enabled = active != null && outputAuthority.isLocal && outputAuthority.endpointId == "local_phone"
     val modes = listOf(ReplayGainMode.OFF, ReplayGainMode.TRACK,
         ReplayGainMode.ALBUM, ReplayGainMode.DYNAMIC)
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Normalización ReplayGain", style = MaterialTheme.typography.titleSmall)
+        savedPreferenceMode?.let { Text("Preferencia guardada: ${it.name.lowercase()}") }
         Text("Selecciona el modo del procesador local; no modifica el DAC físico.",
             style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
         modes.chunked(2).forEach { rowModes ->

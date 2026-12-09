@@ -43,12 +43,13 @@ data class UI9PlaylistTrackEvidence(val id: String, val owner: String, val origi
  * the evidence; never trim, replace, deduplicate or silently omit requested IDs. */
 class UI9PlaylistCatalogEvidence(catalog: List<Track>) {
     val uniqueTracks: List<Track> = catalog.groupBy { it.id }.values.mapNotNull { rows ->
-        rows.singleOrNull()
+        rows.singleOrNull()?.takeIf { UI9PlaylistTrackEvidence.capture(it).valid() }
     }
     private val byId = uniqueTracks.associate { it.id to UI9PlaylistTrackEvidence.capture(it) }
-    fun contains(expected: UI9PlaylistTrackEvidence) = byId[expected.id] == expected
+    fun contains(expected: UI9PlaylistTrackEvidence) = expected.valid() && byId[expected.id] == expected
     fun matches(selection: List<UI9PlaylistTrackEvidence>): Boolean = selection.isNotEmpty() &&
-        selection.map { it.id }.distinct().size == selection.size && selection.all(::contains)
+        selection.map { it.id }.distinct().size == selection.size &&
+        selection.all { it.valid() && contains(it) }
 }
 
 fun ui9PlaylistAppendMatches(selection: List<UI9PlaylistTrackEvidence>, catalog: List<Track>): Boolean =
