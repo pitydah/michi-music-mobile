@@ -21,6 +21,7 @@ import org.michimusic.player.AudioRouteStatus
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import org.michimusic.mobile.playback.ReplayGainPreferenceModeObserver
 import org.michimusic.mobile.playback.SettingsReplayGainGateway
 import org.michimusic.mobile.playback.SettingsReplayGainEdit
 import org.michimusic.mobile.playback.SettingsReplayGainSaveStatus
@@ -146,7 +147,9 @@ internal fun SignalTruthReplayGainControls() {
             } finally { pending = false }
         }
     }
-    val active = PlayerDependencies.replayGainMode.takeIf { PlayerDependencies.replayGainProcessor != null }
+    val observedMode by remember(context) { ReplayGainPreferenceModeObserver(context) }.observe()
+        .collectAsStateWithLifecycle(initialValue = ReplayGainMode.OFF)
+    val active = PlayerDependencies.replayGainProcessor?.let { observedMode }
     val enabled = active != null && outputAuthority.isLocal && outputAuthority.endpointId == "local_phone"
     val modes = listOf(ReplayGainMode.OFF, ReplayGainMode.TRACK,
         ReplayGainMode.ALBUM, ReplayGainMode.DYNAMIC)
