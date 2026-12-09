@@ -46,3 +46,41 @@
 - Lab properties restored after the differential run; frozen lab and physical ZimaOS untouched.
 - `getAuthorizedDevice` returns null when the registry read is Corrupt/Unavailable, so a displayed historical snapshot cannot authorize a new connection.
 - Mega Wave refs remain untouched.
+
+## MB2/MB3 consolidated integration — 2026-12-09
+
+Status: integration and local certification complete; exact-HEAD CI result recorded below. This is not physical/production certification.
+
+### History and attribution
+- `394ba4d4` merge(player): Mega Wave `50e046ac` integrated into UI9 master `ae66a4f8`; also the PR #35 merge commit.
+- `2d798caf` merge(app): UI9 playlist surfaces and PSM legacy compatibility.
+- `2051556c` audit checkpoint plus annotated tag `audit/master-bunker-02-integration-01`.
+- `55017890` canonical Link UI9 queue/playback projection; `d210adcd` AndroidTest fixture recovery; `6a82ce10` lint gates; `4393b859` Data contracts; `23bce033` shared ReplayGain observation; `04f52aac` playlist evidence and effective-vs-saved ReplayGain; `5eddf01b` legacy remote command authority; `28e5de33` Home reauth and legacy handoff transfer; `d331c634` modal authority and catalog display; `88c81ca4` Signal Truth evidence and modal contracts; `1b031c87` semantic reorder and deck drag; `67ef2b76` per-deck release authority and per-class test isolation; `c09d488e` deck drag, dock geometry, navigation authority.
+
+### Verified local evidence
+- PSM five suites green: `PlaybackReauthTest`, `PlaybackSessionManagerTest`, `QueueMappingTest`, `RemoteCommandAuthorityTest`, `RemoteQueueAuthorizationTest`.
+- `:data:testDebugUnitTest` 1117 tests green.
+- `:michi-link-client:testDebugUnitTest` 352 tests green, 2 skipped.
+- `:player:testDebugUnitTest` green; `:app:testNormalDebugUnitTest` and `:app:testFdroidDebugUnitTest` full suites green.
+- Lint green: `:player:lintDebug`, `:app:lintNormalDebug`, `:app:lintFdroidDebug`.
+- `tools/check_settings_architecture.py` PASS; AndroidTest compilation green for both flavors.
+- `PlaylistDetailScreenTest` 41/41, `AddTracksDialogTest` 10/10, UI9 modal/deck/navigation/contact/pinned-drag suites green.
+
+### APK artifacts at `c09d488e`
+- Normal debug 266,446,086 bytes, sha256 `33b69cb3b2e940da66d121661dd02b156dc87a3792dc4f9f403528f5fff059b1`.
+- F-Droid debug 266,446,102 bytes, sha256 `cbdc14fe3f8e409d44806ed5d023d40eb1219839663cd0d090bc95006fecac18`.
+- Normal release unsigned 165,411,921 bytes, sha256 `4f55c043338ba817d896cc32b817879f269daa5bda6a8fe7cab8c122b58776d5`.
+- F-Droid release unsigned 165,411,937 bytes, sha256 `f2626496d4fc5333f5c2b6fc9aef80705229c70d025a7aa27bfc473d61b0fb88`.
+- versionCode 1024, versionName 0.1.0-alpha; debug signature `CN=Android Debug` SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`. Release signing requires the owner keystore; none was present, so release APKs are unsigned.
+
+### KILLCRITIC
+- Real Kotlin compilation plus wiring verification at `c09d488e`, using Gradle-cached `kotlin-compiler-embeddable 2.1.21` because no system `kotlinc` exists.
+- `KILLCRITIC_RESPONSIVE=14/14 PASS`; `KILLCRITIC_WIRING=14/14 PASS`.
+
+### Mega Wave preservation and retirement
+- Both tips remain ancestors of `c09d488e`; zero canonical paths missing (662/662); zero deletions vs `50e046ac`.
+- Remote branches `feat/mega-wave-integration` and `feat/mega-wave-r28.18-baseline` deleted after that proof; no remote `feat/mega-wave*` heads remain.
+- PR #35 already merged as `394ba4d4` on 2026-12-09T02:14:09Z; no reopen.
+
+### Exact-HEAD CI
+- Run `48383701193` for `c09d488e`: Lint, Room, Build Normal, Build F-Droid, UI7 Gate success; Unit Normal, Unit F-Droid and Instrumented API 36 were in progress when this section was written.

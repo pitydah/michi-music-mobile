@@ -168,6 +168,24 @@ fun AlbumsScreen(
     org.michimusic.mobile.ui.components.MediaPermissionWatcher(mediaState) {
         viewModel.loadMedia(forceRefresh = true)
     }
+    // A media provider insert, update or delete must reach the already-composed
+    // library. Invalidate and reload instead of keeping the snapshot captured at
+    // first composition; the ViewModel cancels the previous load by epoch.
+    DisposableEffect(context, viewModel) {
+        val observer = object : android.database.ContentObserver(
+            android.os.Handler(android.os.Looper.getMainLooper()),
+        ) {
+            override fun onChange(selfChange: Boolean, uri: android.net.Uri?) {
+                viewModel.loadMedia(forceRefresh = true)
+            }
+        }
+        context.contentResolver.registerContentObserver(
+            android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+            true,
+            observer,
+        )
+        onDispose { context.contentResolver.unregisterContentObserver(observer) }
+    }
     LaunchedEffect(viewModel) {
         org.michimusic.mobile.ui.metadata.MetadataLibraryRefreshSignal.changes.collect {
             viewModel.applyMetadataChange(it)

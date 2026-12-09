@@ -7,7 +7,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -33,7 +32,7 @@ class SearchPlaylistFilterIsolationTest {
         viewModel = SearchViewModel(local, synced, dispatcher)
     }
 
-    @After fun stop() { Dispatchers.resetMain() }
+    @After fun stop() { Dispatchers.setMain(StandardTestDispatcher()) }
 
     @Test fun playlistsFilterPublishesNoMusicRowsEvenWhenNamesMatch() = runTest(dispatcher) {
         val track = Track(id = "t-rock", title = "Rock Mix", artist = "Artist", album = "Rock")

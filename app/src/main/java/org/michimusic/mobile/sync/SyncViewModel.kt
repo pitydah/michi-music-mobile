@@ -126,6 +126,8 @@ class SyncViewModel(
     // that drives discovery deterministically passes its own scheduler.
     private val discoveryTeardownContext: kotlin.coroutines.CoroutineContext =
         kotlinx.coroutines.Dispatchers.IO,
+    /** Test seam: headless fixtures do not own a WorkManager lifecycle. */
+    private val restoreSyncStateOnInit: Boolean = true,
 ) : ViewModel() {
     // File-transfer exclusivity belongs to AirCat, not to the screen model.
     private val airCatLease = org.michimusic.mobile.devices.aircat.AirCatLeaseCoordinator(context)
@@ -416,7 +418,7 @@ class SyncViewModel(
 
 
     // Restore active sync state after process death (both per-device and per-plan)
-        viewModelScope.launch {
+        if (restoreSyncStateOnInit) viewModelScope.launch {
             try {
                 WorkManager.getInstance(context)
                     .getWorkInfosByTagFlow("michi_sync")

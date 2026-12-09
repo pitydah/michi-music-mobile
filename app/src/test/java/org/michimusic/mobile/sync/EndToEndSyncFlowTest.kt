@@ -134,6 +134,14 @@ class EndToEndSyncFlowTest {
             }
         }
         testDispatcher.scheduler.advanceUntilIdle()
+        // The last cancellation continuation of an IO child can arrive on a
+        // DefaultDispatcher worker after join(). Give those workers real time and
+        // drain the Main queue while it still exists, so no coroutine resumes into
+        // the next class's Main dispatcher.
+        repeat(3) {
+            withContext(Dispatchers.Default) { delay(100L) }
+            testDispatcher.scheduler.advanceUntilIdle()
+        }
     }
 
     @Before
@@ -215,6 +223,7 @@ class EndToEndSyncFlowTest {
             ),
             trackRepository = trackRepository,
             checkpointRepository = checkpointRepo,
+            restoreSyncStateOnInit = false,
         )
 
         val uiCollector = backgroundScope.launch { viewModel.wizardUiState.collect { } }
@@ -352,6 +361,7 @@ class EndToEndSyncFlowTest {
             ),
             trackRepository = trackRepository,
             checkpointRepository = checkpointRepo,
+            restoreSyncStateOnInit = false,
         )
 
         // Calling syncPlannedLibrary with blocked plan must be a no-op

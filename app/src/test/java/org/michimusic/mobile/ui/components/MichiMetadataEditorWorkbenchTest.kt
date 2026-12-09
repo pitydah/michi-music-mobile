@@ -41,6 +41,7 @@ class MichiMetadataEditorWorkbenchTest {
 
     @Before
     fun startDatabase() {
+        if (org.koin.core.context.GlobalContext.getOrNull() != null) return
         startKoin {
             androidContext(ApplicationProvider.getApplicationContext())
             modules(module {
@@ -56,7 +57,9 @@ class MichiMetadataEditorWorkbenchTest {
 
     @After
     fun stopDatabase() {
-        stopKoin()
+        // A previous class may have left its global context behind; this fixture
+        // owns the database it installs and must not leak it to the next class.
+        runCatching { stopKoin() }
     }
 
     private val evidence = MetadataSnapshot(

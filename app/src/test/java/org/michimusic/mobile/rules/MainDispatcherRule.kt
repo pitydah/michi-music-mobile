@@ -4,7 +4,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.rules.TestWatcher
 import org.junit.runner.Description
@@ -18,6 +17,10 @@ class MainDispatcherRule(
     }
 
     override fun finished(description: Description) {
-        Dispatchers.resetMain()
+        // Never leave Dispatchers.Main absent: a coroutine cancelled by a test may
+        // resume its cancellation continuation after that test has finished. A fresh
+        // test dispatcher absorbs that continuation instead of throwing
+        // "Dispatchers.Main was accessed ... after resetMain()" into the next class.
+        Dispatchers.setMain(StandardTestDispatcher())
     }
 }

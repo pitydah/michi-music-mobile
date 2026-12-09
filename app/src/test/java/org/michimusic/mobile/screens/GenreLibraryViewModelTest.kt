@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -43,7 +43,7 @@ class GenreLibraryViewModelTest {
         createdViewModels.forEach { it.clear() }
         createdViewModels.clear()
         mainDispatcher.scheduler.advanceUntilIdle()
-        Dispatchers.resetMain()
+        Dispatchers.setMain(StandardTestDispatcher())
     }
 
     private fun newViewModel(trackDao: TrackDao): GenreLibraryViewModel =

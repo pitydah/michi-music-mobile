@@ -14,7 +14,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -44,7 +43,7 @@ class UI8SearchLoadLifecycleTest {
         coEvery { synced.getAllSynced() } returns flowOf(emptyList())
     }
 
-    @After fun tearDown() { Dispatchers.resetMain() }
+    @After fun tearDown() { Dispatchers.setMain(StandardTestDispatcher()) }
 
     private fun tracks(id: String) = listOf(
         LocalMediaRepository.LocalAlbum(album = album,

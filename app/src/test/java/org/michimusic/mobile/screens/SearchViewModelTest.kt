@@ -10,7 +10,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -45,7 +44,7 @@ class SearchViewModelTest {
 
     @After
     fun teardown() {
-        Dispatchers.resetMain()
+        Dispatchers.setMain(StandardTestDispatcher())
     }
 
     @Test
