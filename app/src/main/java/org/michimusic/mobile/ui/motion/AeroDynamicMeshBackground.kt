@@ -14,6 +14,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -41,6 +42,13 @@ fun AeroDynamicMeshBackground(
     playing: Boolean,
     modifier: Modifier = Modifier,
     visibleArtwork: AeroVisibleArtwork? = null,
+    /**
+     * Test/debug seam: reports the phase that drives the mesh draw. Production
+     * leaves it null and the Canvas keeps reading the frame only during draw.
+     * Instrumentation cannot reliably pixel-capture a moving SwiftShader surface,
+     * so lifecycle/motion gating is asserted on this exact rendered phase instead.
+     */
+    onFramePhase: ((Float) -> Unit)? = null,
 ) {
     val prefs = LocalVisualPreferences.current
     val context = LocalContext.current.applicationContext
@@ -133,6 +141,7 @@ fun AeroDynamicMeshBackground(
     // not the old target, so rapid A->B->C never jumps to an obsolete palette.
     // Frame state is read in draw only, not in composition or layout.
     val frame = remember { mutableStateOf(AeroFluidFrame(AeroDefaultDynamicPalette)) }
+    val framePhaseObserver by rememberUpdatedState(onFramePhase)
     LaunchedEffect(palette, canTransition, animate) {
         if (!canTransition) {
             frame.value = frame.value.copy(palette = palette)
@@ -150,6 +159,7 @@ fun AeroDynamicMeshBackground(
             elapsed += delta.coerceAtMost(AERO_FLUID_TRANSITION_NS - elapsed)
             val nextPhase = aeroDynamicMeshNextPhase(frame.value.phase, animate, delta / 1_000_000f)
             frame.value = AeroFluidFrame(aeroFluidBlend(from, palette, elapsed), nextPhase)
+            framePhaseObserver?.invoke(nextPhase)
         }
     }
     val contrastGradient = if (prefs.highContrast)

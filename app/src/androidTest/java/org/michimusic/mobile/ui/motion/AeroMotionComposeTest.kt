@@ -155,6 +155,10 @@ class AeroMotionComposeTest {
         val playing = mutableStateOf(true)
         val preferences = mutableStateOf(VisualPreferences())
         val lifecycleOwner = TestLifecycleOwner()
+        // The rendered phase is the single source of mesh motion. Pixel capture
+        // of a moving SwiftShader surface is unstable on CI and was killing the
+        // emulator; observe the exact phase the Canvas draws instead.
+        val phase = java.util.concurrent.atomic.AtomicReference(0f)
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED
         }
@@ -166,43 +170,49 @@ class AeroMotionComposeTest {
                         track = null,
                         playing = playing.value,
                         modifier = Modifier.width(180.dp).height(280.dp),
+                        onFramePhase = { phase.set(it) },
                     )
                 }
             }
         }
         rule.mainClock.advanceTimeByFrame()
 
-        val activeStart = meshSignature()
+        val activeStart = currentPhase(phase)
         rule.mainClock.advanceTimeBy(625)
-        val activeEnd = meshSignature()
+        val activeEnd = currentPhase(phase)
         assertNotEquals("Active foreground playback must drift", activeStart, activeEnd)
 
         rule.runOnIdle { playing.value = false }
         rule.mainClock.advanceTimeByFrame()
-        val pausedStart = meshSignature()
+        val pausedStart = currentPhase(phase)
         rule.mainClock.advanceTimeBy(1_000)
-        assertEquals("Pause must preserve the mesh phase", pausedStart, meshSignature())
+        assertEquals("Pause must preserve the mesh phase", pausedStart, currentPhase(phase))
 
         rule.runOnIdle {
             playing.value = true
             lifecycleOwner.registry.currentState = Lifecycle.State.CREATED
         }
         rule.mainClock.advanceTimeByFrame()
-        val backgroundStart = meshSignature()
+        val backgroundStart = currentPhase(phase)
         rule.mainClock.advanceTimeBy(1_000)
-        assertEquals("Background lifecycle must suspend drift", backgroundStart, meshSignature())
+        assertEquals("Background lifecycle must suspend drift", backgroundStart, currentPhase(phase))
 
         rule.runOnIdle { lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED }
         rule.mainClock.advanceTimeByFrame()
-        val resumedStart = meshSignature()
+        val resumedStart = currentPhase(phase)
         rule.mainClock.advanceTimeBy(625)
-        assertNotEquals("Foreground return must resume motion", resumedStart, meshSignature())
+        assertNotEquals("Foreground return must resume motion", resumedStart, currentPhase(phase))
 
         rule.runOnIdle { preferences.value = VisualPreferences(reducedMotion = true) }
         rule.mainClock.advanceTimeByFrame()
-        val reducedStart = meshSignature()
+        val reducedStart = currentPhase(phase)
         rule.mainClock.advanceTimeBy(1_000)
-        assertEquals("Enabling reduced motion retires the active frame job", reducedStart, meshSignature())
+        assertEquals("Enabling reduced motion retires the active frame job", reducedStart, currentPhase(phase))
+    }
+
+    private fun currentPhase(phase: java.util.concurrent.atomic.AtomicReference<Float>): Float {
+        rule.waitForIdle()
+        return phase.get()
     }
 
     @Test fun remotePaletteRequiresCurrentVisibleReceiptAndReleasesBorrowedBitmap() {
