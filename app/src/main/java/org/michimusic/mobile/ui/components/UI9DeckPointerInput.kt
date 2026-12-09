@@ -52,16 +52,26 @@ internal suspend fun PointerInputScope.ui9DetectDeckDrag(
             val along = if (axis == UI9DeckAxis.HORIZONTAL) delta.x else delta.y
             if (!change.pressed) {
                 val v = runCatching { tracker.calculateVelocity() }.getOrNull()
-                // ACTION_CANCEL is delivered as a release with no velocity and
-                // no time delta; a real up (even a slow one) advances the clock.
-                if (permissiveRelease && owned &&
-                    (v == null || (v.x == 0f && v.y == 0f && change.uptimeMillis == previousUptime))) {
-                    break
-                }
+                // A consumed release with no time delta and no fling is the
+                // platform's cancellation path. A clickable child may also
+                // consume a real swipe release, but that release carries fling.
+                val cancelSpeed = kotlin.math.abs(v?.x ?: 0f) + kotlin.math.abs(v?.y ?: 0f)
+                if (permissiveRelease && owned && change.isConsumed &&
+                    change.uptimeMillis == previousUptime && cancelSpeed < 100f) break
                 if (owned && permit.finish()) {
                     change.consume()
                     onDrag(along - previous)
-                    val release = UI9DeckRelease(delta.x, delta.y, v?.x ?: 0f, v?.y ?: 0f, permit)
+                    // A clickable child may consume movement and snap the final
+                    // position back to touch slop. The peak travel already applied
+                    // to the deck is the authoritative displacement.
+                    val peak = kotlin.math.abs(previous)
+                    val release = UI9DeckRelease(
+                        if (axis == UI9DeckAxis.HORIZONTAL && peak > kotlin.math.abs(delta.x)) previous else delta.x,
+                        if (axis == UI9DeckAxis.VERTICAL && peak > kotlin.math.abs(delta.y)) previous else delta.y,
+                        v?.x ?: 0f,
+                        v?.y ?: 0f,
+                        permit,
+                    )
                     completed = true
                     onDragEnd(release)
                 }

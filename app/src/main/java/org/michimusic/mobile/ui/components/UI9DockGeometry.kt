@@ -28,8 +28,11 @@ internal fun ui9DockGeometry(width: Int, height: Float, fontScale: Float, count:
     val normalCapacity = (surface - normalInner * 2).coerceAtLeast(0) / 48
     val stackedCapacity = (surface - 16).coerceAtLeast(0) / 52 // 48 + 2dp each side
     val desiredColumns = if (count >= 5) 3 else 2
-    val columns = min(desiredColumns, stackedCapacity)
     val useStack = stacked || count > normalCapacity
+    // A single row is rendered as one row of `count` tabs; `columns` is only a
+    // stacking property. Reporting 3 columns while not stacking used to route
+    // five tabs into the stacked branch unconditionally.
+    val columns = if (useStack) min(desiredColumns, stackedCapacity) else count
     val stackFits = columns > 0 && count <= columns * 2
     val short = height.isFinite() && height > 0f && height < 360f
     val scroll = count > 0 && useStack && (!stackFits || short)

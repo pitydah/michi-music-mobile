@@ -96,7 +96,9 @@ fun <T> MichiCardDeck(
     var dragPx by remember(itemKeys, frontKey, motionEnabled) { mutableFloatStateOf(0f) }
     var isDragging by remember(itemKeys, frontKey, motionEnabled) { mutableStateOf(false) }
     var isSettling by remember(itemKeys, frontKey, motionEnabled) { mutableStateOf(false) }
-    var selectionEpoch by remember(itemKeys, frontKey, motionEnabled) { mutableIntStateOf(0) }
+    // The epoch must survive a front replacement: a gesture captured on the
+    // previous front has to become stale instead of reusing epoch 0.
+    var selectionEpoch by remember { mutableIntStateOf(0) }
     var transitionJob by remember(itemKeys, frontKey, motionEnabled) { mutableStateOf<Job?>(null) }
 
     val latestItems by rememberUpdatedState(safeItems)
@@ -113,10 +115,11 @@ fun <T> MichiCardDeck(
     }
 
     LaunchedEffect(frontKey, itemKeys) {
-        // An external selection while the finger is still down invalidates the
-        // old card's release; it must never commit the previous front.
+        // An external selection or catalog replacement invalidates every
+        // gesture captured for the previous front, even while the finger is
+        // still down or the card is settling.
+        selectionEpoch++
         if (isDragging) {
-            selectionEpoch++
             isDragging = false
             dragPx = 0f
         }

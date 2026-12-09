@@ -674,8 +674,12 @@ private fun PlaylistTracksListLegacy(
     var dragViewportY by remember(visibleIds) { mutableFloatStateOf(0f) }
     var dragStartCenter by remember(visibleIds) { mutableFloatStateOf(0f) }
     var dragEdge by remember(visibleIds) { mutableIntStateOf(0) }
+    var autoscrollTicks by remember(visibleIds) { mutableIntStateOf(0) }
     val thresholdPx = with(LocalDensity.current) { 52.dp.toPx() }
     val autoscrollStepPx = with(LocalDensity.current) { 8.dp.toPx() }
+
+    val dragScope = androidx.compose.runtime.rememberCoroutineScope()
+    var autoscrollJob by remember(visibleIds) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     fun resetDrag() {
         activeId = null
@@ -683,11 +687,12 @@ private fun PlaylistTracksListLegacy(
         targetIndex = -1
         verticalShift = 0f
         dragEdge = 0
+        autoscrollTicks = 0
+        autoscrollJob?.cancel()
+        autoscrollJob = null
     }
 
-    // Recompute the destination while autoscroll advances without new pointer
-    // events; otherwise the commit targets a stale pre-scroll row.
-    fun updateDragTarget() {
+    fun recomputeDragTarget() {
         if (activeId == null) return
         val layout = listState.layoutInfo
         val center = dragViewportY
@@ -695,23 +700,36 @@ private fun PlaylistTracksListLegacy(
             .filter { it.key != "playlist_detail_chrome" }
             .minByOrNull { kotlin.math.abs(it.offset + it.size / 2f - center) }
         val destinationIndex = destination?.index?.minus(headerItemCount)
-        if (destinationIndex != null && destinationIndex in tracks.indices) targetIndex = destinationIndex
         dragEdge = when {
             center < layout.viewportStartOffset + thresholdPx -> -1
             center > layout.viewportEndOffset - thresholdPx -> 1
             else -> 0
         }
+        if (destinationIndex != null && destinationIndex in tracks.indices) {
+            // Project the hold duration into rows without scrolling the list:
+            // scrolling during the press disposes the row that owns the pointer.
+            val projected = (autoscrollTicks / 12) * dragEdge
+            targetIndex = (destinationIndex + projected).coerceIn(0, tracks.lastIndex)
+        }
     }
 
-    // One loop for the whole drag. It starts only while the finger is in an
-    // edge zone and stops on release/cancel/dispose, so no stray job survives.
-    LaunchedEffect(activeId, dragEdge, listState) {
-        if (activeId == null || dragEdge == 0) return@LaunchedEffect
-        while (isActive) {
-            listState.scrollBy(dragEdge * autoscrollStepPx)
-            updateDragTarget()
-            androidx.compose.runtime.withFrameNanos { }
+    fun startAutoscrollIfNeeded() {
+        if (dragEdge == 0 || autoscrollJob?.isActive == true) return
+        autoscrollJob = dragScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            while (isActive && activeId != null) {
+                if (dragEdge == 0) break
+                autoscrollTicks += 1
+                recomputeDragTarget()
+                kotlinx.coroutines.delay(16L)
+            }
         }
+    }
+
+    // Recompute the destination while autoscroll advances without new pointer
+    // events; otherwise the commit targets a stale pre-scroll row.
+    fun updateDragTarget() {
+        recomputeDragTarget()
+        startAutoscrollIfNeeded()
     }
 
     LazyColumn(
@@ -783,7 +801,6 @@ private fun PlaylistTracksListLegacy(
                 semanticOrder = visibleIds,
                 dragModifier = dragModifier
                     .graphicsLayer {
-                        translationY = if (draggingThis) verticalShift else 0f
                         scaleX = if (draggingThis) 1.018f else 1f
                         scaleY = if (draggingThis) 1.018f else 1f
                         alpha = if (draggingThis) 0.97f else 1f

@@ -178,7 +178,7 @@ class UI9NavigationAuthorityComposeTest {
         compose.waitForIdle()
         compose.runOnIdle { dispatcher.dispatchOnBackProgressed(event(.4f)); dispatcher.dispatchOnBackCancelled() }
         compose.waitForIdle()
-        compose.runOnIdle { assertEquals("library", nav.currentBackStackEntry?.destination?.route); assertTrue(libraryLease.current()) }
+        compose.runOnIdle { assertEquals("library", nav.currentBackStackEntry?.destination?.route); assertTrue("lease must survive cancelled predictive back", libraryLease.current()) }
         compose.runOnIdle { dispatcher.dispatchOnBackStarted(event(0f)) }
         compose.waitForIdle()
         compose.runOnIdle { dispatcher.dispatchOnBackProgressed(event(.8f)); dispatcher.onBackPressed() }

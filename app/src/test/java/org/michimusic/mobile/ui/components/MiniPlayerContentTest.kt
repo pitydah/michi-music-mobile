@@ -249,20 +249,30 @@ class MiniPlayerContentTest {
 
     @Test fun hidingMiniPlayerDuringPressCancelsTransport() {
         val visible = mutableStateOf(true)
+        var opens = 0
+        var toggles = 0
+        var nexts = 0
         var clicks = 0
         compose.setContent {
             MichiTheme { MiniPlayerContent(presentation(), visible = visible.value,
-                onClick = { clicks++ }, onPlayPause = { clicks++ }, onNext = { clicks++ }) }
+                onClick = { opens++; clicks++ }, onPlayPause = { toggles++; clicks++ }, onNext = { nexts++; clicks++ }) }
         }
         val next = compose.onNodeWithTag("mini_player_next")
         next.performTouchInput { down(center) }
         compose.mainClock.autoAdvance = false
         try {
             compose.runOnIdle { visible.value = false }
+            // One frame is not a recomposition guarantee under Robolectric; wait
+            // until the disabled/exit state is actually applied, then deliver the
+            // release through the root as an outgoing gesture.
+            // With the test clock paused, recomposition is frame-driven; two
+            // frames let the hide invalidate the transport before the release.
             compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
             // Up is delivered through the root even if the outgoing target is no longer present.
             compose.onRoot().performTouchInput { up() }
-            assertEquals(0, clicks)
+            assertEquals("open=$opens toggle=$toggles next=$nexts", 0, clicks)
         } finally {
             compose.mainClock.autoAdvance = true
         }

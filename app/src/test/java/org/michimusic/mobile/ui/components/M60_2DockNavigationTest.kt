@@ -2,6 +2,7 @@ package org.michimusic.mobile.ui.components
 
 import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -138,7 +139,7 @@ class M60_2DockNavigationTest {
                 LocalDensity provides Density(density = 1f, fontScale = scenario.scale),
             ) {
                 MichiTheme {
-                    Box(Modifier.width(scenario.width.dp)) {
+                    Box(Modifier.requiredWidth(scenario.width.dp)) {
                         BottomNavBar(currentRoute = "home", onTabSelected = {})
                     }
                 }

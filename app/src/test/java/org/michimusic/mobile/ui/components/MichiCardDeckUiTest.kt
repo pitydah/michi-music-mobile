@@ -197,16 +197,24 @@ class MichiCardDeckUiTest {
                 Text(item, Modifier.testTag(if (front) "front_$item" else "back_$item"))
             }
         }
-        rule.onNodeWithTag("michi_card_front").performTouchInput {
-            down(center)
-            moveBy(Offset(-width * 0.30f, 0f))
+        rule.mainClock.autoAdvance = false
+        try {
+            rule.onNodeWithTag("michi_card_front").performTouchInput {
+                down(center)
+                moveBy(Offset(-width * 0.30f, 0f))
+            }
+            rule.runOnIdle { externallySelect?.invoke() }
+            // Composition is frame-driven while the test clock is paused.
+            rule.mainClock.advanceTimeByFrame()
+            rule.mainClock.advanceTimeByFrame()
+            rule.waitForIdle()
+            rule.onNodeWithTag("front_c").assertIsDisplayed()
+            // Compose touch injection retains unfinished pointers across calls.
+            rule.onNodeWithTag("michi_card_front").performTouchInput { cancel() }
+            rule.runOnIdle { assertEquals(0, selectEvents) }
+        } finally {
+            rule.mainClock.autoAdvance = true
         }
-        rule.runOnIdle { externallySelect?.invoke() }
-        rule.waitForIdle()
-        rule.onNodeWithTag("front_c").assertIsDisplayed()
-        // Compose touch injection retains unfinished pointers across calls.
-        rule.onNodeWithTag("michi_card_front").performTouchInput { cancel() }
-        rule.runOnIdle { assertEquals(0, selectEvents) }
     }
 
     @Test fun artistNavigationKeepsCircularSemantics() {

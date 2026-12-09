@@ -51,7 +51,8 @@ internal class UI9NavigationLease(
     private val lifetime: org.michimusic.mobile.ui.components.UI9GestureLifetime,
     private val activation: Any?,
 ) {
-    fun current(): Boolean = activation != null && lifetime.current(activation) && controller.ui9CanNavigateFrom(origin)
+    fun current(): Boolean = activation != null && lifetime.current(activation) &&
+        controller.currentBackStackEntry === origin
     fun navigate(route: String, rootTab: Boolean = false, singleTop: Boolean = false): Boolean =
         current() && controller.ui9NavigateFrom(origin, route, rootTab, singleTop)
     fun pop(): Boolean = current() && controller.ui9PopFrom(origin)
@@ -63,8 +64,11 @@ internal fun rememberUI9NavigationLease(controller: NavHostController, origin: N
     val activation = remember(lifetime) { androidx.compose.runtime.mutableStateOf<Any?>(null) }
     DisposableEffect(lifetime, origin) {
         fun refresh() {
-            lifetime.foreground(origin?.lifecycle?.currentState == Lifecycle.State.RESUMED &&
-                controller.currentBackStackEntry === origin)
+            // Ownership follows the back-stack entry, not transient lifecycle
+            // states: predictive back lowers the entry before it either cancels
+            // or commits. A real pop still invalidates the lease because the
+            // entry stops being current; execution re-checks RESUMED at action.
+            lifetime.foreground(controller.currentBackStackEntry === origin)
             activation.value = lifetime.capture()
         }
         val observer = androidx.lifecycle.LifecycleEventObserver { _, _ -> refresh() }
