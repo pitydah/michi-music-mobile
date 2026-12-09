@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -1619,7 +1620,21 @@ class LinkClient(
         try {
             val response = httpGet("$baseUrl/api/v1/playback/state")
             response.errorOrNull()?.let { return@withContext Result.failure(it) }
-            Result.success(response.body<PlaybackStateDto>())
+            val element = Json.parseToJsonElement(response.bodyAsText())
+            val obj = element.jsonObject
+            val dto = json.decodeFromJsonElement<PlaybackStateDto>(element)
+            Result.success(
+                dto.copy(
+                    ui9QueueVersion = obj["queue_version"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }
+                        ?.jsonPrimitive?.longOrNull,
+                    ui9ServerBootId = obj["server_boot_id"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }
+                        ?.jsonPrimitive?.content,
+                    ui9CurrentItemId = obj["current_item_id"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }
+                        ?.jsonPrimitive?.content,
+                    trackId = if (obj.containsKey("track_id") &&
+                        obj["track_id"] is kotlinx.serialization.json.JsonNull) "" else dto.trackId,
+                ),
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -1746,8 +1761,22 @@ class LinkClient(
             val raw = response.body<String>()
             // R1.4 `ActiveQueueCoordinator` shape first: items carry queue-item
             // identity, queue_version and queue_degraded.
-            val server = runCatching { json.decodeFromString<ServerQueueDto>(raw) }.getOrNull()
-            if (server != null && raw.contains("\"queue_version\"")) {
+            val obj = Json.parseToJsonElement(raw).jsonObject
+            val serverShape = obj.containsKey("queue_version") || obj.containsKey("current_item_id")
+            val server = if (serverShape) runCatching { json.decodeFromString<ServerQueueDto>(raw) }.getOrNull() else null
+            if (server != null) {
+                val itemIds = server.items.map { it.id }
+                val revision = if (itemIds.isNotEmpty() && itemIds.all { it.isNotBlank() } &&
+                    itemIds.toSet().size == itemIds.size && server.queueId.isNotBlank() &&
+                    server.serverBootId.isNotBlank() && server.queueVersion >= 0L) {
+                    org.michimusic.link.dto.UI9QueueRevision(
+                        bootId = server.serverBootId,
+                        queueId = server.queueId,
+                        version = server.queueVersion,
+                        itemIds = itemIds,
+                        trackIds = server.items.map { it.trackId },
+                    )
+                } else null
                 return@withContext Result.success(
                     QueueDto(
                         tracks = server.items.map { it.toQueueTrack() },
@@ -1769,15 +1798,17 @@ class LinkClient(
                         shuffle = server.shuffle ?: false,
                         repeatMode = server.repeatMode.orEmpty(),
                         repeat = server.repeat.orEmpty(),
-                        itemIds = server.items.map { it.id },
+                        itemIds = itemIds,
                         itemPositions = server.items.map { it.position },
+                        ui9Revision = revision,
+                        ui9CurrentItemId = server.currentItemId?.takeIf { it in itemIds },
                     ),
                 )
             }
             val parsed = json.decodeFromString<QueueDto>(raw)
             // Older camelCase/`items` variants remain readable, but they cannot
             // claim stable queue-item ids.
-            if (parsed.tracks.isEmpty() && raw.contains("items")) {
+            if (parsed.tracks.isEmpty() && obj.containsKey("items")) {
                 val alt = json.decodeFromString<AltQueueDto>(raw)
                 Result.success(QueueDto(
                     tracks = alt.items,

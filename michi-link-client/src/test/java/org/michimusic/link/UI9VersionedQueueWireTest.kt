@@ -16,14 +16,35 @@ import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 import org.michimusic.link.dto.UI9QueueRevision
+import org.michimusic.link.home.HomeMembershipDto
+import org.michimusic.link.home.VerifiedHomeSession
 
 @OptIn(MichiTestOnly::class)
 class UI9VersionedQueueWireTest {
     private val revision = UI9QueueRevision("boot", "queue", 7, listOf("item1", "item2"), listOf("song", "song"))
-    private fun client(engine: MockEngine) = LinkClient.createForTest(
-        baseUrl = "http://127.0.0.1:7331", deviceToken = "test_tok", clientDeviceId = "mobile_1",
-        httpClient = HttpClient(engine) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } },
+    private fun verifiedHomeSession() = VerifiedHomeSession(
+        homeId = "h".repeat(43),
+        serverMichiId = "s".repeat(43),
+        clientMichiId = "mobile_1",
+        sessionToken = "michi_home_test_token_0123456789",
+        expiresInSeconds = 60,
+        challengeId = "550e8400-e29b-41d4-a716-446655440111",
+        serverMembership = HomeMembershipDto(
+            homeId = "h".repeat(43), deviceMichiId = "s".repeat(43),
+            devicePublicKey = "p".repeat(43), deviceType = "server",
+            roles = listOf("music_server"), issuedAt = "2026-11-18T12:00:00Z",
+            serial = 1, signature = "x".repeat(86),
+        ),
     )
+
+    private fun client(engine: MockEngine) = LinkClient.createForTest(
+        baseUrl = "https://127.0.0.1:7331", deviceToken = "test_tok", clientDeviceId = "mobile_1",
+        httpClient = HttpClient(engine) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } },
+        assumePinnedAirCatForTest = true,
+    ).also {
+        it.homeAnchorRequired = true
+        it.acceptVerifiedHomeSession(verifiedHomeSession())
+    }
 
     @Test fun removeSendsExactOccurrenceAndAllPreconditions() = runTest {
         var calls = 0
