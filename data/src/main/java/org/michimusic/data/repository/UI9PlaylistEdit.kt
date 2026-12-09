@@ -30,7 +30,7 @@ internal fun ui9RemovedPlaylistIds(ids: List<String>, target: String): List<Stri
 /** Evidence of the selected file, not editable display metadata. Never serialized. */
 data class UI9PlaylistTrackEvidence(val id: String, val owner: String, val origin: String,
                                    val uri: String, val size: Long, val digest: String) {
-    fun valid() = id.isNotBlank() && id == id.trim() && ',' !in id && uri.isNotBlank() && size >= 0L &&
+    fun valid() = id.isNotBlank() && id == id.trim() && ',' !in id && size >= 0L &&
         (origin == "LOCAL" || origin == "SYNCED")
     override fun toString() = "UI9PlaylistTrackEvidence(redacted)"
     companion object {

@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -83,6 +85,7 @@ import org.michimusic.data.repository.MoveDirection
 import org.michimusic.mobile.screens.PlaylistDetailUiState
 import org.michimusic.mobile.screens.PlaylistsViewModel
 import org.michimusic.mobile.ui.components.AddTracksDialog
+import org.michimusic.mobile.ui.components.AddTracksDialogLegacy
 import org.michimusic.mobile.ui.components.AlbumArtView
 import org.michimusic.mobile.ui.components.DeletePlaylistDialog
 import org.michimusic.mobile.ui.components.GlassCard
@@ -133,6 +136,22 @@ fun PlaylistDetailScreen(
     var trackPendingRemoval by remember { mutableStateOf<Track?>(null) }
     var showDeletePlaylistDialog by remember { mutableStateOf(false) }
     var showRenamePlaylistDialog by remember { mutableStateOf(false) }
+
+    // UI9 selection receipt: a direct tap reports the verified outcome instead of
+    // an optimistic playQueue dispatch.
+    val selectionAttempt = remember { java.util.concurrent.atomic.AtomicLong(0L) }
+    fun playPlaylistSelection(tracks: List<Track>, index: Int) {
+        if (index !in tracks.indices) return
+        if (sessionManager != null) {
+            sessionManager.playQueue(tracks, index)
+            return
+        }
+        val attempt = selectionAttempt.incrementAndGet()
+        audioController.playQueueWithFeedback(tracks, index) { receipt ->
+            // A superseded selection must not confirm or observe an older outcome.
+            if (selectionAttempt.get() == attempt) receipt.isCurrent()
+        }
+    }
     var showOptionsMenu by remember { mutableStateOf(false) }
     var showVisualEditor by remember { mutableStateOf(false) }
     var isSavingVisual by remember { mutableStateOf(false) }
@@ -334,6 +353,12 @@ fun PlaylistDetailScreen(
 
                 is PlaylistDetailUiState.Found -> {
                     val playableQueue = state.playlist.tracks
+    fun moveVisibleTrack(track: Track, up: Boolean) {
+        val from = playableQueue.indexOfFirst { it.id == track.id }
+        val to = if (up) from - 1 else from + 1
+        if (from < 0 || to !in playableQueue.indices) return
+        viewModel.moveTrackToPosition(playlistId, track.id, from, to, playableQueue.map { it.id })
+    }
                     val hasTracks = playableQueue.isNotEmpty()
                     val detailChrome: @Composable () -> Unit = {
                         PlaylistVisualHero(
@@ -378,12 +403,17 @@ fun PlaylistDetailScreen(
                         } else {
                             // The empty state sits close to the hero, hides density and play
                             // affordances, and keeps one obvious primary action.
-                            EmptyPlaylistState(
-                                onAddTracks = {
-                                    viewModel.loadAvailableTracks()
-                                    showAddTracksDialog = true
-                                },
-                            )
+                            Box(modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .testTag("ui9_empty_playlist_viewport")) {
+                                EmptyPlaylistState(
+                                    onAddTracks = {
+                                        viewModel.loadAvailableTracks()
+                                        showAddTracksDialog = true
+                                    },
+                                )
+                            }
                         }
                     }
 
@@ -403,20 +433,13 @@ fun PlaylistDetailScreen(
                                 moveEnabled = !isReorderingTrack,
                                 onRemoveClick = { track -> trackPendingRemoval = track },
                                 onTrackClick = { track ->
-                                    val index = playableQueue.indexOfFirst { it.id == track.id }
-                                    if (index >= 0) {
-                                        if (sessionManager != null) {
-                                            sessionManager.playQueue(playableQueue, index)
-                                        } else {
-                                            audioController.playQueue(playableQueue, index)
-                                        }
-                                    }
+                                    playPlaylistSelection(playableQueue, playableQueue.indexOfFirst { it.id == track.id })
                                 },
-                                onMoveUp = { track -> viewModel.moveTrack(playlistId, track.id, MoveDirection.UP) },
+                                onMoveUp = { track -> moveVisibleTrack(track, up = true) },
                                 onReorder = { trackId, from, to, visibleIds ->
                                     viewModel.moveTrackToPosition(playlistId, trackId, from, to, visibleIds)
                                 },
-                                onMoveDown = { track -> viewModel.moveTrack(playlistId, track.id, MoveDirection.DOWN) },
+                                onMoveDown = { track -> moveVisibleTrack(track, up = false) },
                                 headerContent = detailChrome,
                             )
                         }
@@ -436,20 +459,13 @@ fun PlaylistDetailScreen(
                                 moveEnabled = !isReorderingTrack,
                                 onRemoveClick = { track -> trackPendingRemoval = track },
                                 onTrackClick = { track ->
-                                    val index = playableQueue.indexOfFirst { it.id == track.id }
-                                    if (index >= 0) {
-                                        if (sessionManager != null) {
-                                            sessionManager.playQueue(playableQueue, index)
-                                        } else {
-                                            audioController.playQueue(playableQueue, index)
-                                        }
-                                    }
+                                    playPlaylistSelection(playableQueue, playableQueue.indexOfFirst { it.id == track.id })
                                 },
-                                onMoveUp = { track -> viewModel.moveTrack(playlistId, track.id, MoveDirection.UP) },
+                                onMoveUp = { track -> moveVisibleTrack(track, up = true) },
                                 onReorder = { trackId, from, to, visibleIds ->
                                     viewModel.moveTrackToPosition(playlistId, trackId, from, to, visibleIds)
                                 },
-                                onMoveDown = { track -> viewModel.moveTrack(playlistId, track.id, MoveDirection.DOWN) },
+                                onMoveDown = { track -> moveVisibleTrack(track, up = false) },
                             )
                         }
                     }
@@ -519,6 +535,8 @@ fun PlaylistDetailScreen(
 
         if (showAddTracksDialog) {
             AddTracksDialog(
+                // Catalog rows without a playback URI still have a stable identity
+                // for the selector; the append operation persists only the track id.
                 availableTracks = pickableTracks,
                 isLoadingTracks = isLoadingAvailableTracks,
                 isSaving = isAddingTracks,
