@@ -83,4 +83,61 @@ Status: integration and local certification complete; exact-HEAD CI result recor
 - PR #35 already merged as `394ba4d4` on 2026-12-09T02:14:09Z; no reopen.
 
 ### Exact-HEAD CI
-- Run `48383701193` for `c09d488e`: Lint, Room, Build Normal, Build F-Droid, UI7 Gate success; Unit Normal, Unit F-Droid and Instrumented API 36 were in progress when this section was written.
+- Run `48383701193` for `c09d488e` initially had Lint, Room, Build Normal, Build F-Droid and UI7 Gate green; it ultimately failed Unit F-Droid and Instrumented API 36. Those defects were fixed by `7f00faa0`, `4fb626fe`, `02d57650`, `ec4ed65e` and `0365ba4f`.
+
+## 2026-12-09 — Canonical master CI green at `0365ba4f`
+
+Status: static/build/emulator CI certification. This is **not** physical H20/D5 certification and not a signed production release.
+
+### Final canonical commits
+- `55017890` Link canonical UI9 queue/playback projection and verified-Home wire fixture.
+- `d210adcd` AndroidTest fixtures for the current session authority.
+- `6a82ce10` player/app Normal/app F-Droid lint gates.
+- `4393b859` Data visibility and playlist evidence contracts (Data 1117 tests).
+- `23bce033` shared ReplayGain preference observation; `04f52aac` playlist evidence and saved-vs-effective ReplayGain.
+- `5eddf01b` legacy remote command authority; `28e5de33` Home reauth and legacy handoff transfer.
+- `d331c634`, `88c81ca4`, `1b031c87`, `67ef2b76`, `c09d488e`, `7f00faa0`, `4fb626fe`, `02d57650` app/UI/test stabilization.
+- `ec4ed65e` isolates every `PlaybackSessionManager` test scope (36 managers) and repairs the emulator runner script. This removed the CI-only `UncaughtExceptionsBeforeTest` and `isRemoteActive` flake.
+- `0365ba4f` replaces unstable AeroMotion pixel capture with an opt-in rendered-phase observer; the CI emulator was dying during repeated `captureToImage` of a moving SwiftShader surface.
+
+### Exact-HEAD CI — run `48418366676`
+- Head SHA `0365ba4ff0c23bdba5aad0ced982d2db8799db4e`.
+- Status `completed`, conclusion `success`; created `2026-12-09T22:16:16Z`, completed `2026-12-09T22:36:08Z`.
+- URL https://github.com/pitydah/michi-music-mobile/actions/runs/48418366676
+- All nine jobs green:
+  - Job A — Lint
+  - Job B — Unit Tests (Normal)
+  - Job C — Unit Tests (F-Droid)
+  - Job D — Room Migrations & Schemas
+  - Job E — Build (Normal)
+  - Job F — Build (F-Droid)
+  - Job G — Instrumented Tests (Normal, API 36)
+  - Job H — UI7 Release Gate
+  - Quality Gate — Release Candidate Stability
+- Instrumented artifact: AeroMotion class ran first on the fresh emulator (8 tests), then the remaining suite ran with AeroMotion excluded: **233 tests, 0 failures, 0 errors, 45 skipped**, 569.34s. Combined instrumented total: 241 tests, 0 failures.
+- Earlier run `48411533916` failed because the AeroMotion pixel-capture test killed the emulator; it is superseded by this result.
+
+### Local evidence at `0365ba4f`
+- `:app:compileNormalDebugKotlin`, `:app:lintNormalDebug`, `:app:lintFdroidDebug`: green.
+- Full `:app:testNormalDebugUnitTest` and `:app:testFdroidDebugUnitTest`: green.
+- `AeroMotionComposeTest` full class (8 tests) and the focused motion-gating test: green on local `Medium_Phone` API 36.
+- Previously verified and unchanged at this commit: Data 1117, Michi Link 352 (2 skipped), player unit tests, PSM five suites, settings architecture gate, AndroidTest compilation for both flavors.
+- KILLCRITIC at `0365ba4f`: `KILLCRITIC_RESPONSIVE=14/14 PASS`, `KILLCRITIC_WIRING=14/14 PASS`.
+
+### APK artifacts at `0365ba4f`
+Directory `/tmp/opencode/mb2/apk-0365ba4f/` (not in Git history).
+- Normal debug 266,446,086 bytes, sha256 `536b7b73640c580769d8db31f023ee62d72a8f3973442e709c2ddfdbae5f390c`.
+- F-Droid debug 266,446,102 bytes, sha256 `8cd4ddcd0badbdec982f6929cccc56700f1b8f6a80acfb90bbf3c1d06a3c5646`.
+- Normal release unsigned 165,411,921 bytes, sha256 `5960cac65942c7b51308c304b5418d21a36a680b2af6933d7b74d6b2e64f5ceb`.
+- F-Droid release unsigned 165,411,937 bytes, sha256 `8790a1c51a6027684d5a83a61abc6590794ae3f0a24fc8fcb7fda40a7fc01a1e`.
+- versionCode **1029**; versionName `0.1.0-alpha` (normal) / `0.1.0-alpha-fdroid`; debug package `org.michimusic.mobile.debug`, release package `org.michimusic.mobile`.
+- Debug V2 signer `CN=Android Debug`, SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
+- Release APKs are unsigned (`DOES NOT VERIFY`, no META-INF/MANIFEST.MF): no owner keystore was available. Release signing remains an owner action.
+- Consolidated bundle `/tmp/opencode/mb2/michi-music-mobile-0365ba4f-apk-bundle.zip`, 681,416,911 bytes, sha256 `0b7775dc3fa96ca936ff51a5494d1634c2859afc572fa9ff3363c7080f4ed240`.
+
+### Preservation and repository state
+- `master` = `origin/master` = `0365ba4ff0c23bdba5aad0ced982d2db8799db4e`.
+- PR #35 merged as `394ba4d4`; both Mega Wave tips remain ancestors; canonical inventory 662/662 present; zero deletions vs `50e046ac`.
+- Remote Mega Wave branches were retired only after that proof; no `refs/heads/feat/mega-wave*` remains.
+- Annotated audit tag `audit/master-bunker-02-integration-01` remains at `2051556c`.
+- No force-push, no new branch, no history rewrite.
