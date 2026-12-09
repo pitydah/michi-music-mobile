@@ -1,0 +1,27 @@
+OPRA (Open Profiles for Revealing Audio) — Attribution Notice
+=============================================================
+
+Dataset: https://github.com/opra-project/OPRA
+Dataset license: Creative Commons Attribution-ShareAlike 4.0 International
+License identifier: CC-BY-SA-4.0
+
+Profiles, measurements and parametric equalizer data require prominent
+attribution to the individual original contributor/author and, secondarily,
+the OPRA project. Source URL and any modifications must remain discoverable.
+Michi Music Mobile must not substitute a generic project attribution for an
+individual author credit, nor claim authorship of OPRA source measurements.
+
+This notice does NOT substitute for the complete license legal code. Before
+shipping any OPRA-derived dataset, include and verify an authentic complete
+CC BY-SA 4.0 legal-code asset named licenses/CC-BY-SA-4.0-LICENSE.txt, ensure
+any adaptation follows the share-alike requirement, and review the actual
+license and attribution metadata for each imported profile. The build must
+fail its attribution gate if the full legal code or author metadata is absent.
+
+Implementation note: these policies are candidate-only and do not assert that
+OPRA content has been imported, distributed, or legally cleared for release.
+
+Browser logo: official images/opra_logo_landscape.png from OPRA, Git blob
+f49dc6f40192df9e302ed8a27eff5fa9601888d3. Local derivative: resized to
+144 x 40 with 4-bit alpha, original dark ink preserved; encoded as text
+for the cumulative patch. No runtime download. See the project URL above.

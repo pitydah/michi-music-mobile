@@ -9,8 +9,14 @@ import org.michimusic.core.models.PcmFormat
 class SignalTruthEpochTest {
     @Test fun recomputationDoesNotRefreshObservedSourceOrPcm() {
         val tracker = SignalTruthTracker()
-        tracker.onDecoderInputFormat(Format.Builder().setSampleMimeType("audio/flac")
-            .setSampleRate(48000).setChannelCount(2).build())
+        tracker.onTrackFileMetadata(
+            org.michimusic.core.models.Track(
+                id = "epoch-track", title = "Epoch", filepath = "content://epoch/a",
+                format = "audio/flac", sampleRate = 48000, channels = 2,
+            ),
+            null,
+            0L,
+        )
         tracker.onPcmFormatDecoded(PcmFormat(sampleRate = 48000, channels = 2, bitDepth = 16, codec = "pcm_s16le"))
         val first = tracker.observation.value
         assertTrue(first.sourceObservedAtMs > 0L)

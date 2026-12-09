@@ -154,6 +154,11 @@ interface TrackDao {
     @Query("SELECT * FROM cached_tracks WHERE title = :title AND artist = :artist")
     suspend fun getTracksByTitleArtist(title: String, artist: String): List<CachedTrack>
 
+    /** Explicit SAF CUE picker: caller supplies at most two exact URI forms.
+     * Return two on ambiguity; do not silently select one or scan documents. */
+    @Query("SELECT * FROM cached_tracks WHERE sourceId = :sourceId AND filepath IN (:paths) ORDER BY id LIMIT 2")
+    suspend fun getCueTracksForPickedPaths(sourceId: String, paths: List<String>): List<CachedTrack>
+
     /**
      * MI-24: exact owner/path/previous-size AND genre compare-and-swap after physical
      * post-write verification. An altered file invalidates any old sync digest;

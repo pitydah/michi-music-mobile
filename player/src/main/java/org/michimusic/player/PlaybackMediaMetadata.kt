@@ -14,15 +14,47 @@ import org.michimusic.core.models.Track
  * local device library. SAF and synchronized files use their embedded picture
  * (supplied by [EmbeddedArtwork]) instead.
  */
+
+/** Immutable occurrence token carried by the Media3 item, null for legacy rows. */
+internal val MediaMetadata.queueEntryId: String?
+    get() = extras?.getString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID)
+
+/** Verified CUE ownership receipt; never inferred from the virtual media id. */
+internal val MediaMetadata.cueReceipt: PlaybackMediaMetadata.CueReceipt?
+    get() {
+        val extras = extras ?: return null
+        val physical = extras.getString(PlaybackMediaMetadata.EXTRA_CUE_PHYSICAL_TRACK_ID) ?: return null
+        return PlaybackMediaMetadata.CueReceipt(
+            physicalTrackId = physical,
+            cueFile = extras.getString(PlaybackMediaMetadata.EXTRA_CUE_FILE).orEmpty(),
+            cueTrackNumber = extras.getInt(PlaybackMediaMetadata.EXTRA_CUE_TRACK_NUMBER),
+        )
+    }
+
 internal object PlaybackMediaMetadata {
     const val EXTRA_TRACK_ID = "michi_track_id"
     const val EXTRA_SOURCE_ID = "michi_source_id"
+    const val EXTRA_QUEUE_ENTRY_ID = "michi_queue_entry_id"
     const val EXTRA_ORIGIN = "michi_origin"
     const val EXTRA_COVER_MODEL = "michi_cover_model"
     const val EXTRA_CATALOG_REVISION = "michi_catalog_revision"
     const val EXTRA_INDEX_REVISION = "michi_index_revision"
+    /** R5: a virtual CUE row is never an independent physical library source. */
+    const val EXTRA_CUE_PHYSICAL_TRACK_ID = "michi_cue_physical_track_id"
+    const val EXTRA_CUE_FILE = "michi_cue_file"
+    const val EXTRA_CUE_TRACK_NUMBER = "michi_cue_track_number"
+    /** Published only after LibraryProvider verifies the entire physical clip. */
+    const val EXTRA_CUE_SERVICE_RESOLVED = "michi_cue_service_resolved"
 
-    fun build(track: Track, artworkBytes: ByteArray? = null): MediaMetadata {
+    data class CueReceipt(val physicalTrackId: String, val cueFile: String, val cueTrackNumber: Int)
+
+    fun build(
+        track: Track,
+        artworkBytes: ByteArray? = null,
+        queueEntryId: String? = null,
+        cueReceipt: CueReceipt? = null,
+        cueServiceResolved: Boolean = false,
+    ): MediaMetadata {
         val builder = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
@@ -43,6 +75,14 @@ internal object PlaybackMediaMetadata {
                     // No prior queue candidate can reintroduce a stale cover.
                     putString(EXTRA_COVER_MODEL, artworkUriFor(track)?.toString()
                         ?: track.coverId.takeIf { it.startsWith("https://", true) || it.startsWith("http://", true) }.orEmpty())
+                    // Identifies this exact queue row, including duplicate tracks.
+                    if (!queueEntryId.isNullOrBlank()) putString(EXTRA_QUEUE_ENTRY_ID, queueEntryId)
+                    if (cueReceipt != null) {
+                        putString(EXTRA_CUE_PHYSICAL_TRACK_ID, cueReceipt.physicalTrackId)
+                        putString(EXTRA_CUE_FILE, cueReceipt.cueFile)
+                        putInt(EXTRA_CUE_TRACK_NUMBER, cueReceipt.cueTrackNumber)
+                        if (cueServiceResolved) putBoolean(EXTRA_CUE_SERVICE_RESOLVED, true)
+                    }
                 },
             )
             .apply {

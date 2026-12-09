@@ -79,6 +79,22 @@ data class PlaybackSessionState(
     val duration: Long = 0L,
     val queue: List<Track> = emptyList(),
     val queueIndex: Int = -1,
+    /** Mega Wave: queue-item instance ids, parallel to [queue]. Empty when unknown. */
+    val queueItemIds: List<String> = emptyList(),
+    /** Mega Wave: monotonic producer queue version used for stale-update fencing. */
+    val remoteQueueVersion: Long = 0L,
+    /** Mega Wave: version 0 is a real producer value; absence is a separate fact. */
+    val remoteQueueVersionKnown: Boolean = false,
+    /** Mega Wave: optimistic precondition identities, never inferred from URL. */
+    val remoteQueueId: String = "",
+    val remoteServerBootId: String = "",
+    val remoteMuted: Boolean = false,
+    val remotePreviousVolume: Int? = null,
+    val queueDegraded: Boolean = false,
+    val queueDegradedReason: String? = null,
+    /** Mega Wave: server playback generation; never used to infer a local track. */
+    val remotePlaybackGeneration: Long = 0L,
+    val remoteLifecycle: String = "",
     val repeatMode: Int = 0, // 0 = off, 1 = all, 2 = one
     val shuffleMode: Int = 0, // 0 = off, 1 = all
     val isRemoteActive: Boolean = false,

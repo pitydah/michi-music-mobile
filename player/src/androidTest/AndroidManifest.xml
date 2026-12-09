@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Read-only MW2V/v3 qualification uses a local TCP socket in the library test APK. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+</manifest>

@@ -190,7 +190,14 @@ class AudioModeAndSignalTruthTest {
             .setChannelCount(2)
             .build()
 
-        tracker.onDecoderInputFormat(format)
+        tracker.onTrackFileMetadata(
+            org.michimusic.core.models.Track(
+                id = "decoder-track", title = "Decoder", filepath = "content://decoder/a",
+                format = MimeTypes.AUDIO_FLAC, sampleRate = 96000, channels = 2,
+            ),
+            null,
+            0L,
+        )
         val obs1 = tracker.observation.value
         // R15: the model keeps the technical MIME the Michi Link receiver negotiates
         // with (PlaybackSessionManager compares it against the effective remote codec).
@@ -211,6 +218,7 @@ class AudioModeAndSignalTruthTest {
             sampleRate = 96000,
             channelCount = 2,
             encoding = androidx.media3.common.C.ENCODING_PCM_24BIT,
+            generation = 1L,
         )
         val obs3 = tracker.observation.value
         assertEquals(24, obs3.outputConfig?.bitDepth)
@@ -263,9 +271,9 @@ class AudioModeAndSignalTruthTest {
     @Test
     fun releasedAudioTrackInvalidatesItsLastConfiguration() {
         val tracker = SignalTruthTracker()
-        tracker.onAudioTrackInitialized(44100, 2, androidx.media3.common.C.ENCODING_PCM_16BIT)
+        tracker.onAudioTrackInitialized(44100, 2, androidx.media3.common.C.ENCODING_PCM_16BIT, 1L)
         assertEquals(44100, tracker.observation.value.outputConfig?.sampleRate)
-        tracker.onAudioTrackReleased()
+        tracker.onAudioTrackReleased(1L)
         assertNull(tracker.observation.value.outputConfig)
     }
 

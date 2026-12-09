@@ -1,0 +1,200 @@
+package org.michimusic.player.wave2
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.test.platform.app.InstrumentationRegistry
+import org.json.JSONArray
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.michimusic.player.BuildConfig
+import java.io.ByteArrayOutputStream
+
+@OptIn(UnstableApi::class)
+@RunWith(AndroidJUnit4::class)
+class Wave2NativeLosslessAndroidTest {
+    @Test fun sameNativeDecoderAllowsMetadataChangesButNotDifferentCookie() {
+        val init = ByteArray(34) { it.toByte() }
+        val a = Wave2NativeLossless.Contract(2,init,96000,2,32,4096,"flac")
+        assertTrue(a.sameDecoder(a.copy(init=init.copyOf())))
+        assertFalse(a.sameDecoder(a.copy(init=init.copyOf().also { it[0] = 0x7f })))
+        assertFalse(a.sameDecoder(a.copy(rate=48000)))
+        assertFalse(a.sameDecoder(a.copy(bits=24)))
+        assertFalse(a.sameDecoder(a.copy(channels=1)))
+        assertFalse(a.sameDecoder(a.copy(maxFrames=8192)))
+    }
+    @Test fun integerPacketsAndRealFlush() {
+        assumeTrue(BuildConfig.WAVE2_NATIVE_LOSSLESS)
+        assertTrue(Wave2NativeLossless.available)
+        val assets=InstrumentationRegistry.getInstrumentation().context.assets
+        fun bytes(name:String)=assets.open(name).use { it.readBytes() }
+        val manifest=JSONArray(String(bytes("manifest.json"),Charsets.UTF_8))
+        assertTrue(manifest.length()>=5)
+        var sawFlac32=false; var sawAlac=false
+        for (index in 0 until manifest.length()) {
+            val e=manifest.getJSONObject(index); val name=e.getString("name"); val codec=e.getInt("codec"); val bits=e.getInt("bits")
+            sawFlac32 = sawFlac32 || codec==2 && bits==32; sawAlac = sawAlac || codec==1
+            fun open()=Wave2NativeLossless.open(codec,bytes("$name.init"),e.getInt("rate"),e.getInt("channels"),bits,e.getInt("maxFrames"))
+            val h=open(); assertNotEquals(0L,h)
+            val packetNames=e.getJSONArray("packets"); assertTrue(packetNames.length()>=3)
+            val decoded=mutableListOf<ByteArray>(); val joined=ByteArrayOutputStream()
+            try {
+                for (i in 0 until packetNames.length()) {
+                    val packet=bytes(packetNames.getString(i))
+                    val actual=requireNotNull(Wave2NativeLossless.decode(h,packet,packet.size)) { "$name packet $i" }
+                    decoded.add(actual); joined.write(actual)
+                }
+                assertArrayEquals(name,bytes("$name.pcm"),joined.toByteArray())
+                for (i in listOf(decoded.lastIndex,0,decoded.size/2)) {
+                    assertTrue(Wave2NativeLossless.flush(h))
+                    val packet=bytes(packetNames.getString(i))
+                    assertArrayEquals("$name seek $i",decoded[i],Wave2NativeLossless.decode(h,packet,packet.size))
+                }
+            } finally { Wave2NativeLossless.close(h) }
+            if (codec==2) {
+                val corrupt=open(); assertNotEquals(0L,corrupt)
+                try {
+                    val packet=bytes(packetNames.getString(0)); packet[packet.lastIndex]=(packet.last().toInt() xor 1).toByte()
+                    assertNull("CRC error must not emit PCM",Wave2NativeLossless.decode(corrupt,packet,packet.size))
+                    assertFalse(Wave2NativeLossless.flush(corrupt))
+                } finally { Wave2NativeLossless.close(corrupt) }
+            }
+        }
+        assertTrue(sawFlac32 && sawAlac)
+    }
+    /** Runs the real Media3 container extractor through the production projection.
+     * Repositions the data source on RESULT_SEEK without resetting the decoder;
+     * only explicit user-style seeks call Extractor.seek(). No PCM is rendered. */
+    @Test fun fullContainerProjectionAndSeek() {
+        assumeTrue(BuildConfig.WAVE2_NATIVE_LOSSLESS)
+        assertTrue(Wave2NativeLossless.available)
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        fun bytes(name: String) = assets.open(name).use { it.readBytes() }
+        fun sha(data: ByteArray) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(data).joinToString("") { "%02x".format(it.toInt() and 255) }
+        val manifest = JSONArray(String(bytes("manifest.json"), Charsets.UTF_8))
+        assertTrue(manifest.length() >= 5)
+        for (index in 0 until manifest.length()) {
+            val e = manifest.getJSONObject(index)
+            val name = e.getString("name")
+            val encoded = bytes(e.getString("container"))
+            val expected = bytes("$name.pcm")
+            assertEquals(e.getString("containerSha256"), sha(encoded))
+            assertEquals(e.getString("pcmSha256"), sha(expected))
+            val delegate: androidx.media3.extractor.Extractor = if (e.getInt("codec") == 2)
+                androidx.media3.extractor.flac.FlacExtractor() else androidx.media3.extractor.mp4.Mp4Extractor()
+            val extractor = Wave2NativeLosslessExtractor(delegate)
+            val capture = NativeContainerCapture()
+            fun input(position: Long): androidx.media3.extractor.DefaultExtractorInput {
+                require(position in 0..encoded.size.toLong())
+                var cursor = position.toInt()
+                return androidx.media3.extractor.DefaultExtractorInput(androidx.media3.common.DataReader { buffer, offset, length ->
+                    if (length == 0) 0 else if (cursor == encoded.size) C.RESULT_END_OF_INPUT else {
+                        val n = minOf(length, encoded.size - cursor, 257)
+                        encoded.copyInto(buffer, offset, cursor, cursor + n)
+                        cursor += n
+                        n
+                    }
+                }, position, encoded.size.toLong())
+            }
+            fun drain(initial: androidx.media3.extractor.DefaultExtractorInput) {
+                var source = initial
+                val position = androidx.media3.extractor.PositionHolder()
+                repeat(1_000_000) {
+                    when (extractor.read(source, position)) {
+                        androidx.media3.extractor.Extractor.RESULT_CONTINUE -> Unit
+                        androidx.media3.extractor.Extractor.RESULT_SEEK -> source = input(position.position)
+                        androidx.media3.extractor.Extractor.RESULT_END_OF_INPUT -> { capture.checkBoundary(); return }
+                        else -> error("Unexpected extractor result")
+                    }
+                }
+                error("Extractor did not complete within bounded reads")
+            }
+            try {
+                val source = input(0)
+                assertTrue("$name sniff", extractor.sniff(source))
+                source.resetPeekPosition()
+                extractor.init(capture)
+                drain(source)
+                val format = requireNotNull(capture.format)
+                assertEquals(MimeTypes.AUDIO_RAW, format.sampleMimeType)
+                assertEquals(C.ENCODING_PCM_32BIT, format.pcmEncoding)
+                assertEquals(e.getInt("rate"), format.sampleRate)
+                assertEquals(e.getInt("channels"), format.channelCount)
+                val nameOfCodec = if (e.getInt("codec") == 2) "flac" else "alac"
+                val bits = e.getInt("bits")
+                val projected = Wave2NativeLossless.projectedSignature(format)
+                if (bits in setOf(16,24,32) && format.encoderDelay == 0 && format.encoderPadding == 0) {
+                    assertTrue("$name native source signature", projected?.matches(Regex("native:$nameOfCodec:$bits:[0-9a-f]{64}")) == true)
+                } else assertEquals(Wave2NativeLossless.PROJECTED_CODEC + nameOfCodec + "/" + bits, format.codecs)
+                assertArrayEquals("$name whole container", expected, capture.joined())
+                assertEquals(e.getLong("sourceFrames"), expected.size.toLong() / (4 * format.channelCount))
+                val baseline = capture.samples.toList()
+                assertTrue("$name multiple packets", baseline.size >= 3)
+                val map = requireNotNull(capture.seekMap)
+                assertTrue("$name seek map", map.isSeekable)
+                for (target in listOf(baseline.last().timeUs, baseline[baseline.size / 2].timeUs, baseline.first().timeUs)) {
+                    val point = map.getSeekPoints(target).first
+                    capture.resetSamples()
+                    extractor.seek(point.position, target)
+                    drain(input(point.position))
+                    val observed = capture.samples
+                    assertTrue("$name seek emitted nothing", observed.isNotEmpty())
+                    val first = baseline.indexOfFirst { it.timeUs == observed.first().timeUs &&
+                        it.pcm.contentEquals(observed.first().pcm) }
+                    assertTrue("$name seek start not in baseline", first >= 0)
+                    assertEquals("$name seek suffix length", baseline.size - first, observed.size)
+                    for (i in observed.indices) {
+                        assertEquals(baseline[first+i].timeUs, observed[i].timeUs)
+                        assertArrayEquals("$name seek PCM $i", baseline[first+i].pcm, observed[i].pcm)
+                    }
+                }
+            } finally { extractor.release() }
+        }
+    }
+
+    private class NativeContainerCapture : androidx.media3.extractor.ExtractorOutput {
+        data class Sample(val timeUs: Long, val pcm: ByteArray)
+        val samples = mutableListOf<Sample>()
+        var format: androidx.media3.common.Format? = null
+        var seekMap: androidx.media3.extractor.SeekMap? = null
+        private var audioId: Int? = null
+        private var pending = ByteArrayOutputStream()
+        override fun endTracks() = Unit
+        override fun seekMap(seekMap: androidx.media3.extractor.SeekMap) { this.seekMap = seekMap }
+        override fun track(id: Int, type: Int): androidx.media3.extractor.TrackOutput {
+            if (type != C.TRACK_TYPE_AUDIO) return androidx.media3.extractor.DummyTrackOutput()
+            check(audioId == null || audioId == id) { "Fixture must contain a single audio track" }
+            audioId = id
+            return output
+        }
+        private val output = object : androidx.media3.extractor.TrackOutput {
+            override fun format(format: androidx.media3.common.Format) { this@NativeContainerCapture.format = format }
+            override fun sampleData(input: androidx.media3.common.DataReader, length: Int, allowEndOfInput: Boolean, sampleDataPart: Int): Int {
+                val bytes = ByteArray(minOf(length, 64 * 1024))
+                val n = input.read(bytes, 0, bytes.size)
+                if (n == C.RESULT_END_OF_INPUT && !allowEndOfInput) throw java.io.EOFException()
+                if (n > 0) pending.write(bytes, 0, n)
+                return n
+            }
+            override fun sampleData(data: androidx.media3.common.util.ParsableByteArray, length: Int, sampleDataPart: Int) {
+                check(sampleDataPart == androidx.media3.extractor.TrackOutput.SAMPLE_DATA_PART_MAIN)
+                val bytes = ByteArray(length); data.readBytes(bytes, 0, length); pending.write(bytes)
+            }
+            override fun sampleMetadata(timeUs: Long, flags: Int, size: Int, offset: Int, cryptoData: androidx.media3.extractor.TrackOutput.CryptoData?) {
+                check(cryptoData == null && offset == 0 && size == pending.size() && size > 0)
+                val current = requireNotNull(format)
+                check(size % (4 * current.channelCount) == 0)
+                check(samples.isEmpty() || timeUs > samples.last().timeUs)
+                samples.add(Sample(timeUs, pending.toByteArray())); pending.reset()
+            }
+        }
+        fun checkBoundary() { check(pending.size() == 0) }
+        fun resetSamples() { checkBoundary(); samples.clear() }
+        fun joined() = ByteArrayOutputStream().also { out -> samples.forEach { out.write(it.pcm) } }.toByteArray()
+    }
+}

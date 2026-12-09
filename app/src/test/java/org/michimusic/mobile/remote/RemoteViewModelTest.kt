@@ -93,7 +93,7 @@ class RemoteViewModelTest {
         viewModel.play()
         runCurrent()
 
-        verify { sessionManager.play() }
+        verify { sessionManager.playFromUserGesture() }
     }
 
     @Test

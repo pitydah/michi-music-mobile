@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import androidx.media3.common.Player
 import org.json.JSONArray
 import org.json.JSONObject
+import org.michimusic.player.wave2.Wave2CuePersistencePolicy
 
 class PlaybackStateStore(private val context: Context) {
 
@@ -35,17 +36,21 @@ class PlaybackStateStore(private val context: Context) {
     }
 
     fun save(state: SavedState) {
+        // A CUE clip is not a saved library row. Purge the whole queue rather
+        // than reviving an old physical playlist or serializing a fake track.
+        val safeState = if (Wave2CuePersistencePolicy.containsTransientId(state.mediaIds))
+            SavedState() else state
         val json = JSONObject().apply {
-            put("mediaIds", JSONArray(state.mediaIds))
-            put("startIndex", state.startIndex)
-            put("positionMs", state.positionMs)
-            put("repeatMode", state.repeatMode)
-            put("shuffleMode", state.shuffleMode)
-            put("catalogRevisionKey", state.catalogRevisionKey)
-            put("catalogRevisions", JSONArray(state.catalogRevisions))
-            put("indexRevisions", JSONArray(state.indexRevisions))
+            put("mediaIds", JSONArray(safeState.mediaIds))
+            put("startIndex", safeState.startIndex)
+            put("positionMs", safeState.positionMs)
+            put("repeatMode", safeState.repeatMode)
+            put("shuffleMode", safeState.shuffleMode)
+            put("catalogRevisionKey", safeState.catalogRevisionKey)
+            put("catalogRevisions", JSONArray(safeState.catalogRevisions))
+            put("indexRevisions", JSONArray(safeState.indexRevisions))
             put("identities", JSONArray().apply {
-                state.identities.forEach { identity ->
+                safeState.identities.forEach { identity ->
                     put(JSONObject().apply {
                         put("trackId", identity.trackId)
                         put("sourceId", identity.sourceId)
@@ -66,6 +71,12 @@ class PlaybackStateStore(private val context: Context) {
             val ids = if (idsArr != null) {
                 (0 until idsArr.length()).map { idsArr.getString(it) }
             } else emptyList()
+            // Historical R5/R6 builds may already have written virtual IDs.
+            // Never attempt to resume a partially resolvable mixed playlist.
+            if (Wave2CuePersistencePolicy.containsTransientId(ids)) {
+                clear()
+                return SavedState()
+            }
             val revisionArray = json.optJSONArray("catalogRevisions")
             val revisions = if (revisionArray != null) {
                 (0 until revisionArray.length()).map { revisionArray.getString(it) }

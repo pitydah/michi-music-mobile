@@ -167,6 +167,9 @@ object SignalTruthResolver {
                         "PEQ auriculares (headroom −${String.format(java.util.Locale.US, "%.1f", headroomDb)} dB)"
                     } else "PEQ auriculares (headroom no verificado)"
                 }
+                // Wave 2 PCM DSP is local-only: never attribute it to the RTP transport.
+                if (!isStream && dsp.crossfeedActive)
+                    processing += "Crossfeed auriculares (PCM local reportado)"
                 val value = processing.joinToString(" · ").ifEmpty { "Sin EQ activo" }
                 SignalProvenanceItem(
                     layer = SignalLayer.PROCESSING,
@@ -175,15 +178,9 @@ object SignalTruthResolver {
                     evidenceType = SignalEvidenceType.CONFIGURED,
                     originEndpointId = "local_phone",
                     freshnessMs = observationFreshness,
-                    confidenceNote = when {
-                        dsp.upstreamPcmClipSamples > 0L ->
-                            "Recortes PCM antes de la salida PEQ: ${dsp.upstreamPcmClipSamples} muestras; bajar headroom después no los recupera"
-                        dsp.headphoneClipSamples > 0L && !isStream ->
-                            "Recortes en PEQ local: ${dsp.headphoneClipSamples} muestras; revisa ganancias y perfil"
-                        isStream && dsp.isEqActive ->
-                            "El EQ de sesión Android no forma parte del PCM enviado por RTP"
-                        else -> null
-                    },
+                    confidenceNote = SignalTruthDiagnosticPolicy.processingSummary(dsp, isStream) +
+                        if (isStream && dsp.isEqActive) " El EQ de sesión Android no forma parte del PCM enviado por RTP."
+                        else "",
                 )
             }
         }

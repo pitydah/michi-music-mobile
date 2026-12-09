@@ -17,6 +17,9 @@ import com.google.common.util.concurrent.SettableFuture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.michimusic.player.wave2.Wave2CueBatchPolicy
+import org.michimusic.player.wave2.Wave2CueMediaSessionEpoch
+import org.michimusic.player.wave2.Wave2CueQueueMutationPolicy
 
 @OptIn(UnstableApi::class)
 class MichiMediaLibrarySessionCallback(
@@ -27,6 +30,9 @@ class MichiMediaLibrarySessionCallback(
 
     internal val queueRequestEpoch = UI9QueueRequestEpoch()
     internal val externalQueueAuthority = UI9ExternalQueueAuthority(queueRequestEpoch)
+
+    /** CUE programs have their own atomic replacement fence. */
+    private val queueEpoch = Wave2CueMediaSessionEpoch()
 
     private fun <T> publishQueueResult(epoch: Long, future: SettableFuture<T>, result: T,
                                        authority: () -> Boolean = { true }) {
@@ -39,6 +45,17 @@ class MichiMediaLibrarySessionCallback(
             }) {
             future.setException(IllegalStateException("Queue request superseded"))
         }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo,
+                                    intent: android.content.Intent): Boolean {
+        if (android.os.Build.VERSION.SDK_INT !in 31..32 ||
+            intent.action != android.content.Intent.ACTION_MEDIA_BUTTON) return false
+        val guarded = session.player as? Wave2MediaSessionPlayGatePlayer ?: return false
+        val event = try { intent.getParcelableExtra<android.view.KeyEvent>(android.content.Intent.EXTRA_KEY_EVENT) }
+            catch (_: RuntimeException) { null } ?: return false
+        return guarded.onLegacyMediaKey(session, controllerInfo, event)
     }
 
     override fun onConnect(
@@ -115,20 +132,45 @@ class MichiMediaLibrarySessionCallback(
             try {
                 val saved = stateStore.restore()
                 val resolved = libraryProvider.resolveSavedQueue(saved)
-                if (resolved == null) {
+                if (resolved != null) {
+                    val receipt = libraryProvider.revalidateForCommit(resolved, saved.startIndex.takeIf { isForPlayback })
+                        ?: throw IllegalStateException("Saved queue authorization changed")
+                    publishQueueResult(epoch, future,
+                        MediaSession.MediaItemsWithStartPosition(
+                            receipt.items,
+                            saved.startIndex,
+                            saved.positionMs,
+                        ), { if (isForPlayback) externalQueueAuthority.stage(epoch, receipt, saved.startIndex, saved.positionMs)
+                            else receipt.isCurrent() }
+                    )
+                    return@launch
+                }
+                // Legacy saved state (pre-UI9, no identities): rebuild from the canonical
+                // catalog and require the physical queue to survive intact.
+                if (saved.identities.isNotEmpty() || saved.mediaIds.isEmpty() || saved.mediaIds.size > 10_000 ||
+                    saved.startIndex !in saved.mediaIds.indices || saved.positionMs < 0L) {
                     publishQueueResult(epoch, future, MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L))
                     return@launch
                 }
-                val receipt = libraryProvider.revalidateForCommit(resolved, saved.startIndex.takeIf { isForPlayback })
-                    ?: throw IllegalStateException("Saved queue authorization changed")
+                libraryProvider.ensureLoaded()
+                val items = saved.mediaIds.map { rawId ->
+                    val id = Wave2StartupRestoreFence.canonicalSongId(rawId)
+                    val item = id?.let { libraryProvider.getItem(it) }
+                    if (item == null) {
+                        publishQueueResult(epoch, future, MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L))
+                        return@launch
+                    }
+                    item
+                }
+                val legacyResolved = libraryProvider.resolveForPlayback(items)
+                if (!Wave2StartupRestoreFence.completePhysicalQueue(saved.mediaIds,
+                        items.map { it.mediaId }, legacyResolved.map { it.mediaId },
+                        saved.startIndex, saved.positionMs)) {
+                    publishQueueResult(epoch, future, MediaSession.MediaItemsWithStartPosition(emptyList(), 0, 0L))
+                    return@launch
+                }
                 publishQueueResult(epoch, future,
-                    MediaSession.MediaItemsWithStartPosition(
-                        receipt.items,
-                        saved.startIndex,
-                        saved.positionMs,
-                    ), { if (isForPlayback) externalQueueAuthority.stage(epoch, receipt, saved.startIndex, saved.positionMs)
-                        else receipt.isCurrent() }
-                )
+                    MediaSession.MediaItemsWithStartPosition(legacyResolved, saved.startIndex, saved.positionMs))
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 future.cancel(false)
                 throw cancelled
@@ -144,6 +186,19 @@ class MichiMediaLibrarySessionCallback(
         controller: MediaSession.ControllerInfo,
         mediaItems: List<MediaItem>,
     ): ListenableFuture<List<MediaItem>> {
+        // Virtual CUE rows are only legal as a complete replacement through
+        // onSetMediaItems(). Appending them would create a mixed physical/CUE
+        // timeline with no single program owner or durable queue semantics.
+        // MediaSession is the final authority: another controller must not
+        // append physical songs to an already active virtual CUE album either.
+        // This check runs in the session callback (player application thread),
+        // not in the asynchronous IO coroutine below.
+        val player = mediaSession.player
+        val activeIds = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).mediaId }
+        if (!Wave2CueQueueMutationPolicy.mayAppend(
+                activeIds, mediaItems.map { it.mediaId })) {
+            return Futures.immediateFuture(emptyList())
+        }
         val future = SettableFuture.create<List<MediaItem>>()
         val epoch = queueRequestEpoch.current()
         val before = externalQueueAuthority.captureEdit(mediaSession.player)
@@ -181,11 +236,39 @@ class MichiMediaLibrarySessionCallback(
     ): ListenableFuture<MediaItemsWithStartPosition> {
         val future = SettableFuture.create<MediaItemsWithStartPosition>()
         val epoch = externalQueueAuthority.begin()
+        val ids = mediaItems.map { it.mediaId }
+        val cueProgram = Wave2CueBatchPolicy.containsReservedCue(ids)
+        val cueTicket = if (cueProgram) queueEpoch.beginSet(true) else null
         val requestedSongIds = mediaItems.map { LibraryProvider.extractSongId(it.mediaId) }
         val explicitSongs = requestedSongIds.isNotEmpty() && requestedSongIds.all { it != null }
         scope.launch {
             try {
                 libraryProvider.ensureLoaded()
+
+                if (cueTicket != null) {
+                    // A CUE program is an atomic, user-confirmed replacement. The
+                    // whole list was already verified by LibraryProvider; no UI9
+                    // identity revalidation applies to virtual clip rows.
+                    try {
+                        if (!Wave2CueQueueMutationPolicy.mayReplace(ids) ||
+                            (startIndex !in ids.indices || startPositionMs != 0L)) {
+                            future.set(MediaItemsWithStartPosition(emptyList(), 0, 0L))
+                            return@launch
+                        }
+                        val resolved = libraryProvider.resolveForPlayback(mediaItems)
+                        if (mediaItems.isNotEmpty() && resolved.isEmpty()) {
+                            future.setException(IllegalArgumentException("Requested CUE queue could not be verified"))
+                            return@launch
+                        }
+                        val safeIndex = if (resolved.isNotEmpty()) startIndex.coerceIn(0, resolved.lastIndex) else 0
+                        future.set(if (queueEpoch.isCurrent(cueTicket))
+                            MediaItemsWithStartPosition(resolved, safeIndex, startPositionMs)
+                        else MediaItemsWithStartPosition(emptyList(), 0, 0L))
+                    } finally {
+                        queueEpoch.finish(cueTicket)
+                    }
+                    return@launch
+                }
 
                 if (!explicitSongs && mediaItems.size == 1) {
                     val expanded = maybeExpandSingleItem(mediaItems.first(), startIndex, startPositionMs)
@@ -204,6 +287,10 @@ class MichiMediaLibrarySessionCallback(
                     }
                 }
 
+                if (!Wave2CueQueueMutationPolicy.mayReplace(ids)) {
+                    future.set(MediaItemsWithStartPosition(emptyList(), 0, 0L))
+                    return@launch
+                }
                 val resolved = libraryProvider.resolveForPlayback(mediaItems)
                 if (mediaItems.isNotEmpty() && resolved.isEmpty()) {
                     future.setException(IllegalArgumentException("Requested queue could not be verified"))

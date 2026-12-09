@@ -394,7 +394,7 @@ fun PlaylistDetailScreen(
                         // first list item, so even landscape + 2x font keeps the
                         // tracks and their controls reachable.
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            PlaylistTracksList(
+                            PlaylistTracksListLegacy(
                                 tracks = playableQueue,
                                 density = trackDensity,
                                 activeTrackId = activeTrackId,
@@ -427,7 +427,7 @@ fun PlaylistDetailScreen(
                         // viewport instead of being measured against the full
                         // column and pushed below the visible area.
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            PlaylistTracksList(
+                            PlaylistTracksListLegacy(
                                 tracks = playableQueue,
                                 density = trackDensity,
                                 activeTrackId = activeTrackId,
@@ -522,9 +522,14 @@ fun PlaylistDetailScreen(
                 availableTracks = pickableTracks,
                 isLoadingTracks = isLoadingAvailableTracks,
                 isSaving = isAddingTracks,
-                onConfirm = { selectedIds ->
-                    viewModel.addTracksToPlaylist(playlistId, selectedIds) { success ->
-                        if (success) showAddTracksDialog = false
+                onConfirm = { selection, complete ->
+                    viewModel.addTracksToPlaylist(playlistId, selection.map { it.id }) { success ->
+                        val result = if (success)
+                            org.michimusic.data.repository.UI9PlaylistEditResult.APPLIED
+                        else org.michimusic.data.repository.UI9PlaylistEditResult.FAILED
+                        if (complete(result) && result == org.michimusic.data.repository.UI9PlaylistEditResult.APPLIED) {
+                            showAddTracksDialog = false
+                        }
                     }
                 },
                 onDismiss = { if (!isAddingTracks) showAddTracksDialog = false },
@@ -576,8 +581,43 @@ fun PlaylistDetailScreen(
     }
 }
 
+/**
+ * UI9 public surface: the caller passes the visible active track and receives the
+ * tapped row index, so occurrence identity is never re-derived from track id alone.
+ */
+@androidx.compose.runtime.Composable
+internal fun PlaylistTracksList(
+    tracks: List<Track>,
+    density: PlaylistTrackDensity,
+    activeTrack: Track?,
+    activeTrackPlaying: Boolean,
+    removeEnabled: Boolean,
+    moveEnabled: Boolean,
+    onRemoveClick: (Track) -> Unit,
+    onTrackClick: (Int, Track) -> Unit,
+    onReorder: (String, Int, Int, List<String>) -> Unit,
+    headerContent: (@androidx.compose.runtime.Composable () -> Unit)? = null,
+    scrollMemory: org.michimusic.mobile.ui.components.UI9ScrollMemory =
+        org.michimusic.mobile.ui.components.rememberUI9ScrollMemory("playlist-tracks"),
+) {
+    PlaylistTracksListLegacy(
+        tracks = tracks,
+        density = density,
+        activeTrackId = activeTrack?.id,
+        activeTrackPlaying = activeTrackPlaying,
+        removeEnabled = removeEnabled,
+        moveEnabled = moveEnabled,
+        onRemoveClick = onRemoveClick,
+        onTrackClick = { track -> onTrackClick(tracks.indexOf(track).coerceAtLeast(0), track) },
+        onMoveUp = {},
+        onMoveDown = {},
+        onReorder = onReorder,
+        headerContent = headerContent,
+    )
+}
+
 @Composable
-private fun PlaylistTracksList(
+private fun PlaylistTracksListLegacy(
     tracks: List<Track>,
     density: PlaylistTrackDensity,
     activeTrackId: String?,

@@ -90,6 +90,8 @@ fun TrackActionBottomSheet(
     onAddToPlaylist: () -> Unit = {},
     onToggleFavorite: () -> Unit = {},
     onViewSignalTruth: (() -> Unit)? = null,
+    // Only Now Playing supplies this optional, user-initiated CUE action.
+    onImportCue: (() -> Unit)? = null,
     onHideFromLibrary: (suspend () -> org.michimusic.data.repository.LocalVisibilityResult)? = null,
     onHideSuccess: (() -> Unit)? = null,
     // Optional read-only load receipt for Android UI7 instrumented verification.
@@ -232,6 +234,18 @@ fun TrackActionBottomSheet(
                     tint = TertiaryCyan,
                     enabled = actionEnabled,
                     onClick = { finishAction(action = onViewSignalTruth) },
+                )
+            }
+
+            if (onImportCue != null) {
+                TrackActionMenuItem(
+                    icon = Icons.Default.Info,
+                    title = "Importar archivo CUE",
+                    tint = TertiaryCyan,
+                    onClick = {
+                        onImportCue()
+                        onDismiss()
+                    },
                 )
             }
 

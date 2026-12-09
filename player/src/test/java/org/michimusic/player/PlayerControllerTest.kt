@@ -196,6 +196,8 @@ class PlayerControllerTest {
         val mockUsb = io.mockk.mockk<UsbDacManager>(relaxed = true)
         val routeObserver = DefaultAudioRouteObserver()
         io.mockk.every { mockUsb.getAudioRouteObserver() } returns routeObserver
+        io.mockk.every { mockUsb.preferredDeviceFlow } returns
+            kotlinx.coroutines.flow.MutableStateFlow<android.media.AudioDeviceInfo?>(null)
 
         val tracker = SignalTruthTracker()
         tracker.setPlaybackActive(true)
@@ -236,8 +238,9 @@ class PlayerControllerTest {
             playerCtrl.audioRendererEventListener.onAudioTrackInitialized(configA)
             playerCtrl.audioRendererEventListener.onAudioTrackInitialized(configA)
 
-            // SignalTruthTracker reflects active track generation 2
-            assertEquals(48000, tracker.observation.value.outputConfig?.sampleRate)
+            // Provider-owned lifecycle: config-only callbacks must not publish
+            // a second physical identity to SignalTruthTracker.
+            assertEquals(null, tracker.observation.value.outputConfig)
 
             // Now track 1 finishes releasing in background executor (its state becomes STATE_UNINITIALIZED)
             io.mockk.every { track1.state } returns android.media.AudioTrack.STATE_UNINITIALIZED
@@ -248,14 +251,14 @@ class PlayerControllerTest {
 
             // RouteObserver MUST NOT detach track 2 because track 1 was the released one!
             assertEquals(track2, routeObserver.activeObservedAudioTrack)
-            assertEquals(48000, tracker.observation.value.outputConfig?.sampleRate)
+            assertEquals(null, tracker.observation.value.outputConfig)
 
             // When track 2 eventually releases:
             io.mockk.every { track2.state } returns android.media.AudioTrack.STATE_UNINITIALIZED
             playerCtrl.audioRendererEventListener.onAudioTrackReleased(configA)
 
-            // Now track 2 is detached
-            assertEquals(null, routeObserver.activeObservedAudioTrack)
+            // Provider-owned lifecycle: a config-only release cannot detach it.
+            assertEquals(track2, routeObserver.activeObservedAudioTrack)
         } finally {
             playerCtrl.release()
         }

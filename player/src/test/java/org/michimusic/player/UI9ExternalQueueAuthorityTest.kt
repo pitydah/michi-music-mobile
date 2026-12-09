@@ -23,6 +23,7 @@ class UI9ExternalQueueAuthorityTest {
         var index = 0
         every { p.mediaItemCount } answers { items.size }
         every { p.currentMediaItemIndex } answers { index }
+        every { p.playerError } returns null
         every { p.currentMediaItem } answers { items.getOrNull(index) }
         every { p.getMediaItemAt(any()) } answers { items[firstArg<Int>()] }
         every { p.setMediaItems(any<List<MediaItem>>(), any(), any()) } answers { items = firstArg(); index = secondArg() }

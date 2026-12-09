@@ -212,6 +212,8 @@ the changes listed here; the earlier report remains historical evidence.
 
 ## B. Mega Wave
 
+> **Amendment 2026-12-08:** the owner authorized Mega Wave integration into `master`. The snapshot below records the pre-authorization audit state and is kept for history.
+
 `feat/mega-wave-integration` remains `50e046ac…`; `feat/mega-wave-r28.18-baseline`
 remains `fa1497f4…`; PR #35 untouched. No Mega Wave commit or file is present in
 the `983a28c5..HEAD` diff.

@@ -73,6 +73,7 @@ import org.michimusic.mobile.ui.motion.AeroTrackTitleMotion
 import org.michimusic.mobile.ui.motion.aeroNowPlayingHeroEnter
 import org.michimusic.mobile.ui.motion.aeroDynamicMeshEnabled
 import org.michimusic.mobile.ui.components.EqualizerDialog
+import org.michimusic.mobile.ui.components.wave2.Wave2CueImportAction
 import org.michimusic.mobile.ui.components.SignalTruthMobileSheet
 import org.michimusic.mobile.ui.components.GradientProgressBar
 import org.michimusic.mobile.ui.components.ProgressAppearance
@@ -301,7 +302,7 @@ fun NowPlayingScreen(
         ) {
             val decoded = signalObservation.decodedFormat.takeIf {
                 SignalTruthOwnerPolicy.isVisibleTrackCurrent(
-                    signalObservation, currentTrack?.id?.toString())
+                    signalObservation, currentTrack?.id?.toString(), currentTrack?.sourceId)
             }
             // One shared policy for the capsule and technical inspector.
             val streamReceiver = SignalTruthEvidencePolicy.isMichiStream(
@@ -314,7 +315,7 @@ fun NowPlayingScreen(
             val fileSummary = org.michimusic.mobile.playback.SignalSourcePresentation.describe(
                 if (sessionState.isRemoteActive && !streamReceiver) null else
                     signalObservation.sourceFormat.takeIf { SignalTruthOwnerPolicy.isVisibleTrackCurrent(
-                        signalObservation, currentTrack?.id?.toString()) },
+                        signalObservation, currentTrack?.id?.toString(), currentTrack?.sourceId) },
                 currentTrack,
             )
             Row(
@@ -699,6 +700,8 @@ fun NowPlayingScreen(
             )
         }
 
+        // Keep one CUE picker host even after the track action sheet closes.
+        var cueImportRequestSerial by remember { mutableStateOf(0L) }
         trackMenu?.takeIf { it.identity == menuIdentity }?.let { owner ->
             val track = currentTrack ?: return@let
             fun current() = trackMenu === owner && liveMenuIdentity() == owner.identity
@@ -729,9 +732,29 @@ fun NowPlayingScreen(
                         if (current()) coroutineScope.launch { favoritesRepo.toggleFavorite(track.id) }
                     },
                     onViewSignalTruth = { if (current()) showSignalTruthDialog = true },
+                    onImportCue = if (current() && !sessionState.isRemoteActive &&
+                        !sessionManager.isStreamReceiver && sessionState.activeEndpoint.isLocal &&
+                        track.source == org.michimusic.core.models.TrackSource.LOCAL &&
+                        !track.id.startsWith("cue-v1-") &&
+                        track.duration in 1L..86_400_000L &&
+                        org.michimusic.player.wave2.Wave2CueSessionReceipt.allowedLocalPath(track.filepath)) ({
+                        cueImportRequestSerial += 1L
+                    }) else null,
                 )
             }
         }
+
+        // CUE picker/preview is independent of the contextual sheet, which
+        // closes before opening SAF. No two visible Michi modals are stacked.
+        Wave2CueImportAction(
+            currentTrack = currentTrack,
+            localPlaybackEligible = !sessionState.isRemoteActive &&
+                !sessionManager.isStreamReceiver && sessionState.activeEndpoint.isLocal,
+            manager = sessionManager,
+            queueTracks = presentation.queue,
+            launchRequestId = cueImportRequestSerial,
+            showLaunchButton = false,
+        )
 
         playlistPicker?.let { owner ->
             androidx.compose.runtime.key(owner) {

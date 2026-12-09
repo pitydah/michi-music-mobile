@@ -1,0 +1,33 @@
+package org.michimusic.player
+import android.media.AudioManager
+import android.media.AudioDeviceInfo
+import android.media.AudioMixerAttributes
+import android.media.AudioAttributes
+import kotlinx.coroutines.flow.MutableStateFlow
+data class UsbMixerState(val requestedRate:Int?=null,val message:String="")
+class MixerPreferences {
+    var rate:Int?=null
+    fun edit()=this
+    fun remove(key:String)=apply { rate=null }
+    fun putInt(key:String,value:Int)=apply { rate=value }
+    fun apply() {}
+}
+data class OutputDescriptor(val androidDeviceId:Int,val androidType:Int)
+sealed class AudioRouteStatus { data class Confirmed(val device:OutputDescriptor):AudioRouteStatus();object NoDevice:AudioRouteStatus();object Failed:AudioRouteStatus();object RoutedElsewhere:AudioRouteStatus();data class LastObserved(val device:OutputDescriptor):AudioRouteStatus();data class Requested(val device:OutputDescriptor):AudioRouteStatus() }
+class AudioModeManager { val currentMode = MutableStateFlow(org.michimusic.core.models.AudioProcessingMode.TRANSPARENT) }
+object PlayerDependencies {
+    var audioModeManager:AudioModeManager?=AudioModeManager()
+    val playbackEvidenceOccurrence=MutableStateFlow(org.michimusic.core.models.SignalTruthPlaybackOccurrence())
+    data class OutputAuthority(val endpointId:String="local_phone",val isLocal:Boolean=true,val revision:Long=1)
+    var usbDacManager:UsbDacManager?=null
+    val outputAuthority=MutableStateFlow(OutputAuthority())
+}
+class UsbDacManager(val audioManager:AudioManager?=AudioManager()) {
+    val tier2Exclusions=org.michimusic.player.wave2.Wave2Tier2SessionExclusions()
+    val _mixerState=MutableStateFlow(UsbMixerState())
+    val mixerPreferences=MixerPreferences()
+    val mediaAttributes=AudioAttributes()
+    val routeStatus=MutableStateFlow<AudioRouteStatus>(AudioRouteStatus.Confirmed(OutputDescriptor(9,11)))
+    var manualStallRouteGeneration=1L
+    var isRecoveryRequired=false
+    fun isUsbAudioType(type:Int)=type==11 || type==22

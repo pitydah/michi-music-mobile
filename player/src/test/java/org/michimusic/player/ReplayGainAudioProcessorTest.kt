@@ -141,6 +141,62 @@ class ReplayGainAudioProcessorTest {
     }
 
     @Test
+    fun preparedPeriodUsesItsOwnTrackWithoutChangingUiGain() {
+        val p = processor()
+        p.configure(ReplayGainMode.TRACK, ReplayGainPreAmp())
+        val audible = track(trackGain = -3f)
+        val ahead = track(trackGain = -12f)
+        p.onSongChanged(audible)
+        p.configure(AudioProcessor.AudioFormat(48000, 1, C.ENCODING_PCM_16BIT))
+        p.flush()
+        val input = ByteBuffer.allocateDirect(2).order(ByteOrder.LITTLE_ENDIAN).putShort(20000.toShort())
+        input.flip()
+        p.queuePeriodInput(input, ReplayGainAudioProcessor.PeriodGain(ahead, false) { true })
+        val result = p.getOutput().order(ByteOrder.LITTLE_ENDIAN).short
+        assertEquals((20000 * 10f.pow(-12f / 20f)).toInt().toShort(), result)
+        assertEquals(10f.pow(-3f / 20f), p.currentVolume, 0.0001f)
+        assertTrue(p.currentRenderReceipt() == null)
+    }
+
+    @Test fun periodFloatCommitSurvivesOnlyMetadataTransition() {
+        val p = processor()
+        val a = track(trackGain = -3f); val b = track(trackGain = -12f)
+        p.configure(ReplayGainMode.TRACK, ReplayGainPreAmp())
+        p.onSongChanged(a)
+        val pcm = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putFloat(0.5f).apply { flip() }
+        val tx = p.renderLocalFloat(pcm, 48000, 1, periodGain = ReplayGainAudioProcessor.PeriodGain(b, false) { true })
+        p.invalidateOccurrenceEvidence(); p.onSongChanged(b)
+        assertTrue(tx.isCurrent()); assertTrue(tx.commit()); assertTrue(p.currentRenderReceipt() == null)
+        val next = p.renderLocalFloat(pcm, 48000, 1, periodGain = ReplayGainAudioProcessor.PeriodGain(b, false) { true })
+        p.configure(ReplayGainMode.ALBUM, ReplayGainPreAmp())
+        assertTrue(!next.isCurrent()); assertTrue(!next.commit())
+    }
+
+    @Test
+    fun clippingWindowExpiresOnConfigurationChange() {
+        val p = processor()
+        p.configure(ReplayGainMode.OFF, ReplayGainPreAmp())
+        p.onSongChanged(track())
+        p.setDspPreampDb(12f)
+        processSingleSample(p, 20000.toShort())
+        assertTrue(p.pcmClipSamples > 0L)
+        p.setDspPreampDb(0f)
+        assertEquals(0L, p.pcmClipSamples)
+    }
+
+    @Test
+    fun flushRevokesPriorClippingEvidence() {
+        val p = processor()
+        p.configure(ReplayGainMode.OFF, ReplayGainPreAmp())
+        p.onSongChanged(track())
+        p.setDspPreampDb(12f)
+        processSingleSample(p, 20000.toShort())
+        assertTrue(p.pcmClipSamples > 0L)
+        p.flush()
+        assertEquals(0L, p.pcmClipSamples)
+    }
+
+    @Test
     fun upstreamProtectionCapsSummedGainBeforeRtpAndPeq() {
         val p = processor()
         p.setUpstreamUnityProtection(true)

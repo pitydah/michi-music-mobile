@@ -20,8 +20,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.michimusic.core.models.Track
+import org.michimusic.player.wave2.Wave2CuePersistencePolicy
+import org.michimusic.player.wave2.Wave2CuePlaybackCommitPolicy
+import org.michimusic.player.wave2.Wave2CueProgram
+import org.michimusic.player.wave2.Wave2CueQueueMutationPolicy
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "MichiAudio"
 
@@ -52,6 +59,61 @@ class AudioController(
     private var selectionEntries: List<org.michimusic.core.models.QueueEntry> = emptyList()
     private var preparedHandoffToken: String? = null
 
+    // Serializes asynchronous SQLite queue snapshots. An older IO completion
+    // cannot overwrite a newer clear after an ephemeral CUE program starts.
+    private val queueSaveEpoch = AtomicLong(0L)
+    private val queueSaveMutex = Mutex()
+    /** Remains set during asynchronous MediaSession acceptance of a CUE queue. */
+    private var cueQueueNonDurable = false
+    /** One-shot pending CUE auto-play, released only on a service-rebuilt timeline.
+     * Never reused after a normal queue action, pause, or owner change.
+     */
+    private var pendingCueCommit: Wave2CuePlaybackCommitPolicy.Request? = null
+
+    private fun isCueQueue(): Boolean = cueQueueNonDurable ||
+        Wave2CueQueueMutationPolicy.isCueSession(_state.value.queue.map { it.id })
+
+    private fun settleCueCommit(ctrl: MediaController) {
+        val pending = pendingCueCommit ?: return
+        val owner = PlayerDependencies.outputAuthority.value
+        val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
+        val count = ctrl.mediaItemCount
+        val observed = if (count in 1..99) (0 until count).map { idx ->
+            val item = ctrl.getMediaItemAt(idx)
+            val extras = item.mediaMetadata.extras
+            Wave2CuePlaybackCommitPolicy.Observed(
+                Wave2CuePlaybackCommitPolicy.Clip(
+                    mediaId = item.mediaId,
+                    queueEntryId = extras?.getString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID).orEmpty(),
+                    uri = item.localConfiguration?.uri?.toString().orEmpty(),
+                    startMs = item.clippingConfiguration.startPositionMs,
+                    endMs = item.clippingConfiguration.endPositionMs,
+                ),
+                serviceVerified = extras?.getBoolean(
+                    PlaybackMediaMetadata.EXTRA_CUE_SERVICE_RESOLVED, false) == true,
+            )
+        } else emptyList()
+        val decision = if (!owner.isLocal || owner.endpointId != "local_phone" ||
+            !intent.localAllowed || intent.pending) {
+            Wave2CuePlaybackCommitPolicy.Decision.REJECTED
+        } else Wave2CuePlaybackCommitPolicy.evaluate(
+            pending, observed, ctrl.currentMediaItemIndex, owner.revision, intent.generation,
+        )
+        when (decision) {
+            Wave2CuePlaybackCommitPolicy.Decision.ACCEPTED -> {
+                pendingCueCommit = null
+                // A MediaSession resolution receipt, NOT a proof of DAC audio.
+                ctrl.play()
+            }
+            Wave2CuePlaybackCommitPolicy.Decision.REJECTED -> {
+                pendingCueCommit = null
+                ctrl.pause() // never start an unverified or owner-stale CUE
+                Log.w(TAG, "CUE resolution no longer matches the confirmed program")
+            }
+            Wave2CuePlaybackCommitPolicy.Decision.WAITING_FOR_SERVICE -> Unit
+        }
+    }
+
     private val listener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             val ctrl = mediaController ?: return
@@ -64,6 +126,7 @@ class AudioController(
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
             val ctrl = mediaController ?: return
             reconcileQueueFromController(ctrl)
+            settleCueCommit(ctrl)
         }
 
         // A seek within the same media item can fake an end-of-song listen.
@@ -83,6 +146,22 @@ class AudioController(
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             val ctrl = mediaController ?: return
             reconcileQueueFromController(ctrl)
+            if (isCueQueue()) {
+                val queue = _state.value.queue
+                val index = ctrl.currentMediaItemIndex
+                val track = queue.getOrNull(index)
+                // CUE clips are ephemeral projections, not new physical library rows.
+                // Never accumulate MI listening evidence under a virtual track ID.
+                val isCueVirtual = track?.let { Wave2CueProgram.isCueMediaId(it.id) } == true
+                intelligenceBridge.onTransition(
+                    if (isCueVirtual) null else mediaItem?.mediaId,
+                    if (isCueVirtual) null else track, queue, index, reason, ctrl.isPlaying,
+                )
+                if (track != null) {
+                    _state.value = _state.value.copy(currentTrack = track, queueIndex = index, position = 0L)
+                }
+                return
+            }
             val snapshot = _state.value
             val index = snapshot.queueIndex
             val entry = snapshot.queueEntries.getOrNull(index)
@@ -97,16 +176,35 @@ class AudioController(
         override fun onPlaybackStateChanged(playbackState: Int) {
             val ctrl = mediaController ?: return
             reconcileQueueFromController(ctrl)
+            if (isCueQueue()) {
+                val status = when (playbackState) {
+                    Player.STATE_IDLE -> ctrl.playerError?.let { PlaybackErrorMapper.mapPlaybackError(it) } ?: PlaybackStatus.Idle
+                    Player.STATE_BUFFERING -> PlaybackStatus.Buffering
+                    Player.STATE_READY -> if (ctrl.isPlaying) PlaybackStatus.Playing else PlaybackStatus.Paused
+                    Player.STATE_ENDED -> PlaybackStatus.Ended
+                    else -> PlaybackStatus.Idle
+                }
+                _state.value = _state.value.copy(
+                    playbackStatus = status,
+                    isPlaying = ctrl.isPlaying,
+                    duration = if (playbackState == Player.STATE_READY) ctrl.duration.coerceAtLeast(0L) else _state.value.duration,
+                )
+            }
             if (playbackState == Player.STATE_ENDED && _state.value.playbackStatus == PlaybackStatus.Ended) intelligenceBridge.onEnded()
         }
 
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            pendingCueCommit = null
             val ctrl = mediaController ?: return
             reconcileQueueFromController(ctrl)
-            if (_state.value.playbackStatus is PlaybackStatus.Error) {
-                intelligenceBridge.onError()
-                stopPositionUpdates()
-            }
+            val mapped = PlaybackErrorMapper.mapPlaybackError(error)
+            _state.value = _state.value.copy(
+                isPlaying = false,
+                playbackStatus = mapped,
+                lastError = mapped,
+            )
+            intelligenceBridge.onError()
+            stopPositionUpdates()
         }
 
         override fun onRepeatModeChanged(repeatMode: Int) {
@@ -175,11 +273,25 @@ class AudioController(
 
     override fun play() {
         ui9PlayIntentFence.explicit()
-        if (pendingSelection != null || !resumeFence.allowed) return
+        if (pendingSelection != null || !resumeFence.allowed || pendingCueCommit != null) return
         ensureConnected()
         Log.d(TAG, "play requested")
         val ctrl = mediaController ?: return
         resumeObserved(ctrl)
+    }
+
+    /** UI toggle uses current MediaController intent, not a delayed isPlaying snapshot. */
+    fun shouldPauseForUserToggle(): Boolean {
+        // A second tap while rebuilding is Pause/cancel, never another Play.
+        if (Wave2UsbExclusiveUiControls.hasPendingAuthorizedResume()) return true
+        val ctrl = mediaController ?: return _state.value.isPlaying
+        val playbackState = ctrl.playbackState
+        return Wave2UserTogglePolicy.shouldPause(
+            ctrl.isPlaying, ctrl.playWhenReady, playbackState == Player.STATE_BUFFERING,
+            playbackState == Player.STATE_READY,
+            PlayerDependencies.usbDacManager?.isRecoveryRequired == true,
+            Wave2ManualStallUiHint.hasFreshTicket(android.os.SystemClock.elapsedRealtime()),
+        )
     }
 
     /** Receiver resume must not report dispatch when the verified queue fence refused it. */
@@ -256,7 +368,7 @@ class AudioController(
     override fun playFromUserGesture(): Boolean = playFromUserGesture({ true })
 
     private fun playFromUserGesture(current: () -> Boolean, onDispatchUncertain: () -> Unit = {}): Boolean {
-        if (!current() || pendingSelection != null || !resumeFence.allowed) return false
+        if (!current() || pendingSelection != null || !resumeFence.allowed || pendingCueCommit != null) return false
         ensureConnected()
         val ctrl = mediaController ?: return false
         val owner = PlayerDependencies.outputAuthority.value
@@ -269,10 +381,14 @@ class AudioController(
             return false
         }
         return try {
+            // Only this dedicated UI path proves an in-app human gesture to MediaSession.
+            Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
             val accepted = resumeObserved(ctrl) { current() && PlayerDependencies.outputAuthority.value == owner }
+            if (!accepted) Wave2InAppManualPlayLease.invalidate()
             if (!accepted && manager?.recoveredSpeakerDeviceId != null) manager.failSpeakerRecovery()
             accepted
         } catch (error: RuntimeException) {
+            Wave2InAppManualPlayLease.invalidate()
             onDispatchUncertain() // The service may already have applied play.
             if (manager?.recoveredSpeakerDeviceId != null) manager.failSpeakerRecovery()
             Log.w(TAG, "Play no aceptado por MediaController", error)
@@ -281,6 +397,8 @@ class AudioController(
     }
 
     override fun pause() {
+        pendingCueCommit = null // explicit user pause cancels deferred CUE auto-play
+        Wave2InAppManualPlayLease.invalidate()
         ui9PlayIntentFence.explicit()
         cancelSelection()
         ensureConnected()
@@ -384,6 +502,7 @@ class AudioController(
     }
 
     override fun setShuffleMode(enabled: Boolean) {
+        if (isCueQueue()) return // preserve the user-confirmed CUE track order
         changeShuffleVerified(if (enabled) 1 else 0)
     }
 
@@ -392,6 +511,7 @@ class AudioController(
     }
 
     override fun toggleShuffle() {
+        if (isCueQueue()) return // preserve the user-confirmed CUE track order
         changeShuffleVerified(null)
     }
 
@@ -406,7 +526,9 @@ class AudioController(
     fun changeRepeatVerified(mode: Int?, oneFirst: Boolean = true): UI9LocalControlResult =
         changeModeVerified(if (oneFirst) UI9LocalMode.REPEAT_ONE_FIRST else UI9LocalMode.REPEAT_ALL_FIRST, mode)
 
-    fun changeShuffleVerified(mode: Int?): UI9LocalControlResult = changeModeVerified(UI9LocalMode.SHUFFLE, mode)
+    fun changeShuffleVerified(mode: Int?): UI9LocalControlResult =
+        if (isCueQueue()) UI9LocalControlResult.REJECTED
+        else changeModeVerified(UI9LocalMode.SHUFFLE, mode)
 
     private fun changeModeVerified(action: UI9LocalMode, mode: Int?): UI9LocalControlResult {
         if (pendingSelection != null) return UI9LocalControlResult.REJECTED
@@ -511,6 +633,78 @@ class AudioController(
                 PlayerDependencies.outputAuthority.value == authority
             }
         }
+    }
+
+    /**
+     * First working CUE entry point on the app's actual MediaController.
+     * A caller must supply exact, already authorized LOCAL library rows.
+     * Failures leave the existing session queue untouched; no deferred queue
+     * commands, remote handoffs, automatic permissions or storage scans.
+     * CUE discovery / SAF UI remains deliberately separate.
+     */
+    fun playCueProgram(
+        cueText: String,
+        verifiedLocalFiles: Map<String, Track>,
+        startIndex: Int = 0,
+    ): Boolean {
+        val ctrl = mediaController ?: return false
+        val projected = Wave2CueSessionFactory.project(
+            cueText, verifiedLocalFiles, startIndex,
+        ) ?: return false
+        val before = _state.value
+        val authority = PlayerDependencies.outputAuthority.value
+        val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
+        if (!authority.isLocal || authority.endpointId != "local_phone" ||
+            !intent.localAllowed || intent.pending) return false
+        // This pending ticket is installed BEFORE setMediaItems can callback.
+        // The original unverified client projection must never be auto-played.
+        pendingCueCommit = Wave2CuePlaybackCommitPolicy.Request(
+            clips = projected.items.mapIndexed { index, item ->
+                Wave2CuePlaybackCommitPolicy.Clip(
+                    mediaId = item.mediaId,
+                    queueEntryId = projected.entries[index].entryId,
+                    uri = item.localConfiguration?.uri?.toString().orEmpty(),
+                    startMs = item.clippingConfiguration.startPositionMs,
+                    endMs = item.clippingConfiguration.endPositionMs,
+                )
+            },
+            startIndex = startIndex,
+            outputRevision = authority.revision,
+            intentGeneration = intent.generation,
+        )
+        cueQueueNonDurable = true
+        // Publish the exact queue entries BEFORE Media3 can synchronously
+        // callback onTimelineChanged. Otherwise reconciliation sees the old
+        // queue, fabricates placeholder rows and saves virtual IDs to SQLite.
+        _state.value = PlayerState(
+            currentTrack = projected.tracks[startIndex],
+            queue = projected.tracks,
+            queueEntries = projected.entries,
+            queueIndex = startIndex,
+            isPlaying = false,
+            playbackStatus = PlaybackStatus.Preparing,
+            duration = projected.tracks[startIndex].duration,
+            repeatMode = before.repeatMode,
+            shuffleMode = before.shuffleMode,
+            sleepTimerRemainingMs = before.sleepTimerRemainingMs,
+        )
+        // The MediaSession callback revalidates each clip against a physical
+        // library row. Dispatch rejection is asynchronous, NOT proof of playback.
+        try {
+            ctrl.setMediaItems(projected.items, startIndex, 0L)
+        } catch (failure: RuntimeException) {
+            pendingCueCommit = null
+            _state.value = before
+            cueQueueNonDurable = Wave2CuePersistencePolicy.containsTransientId(before.queue.map { it.id })
+            Log.w(TAG, "CUE queue dispatch was rejected synchronously", failure)
+            return false
+        }
+        // A virtual queue is transient: actively invalidate the former saved
+        // playlist even when no onTimelineChanged callback is emitted.
+        saveCurrentQueueToDb()
+        // Do NOT invoke ctrl.play() here: MediaSession resolution is asynchronous.
+        // settleCueCommit() releases play after the service-rebuilt full timeline.
+        return true
     }
 
     suspend fun requestVerifiedQueue(tracks: List<Track>, startIndex: Int,
@@ -733,6 +927,10 @@ class AudioController(
 
     private fun reconcileQueueFromController(ctrl: MediaController, extra: List<org.michimusic.core.models.QueueEntry>) {
         if (ctrl !== mediaController) return
+        if (isCueQueue()) {
+            reconcileCueQueueFromController(ctrl)
+            return
+        }
         val snapshot = _state.value
         val candidates = extra + snapshot.queueEntries + selectionEntries
         val observed = UI9LocalQueueTransport.presentation(candidates)
@@ -759,6 +957,71 @@ class AudioController(
         if (changed) saveCurrentQueueToDb()
     }
 
+    /**
+     * CUE clips are service-resolved virtual projections, not UI9 physical queue
+     * identities. Reconstruct the visible queue from the MediaController items
+     * instead of asking the UI9 transport to verify IDs it never issued.
+     */
+    private fun reconcileCueQueueFromController(ctrl: MediaController) {
+        val count = ctrl.mediaItemCount
+        if (count == 0) {
+            if (_state.value.queue.isNotEmpty()) {
+                _state.value = _state.value.copy(queue = emptyList(), queueEntries = emptyList(), queueIndex = -1)
+                saveCurrentQueueToDb()
+            }
+            return
+        }
+        // Reconcile by the MediaItem's immutable occurrence token FIRST. ID-only
+        // matching folds repeated tracks (including distinct library owners) into
+        // the first queue row. Media3 carries the token during reorder/gapless.
+        val old = _state.value
+        val remaining = old.queueEntries.toMutableList()
+        val reconciled = mutableListOf<Track>()
+        val reconciledEntries = mutableListOf<org.michimusic.core.models.QueueEntry>()
+        var modified = false
+        for (i in 0 until count) {
+            val item = ctrl.getMediaItemAt(i)
+            val songId = LibraryProvider.extractSongId(item.mediaId) ?: item.mediaId
+            val metadata = item.mediaMetadata.extras
+            val sourceId = metadata?.getString(PlaybackMediaMetadata.EXTRA_SOURCE_ID)
+            val token = SignalTruthQueueEntryPolicy.verifiedEntryId(
+                songId, metadata?.getString(PlaybackMediaMetadata.EXTRA_TRACK_ID),
+                sourceId, metadata?.getString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID),
+            )
+            // Untagged legacy items can be displayed, but never inherit PCM.
+            val matchIndex = SignalTruthQueueEntryPolicy.findRow(
+                remaining, songId, sourceId, token,
+                { it.entryId }, { it.canonicalTrackId }, { it.track.sourceId },
+            )
+            val matched = matchIndex.takeIf { it >= 0 }?.let { remaining.removeAt(it) }
+            val track = matched?.track ?: Track(
+                id = songId,
+                title = item.mediaMetadata.title?.toString() ?: "",
+                artist = item.mediaMetadata.artist?.toString() ?: "",
+                album = item.mediaMetadata.albumTitle?.toString() ?: "",
+                filepath = item.localConfiguration?.uri?.toString() ?: "",
+                duration = 0L,
+                sourceId = sourceId ?: "",
+            ).also { modified = true }
+            reconciled += track
+            reconciledEntries += (matched ?: org.michimusic.core.models.QueueEntry(
+                entryId = token ?: java.util.UUID.randomUUID().toString(),
+                canonicalTrackId = track.id, track = track, position = i,
+            )).copy(position = i)
+        }
+        val rowOrderChanged = reconciledEntries.map { it.entryId } != old.queueEntries.map { it.entryId }
+        if (modified || reconciled != old.queue || rowOrderChanged) {
+            val activeIndex = ctrl.currentMediaItemIndex
+            _state.value = old.copy(
+                queue = reconciled,
+                queueEntries = reconciledEntries,
+                queueIndex = activeIndex,
+                currentTrack = reconciled.getOrNull(activeIndex) ?: old.currentTrack,
+            )
+            saveCurrentQueueToDb()
+        }
+    }
+
     // Queue edits are never replayed against a different controller or an ID-only match.
     private fun reportQueueEditRejection() {
         UI9LocalDiagnostics.record(UI9DiagnosticEvent.QUEUE_EDIT_REJECTED)
@@ -768,6 +1031,7 @@ class AudioController(
     }
 
     private fun editQueue(track: Track, next: Boolean) {
+        if (isCueQueue()) return // CUE order is user-confirmed and never mutated
         if (pendingSelection != null || mediaController == null) {
             ensureConnected()
             reportQueueEditRejection()
@@ -833,6 +1097,7 @@ class AudioController(
     fun moveQueueWithReceipt(from: Int, to: Int): UI9QueueEditReceipt = mutateQueueWithReceipt(UI9QueueMutation.Move(from, to))
     fun removeQueueWithReceipt(index: Int): UI9QueueEditReceipt = mutateQueueWithReceipt(UI9QueueMutation.Remove(index))
     fun clearQueueWithReceipt(): UI9QueueEditReceipt {
+        if (isCueQueue()) return UI9QueueEditReceipt(UI9LocalControlResult.REJECTED, proof = { false })
         cancelSelection()
         val generation = selectionEpoch.current()
         val authority = PlayerDependencies.outputAuthority.value
@@ -854,6 +1119,7 @@ class AudioController(
     override fun playNext(track: Track) = editQueue(track, true)
 
     override fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (isCueQueue()) return // preserve the user-confirmed CUE track order
         if (pendingSelection != null || mediaController == null || !UI9LocalQueueTransport.mutate(
                 _state.value.queueEntries, UI9QueueMutation.Move(fromIndex, toIndex))) reportQueueEditRejection()
         else UI9LocalDiagnostics.record(UI9DiagnosticEvent.QUEUE_EDIT_CONFIRMED)
@@ -861,6 +1127,7 @@ class AudioController(
     }
 
     override fun removeFromQueue(index: Int) {
+        if (isCueQueue()) return // preserve the user-confirmed CUE track order
         if (pendingSelection != null || mediaController == null || !UI9LocalQueueTransport.mutate(
                 _state.value.queueEntries, UI9QueueMutation.Remove(index))) reportQueueEditRejection()
         else UI9LocalDiagnostics.record(UI9DiagnosticEvent.QUEUE_EDIT_CONFIRMED)
@@ -868,6 +1135,18 @@ class AudioController(
     }
 
     override fun clearQueue() {
+        if (isCueQueue()) {
+            pendingCueCommit = null
+            ensureConnected()
+            Log.d(TAG, "clearQueue requested")
+            mediaController?.stop()
+            mediaController?.clearMediaItems()
+            cancelSleepTimer()
+            cueQueueNonDurable = false
+            _state.value = PlayerState()
+            saveCurrentQueueToDb()
+            return
+        }
         cancelSelection()
         if (!UI9LocalQueueTransport.cancelAndClear()) {
             reportQueueEditRejection()
@@ -890,12 +1169,40 @@ class AudioController(
         entryIds: List<String> = emptyList(),
         locationIds: List<String?> = emptyList(),
     ) {
-        if (startIndex !in tracks.indices || positionMs < 0L) return
-        val ctrl = mediaController ?: return
-        reconcileQueueFromController(ctrl)
+        if (tracks.isEmpty() || startIndex !in tracks.indices || positionMs < 0L) return
+        // A legacy build might have stored virtual CUE rows in SQLite. Never
+        // turn those rows into apparently physical tracks after a cold start.
+        if (Wave2CuePersistencePolicy.containsTransientId(tracks.map { it.id })) {
+            saveCurrentQueueToDb() // clears the stale record on an empty startup queue
+            return
+        }
+        pendingCueCommit = null
+        cueQueueNonDurable = false // restored physical row queue is durable
+        val entries = tracks.mapIndexed { idx, track ->
+            org.michimusic.core.models.QueueEntry(
+                entryId = entryIds.getOrNull(idx)?.takeIf { it.isNotBlank() }
+                    ?: java.util.UUID.randomUUID().toString(),
+                canonicalTrackId = track.id,
+                track = track,
+                position = idx,
+                locationId = locationIds.getOrNull(idx)?.takeIf { it.isNotBlank() },
+            )
+        }
+        _state.value = _state.value.copy(
+            queue = tracks,
+            queueEntries = entries,
+            queueIndex = startIndex,
+            currentTrack = tracks.getOrNull(startIndex),
+            position = positionMs,
+            repeatMode = repeatMode,
+            shuffleMode = shuffleMode,
+        )
+        // The service timeline remains the authority once a controller exists.
+        mediaController?.let(::reconcileQueueFromController)
     }
 
     fun release() {
+        pendingCueCommit = null
         cancelSelection()
         intelligenceBridge.release()
         stopPositionUpdates()
@@ -909,19 +1216,26 @@ class AudioController(
     private fun saveCurrentQueueToDb() {
         val appDao = PlayerDependencies.appDao ?: return
         val s = _state.value
+        val saveEpoch = queueSaveEpoch.incrementAndGet()
+        val transient = cueQueueNonDurable ||
+            Wave2CuePersistencePolicy.containsTransientId(s.queue.map { it.id })
+        // No persistent reconstruction of a sliced physical file is possible.
+        // Clear ALL queue columns atomically if any virtual CUE row is present.
+        val record = org.michimusic.data.cache.QueueEntity(
+            trackIds = if (transient) "" else s.queue.joinToString(",") { it.id },
+            startIndex = if (transient) 0 else s.queueIndex.coerceAtLeast(0),
+            positionMs = if (transient) 0L else s.position,
+            repeatMode = if (transient) 0 else s.repeatMode,
+            shuffleMode = if (transient) false else s.shuffleMode,
+            entryIds = if (transient) "" else s.queueEntries.joinToString(",") { it.entryId },
+            locationIds = if (transient) "" else s.queueEntries.joinToString(",") { it.locationId ?: "" },
+        )
         scope.launch {
             withContext(Dispatchers.IO) {
-                appDao.saveQueue(
-                    org.michimusic.data.cache.QueueEntity(
-                        trackIds = s.queue.joinToString(",") { it.id },
-                        startIndex = s.queueIndex.coerceAtLeast(0),
-                        positionMs = s.position,
-                        repeatMode = s.repeatMode,
-                        shuffleMode = s.shuffleMode,
-                        entryIds = s.queueEntries.joinToString(",") { it.entryId },
-                        locationIds = s.queueEntries.joinToString(",") { it.locationId ?: "" },
-                    )
-                )
+                queueSaveMutex.withLock {
+                    if (saveEpoch != queueSaveEpoch.get()) return@withLock
+                    appDao.saveQueue(record)
+                }
             }
         }
     }

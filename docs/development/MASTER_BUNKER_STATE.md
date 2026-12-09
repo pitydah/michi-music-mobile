@@ -37,8 +37,8 @@ The six local refs with exclusive commits (`fix/mf-p1-recovery-resume`, `fix/mf0
 | `automation/runtime-ui-capture-20260720` | 18 | 834 | SELECTIVE script/workflow recovery |
 | `feature/playlists` | 14 | 783 | EQUIVALENT_ALREADY_INTEGRATED (all features plus identity recovery present; old replay-gain superseded) |
 | `feature/playlists-audio-import` | 1 | 784 | SUPERSEDED (modern create/add and context-aware replay-gain present) |
-| `feat/mega-wave-integration` | 3 | 67 | EXCLUDED, untouched |
-| `feat/mega-wave-r28.18-baseline` | 1 | 311 | EXCLUDED, untouched |
+| `feat/mega-wave-integration` | 3 | 67 | AUTHORIZED_FOR_INTEGRATION (2026-12-08); retire after preservation verified |
+| `feat/mega-wave-r28.18-baseline` | 1 | 311 | AUTHORIZED_FOR_INTEGRATION (2026-12-08); retire after preservation verified |
 
 ## MS-PH10.5 progress
 

@@ -17,6 +17,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.michimusic.link.dto.UI9QueueRevision
 
+@OptIn(MichiTestOnly::class)
 class UI9VersionedQueueWireTest {
     private val revision = UI9QueueRevision("boot", "queue", 7, listOf("item1", "item2"), listOf("song", "song"))
     private fun client(engine: MockEngine) = LinkClient.createForTest(

@@ -195,7 +195,7 @@ class RemoteViewModel(
         }
     }
 
-    fun play() { sessionManager.play() }
+    fun play() { sessionManager.playFromUserGesture() }
     fun pause() { sessionManager.pause() }
     fun togglePlayPause() { sessionManager.playPause() }
     fun next() { sessionManager.skipNext() }

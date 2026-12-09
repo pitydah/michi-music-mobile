@@ -151,7 +151,24 @@ class MusicRootAuthority(
     suspend fun hideLocalSelection(
         selection: List<org.michimusic.data.repository.LocalVisibilitySelection>,
         expectedSource: String,
+    ): org.michimusic.data.repository.LocalVisibilityBatchResult = hideLocalSelection(
+        selection, expectedSource, _revision.value,
+    )
+
+    /**
+     * Optimistic visibility fence: a stale screen cannot hide rows from a newer
+     * library revision. The revision is compared under the root-change mutex.
+     */
+    suspend fun hideLocalSelection(
+        selection: List<org.michimusic.data.repository.LocalVisibilitySelection>,
+        expectedSource: String,
+        expectedRevision: Long,
     ): org.michimusic.data.repository.LocalVisibilityBatchResult = changeMutex.withLock {
+        if (_revision.value != expectedRevision) {
+            return@withLock org.michimusic.data.repository.LocalVisibilityBatchResult.Rejected(
+                "La biblioteca local cambió; vuelve a intentar la acción.",
+            )
+        }
         val result = localMediaRepository.hideSelectionFromCurrentLibrary(selection, expectedSource)
         if (result is org.michimusic.data.repository.LocalVisibilityBatchResult.Hidden) {
             _revision.value += 1

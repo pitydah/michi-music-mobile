@@ -6,7 +6,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +17,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.michimusic.core.models.DiscoveredPeer
 import org.michimusic.core.models.SyncConnectionState
@@ -26,7 +30,10 @@ import org.michimusic.link.LinkDiscovery
 import org.michimusic.link.PairedDevice
 import org.michimusic.link.PairedDeviceRegistry
 import org.michimusic.link.dto.PlaybackStateDto
+import org.michimusic.link.errors.LinkException
 import org.michimusic.player.AudioController
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLException
 
 /** Endpoint-scoped status, never inferred from the active phone queue. */
 data class RemoteEndpointPreview(
@@ -46,8 +53,12 @@ class PlaybackSessionManager(
     private val homeTrust: org.michimusic.mobile.devices.aircat.AirCatHomeAuthorityProvider? = null,
     private val homeSession: org.michimusic.mobile.devices.home.HomeSessionAuthority? = null,
     private val homeEndpointRebinder: org.michimusic.mobile.devices.aircat.HomeEndpointRebinder? = null,
+    private val endpointIdentityProver:
+        (suspend (org.michimusic.mobile.devices.aircat.AirCatHomeAnchor, String) -> Result<Unit>)? = null,
+    endpointRebindClock: () -> Long = { System.nanoTime() / 1_000_000L },
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Main),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val rtpAndroidContext: android.content.Context? = null,
 ) {
     private val _sessionState = MutableStateFlow(PlaybackSessionState())
     val sessionState: StateFlow<PlaybackSessionState> = _sessionState.asStateFlow()
@@ -68,6 +79,15 @@ class PlaybackSessionManager(
     private val _controlPreviews = MutableStateFlow<Map<String, RemoteEndpointPreview>>(emptyMap())
     val controlPreviews: StateFlow<Map<String, RemoteEndpointPreview>> = _controlPreviews.asStateFlow()
     private val controlPreviewEpoch = java.util.concurrent.atomic.AtomicLong(0L)
+
+    // Home authority: a Home-enrolled source is reached only through a verified
+    // lease; discovery candidates may re-pin the origin after an identity proof.
+    private val endpointRebindPolicy = HomeEndpointRebindPolicy(nowMs = endpointRebindClock)
+    private val endpointRebindGate = Mutex()
+    private var homeRenewalJob: Job? = null
+    @Volatile private var boundRemoteDeviceId: String? = null
+    @Volatile private var boundHomeGeneration: Long = 0L
+    private val remoteSnapshotBarrier = java.util.concurrent.atomic.AtomicLong(0L)
 
     /** Explicit refresh on opening Michi Control. Bounded, not repeated by recomposition. */
     fun refreshControlPreviews() {
@@ -199,11 +219,19 @@ class PlaybackSessionManager(
     private var receiverHeartbeatJob: Job? = null
     private var currentReceiverSequence = 1L
     private val rtpAudioSender = org.michimusic.link.rtp.RtpAudioSender()
-    internal var activeReceiverSessionId: String? = null
+    /** Bound only after a successful sender start; never derived from packet counters. */
+    @Volatile internal var activeRtpSenderGeneration: Long = 0L
+        private set
+    internal val activeReceiverRtpSsrc: Long? get() = activeReceiverEffective?.ssrc
+    @Volatile internal var activeReceiverSessionId: String? = null
     internal var activeReceiverSessionToken: String? = null
-    internal var activeReceiverEffective: org.michimusic.link.dto.ReceiverSessionEffectiveDto? = null
+    @Volatile internal var activeReceiverEffective: org.michimusic.link.dto.ReceiverSessionEffectiveDto? = null
     private var isRemoteSelected = false
     private var formatObserverJob: Job? = null
+    /** Android WifiLock is scoped to the ONE active ReceiverLite sender/session. */
+    private val rtpWifiLease = Wave2AndroidRtpWifiLease(rtpAndroidContext)
+    private var rtpWifiMonitorJob: Job? = null
+    private val rtpWifiLeaseRevision = java.util.concurrent.atomic.AtomicLong(0L)
 
     init {
         scope.launch {
@@ -394,16 +422,161 @@ class PlaybackSessionManager(
         )
     }
 
+    /**
+     * MIM-07/MIM-09: a Home-enrolled endpoint never falls back to a legacy
+     * SERVER_CODE token. It uses the one verified Home lease or fails closed.
+     */
+    private fun homeAnchorFor(deviceId: String): org.michimusic.mobile.devices.aircat.AirCatHomeAnchor? {
+        val sourceMichiId = registry.getDevice(deviceId)?.effectiveMichiId
+            ?.takeIf { it.isNotBlank() }
+            ?: deviceId.takeIf { it.length == 43 }
+        return sourceMichiId?.let { homeTrust?.anchorForSource(it) }
+    }
+
+    private fun currentHomeLease(): org.michimusic.mobile.devices.home.HomeSessionLease? =
+        homeSession?.currentLease(System.nanoTime() / 1_000_000L)
+
+    /**
+     * Re-pins an enrolled source to a new origin only after the candidate proves
+     * the same TLS SPKI, `michi_id` and `home_id`. A plain discovered IP is never
+     * authority: the proof runs against the candidate origin, and the store
+     * applies the update only if the exact anchor snapshot is still current.
+     */
+    suspend fun rebindHomeEndpointIfProven(
+        deviceId: String,
+        candidateBaseUrl: String,
+        ticket: Long? = null,
+    ): Result<Unit> = withContext(ioDispatcher) {
+        val rebinder = homeEndpointRebinder
+            ?: return@withContext Result.failure(IllegalStateException("Home endpoint rebinding is unavailable"))
+        val anchor = homeAnchorFor(deviceId)
+            ?: run {
+                endpointRebindGate.withLock {
+                    if (ticket == null || endpointRebindPolicy.isCurrent(deviceId, candidateBaseUrl, ticket)) {
+                        endpointRebindPolicy.releaseSource(deviceId)
+                    }
+                }
+                return@withContext Result.failure(
+                    IllegalStateException("No enrolled Home source for $deviceId"),
+                )
+            }
+        val candidate = candidateBaseUrl.trimEnd('/')
+        val changed = candidate != anchor.pinnedBaseUrl.trimEnd('/')
+        // An automatic winner must actually prove reachability and identity;
+        // matching the previously persisted address alone is not proof of health.
+        if (!changed && ticket == null) return@withContext Result.success(Unit)
+
+        val proof = endpointIdentityProver?.invoke(anchor, candidate)
+            ?: proveEndpointIdentity(anchor, candidate)
+        if (proof.isFailure) return@withContext proof
+        currentCoroutineContext().ensureActive()
+
+        val committed = endpointRebindGate.withLock {
+            currentCoroutineContext().ensureActive()
+            if (ticket == null) {
+                // Explicit rebind keeps the exact-anchor CAS and retires prior
+                // automatic candidates only after a successful local commit.
+                rebinder.rebindEndpointIfUnchanged(anchor, candidate).also { success ->
+                    if (success && changed) endpointRebindPolicy.releaseSource(deviceId)
+                }
+            } else {
+                endpointRebindPolicy.publishIfCurrent(deviceId, candidate, ticket) {
+                    rebinder.rebindEndpointIfUnchanged(anchor, candidate)
+                }
+            }
+        }
+        if (committed == null) {
+            return@withContext Result.failure(
+                IllegalStateException("A newer endpoint candidate superseded this proof"),
+            )
+        }
+        if (!committed) {
+            return@withContext Result.failure(
+                IllegalStateException("The enrolled Home source changed during endpoint verification"),
+            )
+        }
+        if (!changed) return@withContext Result.success(Unit)
+        homeSession?.let { session ->
+            // Never invalidate a lease already renewed for a newer origin.
+            val lease = runCatching { session.currentLease()?.takeIf { it.matches(anchor) } }.getOrNull()
+            if (lease != null) {
+                session.invalidateIfGeneration(
+                    anchor.homeId,
+                    lease.generation,
+                    "Endpoint Home actualizado",
+                )
+            }
+        }
+        Result.success(Unit)
+    }
+
+    private suspend fun proveEndpointIdentity(
+        anchor: org.michimusic.mobile.devices.aircat.AirCatHomeAnchor,
+        candidate: String,
+    ): Result<Unit> {
+        val probe = LinkClient(candidate, clientDeviceId = "michi-endpoint-proof")
+        return try {
+            val pinned = probe.pinnedAirCatSession(anchor.tlsSpkiSha256)
+            try {
+                val info = pinned.getServerInfo().getOrElse { return Result.failure(it) }
+                if (info.michiId != anchor.sourceMichiId ||
+                    info.michiHomeId != anchor.homeId ||
+                    info.tlsReady == false
+                ) {
+                    Result.failure(
+                        IllegalStateException("The candidate origin is not the enrolled Home source"),
+                    )
+                } else {
+                    Result.success(Unit)
+                }
+            } finally {
+                pinned.close()
+            }
+        } finally {
+            probe.close()
+        }
+    }
+
+    private fun classifyRebindOutcome(
+        result: Result<Unit>,
+    ): HomeEndpointRebindPolicy.Outcome {
+        val error = result.exceptionOrNull() ?: return HomeEndpointRebindPolicy.Outcome.SUCCESS
+        return when (error) {
+            is LinkException.Revoked,
+            is LinkException.MemberRevoked -> HomeEndpointRebindPolicy.Outcome.REVOKED
+            is LinkException.Unauthorized,
+            is LinkException.Forbidden,
+            is LinkException.TlsRequired,
+            is LinkException.RevocationStoreUnavailable,
+            is SSLException,
+            is CertificateException -> HomeEndpointRebindPolicy.Outcome.TRUST
+            is IllegalStateException -> HomeEndpointRebindPolicy.Outcome.IDENTITY
+            else -> HomeEndpointRebindPolicy.Outcome.TRANSIENT
+        }
+    }
+
+    private fun currentClient(deviceId: String): LinkClient? {
+        val anchor = homeAnchorFor(deviceId)
+        if (anchor != null) {
+            return currentHomeLease()
+                ?.takeIf { it.matches(anchor) }
+                ?.client
+        }
+        return connectionManager.getClient(deviceId)
+    }
+
     private fun startRemoteSync(peer: DiscoveredPeer?, deviceId: String) {
         if (!isRemotePlaybackHost || _sessionState.value.activeEndpoint.id != deviceId) return
         stopRemoteSync()
-        val client = connectionManager.getClient(deviceId) ?: return
+        val client = currentClient(deviceId) ?: return
         val binding = ui9RemoteSyncBinding.begin()
         val epoch = currentSessionEpoch
+        boundRemoteDeviceId = deviceId
+        boundHomeGeneration = currentHomeLease()?.generation ?: 0L
         // Called only inside admission/publication on Main.
         fun current() = ui9RemoteSyncBinding.current(binding) && currentSessionEpoch == epoch &&
             isRemotePlaybackHost && _sessionState.value.activeEndpoint.id == deviceId &&
-            connectionManager.getClient(deviceId) === client
+            currentClient(deviceId) === client
         if (peer == null) {
             // A paired host without live mDNS still supports an initial read.
             // Do not install an endless polling job tied to a nonexistent peer.
@@ -413,22 +586,45 @@ class PlaybackSessionManager(
             return
         }
 
-        // 1. Events-first SSE sync
-        val token = client.deviceToken.ifEmpty { client.sessionToken }
-        val ec = client.createEventClient(token)
+        // 1. Events-first SSE sync. Every reconnect reads the CURRENT Home lease;
+        // a transport rotation rebuilds this whole binding (see homeRenewalJob).
+        val token = client.homeSessionBearer()
+            ?: client.deviceToken.ifEmpty { client.sessionToken }
+        val ec = client.createEventClient(token) {
+            currentHomeLease()?.takeIf { boundRemoteDeviceId == deviceId }?.client?.homeSessionBearer()
+                ?: if (client.homeSessionBearer() == null && client.homeAnchorRequired) ""
+                else client.deviceToken.ifEmpty { client.sessionToken }
+        }
         eventClient = ec
         eventJob = scope.launch(ioDispatcher) {
             ec.events.collect { event ->
-                if (!isRemoteSelected) return@collect
+                if (!isRemoteSelected || !current()) return@collect
                 when (event.type) {
                     "playback_state_changed" -> refreshRemotePlayback(client, peer, deviceId, allowApply = ::current)
-                    "queue_changed" -> refreshRemoteQueue(client, peer, deviceId, ::current)
+                    "queue_transferred", "queue_changed" -> refreshRemoteQueue(client, peer, deviceId, ::current)
                 }
             }
         }
         ec.connect(scope)
 
-        // 2. Initial fetch & Fallback polling (strictly fallback when SSE disconnected)
+        // 2. A Home reauth publishes a new LinkClient and closes the old one.
+        // Rebind exactly once per new generation.
+        homeRenewalJob = scope.launch(ioDispatcher) {
+            homeSession?.state?.collect { state ->
+                if (!isRemoteSelected || !current()) return@collect
+                if (state.phase != org.michimusic.mobile.devices.home.HomeSessionPhase.AUTHENTICATED) return@collect
+                if (state.generation == boundHomeGeneration) return@collect
+                boundHomeGeneration = state.generation
+                val currentPeer = peer
+                scope.launch(ioDispatcher) {
+                    if (isRemoteSelected && boundRemoteDeviceId == deviceId) {
+                        startRemoteSync(currentPeer, deviceId)
+                    }
+                }
+            }
+        }
+
+        // 3. Initial fetch & Fallback polling (strictly fallback when SSE disconnected)
         remotePollingJob = scope.launch(ioDispatcher) {
             var consecutiveFailures = 0
             if (refreshRemotePlayback(client, peer, deviceId, allowApply = ::current)) consecutiveFailures = 0 else consecutiveFailures++
@@ -455,11 +651,10 @@ class PlaybackSessionManager(
         }
     }
 
-    /** Returns true when the read completed, false when the host could not be reached. */
     private fun ui9RemoteReadOwner(): UI9RemoteReadOwner {
         val state = _sessionState.value
         return UI9RemoteReadOwner(isRemotePlaybackHost, currentSessionEpoch, state.activeEndpoint.id,
-            connectionManager.getClient(state.activeEndpoint.id), _activeQueuePlaybackOp.get(),
+            currentClient(state.activeEndpoint.id), _activeQueuePlaybackOp.get(),
             hostTransportFence.get(), state.lastRemoteCommand?.takeIf {
                 it.epoch == currentSessionEpoch && it.endpointId == state.activeEndpoint.id &&
                     it.status == RemoteCommandStatus.PENDING
@@ -477,29 +672,104 @@ class PlaybackSessionManager(
     private fun ui9RemoteReadCurrent(lease: UI9RemoteReadLease, allowApply: () -> Boolean): Boolean =
         lease.current(ui9RemoteReadOwner(), remoteObservationGeneration.get()) && allowApply()
 
+    /** Returns true when the read completed, false when the host could not be reached. */
     private suspend fun refreshRemotePlayback(client: LinkClient, peer: DiscoveredPeer?, deviceId: String,
                                               commandReadback: Boolean = false,
                                               allowApply: () -> Boolean = { true }): Boolean {
-        val lease = ui9BeginRemoteRead(client, deviceId, commandReadback, allowApply) ?: return true
-        val stateDto = client.getPlaybackState().getOrNull()
-        val stillCurrent = withContext(Dispatchers.Main.immediate) { ui9RemoteReadCurrent(lease, allowApply) }
+        val anchor = homeAnchorFor(deviceId)
+        var activeClient = if (anchor != null) {
+            homeSession?.ensureAuthenticated(anchor)?.getOrNull()?.client ?: return false
+        } else client
+        var lease = ui9BeginRemoteRead(activeClient, deviceId, commandReadback, allowApply) ?: return true
+        val barrier = remoteSnapshotBarrier.incrementAndGet()
+        var stateResult = activeClient.getPlaybackState()
+        // R1.6: a server restart/concurrent session rotation can invalidate a
+        // token that is still inside Mobile's TTL. The server reports either
+        // Unauthorized or a boot-id mismatch; both require one reauthentication.
+        // Mutations are never retried here.
+        val stateError = stateResult.exceptionOrNull()
+        if ((stateError is LinkException.Unauthorized || stateError is LinkException.ServerBootMismatch) &&
+            anchor != null && homeSession != null) {
+            val previousGeneration = currentHomeLease()?.generation ?: 0L
+            homeSession.invalidateIfGeneration(anchor.homeId, previousGeneration, "401 al leer playback")
+            val renewed = homeSession.ensureAuthenticated(anchor).getOrNull() ?: return false
+            if (renewed.generation <= previousGeneration) return false
+            activeClient = renewed.client
+            lease = ui9BeginRemoteRead(activeClient, deviceId, commandReadback, allowApply) ?: return true
+            stateResult = activeClient.getPlaybackState()
+        }
+        val stateDto = stateResult.getOrNull() ?: run {
+            if (anchor != null && stateResult.exceptionOrNull() is LinkException.NetworkError) {
+                scope.launch {
+                    val retired = endpointRebindGate.withLock {
+                        isRemoteSelected && barrier > 0 && _sessionState.value.activeEndpoint.id == deviceId &&
+                            endpointRebindPolicy.reportUnreachable(anchor.sourceMichiId, anchor.pinnedBaseUrl)
+                    }
+                    if (retired) updateAvailableEndpoints()
+                }
+            }
+            return false
+        }
+        val stillCurrent = withContext(Dispatchers.Main.immediate) {
+            ui9RemoteReadCurrent(lease, allowApply) && barrier == remoteSnapshotBarrier.get()
+        }
         if (!stillCurrent) return true
-        if (stateDto == null) return false
-        val queueDto = client.getQueue().getOrNull()
+        val queueDto = activeClient.getQueue().getOrNull()
         withContext(Dispatchers.Main.immediate) {
-            if (ui9RemoteReadCurrent(lease, allowApply)) applyRemoteState(peer, stateDto, queueDto, deviceId)
+            if (ui9RemoteReadCurrent(lease, allowApply) && barrier == remoteSnapshotBarrier.get() &&
+                (anchor == null || currentHomeLease()?.client === activeClient)) {
+                applyRemoteState(peer, stateDto, queueDto, deviceId)
+            }
         }
         return true
     }
 
     private suspend fun refreshRemoteQueue(client: LinkClient, peer: DiscoveredPeer?, deviceId: String,
         allowApply: () -> Boolean = { true }) {
-        val lease = ui9BeginRemoteRead(client, deviceId, false, allowApply) ?: return
-        val queueDto = client.getQueue().getOrNull() ?: return
-        if (!withContext(Dispatchers.Main.immediate) { ui9RemoteReadCurrent(lease, allowApply) }) return
-        val stateDto = client.getPlaybackState().getOrNull() ?: return
+        val anchor = homeAnchorFor(deviceId)
+        val activeClient = if (anchor != null) {
+            homeSession?.ensureAuthenticated(anchor)?.getOrNull()?.client ?: return
+        } else client
+        val lease = ui9BeginRemoteRead(activeClient, deviceId, false, allowApply) ?: return
+        val barrier = remoteSnapshotBarrier.incrementAndGet()
+        val queueDto = activeClient.getQueue().getOrNull() ?: return
+        if (!withContext(Dispatchers.Main.immediate) {
+                ui9RemoteReadCurrent(lease, allowApply) && barrier == remoteSnapshotBarrier.get()
+            }) return
+        val stateDto = activeClient.getPlaybackState().getOrNull() ?: return
         withContext(Dispatchers.Main.immediate) {
-            if (ui9RemoteReadCurrent(lease, allowApply)) applyRemoteState(peer, stateDto, queueDto, deviceId)
+            if (ui9RemoteReadCurrent(lease, allowApply) && barrier == remoteSnapshotBarrier.get() &&
+                (anchor == null || currentHomeLease()?.client === activeClient)) {
+                applyRemoteState(peer, stateDto, queueDto, deviceId)
+            }
+        }
+    }
+
+    /** Controlled reauth after a 401; no mutation is replayed. */
+    private fun recoverHomeAfterUnauthorized(deviceId: String) {
+        val anchor = homeAnchorFor(deviceId) ?: return
+        if (homeSession == null) return
+        scope.launch(ioDispatcher) {
+            val previousGeneration = currentHomeLease()?.generation ?: 0L
+            homeSession.invalidateIfGeneration(
+                anchor.homeId, previousGeneration, "401 remoto",
+            )
+            val lease = homeSession.ensureAuthenticated(anchor).getOrNull() ?: return@launch
+            if (lease.generation <= previousGeneration) return@launch
+            if (!isRemoteSelected || _sessionState.value.activeEndpoint.id != deviceId) return@launch
+            refreshRemotePlayback(lease.client, null, deviceId)
+            refreshRemoteQueue(lease.client, null, deviceId)
+        }
+    }
+
+    /** Explicit host snapshot refresh after an external change. */
+    fun refreshRemoteSnapshotNow() {
+        if (!isRemoteSelected) return
+        val deviceId = _sessionState.value.activeEndpoint.id
+        val client = currentClient(deviceId) ?: return
+        scope.launch(ioDispatcher) {
+            refreshRemotePlayback(client, null, deviceId)
+            refreshRemoteQueue(client, null, deviceId)
         }
     }
 
@@ -508,6 +778,10 @@ class PlaybackSessionManager(
         remoteObservationGeneration.incrementAndGet()
         ui9ConfirmationBinding.clear()
         _pendingQueueConfirmation.value = null
+        remoteSnapshotBarrier.incrementAndGet()
+        boundRemoteDeviceId = null
+        homeRenewalJob?.cancel()
+        homeRenewalJob = null
         eventJob?.cancel()
         eventJob = null
         eventClient?.disconnect()
@@ -544,6 +818,21 @@ class PlaybackSessionManager(
             isPlaying = fields.playing == true && observed.active != null, position = observed.position, duration = observed.duration,
             remoteVolume = dto.effectiveVolume, queue = tracks, queueIndex = observed.index,
             ui9QueueRevision = queueDto?.ui9Revision?.takeIf { it.valid() && it.trackIds == tracks.map { row -> row.id } },
+            // Mega Wave queue-instance identity, kept alongside the UI9 revision.
+            queueItemIds = queueDto?.effectiveItemIds ?: _sessionState.value.queueItemIds,
+            remoteQueueVersion = queueDto?.queueVersion ?: _sessionState.value.remoteQueueVersion,
+            remoteQueueVersionKnown = queueDto != null || _sessionState.value.remoteQueueVersionKnown,
+            remoteQueueId = queueDto?.queueId?.ifBlank { _sessionState.value.remoteQueueId }
+                ?: _sessionState.value.remoteQueueId,
+            remoteServerBootId = dto.serverBootId.ifBlank {
+                queueDto?.serverBootId.orEmpty()
+            }.ifBlank { _sessionState.value.remoteServerBootId },
+            remoteMuted = dto.effectiveMuted,
+            remotePreviousVolume = dto.previousVolume,
+            queueDegraded = queueDto?.queueDegraded ?: _sessionState.value.queueDegraded,
+            queueDegradedReason = queueDto?.queueDegradedReason ?: _sessionState.value.queueDegradedReason,
+            remotePlaybackGeneration = dto.generationId,
+            remoteLifecycle = dto.lifecycle,
             // Unknown fields cannot become a fresh confirmation or erase a prior observation.
             repeatMode = fields.repeat ?: _sessionState.value.repeatMode,
             shuffleMode = fields.value(UI9HostField.SHUFFLE) ?: _sessionState.value.shuffleMode, isRemoteActive = true,
@@ -773,7 +1062,7 @@ class PlaybackSessionManager(
             return true
         }
         val endpoint = displayed.activeEndpoint
-        val client = connectionManager.getClient(endpoint.id)
+        val client = currentClient(endpoint.id)
         if (!isRemotePlaybackHost || client == null || !revision.valid() || revision.trackIds != displayed.queue.map { it.id }) {
             _sessionState.value = displayed.copy(statusMessage = "La revisión de cola no es verificable; orden no enviada")
             return true
@@ -901,7 +1190,9 @@ class PlaybackSessionManager(
         }
         org.michimusic.player.PlayerDependencies.stopPcmStreaming()
         val finalMetrics = rtpAudioSender.getMetrics()
+        stopRtpWifiLease()
         rtpAudioSender.stop()
+        activeRtpSenderGeneration = 0L
         val activeEp = _sessionState.value.activeEndpoint
         if (activeEp.type == EndpointType.STREAM_RECEIVER || activeEp.capabilities.contains("AUDIO_OUTPUT")) {
             val client = connectionManager.getClient(activeEp.id)
@@ -1107,6 +1398,8 @@ class PlaybackSessionManager(
                             )
                         }.getOrElse { Result.failure(it) }
 
+                        // A slow pause of A must not transfer the phone queue after B was selected.
+                        if (!currentTransfer()) return@launch
                         if (patchResult.isFailure) {
                             onResult(false, "No se pudo pausar el receptor Michi Stream")
                             return@launch
@@ -1116,6 +1409,7 @@ class PlaybackSessionManager(
                             client.sendPlaybackCommand("pause")
                         }.getOrElse { Result.failure(it) }
 
+                        if (!currentTransfer()) return@launch
                         if (pauseResult.isFailure) {
                             onResult(false, "No se pudo pausar la reproducción en ${prevEndpoint.name}")
                             return@launch
@@ -1165,7 +1459,9 @@ class PlaybackSessionManager(
                 scope.launch(ioDispatcher) {
                     prevClient?.deleteReceiverLiteSession(prevTok)
                 }
+                stopRtpWifiLease()
                 rtpAudioSender.stop()
+                activeRtpSenderGeneration = 0L
                 activeReceiverSessionId = null
                 activeReceiverSessionToken = null
                 activeReceiverEffective = null
@@ -1263,8 +1559,10 @@ class PlaybackSessionManager(
                     activeReceiverSessionToken = sessionResp.sessionToken
                     activeReceiverEffective = sessionResp.effective
                     currentReceiverSequence = 1L
+                    beginRtpWifiLease(target.id, sessionResp.sessionId)
 
                     // 2. Only once RTP is active, start PCM tap
+                    val pcmSenderGeneration = activeRtpSenderGeneration
                     org.michimusic.player.PlayerDependencies.startPcmStreaming(
                         listener = rtpAudioSender.capturePcmSink(),
                         sessionToken = sessionResp.sessionToken,
@@ -1984,6 +2282,16 @@ class PlaybackSessionManager(
             ?: org.michimusic.player.UI9LocalControlResult.REJECTED
     }
 
+    /** Only a direct UI action may clear the USB output-recovery latch. */
+    fun playFromUserGesture() {
+        if (_sessionState.value.isRemoteActive) {
+            play()
+        } else if (audioController?.playFromUserGesture() != true) {
+            _sessionState.value = _sessionState.value.copy(
+                statusMessage = "No se pudo reanudar. Selecciona una salida de audio disponible.")
+        }
+    }
+
     fun playPause() {
         if (isRemotePlaybackHost) {
             enqueueHostTransport(UI9HostAction.TOGGLE_PLAY)
@@ -2229,11 +2537,27 @@ class PlaybackSessionManager(
             if (index !in state.queue.indices) return
             val targetEndpoint = state.activeEndpoint
             val selectedId = state.queue[index].id
-            val client = connectionManager.getClient(targetEndpoint.id)
+            val client = currentClient(targetEndpoint.id)
             val expected = state.queue.map(::ui9ActionIdentity)
             val revision = state.ui9QueueRevision
             if (revision == null) {
-                _sessionState.value = state.copy(statusMessage = "Este host no ofrece identidad y revisión de cola; salto no enviado")
+                // Mega Wave compatibility: a host without a UI9 revision may still
+                // expose stable queue-item instances. Never use the legacy index.
+                val itemId = state.queueItemIds.getOrNull(index)
+                if (itemId.isNullOrBlank()) {
+                    _sessionState.value = state.copy(
+                        lastRemoteCommand = RemoteCommandRecord(
+                            endpointId = targetEndpoint.id,
+                            epoch = _sessionEpoch.get(),
+                            action = "jump_queue_index",
+                            param = index.toString(),
+                            status = RemoteCommandStatus.UNSUPPORTED,
+                            resultMessage = "El host no informa un queue_item_id estable; no se usa el índice legado",
+                        ),
+                    )
+                } else {
+                    skipToQueueItem(itemId, selectedId)
+                }
                 return
             }
             fun matches(actual: List<UI9ActionIdentity>): Boolean =
@@ -2360,7 +2684,29 @@ class PlaybackSessionManager(
         }
         val ex = result?.exceptionOrNull()
         val msg = ex?.message ?: "Comando rechazado por el endpoint"
+        if (ex is LinkException.Unauthorized) {
+            // Controlled single-flight reauth; the failed mutation is not
+            // replayed because its outcome is unknown.
+            recoverHomeAfterUnauthorized(_sessionState.value.activeEndpoint.id)
+            return RemoteCommandStatus.REJECTED to
+                "La sesión Home expiró o el servidor reinició; se está reautenticando. Revisá el estado antes de repetir la acción."
+        }
+        if (ex is LinkException.QueueDegraded) {
+            refreshRemoteSnapshotNow()
+            return RemoteCommandStatus.REJECTED to
+                (msg + " · reconciliá la cola antes de volver a intentar")
+        }
         return when {
+            ex is LinkException.ServerBootMismatch ||
+            ex is LinkException.QueueIdMismatch ||
+            ex is LinkException.QueueVersionConflict -> {
+                refreshRemoteSnapshotNow()
+                RemoteCommandStatus.CONFLICT to (msg + " · actualizá la cola antes de reintentar")
+            }
+            ex is LinkException.QueueItemNotFound ||
+            ex is LinkException.ConflictingSelectors -> {
+                RemoteCommandStatus.REJECTED to msg
+            }
             ex is java.net.SocketTimeoutException ||
             ex is java.util.concurrent.TimeoutException ||
             msg.contains("timeout", ignoreCase = true) -> {
@@ -2373,6 +2719,256 @@ class PlaybackSessionManager(
             }
             else -> {
                 RemoteCommandStatus.REJECTED to msg
+            }
+        }
+    }
+
+    fun setRemoteVolume(volume: Int) {
+        if (volume !in 0..100) return
+        val activeEp = _sessionState.value.activeEndpoint
+        if (activeEp.isLocal) return
+        val client = currentClient(activeEp.id) ?: return
+        val opEpoch = _sessionEpoch.get()
+        scope.launch(ioDispatcher) {
+            val result = client.sendSetVolume(volume)
+            if (opEpoch != _sessionEpoch.get() ||
+                _sessionState.value.activeEndpoint.id != activeEp.id
+            ) return@launch
+            if (result.isSuccess) {
+                _sessionState.value = _sessionState.value.copy(
+                    remoteVolume = volume,
+                    statusMessage = null,
+                )
+            } else {
+                val errMsg = result.exceptionOrNull()?.message ?: "Cliente remoto no conectado"
+                _sessionState.value = _sessionState.value.copy(
+                    statusMessage = "Error al enviar volume: $errMsg",
+                )
+            }
+        }
+    }
+
+    fun removeQueueItem(itemId: String, expectedTrackId: String) {
+        if (!isRemotePlaybackHost) return
+        val targetEndpoint = _sessionState.value.activeEndpoint
+        val gesture = _sessionState.value
+        val opEpoch = _sessionEpoch.get()
+        val expectedVersion = gesture.remoteQueueVersion.takeIf { gesture.remoteQueueVersionKnown }
+        val capturedQueueId = gesture.remoteQueueId.ifBlank { null }
+        val capturedBootId = gesture.remoteServerBootId.ifBlank { null }
+        val cmd = RemoteCommandRecord(
+            endpointId = targetEndpoint.id,
+            epoch = opEpoch,
+            action = "remove_queue_item",
+            param = itemId,
+            status = RemoteCommandStatus.PENDING,
+            serverMichiId = registry.getDevice(targetEndpoint.id)?.effectiveMichiId,
+            queueId = capturedQueueId,
+            expectedQueueVersion = expectedVersion,
+            serverBootId = capturedBootId,
+            expectedTrackId = expectedTrackId,
+            sessionGeneration = opEpoch,
+        )
+        _sessionState.value = _sessionState.value.copy(lastRemoteCommand = cmd)
+        scope.launch {
+            val client = currentClient(targetEndpoint.id)
+            val snapshot = client?.getQueue()?.getOrNull()
+            if (snapshot == null || snapshot.queueDegraded || !snapshot.hasStableItemIds()) {
+                _sessionState.value = _sessionState.value.copy(
+                    lastRemoteCommand = cmd.copy(
+                        status = RemoteCommandStatus.UNSUPPORTED,
+                        resultMessage = when {
+                            snapshot == null -> "No se pudo leer la cola remota; no se eliminó nada"
+                            snapshot.queueDegraded -> "Cola remota degradada; no se eliminó nada"
+                            else -> "El servidor no informa IDs únicos de elemento; no se eliminó nada"
+                        },
+                    ),
+                )
+                return@launch
+            }
+            val index = snapshot.itemIds.indexOf(itemId)
+            val observedTrackId = snapshot.effectiveTracks.getOrNull(index)?.trackId
+            val gestureUnchanged = (gesture.queueItemIds.isEmpty() ||
+                snapshot.itemIds == gesture.queueItemIds) &&
+                (!gesture.remoteQueueVersionKnown ||
+                    snapshot.queueVersion == gesture.remoteQueueVersion) &&
+                (capturedQueueId == null || snapshot.queueId == capturedQueueId)
+            if (!gestureUnchanged || index < 0 || observedTrackId != expectedTrackId ||
+                snapshot.itemIds.count { it == itemId } != 1) {
+                _sessionState.value = _sessionState.value.copy(
+                    lastRemoteCommand = cmd.copy(
+                        status = RemoteCommandStatus.CONFLICT,
+                        resultMessage = "La cola remota ya no contiene esa instancia; no se eliminó nada",
+                    ),
+                )
+                return@launch
+            }
+            val result = client.removeQueueItem(
+                queueItemId = itemId,
+                queueId = capturedQueueId,
+                expectedQueueVersion = expectedVersion,
+                serverBootId = capturedBootId,
+            )
+            if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != targetEndpoint.id) return@launch
+            val outcome = if (result.isSuccess) {
+                val fresh = client.getQueue().getOrNull()
+                if (fresh == null) {
+                    cmd.copy(
+                        status = RemoteCommandStatus.UNKNOWN_OUTCOME,
+                        epoch = opEpoch,
+                        resultMessage = "El host aceptó el borrado pero no se pudo releer la cola",
+                    )
+                } else {
+                    val tracks = fresh.effectiveTracks.map { it.toDomainTrack(_sessionState.value.activeEndpoint.id) }
+                    _sessionState.value = _sessionState.value.copy(
+                        queue = tracks,
+                        queueIndex = fresh.currentIndex,
+                        queueItemIds = fresh.itemIds,
+                        remoteQueueVersion = fresh.queueVersion,
+                        queueDegraded = fresh.queueDegraded,
+                        queueDegradedReason = fresh.queueDegradedReason,
+                    )
+                    if (itemId !in fresh.itemIds) {
+                        cmd.copy(status = RemoteCommandStatus.CONFIRMED, epoch = opEpoch)
+                    } else {
+                        cmd.copy(
+                            status = RemoteCommandStatus.CONFLICT,
+                            epoch = opEpoch,
+                            resultMessage = "El host respondió OK pero la instancia sigue en la cola",
+                        )
+                    }
+                }
+            } else {
+                val (failure, reason) = resolveFailureStatus(client, result)
+                cmd.copy(status = failure, epoch = opEpoch, resultMessage = reason)
+            }
+            if (_sessionState.value.activeEndpoint.id == targetEndpoint.id && opEpoch == _sessionEpoch.get()) {
+                _sessionState.value = _sessionState.value.copy(lastRemoteCommand = outcome)
+            }
+        }
+    }
+
+    fun skipToQueueItem(itemId: String, expectedTrackId: String) {
+        if (!isRemotePlaybackHost) return
+        val state = _sessionState.value
+        val targetEndpoint = state.activeEndpoint
+        if (itemId.isBlank() || expectedTrackId.isBlank()) return
+        if (state.queueItemIds.count { it == itemId } != 1) {
+            _sessionState.value = state.copy(
+                lastRemoteCommand = RemoteCommandRecord(
+                    endpointId = targetEndpoint.id,
+                    epoch = _sessionEpoch.get(),
+                    action = "jump_queue_item",
+                    param = itemId,
+                    status = RemoteCommandStatus.CONFLICT,
+                    resultMessage = "El elemento ya no pertenece a esta cola; no se saltó",
+                ),
+            )
+            return
+        }
+        val opEpoch = _sessionEpoch.get()
+        if (state.lastRemoteCommand?.let {
+                it.endpointId == targetEndpoint.id && it.status == RemoteCommandStatus.PENDING
+            } == true) return
+        val expectedVersion = state.remoteQueueVersion.takeIf { state.remoteQueueVersionKnown }
+        val capturedQueueId = state.remoteQueueId.ifBlank { null }
+        val capturedBootId = state.remoteServerBootId.ifBlank { null }
+        val capturedServerId = registry.getDevice(targetEndpoint.id)?.effectiveMichiId
+            ?.takeIf { it.isNotBlank() }
+        val cmd = RemoteCommandRecord(
+            endpointId = targetEndpoint.id,
+            epoch = opEpoch,
+            action = "jump_queue_item",
+            param = itemId,
+            status = RemoteCommandStatus.PENDING,
+            serverMichiId = capturedServerId,
+            queueId = capturedQueueId,
+            expectedQueueVersion = expectedVersion,
+            serverBootId = capturedBootId,
+            expectedTrackId = expectedTrackId,
+            sessionGeneration = opEpoch,
+        )
+        _sessionState.value = state.copy(lastRemoteCommand = cmd)
+        scope.launch {
+            fun stillCurrent(): Boolean = opEpoch == _sessionEpoch.get() &&
+                _sessionState.value.activeEndpoint.id == targetEndpoint.id &&
+                _sessionState.value.lastRemoteCommand?.commandId == cmd.commandId
+            if (!stillCurrent()) return@launch
+            val client = currentClient(targetEndpoint.id)
+            val result = client?.jumpQueueToItem(
+                itemId = itemId,
+                expectedQueueVersion = expectedVersion,
+                queueId = capturedQueueId,
+                serverBootId = capturedBootId,
+            )
+            if (!stillCurrent()) return@launch
+            val outcome = if (result?.isSuccess == true) {
+                val observed = runCatching { client?.getQueue()?.getOrNull() }.getOrNull()
+                if (!stillCurrent()) return@launch
+                if (observed == null) {
+                    cmd.copy(
+                        status = RemoteCommandStatus.ACCEPTED,
+                        epoch = opEpoch,
+                        resultMessage = "Salto aceptado; no se pudo confirmar la instancia remota",
+                    )
+                } else {
+                    val tracks = observed.effectiveTracks.map { it.toDomainTrack(_sessionState.value.activeEndpoint.id) }
+                    val observedIndex = observed.currentIndex.takeIf { it in tracks.indices } ?: -1
+                    _sessionState.value = _sessionState.value.copy(
+                        queue = tracks,
+                        queueIndex = observedIndex,
+                        queueItemIds = observed.itemIds,
+                        remoteQueueVersion = observed.queueVersion,
+                        queueDegraded = observed.queueDegraded,
+                        queueDegradedReason = observed.queueDegradedReason,
+                        currentTrack = tracks.getOrNull(observedIndex),
+                    )
+                    val observedItem = observed.itemIds.getOrNull(observedIndex)
+                    val observedTrack = tracks.getOrNull(observedIndex)?.id
+                    if (observedItem == itemId && observedTrack == expectedTrackId) {
+                        cmd.copy(status = RemoteCommandStatus.CONFIRMED, epoch = opEpoch)
+                    } else {
+                        cmd.copy(
+                            status = RemoteCommandStatus.CONFLICT,
+                            epoch = opEpoch,
+                            resultMessage = "El host informó otra instancia; la cola observada reemplazó el snapshot",
+                        )
+                    }
+                }
+            } else {
+                val (failure, reason) = resolveFailureStatus(client, result)
+                cmd.copy(status = failure, epoch = opEpoch, resultMessage = reason)
+            }
+            if (stillCurrent()) {
+                _sessionState.value = _sessionState.value.copy(lastRemoteCommand = outcome)
+            }
+        }
+    }
+
+    fun reconcileRemoteQueue() {
+        if (!isRemoteSelected || !isRemotePlaybackHost) return
+        val deviceId = _sessionState.value.activeEndpoint.id
+        val client = currentClient(deviceId) ?: return
+        val epoch = _sessionEpoch.get()
+        scope.launch(ioDispatcher) {
+            val result = client.reconcileQueue()
+            if (epoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != deviceId) return@launch
+            if (result.isSuccess) {
+                refreshRemotePlayback(client, null, deviceId)
+                refreshRemoteQueue(client, null, deviceId)
+            } else {
+                val message = result.exceptionOrNull()?.message ?: "El host rechazó la reconciliación"
+                withContext(Dispatchers.Main) {
+                    _sessionState.value = _sessionState.value.copy(
+                        lastRemoteCommand = RemoteCommandRecord(
+                            endpointId = deviceId,
+                            epoch = epoch,
+                            action = "reconcile_queue",
+                            status = RemoteCommandStatus.REJECTED,
+                            resultMessage = message,
+                        ),
+                    )
+                }
             }
         }
     }
@@ -2538,6 +3134,30 @@ class PlaybackSessionManager(
         // No suspending work or owner-routing branch occurs between gate and command.
         localController.playQueue(tracks.toList(), startIndex)
         return true
+    }
+
+    /** Local-only CUE session dispatch. Never routes virtual clips to Michi Stream
+     * or borrows stale local authority during a pending handoff.
+     * The UI/library must supply separately authorized physical Track rows.
+     */
+    fun playCueProgram(
+        cueText: String, verifiedLocalFiles: Map<String, Track>, startIndex: Int = 0,
+    ): Boolean {
+        val state = _sessionState.value
+        val output = org.michimusic.player.PlayerDependencies.outputAuthority.value
+        val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
+        val stable = state.handoffState == HandoffState.IDLE ||
+            state.handoffState == HandoffState.LOCAL_PLAYING
+        if (!intent.localAllowed || intent.pending || isRemoteSelected ||
+            !org.michimusic.core.intelligence.MichiLocalPlaybackGate.permits(
+                state.activeEndpoint.id, state.activeEndpoint.isLocal,
+                state.isRemoteActive, stable,
+            ) || output.endpointId != "local_phone" || !output.isLocal) return false
+        val result = audioController?.playCueProgram(
+            cueText, verifiedLocalFiles, startIndex,
+        ) == true
+        if (result) intelligenceTickets.cancel()
+        return result
     }
 
     fun playQueue(
@@ -3461,6 +4081,104 @@ class PlaybackSessionManager(
         }
     }
 
+    fun moveQueueItem(itemId: String, direction: Int) {
+        if (!isRemotePlaybackHost) return
+        if (direction !in -1..1) return
+        val targetEndpoint = _sessionState.value.activeEndpoint
+        val gesture = _sessionState.value
+        val opEpoch = _sessionEpoch.get()
+        val capturedQueueId = gesture.remoteQueueId.ifBlank { null }
+        val expectedVersion = gesture.remoteQueueVersion.takeIf { gesture.remoteQueueVersionKnown }
+        val capturedBootId = gesture.remoteServerBootId.ifBlank { null }
+        val cmd = RemoteCommandRecord(
+            endpointId = targetEndpoint.id,
+            epoch = opEpoch,
+            action = "reorder_queue",
+            param = "$itemId:${if (direction < 0) "up" else "down"}",
+            status = RemoteCommandStatus.PENDING,
+            serverMichiId = registry.getDevice(targetEndpoint.id)?.effectiveMichiId,
+            queueId = capturedQueueId,
+            expectedQueueVersion = expectedVersion,
+            serverBootId = capturedBootId,
+            sessionGeneration = opEpoch,
+        )
+        _sessionState.value = _sessionState.value.copy(lastRemoteCommand = cmd)
+        scope.launch {
+            val client = currentClient(targetEndpoint.id)
+            val snapshot = client?.getQueue()?.getOrNull()
+            if (snapshot == null || snapshot.queueDegraded || !snapshot.hasStableItemIds()) {
+                _sessionState.value = _sessionState.value.copy(
+                    lastRemoteCommand = cmd.copy(
+                        status = RemoteCommandStatus.UNSUPPORTED,
+                        resultMessage = "La cola remota no expone IDs de elemento estables; no se reordenó",
+                    ),
+                )
+                return@launch
+            }
+            val gestureUnchanged = (gesture.queueItemIds.isEmpty() ||
+                snapshot.itemIds == gesture.queueItemIds) &&
+                (expectedVersion == null || snapshot.queueVersion == expectedVersion) &&
+                (capturedQueueId == null || snapshot.queueId == capturedQueueId)
+            val from = snapshot.itemIds.indexOf(itemId)
+            val to = from + direction
+            if (!gestureUnchanged || from < 0 || to !in snapshot.itemIds.indices) {
+                _sessionState.value = _sessionState.value.copy(
+                    lastRemoteCommand = cmd.copy(
+                        status = RemoteCommandStatus.CONFLICT,
+                        resultMessage = "La instancia ya no está en esa posición; no se reordenó",
+                    ),
+                )
+                return@launch
+            }
+            val order = snapshot.itemIds.toMutableList().apply {
+                val moved = removeAt(from)
+                add(to, moved)
+            }
+            val result = client.reorderQueueItems(
+                order,
+                queueId = capturedQueueId ?: snapshot.queueId.ifBlank { null },
+                expectedQueueVersion = expectedVersion,
+                serverBootId = capturedBootId,
+            )
+            if (opEpoch != _sessionEpoch.get() || _sessionState.value.activeEndpoint.id != targetEndpoint.id) return@launch
+            val outcome = if (result.isSuccess) {
+                val fresh = client.getQueue().getOrNull()
+                if (fresh == null) {
+                    cmd.copy(
+                        status = RemoteCommandStatus.UNKNOWN_OUTCOME,
+                        epoch = opEpoch,
+                        resultMessage = "El host aceptó el reorden pero no se pudo releer la cola",
+                    )
+                } else {
+                    val tracks = fresh.effectiveTracks.map { it.toDomainTrack(_sessionState.value.activeEndpoint.id) }
+                    _sessionState.value = _sessionState.value.copy(
+                        queue = tracks,
+                        queueIndex = fresh.currentIndex,
+                        queueItemIds = fresh.itemIds,
+                        remoteQueueVersion = fresh.queueVersion,
+                        queueDegraded = fresh.queueDegraded,
+                        queueDegradedReason = fresh.queueDegradedReason,
+                    )
+                    if (fresh.itemIds == order) {
+                        cmd.copy(status = RemoteCommandStatus.CONFIRMED, epoch = opEpoch)
+                    } else {
+                        cmd.copy(
+                            status = RemoteCommandStatus.CONFLICT,
+                            epoch = opEpoch,
+                            resultMessage = "El host respondió OK pero la secuencia observada difiere",
+                        )
+                    }
+                }
+            } else {
+                val (failure, reason) = resolveFailureStatus(client, result)
+                cmd.copy(status = failure, epoch = opEpoch, resultMessage = reason)
+            }
+            if (_sessionState.value.activeEndpoint.id == targetEndpoint.id && opEpoch == _sessionEpoch.get()) {
+                _sessionState.value = _sessionState.value.copy(lastRemoteCommand = outcome)
+            }
+        }
+    }
+
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         if (isRemotePlaybackHost) {
             val targetEndpoint = _sessionState.value.activeEndpoint
@@ -3819,6 +4537,55 @@ class PlaybackSessionManager(
     }
 
     fun getRtpMetrics(): org.michimusic.link.rtp.RtpMetrics = rtpAudioSender.getMetrics()
+
+    /** Active RTP sender is the sole lease authority, never remote-control host or local PCM. */
+    private fun beginRtpWifiLease(endpointId: String, sessionId: String) {
+        if (!rtpWifiLease.hasAndroidContext || sessionId.isBlank()) return
+        val generation = activeRtpSenderGeneration.takeIf { it > 0L } ?: return
+        val binding = RtpLeaseBinding(sessionId, generation, _sessionEpoch.get(), endpointId)
+        val revision = rtpWifiLeaseRevision.incrementAndGet()
+        rtpWifiMonitorJob?.cancel()
+        rtpWifiLease.begin(binding)
+        rtpWifiMonitorJob = scope.launch {
+            try {
+                // A handshake can finish before the activeEndpoint StateFlow is committed.
+                delay(250L)
+                while (isActive && rtpWifiLeaseRevision.get() == revision) {
+                    val state = _sessionState.value
+                    val stillCurrent = isRemoteSelected && state.isRemoteActive &&
+                        (state.activeEndpoint.type == EndpointType.STREAM_RECEIVER ||
+                            "AUDIO_OUTPUT" in state.activeEndpoint.capabilities) &&
+                        state.activeEndpoint.id == endpointId &&
+                        _sessionEpoch.get() == binding.ownerEpoch &&
+                        activeReceiverSessionId == sessionId &&
+                        activeRtpSenderGeneration == generation && rtpAudioSender.isActive
+                    val outcome = rtpWifiLease.tick(binding.takeIf { stillCurrent },
+                        sending = stillCurrent, playing = audioController?.state?.value?.isPlaying == true)
+                    if (outcome == RtpLeaseResult.NETWORK_CHANGED_REQUIRES_SAFE_PAUSE ||
+                        outcome == RtpLeaseResult.NETWORK_OUTAGE_REQUIRES_SAFE_PAUSE) {
+                        // No transparent rebind: the receiver's prior UDP 5-tuple is obsolete.
+                        if (stillCurrent) selectLocalEndpoint(
+                            intent = PlaybackTransitionIntent.NETWORK_LOST,
+                            reason = StreamErrorReason.NETWORK_LOST,
+                            message = "La red RTP cambió; sesión pausada para evitar doble audio",
+                            resumePlayback = false)
+                        break
+                    }
+                    if (!stillCurrent) break
+                    delay(1_000L)
+                }
+            } finally {
+                if (rtpWifiLeaseRevision.get() == revision) rtpWifiLease.end()
+            }
+        }
+    }
+
+    private fun stopRtpWifiLease() {
+        rtpWifiLeaseRevision.incrementAndGet()
+        rtpWifiMonitorJob?.cancel()
+        rtpWifiMonitorJob = null
+        rtpWifiLease.end()
+    }
 }
 
 private fun org.michimusic.link.dto.QueueTrackDto.toDomainTrack(sourceId: String = ""): Track {

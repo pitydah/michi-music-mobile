@@ -5,6 +5,7 @@ import androidx.media3.common.audio.AudioProcessor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -35,9 +36,10 @@ class HeadphonePeqReceiptIntegrationTest {
         val first=p.currentRenderReceipt()!!
         p.setProfile(peqPresetBands("Voice"), true, gate)
         assertNull(p.currentRenderReceipt())
-        send(p)
+        // The new bank crossfades for ~5 ms; one 128-frame buffer is still transitioning.
+        send(p, frames = 512)
         val second=p.currentRenderReceipt()!!
-        assertEquals(128L,second.processedFrames)
+        assertTrue(second.processedFrames > 0L)
         assertEquals(first.revision+1L,second.revision)
     }
     @Test fun revokedRouteImmediatelyInvalidatesObservedReceipt() {

@@ -1110,7 +1110,7 @@ class PlaybackSessionManagerTest {
         // 4. moveQueueItem
         manager.moveQueueItem(0, 1)
         testDispatcher.scheduler.advanceUntilIdle()
-        coVerify(exactly = 0) { linkClient.reorderQueue(org.michimusic.link.dto.QueueReorderRequest(fromIndex = 0, toIndex = 1)) }
+        coVerify(exactly = 0) { linkClient.reorderQueue(org.michimusic.link.dto.QueueReorderRequest(itemIds = emptyList())) }
         verify(exactly = 0) { audioController.moveQueueItem(any(), any()) }
 
         // 5. playQueue in Remote Mode with Remote-playable track:

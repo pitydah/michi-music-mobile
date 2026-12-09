@@ -170,6 +170,9 @@ dependencies {
     implementation(project(":core"))
     implementation(project(":data"))
     implementation(project(":player"))
+    // MW Signal Truth surfaces (C constants, ReplayGain processor causal readback)
+    // reference media3-common types across the module boundary.
+    implementation(libs.media3.common)
     implementation(project(":michi-link-client"))
     implementation(project(":aircat-transfer"))
     implementation(libs.security.crypto)

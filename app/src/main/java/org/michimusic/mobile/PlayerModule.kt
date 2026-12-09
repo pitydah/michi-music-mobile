@@ -42,9 +42,10 @@ val playerModule = module {
             connectionManager = get(),
             linkDiscovery = get(),
             registry = get(),
-            homeTrust = get(),
-            homeSession = get(),
-            homeEndpointRebinder = get(),
+            homeTrust = getOrNull(),
+            homeSession = getOrNull(),
+            homeEndpointRebinder = getOrNull(),
+            rtpAndroidContext = androidContext(),
         ).also { it.startDeviceObservation() }
     }
 }

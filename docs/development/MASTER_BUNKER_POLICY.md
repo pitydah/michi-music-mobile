@@ -42,9 +42,9 @@ Before editing, verify whether another agent is modifying `master`. Coordinate t
 
 Standing authorization for repository reads, audits, implementation, justified refactors, tests, builds, authorized integrations, commits, pushes, CI monitoring, CI fixes, documentation updates, APK candidates, and backlog continuation. Only actions outside scope, destructive operations, unavailable permissions, or external production changes need human intervention.
 
-## Mega Wave exception
+## Mega Wave integration (owner-authorized 2026-12-08)
 
-`feat/mega-wave-integration`, `feat/mega-wave-r28.18-baseline`, PR #35, and the R28.18 snapshot are excluded until separate owner authorization. Never merge, cherry-pick, copy exclusive files, or incorporate them indirectly.
+`feat/mega-wave-integration` (`50e046ac`), `feat/mega-wave-r28.18-baseline` (`fa1497f4`), PR #35, and the R28.18 snapshot are **authorized for integration into `master`** by explicit owner instruction dated 2026-12-08. Integrate through reviewed commits, verify complete preservation of every legitimate local change, and retire the two Mega Wave branches only after that preservation is demonstrated. Preserve the historical references (APK 990 and backup tags) and never rewrite published history.
 
 ## Protected workstreams
 

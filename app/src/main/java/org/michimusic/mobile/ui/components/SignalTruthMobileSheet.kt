@@ -57,6 +57,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import org.koin.compose.koinInject
 import org.michimusic.core.models.AudioSignalObservation
+import org.michimusic.core.models.SignalTruthRuntimeEvidenceGate
+import org.michimusic.player.PlayerDependencies
 import org.michimusic.core.models.SignalEvidenceType
 import org.michimusic.core.models.Track
 import org.michimusic.mobile.playback.PlaybackEndpoint
@@ -68,8 +70,10 @@ import org.michimusic.mobile.playback.SignalStageUi
 import org.michimusic.mobile.playback.SignalTruthEvidencePolicy
 import org.michimusic.mobile.playback.SignalTruthChainPresentation
 import org.michimusic.mobile.playback.SignalTruthGraphProjector
+import org.michimusic.mobile.playback.SignalTruthFourAxisProjector
 import org.michimusic.mobile.playback.SignalTruthOwnerPolicy
 import org.michimusic.mobile.playback.SignalTruthResolver
+import org.michimusic.mobile.ui.components.wave2.Wave2SignalTruthBackendSection
 import org.michimusic.mobile.ui.components.premium.AeroFloatingSurface
 import org.michimusic.mobile.ui.theme.AeroGraphite
 import org.michimusic.mobile.ui.theme.LocalVisualPreferences
@@ -85,7 +89,8 @@ import org.michimusic.player.UsbDacManager
 
 /** One coherent sender-side sample, never a receiver or DAC acknowledgement. */
 private data class SenderSample(val sessionId: String? = null, val packets: Long = 0L,
-    val active: Boolean = false)
+    val active: Boolean = false, val generation: Long = 0L, val ssrc: Long? = null,
+    val senderReceipt: org.michimusic.core.models.SignalTruthReceipt? = null)
 
 /** Mobile-first inspector: real stages, one expanded stage, no playback side-effects.
  * DSP changes are delegated to the existing editor; mixer controls to UsbDacManager.
@@ -125,12 +130,27 @@ fun SignalTruthMobileSheet(
                 val liveId = streamManager.activeReceiverSessionId
                 val valid = session.isRemoteActive && session.activeEndpoint.id == activeEndpoint.id &&
                     streamManager.isStreamReceiver && !liveId.isNullOrBlank()
+                val generationBefore = streamManager.activeRtpSenderGeneration
+                val ssrcBefore = streamManager.activeReceiverRtpSsrc
                 val snapshot = if (valid) streamManager.getRtpMetrics() else null
                 // A sender rotation can occur during sampling. Reject mixed generations.
-                val sameSession = liveId == streamManager.activeReceiverSessionId
-                val active = valid && sameSession && snapshot?.isActive == true
-                senderSample = if (active) SenderSample(liveId, snapshot!!.packetsSent.coerceAtLeast(0L), true)
-                    else SenderSample()
+                val active = valid && org.michimusic.mobile.playback.SignalTruthRtpSenderReceipt
+                    .isBoundToActiveSender(
+                        liveId, streamManager.activeReceiverSessionId,
+                        generationBefore, streamManager.activeRtpSenderGeneration,
+                        ssrcBefore, streamManager.activeReceiverRtpSsrc, snapshot,
+                    )
+                val receipt = if (active) org.michimusic.mobile.playback.SignalTruthRtpSenderReceipt
+                    .verifiedSenderReceipt(
+                        destination, activeEndpoint.id,
+                        liveId, streamManager.activeReceiverSessionId,
+                        generationBefore, streamManager.activeRtpSenderGeneration,
+                        ssrcBefore, streamManager.activeReceiverRtpSsrc, snapshot,
+                        android.os.SystemClock.elapsedRealtime(),
+                    ) else null
+                senderSample = if (receipt != null) SenderSample(
+                    liveId, snapshot!!.packetsSent, true, generationBefore, ssrcBefore, receipt,
+                ) else SenderSample()
                 delay(1000L) // lifecycle cancellation stops polling when sheet closes
             }
         } else {
@@ -153,22 +173,46 @@ fun SignalTruthMobileSheet(
 
     // Do not join local player evidence with a different visible track. This
     // is a conservative guard, not a full library/queue/epoch transport receipt.
-    val safeObservation = SignalTruthOwnerPolicy.forVisibleTrack(
+    // Expire proofs even if StateFlow stops updating; this is not itself a producer receipt.
+    var evidenceNowMs by remember { mutableStateOf(android.os.SystemClock.elapsedRealtime()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            evidenceNowMs = android.os.SystemClock.elapsedRealtime()
+            delay(1000L)
+        }
+    }
+    // A new service transition invalidates stale PCM receipts immediately, including
+    // repeat-one A -> A where queueEntryId and trackId do not change.
+    val liveOccurrence by PlayerDependencies.playbackEvidenceOccurrence.collectAsStateWithLifecycle()
+    val ownerChecked = SignalTruthOwnerPolicy.forVisibleTrack(
         observation, currentTrack?.id?.toString(),
         usesLocalDecoder = destination != SignalDestination.REMOTE_HOST,
+        visibleSourceId = currentTrack?.sourceId,
     )
-    val provenanceItems = remember(safeObservation, activeEndpoint, currentTrack, isRemote) {
+    val safeObservation = SignalTruthRuntimeEvidenceGate.filterForVisibleQueue(
+        ownerChecked, evidenceNowMs, queueEntryId,
+        currentTrack?.id, currentTrack?.sourceId, liveOccurrence,
+    )
+    val provenanceItems = remember(safeObservation, activeEndpoint, currentTrack, isRemote, streamSelectedBySession) {
         SignalTruthResolver.resolveProvenance(safeObservation, activeEndpoint, currentTrack, isRemote,
             streamSelectedBySession)
     }
     // The queue entry/source/transport session disambiguate the UI expansion.
     // They are NOT independent receipts from the audio decoder or remote DAC.
+    val currentSenderSample = senderSample.takeIf { sample ->
+        sample.active && sample.senderReceipt != null &&
+            org.michimusic.core.models.SignalTruthEvidencePolicy.isObserved(
+                sample.senderReceipt, sample.senderReceipt.epoch, evidenceNowMs,
+            ) && sample.sessionId == streamManager?.activeReceiverSessionId &&
+            sample.generation > 0L && sample.generation == streamManager?.activeRtpSenderGeneration &&
+            sample.ssrc != null && sample.ssrc == streamManager?.activeReceiverRtpSsrc
+    } ?: SenderSample()
     val ownerKey = listOf(activeEndpoint.id, currentTrack?.source?.name ?: "unknown-source",
-        currentTrack?.id ?: "none", queueEntryId ?: "unknown-entry",
-        senderSample.sessionId ?: "no-rtp-session", observation.trackGeneration.toString(),
+        currentTrack?.sourceId ?: "unknown-owner", currentTrack?.id ?: "none", queueEntryId ?: "unknown-entry",
+        currentSenderSample.sessionId ?: "no-rtp-session", observation.trackGeneration.toString(),
         observation.audioTrackGeneration.toString(), observation.routeGeneration.toString())
         .joinToString("/")
-    val graph = remember(provenanceItems, safeObservation, destination, ownerKey, routeEvidence, usbConfirmed, senderSample) {
+    val graph = remember(provenanceItems, safeObservation, destination, ownerKey, routeEvidence, usbConfirmed, currentSenderSample) {
         SignalTruthGraphProjector.project(
             provenance = provenanceItems,
             observation = safeObservation,
@@ -178,9 +222,11 @@ fun SignalTruthMobileSheet(
             routeObserved = routeEvidence?.hasCurrentEvidence == true &&
                 safeObservation.outputObservedAtMs > 0L,
             canConfigureUsb = usbConfirmed,
-            rtpSenderSessionId = senderSample.sessionId,
-            rtpPacketsSent = senderSample.packets,
-            rtpSenderActive = senderSample.active,
+            rtpSenderSessionId = currentSenderSample.sessionId,
+            rtpPacketsSent = currentSenderSample.packets,
+            rtpSenderActive = currentSenderSample.active,
+            rtpSenderReceipt = currentSenderSample.senderReceipt,
+            nowElapsedMs = evidenceNowMs,
         )
     }
     // Technical explanations are progressive disclosure, not obstacles to changing a setting.
@@ -272,7 +318,29 @@ fun SignalTruthMobileSheet(
                 showTechnicalDetails = showTechnicalDetails,
                 onToggleTechnicalDetails = { showTechnicalDetails = !showTechnicalDetails },
                 usbManager = usbManager, routeStatus = routeStatus,
-                destination = destination, modifier = Modifier.fillMaxWidth())
+                destination = destination, modifier = Modifier.fillMaxWidth(),
+                fourAxis = SignalTruthFourAxisProjector.project(safeObservation, graph),
+                localDspStagePanel = if (destination == SignalDestination.LOCAL) {
+                    { SignalTruthDspStagePanel(queueEntryId, currentTrack?.id, currentTrack?.sourceId) }
+                } else null,
+                captureDiagnostic = if (destination == SignalDestination.LOCAL) {
+                    {
+                        val owner = PlayerDependencies.outputAuthority.value
+                        val live = PlayerDependencies.playbackEvidenceOccurrence.value
+                        val tracker = PlayerDependencies.signalTruthTracker
+                        if (!owner.isLocal || owner.endpointId != "local_phone" || tracker == null) {
+                            null
+                        } else {
+                            val snapshot = tracker.observation.value
+                            val report = org.michimusic.core.diagnostics.SignalTruthDiagnosticsExporter.createLocalReport(
+                                snapshot, android.os.SystemClock.elapsedRealtime(), queueEntryId,
+                                currentTrack?.id, currentTrack?.sourceId, live)
+                            report.takeIf { PlayerDependencies.outputAuthority.value == owner &&
+                                PlayerDependencies.playbackEvidenceOccurrence.value == live &&
+                                PlayerDependencies.signalTruthTracker === tracker }
+                        }
+                    }
+                } else null)
         }
             }
         }
@@ -355,8 +423,6 @@ private fun SignalTruthRouteOverview(
                         certainty,
                         color = OnSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -408,6 +474,9 @@ private fun SignalGraphList(
     routeStatus: AudioRouteStatus,
     destination: SignalDestination,
     modifier: Modifier = Modifier,
+    fourAxis: org.michimusic.mobile.playback.SignalTruthFourAxisSummary,
+    captureDiagnostic: (() -> String?)?,
+    localDspStagePanel: (@Composable () -> Unit)?,
 ) {
     val sections = remember(graph.nodes) { SignalTruthChainPresentation.sections(graph.nodes) }
     Column(
@@ -496,6 +565,19 @@ private fun SignalGraphList(
                     .testTag("signal_truth_technical_toggle")) {
                 Text(if (showTechnicalDetails) "Ocultar explicaciones técnicas"
                     else "¿Qué significan estos datos?")
+            }
+            if (showTechnicalDetails) {
+                // Technical four-axis explanation is a disclosure inside the one
+                // KILLCRITIC inspector, not a second route summary/visual path.
+                SignalTruthFourAxisPanel(fourAxis)
+            }
+            if (showTechnicalDetails && destination == SignalDestination.LOCAL) {
+                // Wave 2 probe is read-only and local; do not attribute Android
+                // USB/Bluetooth metadata to Michi Stream or a remote controller.
+                Wave2SignalTruthBackendSection(isLocal = true,
+                    modifier = Modifier.padding(top = 8.dp))
+                localDspStagePanel?.invoke()
+                captureDiagnostic?.let { SignalTruthDiagnosticsExportControls(it) }
             }
             if (showTechnicalDetails) {
                 Text("Observado: dato del motor local. Configurado: ajuste solicitado. " +

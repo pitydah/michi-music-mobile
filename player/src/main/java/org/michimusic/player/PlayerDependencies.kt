@@ -30,6 +30,82 @@ object PlayerDependencies {
     var headphoneProfileStore: HeadphoneProfileStore? = null
     @JvmStatic
     var headphonePeqProcessor: HeadphonePeqAudioProcessor? = null
+    @JvmStatic var crossfeedProcessor: org.michimusic.player.wave2.Wave2CrossfeedAudioProcessor? = null
+    private data class LocalDspBinding(val sessionId: String,
+        val processor: org.michimusic.player.wave2.Wave2LocalFloatDspAudioProcessor)
+    @Volatile private var localDspBinding: LocalDspBinding? = null
+    @Synchronized internal fun registerLocalDsp(sessionId: String,
+        processor: org.michimusic.player.wave2.Wave2LocalFloatDspAudioProcessor) {
+        localDspBinding?.processor?.setObservationActive(false)
+        localDspBinding = LocalDspBinding(sessionId, processor)
+    }
+    @Synchronized internal fun unregisterLocalDsp(sessionId: String) {
+        val current = localDspBinding ?: return
+        if (current.sessionId != sessionId) return
+        current.processor.setObservationActive(false)
+        localDspBinding = null
+    }
+    fun currentLocalDspQuantizationReceipt(): org.michimusic.player.wave2.Wave2LocalFloatDspAudioProcessor.QuantizationReceipt? {
+        val binding = localDspBinding ?: return null
+        val receipt = binding.processor.currentQuantizationReceipt() ?: return null
+        return receipt.takeIf { localDspBinding === binding && it.authority.sessionId == binding.sessionId &&
+            playbackEvidenceOccurrence.value.sessionId == binding.sessionId }
+    }
+    fun currentLocalDspCrossfeedReceipt(): org.michimusic.player.wave2.Wave2LocalFloatDspAudioProcessor.CrossfeedReceipt? {
+        val binding = localDspBinding ?: return null
+        val receipt = binding.processor.currentCrossfeedReceipt() ?: return null
+        return receipt.takeIf { localDspBinding === binding && it.authority.sessionId == binding.sessionId &&
+            playbackEvidenceOccurrence.value.sessionId == binding.sessionId }
+    }
+    fun currentLocalDspSrcReceipt(): org.michimusic.player.wave2.Wave2LocalFloatDspAudioProcessor.SrcReceipt? {
+        val binding = localDspBinding ?: return null
+        val receipt = binding.processor.currentSrcReceipt() ?: return null
+        return receipt.takeIf { localDspBinding === binding && it.authority.sessionId == binding.sessionId &&
+            playbackEvidenceOccurrence.value.sessionId == binding.sessionId }
+    }
+    private val playbackEvidenceOccurrenceState = MutableStateFlow(
+        org.michimusic.core.models.SignalTruthPlaybackOccurrence())
+    val playbackEvidenceOccurrence: kotlinx.coroutines.flow.StateFlow<
+        org.michimusic.core.models.SignalTruthPlaybackOccurrence> = playbackEvidenceOccurrenceState
+
+    private data class RendererPeriodBinding(val occurrence: org.michimusic.core.models.SignalTruthPlaybackOccurrence,
+        val period: org.michimusic.player.wave2.Wave2LocalFloatDspAudioProcessor.RendererPeriod)
+    @Volatile private var rendererPeriodBinding: RendererPeriodBinding? = null
+    @Synchronized internal fun publishRendererPeriod(occurrence: org.michimusic.core.models.SignalTruthPlaybackOccurrence,
+        periodId: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId) {
+        if (!occurrence.isBound || playbackEvidenceOccurrence.value != occurrence || periodId.isAd() || periodId.windowSequenceNumber < 0) return
+        rendererPeriodBinding = RendererPeriodBinding(occurrence,
+            org.michimusic.player.wave2.Wave2LocalFloatDspAudioProcessor.RendererPeriod(occurrence.sessionId, occurrence.mediaEpoch, periodId))
+    }
+    @Synchronized internal fun clearRendererPeriodIfOwned(sessionId: String) {
+        if (rendererPeriodBinding?.occurrence?.sessionId == sessionId) rendererPeriodBinding = null
+    }
+    internal fun captureRendererPeriod(sessionId: String): org.michimusic.player.wave2.Wave2LocalFloatDspAudioProcessor.RendererPeriod? {
+        val b = rendererPeriodBinding ?: return null
+        return b.period.takeIf { b.occurrence.sessionId == sessionId && playbackEvidenceOccurrence.value == b.occurrence && rendererPeriodBinding === b }
+    }
+
+    /** Called synchronously from the Media3 service transition callback. */
+    @JvmStatic fun publishPlaybackEvidenceOccurrence(
+        occurrence: org.michimusic.core.models.SignalTruthPlaybackOccurrence,
+    ) {
+        rendererPeriodBinding = null
+        playbackEvidenceOccurrenceState.value = occurrence
+        usbDacManager?.scheduleOwnedMixerReconciliation()
+    }
+
+    /** A closing service cannot clear a newer session's ownership token. */
+    @JvmStatic fun clearPlaybackEvidenceOccurrenceIfOwned(sessionId: String) {
+        if (sessionId.isBlank()) return
+        synchronized(playbackEvidenceOccurrenceState) {
+            if (playbackEvidenceOccurrenceState.value.sessionId == sessionId) {
+                clearRendererPeriodIfOwned(sessionId)
+                playbackEvidenceOccurrenceState.value =
+                    org.michimusic.core.models.SignalTruthPlaybackOccurrence()
+                usbDacManager?.scheduleOwnedMixerReconciliation()
+            }
+        }
+    }
     /** Playback-owner boundary. A new controller endpoint revokes local PEQ immediately. */
     data class OutputAuthority(val endpointId: String, val isLocal: Boolean, val revision: Long)
     private val authorityState = MutableStateFlow(OutputAuthority("local_phone", true, 0L))
@@ -38,6 +114,7 @@ object PlayerDependencies {
         val old = authorityState.value
         if (old.endpointId != endpointId || old.isLocal != isLocal) {
             authorityState.value = OutputAuthority(endpointId, isLocal, old.revision + 1L)
+            usbDacManager?.scheduleOwnedMixerReconciliation()
         }
     }
 
@@ -83,6 +160,10 @@ object PlayerDependencies {
         mockPcmFormatForTesting = null
         mockResumePcmStreamingResultForTesting = null
         signalTruthTracker = null
+        crossfeedProcessor = null
+        localDspBinding?.let { unregisterLocalDsp(it.sessionId) }
+        rendererPeriodBinding = null
+        playbackEvidenceOccurrenceState.value = org.michimusic.core.models.SignalTruthPlaybackOccurrence()
         audioModeManager = null
         rtpPcmAudioTap = null
     }

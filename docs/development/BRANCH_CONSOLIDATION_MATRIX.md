@@ -16,8 +16,8 @@ Updated 2026-12-08. Baseline `master` = `983a28c5b446bf9eb68f965bb25f5499e6114d9
 
 | Branch | SHA | Ahead | Behind | State |
 |---|---|---:|---:|---|
-| `feat/mega-wave-integration` | `50e046ac4915cf4ff57cbe30b312af5672e0796d` | 3 | 67 | EXCLUDED_MEGA_WAVE, untouched |
-| `feat/mega-wave-r28.18-baseline` | `fa1497f4fa197db50bd297e6cd2c93bc66a8a3c8` | 1 | 311 | EXCLUDED_MEGA_WAVE, untouched |
+| `feat/mega-wave-integration` | `50e046ac4915cf4ff57cbe30b312af5672e0796d` | 3 | 67 | AUTHORIZED_FOR_INTEGRATION, retire after preservation verified |
+| `feat/mega-wave-r28.18-baseline` | `fa1497f4fa197db50bd297e6cd2c93bc66a8a3c8` | 1 | 311 | AUTHORIZED_FOR_INTEGRATION, retire after preservation verified |
 | PR #35 | — | — | — | untouched |
 
 ## Local branches with exclusive commits
@@ -39,4 +39,4 @@ The remaining 36 remote branches audited on 2026-12-08 are ancestors of `master`
 
 ## Deletion policy
 
-No branch is deleted by this consolidation. Mega Wave branches remain untouched. Historical branches remain available for audit.
+No branch is deleted by this consolidation. Mega Wave branches are owner-authorized for integration (2026-12-08) and will be retired only after full preservation is verified. Historical branches remain available for audit.
