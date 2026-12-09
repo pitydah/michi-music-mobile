@@ -3775,15 +3775,37 @@ class PlaybackSessionManager(
                         return QueuePlaybackOutcome.Failed(opId, activeEp.id, finalTracks.size,
                             finalIndex, opEpoch, "$status: $reason")
                     }
-                    val message = if (installedSt?.effectiveState == "playing")
-                        "Cola transferida y reproducción confirmada por ${activeEp.name}"
-                    else "Cola transferida; ${activeEp.name} está en pausa y no confirma reproducción activa"
+                    // A transfer ACK and a pre-existing play state are not proof that the
+                    // requested queue/occurrence was installed. Legacy hosts still need an
+                    // exact readback before Play can be reported as confirmed.
+                    val legacyExact = installedQ != null && installedSt != null &&
+                        installedQ.effectiveTracks.size == finalTracks.size &&
+                        installedQ.effectiveTracks.map { it.trackId } == finalTracks.map { it.id } &&
+                        installedSt.queueIndex == finalIndex &&
+                        (installedSt.effectiveTrackId.isBlank() ||
+                            installedSt.effectiveTrackId == finalTracks[finalIndex].id)
+                    val playingConfirmed = installedSt?.effectiveState == "playing" && legacyExact
+                    val sizeMismatch = installedQ != null &&
+                        installedQ.effectiveTracks.size != finalTracks.size
+                    val trackMismatch = installedSt != null &&
+                        installedSt.effectiveTrackId.isNotBlank() &&
+                        installedSt.effectiveTrackId != finalTracks[finalIndex].id
+                    val message = when {
+                        playingConfirmed -> "Cola transferida y reproducción confirmada por ${activeEp.name}"
+                        sizeMismatch ->
+                            "Transferencia recibida; la longitud de cola no coincide con la solicitada. No se envió Play."
+                        trackMismatch ->
+                            "Transferencia recibida; la pista activa no coincide con pista solicitada. No se envió Play."
+                        installedSt?.effectiveState == "playing" ->
+                            "Cola transferida; la identidad de la cola o la pista activa no coincide con la solicitada. No se envió Play."
+                        else -> "Cola transferida; ${activeEp.name} está en pausa y no confirma reproducción activa"
+                    }
                     _sessionState.value = _sessionState.value.copy(
                         lastRemoteCommand = cmd.copy(
-                            status = if (installedSt?.effectiveState == "playing") RemoteCommandStatus.CONFIRMED
+                            status = if (playingConfirmed) RemoteCommandStatus.CONFIRMED
                                 else RemoteCommandStatus.ACCEPTED,
                             resultMessage = message), statusMessage = message)
-                    return if (installedSt?.effectiveState == "playing")
+                    return if (playingConfirmed)
                         QueuePlaybackOutcome.Confirmed(opId, activeEp.id, finalTracks.size, finalIndex, opEpoch, message)
                     else QueuePlaybackOutcome.Accepted(opId, activeEp.id, finalTracks.size, finalIndex, opEpoch, message)
                 }
