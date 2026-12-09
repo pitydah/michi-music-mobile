@@ -49,7 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.compose.koinInject
 import org.michimusic.player.AudioRouteStatus
 import org.michimusic.player.UsbDacManager
@@ -84,9 +84,9 @@ fun Wave2SignalTruthBackendSection(
     // Reuse the existing AudioTrack route observer: discovery != effective route.
     // The inspector is read-only and NEVER negotiates an A2DP codec or initiates playback.
     val manager: UsbDacManager? = runCatching { koinInject<UsbDacManager>() }.getOrNull()
-    val routeStatus = manager?.routeStatus?.collectAsState()?.value ?: AudioRouteStatus.NoDevice
+    val routeStatus = manager?.routeStatus?.collectAsStateWithLifecycle()?.value ?: AudioRouteStatus.NoDevice
     val context = LocalContext.current
-    val owner by PlayerDependencies.outputAuthority.collectAsState()
+    val owner by PlayerDependencies.outputAuthority.collectAsStateWithLifecycle()
     val localOwner = isLocal && owner.isLocal && owner.endpointId == "local_phone"
     // Route-only projection is disposable: never retain codec samples in Compose.
     var surveyRevision by remember { mutableIntStateOf(0) }

@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -22,7 +22,7 @@ import org.michimusic.player.UI9LocalDiagnostics
 /** Independent of Link diagnostics: never probes a network or exports a report. */
 @Composable
 internal fun UI9PlaybackDiagnosticsCard() {
-    val snapshot by UI9LocalDiagnostics.state.collectAsState()
+    val snapshot by UI9LocalDiagnostics.state.collectAsStateWithLifecycle()
     var expanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().testTag("ui9_local_diagnostics"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Diagnóstico local de reproducción", style = MichiTypography.sectionTitle)
