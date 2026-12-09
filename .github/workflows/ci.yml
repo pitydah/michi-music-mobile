@@ -249,11 +249,12 @@ jobs:
           # long suite the emulator graphics process can die and UTP records an
           # empty failure. Both invocations must pass: the class is excluded from
           # the second run so every other test still executes exactly once.
+          # The emulator runner writes this script line by line; shell line
+          # continuations are not preserved, so each Gradle invocation must be
+          # a single physical line.
           script: |
-            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace \
-              -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMotionComposeTest
-            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace \
-              -Pandroid.testInstrumentationRunnerArguments.notClass=org.michimusic.mobile.ui.motion.AeroMotionComposeTest
+            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMotionComposeTest
+            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.notClass=org.michimusic.mobile.ui.motion.AeroMotionComposeTest
       - name: Upload instrumented test reports
         if: always()
         uses: actions/upload-artifact@v4

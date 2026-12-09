@@ -5,7 +5,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -42,6 +45,9 @@ import org.michimusic.player.PlayerState
 class PlaybackSessionManagerTest {
 
     private val testDispatcher = StandardTestDispatcher()
+    // Every manager owns endless collectors. Tests must cancel their scope
+    // explicitly so a later class never inherits a suspended Main continuation.
+    private val testScope = CoroutineScope(SupervisorJob() + testDispatcher)
 
     @Before
     fun setup() {
@@ -51,6 +57,8 @@ class PlaybackSessionManagerTest {
 
     @After
     fun tearDown() {
+        testScope.cancel()
+        testDispatcher.scheduler.advanceUntilIdle()
         PlayerDependencies.resetTestingOverrides()
         Dispatchers.resetMain()
     }
@@ -91,7 +99,7 @@ class PlaybackSessionManagerTest {
             Result.success("ok")
         }
         val manager = PlaybackSessionManager(controller, connection, discovery, registry,
-            ioDispatcher = testDispatcher)
+            ioDispatcher = testDispatcher, scope = testScope)
         testDispatcher.scheduler.runCurrent()
         val field = PlaybackSessionManager::class.java.getDeclaredField("_sessionState").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")
@@ -148,7 +156,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
         
         val track = Track("t1", "Test", "Artist", source = TrackSource.LOCAL)
@@ -195,7 +204,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
         
         val endpoint = PlaybackEndpoint("remote_2", "Remote Node", EndpointType.SERVER, isLocal = false)
@@ -227,7 +237,7 @@ class PlaybackSessionManagerTest {
         every { discovery.peers } returns MutableStateFlow(emptyMap())
         val registry = mockk<PairedDeviceRegistry>(relaxed = true)
         every { registry.getAllDevices() } returns emptyList()
-        val manager = PlaybackSessionManager(controller, connections, discovery, registry)
+        val manager = PlaybackSessionManager(controller, connections, discovery, registry, scope = testScope)
         testDispatcher.scheduler.advanceUntilIdle()
         val host = PlaybackEndpoint("remote_2", "Remote", EndpointType.SERVER,
             isConnected = true, capabilities = setOf("REMOTE_CONTROL"))
@@ -254,7 +264,7 @@ class PlaybackSessionManagerTest {
         every { discovery.peers } returns MutableStateFlow(emptyMap())
         val registry = mockk<PairedDeviceRegistry>(relaxed = true)
         every { registry.getAllDevices() } returns emptyList()
-        val manager = PlaybackSessionManager(controller, connections, discovery, registry)
+        val manager = PlaybackSessionManager(controller, connections, discovery, registry, scope = testScope)
         testDispatcher.scheduler.runCurrent()
         val host = PlaybackEndpoint("remote_2", "Remote", EndpointType.SERVER,
             isConnected = true, capabilities = setOf("REMOTE_CONTROL"))
@@ -295,7 +305,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
         
         val receiverEndpoint = PlaybackEndpoint("stream_1", "Michi Stream Receiver", EndpointType.STREAM_RECEIVER, isLocal = false, capabilities = setOf("PLAYBACK", "AUDIO_OUTPUT"))
@@ -372,7 +383,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
         
         val receiverEndpoint = PlaybackEndpoint("stream_1", "Michi Stream Receiver", EndpointType.STREAM_RECEIVER, isLocal = false, capabilities = setOf("PLAYBACK", "AUDIO_OUTPUT"))
@@ -469,7 +481,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
         
         val receiverEndpoint = PlaybackEndpoint("stream_1", "Michi Stream Receiver", EndpointType.STREAM_RECEIVER, isLocal = false, capabilities = setOf("PLAYBACK", "AUDIO_OUTPUT"))
@@ -550,7 +563,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
         
         val receiverEndpoint = PlaybackEndpoint("stream_1", "Michi Stream Receiver", EndpointType.STREAM_RECEIVER, isLocal = false, capabilities = setOf("PLAYBACK", "AUDIO_OUTPUT"))
@@ -636,7 +650,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
         
         val receiverEndpoint = PlaybackEndpoint("stream_1", "Michi Stream Receiver", EndpointType.STREAM_RECEIVER, isLocal = false, capabilities = setOf("PLAYBACK", "AUDIO_OUTPUT"))
@@ -717,7 +732,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
         
         val receiverEndpoint = PlaybackEndpoint("stream_1", "Michi Stream Receiver", EndpointType.STREAM_RECEIVER, isLocal = false, capabilities = setOf("PLAYBACK", "AUDIO_OUTPUT"))
@@ -795,7 +811,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
         
         val receiverEndpoint = PlaybackEndpoint("stream_1", "Michi Stream Receiver", EndpointType.STREAM_RECEIVER, isLocal = false, capabilities = setOf("PLAYBACK", "AUDIO_OUTPUT"))
@@ -894,7 +911,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val receiverEndpoint = PlaybackEndpoint("stream_1", "Michi Stream Receiver", EndpointType.STREAM_RECEIVER, isLocal = false, capabilities = setOf("PLAYBACK", "AUDIO_OUTPUT"))
@@ -933,7 +951,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         // Simulate network loss error triggering local endpoint fallback
@@ -972,7 +991,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         manager.selectLocalEndpoint(
@@ -1001,7 +1021,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
         
         manager.setRepeatMode(1)
@@ -1078,15 +1099,22 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         // Select remote endpoint
         val remoteEndpoint = PlaybackEndpoint("remote_1", "Remote Server", EndpointType.SERVER, isLocal = false)
-        manager.attachRemote(remoteEndpoint) { _, _ -> }
+        var attachMessage = ""
+        manager.attachRemote(remoteEndpoint) { _, message -> attachMessage = message }
         testDispatcher.scheduler.advanceUntilIdle()
 
-        assertTrue(manager.sessionState.value.isRemoteActive)
+        assertTrue(
+            "attachRemote did not select remote (message=$attachMessage, " +
+                "endpoint=${manager.sessionState.value.activeEndpoint.id}, " +
+                "isRemoteActive=${manager.sessionState.value.isRemoteActive})",
+            manager.sessionState.value.isRemoteActive,
+        )
 
         // A legacy host must not receive unconditioned queue writes.
         // 1. playNow
@@ -1145,7 +1173,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val track = Track("track_local_1", "Local Song", "Artist")
@@ -1179,7 +1208,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val remoteEndpoint = PlaybackEndpoint("remote_host_1", "Remote Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false)
@@ -1216,7 +1246,7 @@ class PlaybackSessionManagerTest {
         every { discovery.peers } returns MutableStateFlow(emptyMap())
         val registry = mockk<PairedDeviceRegistry>(relaxed = true)
         every { registry.getAllDevices() } returns emptyList()
-        val manager = PlaybackSessionManager(controller, connectionManager, discovery, registry)
+        val manager = PlaybackSessionManager(controller, connectionManager, discovery, registry, scope = testScope)
         val endpoint = PlaybackEndpoint("remote_ui9", "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false)
         manager.attachRemote(endpoint) { _, _ -> }
         testDispatcher.scheduler.advanceUntilIdle()
@@ -1265,7 +1295,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val streamEndpoint = PlaybackEndpoint(
@@ -1316,7 +1347,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val hostEndpoint = PlaybackEndpoint(
@@ -1374,7 +1406,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val hostEndpoint = PlaybackEndpoint(
@@ -1427,7 +1460,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val hostEndpoint = PlaybackEndpoint(
@@ -1470,7 +1504,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         manager.selectLocalEndpoint(
@@ -1509,7 +1544,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val remoteEndpoint = PlaybackEndpoint("remote_host_1", "Remote Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false)
@@ -1596,7 +1632,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val streamEndpoint = PlaybackEndpoint("stream_1", "Michi Stream", EndpointType.STREAM_RECEIVER, isLocal = false, capabilities = setOf("AUDIO_OUTPUT"))
@@ -1651,7 +1688,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
@@ -1699,7 +1737,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
@@ -1746,7 +1785,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
@@ -1794,7 +1834,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
@@ -1827,7 +1868,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
@@ -1867,7 +1909,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val ep1 = manager.currentSessionEpoch
@@ -1911,7 +1954,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
@@ -1957,7 +2001,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
@@ -1990,7 +2035,8 @@ class PlaybackSessionManagerTest {
             audioController = audioController,
             connectionManager = connectionManager,
             linkDiscovery = linkDiscovery,
-            registry = registry
+            registry = registry,
+            scope = testScope,
         )
 
         val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
