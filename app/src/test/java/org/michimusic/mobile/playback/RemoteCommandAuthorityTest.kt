@@ -387,6 +387,7 @@ class RemoteCommandAuthorityTest {
         coEvery { client.sendSeek(any()) } returns Result.success("OK")
 
         sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        advanceUntilIdle()
 
         repeat(100) { index ->
             sessionManager.seekTo(index * 100L)

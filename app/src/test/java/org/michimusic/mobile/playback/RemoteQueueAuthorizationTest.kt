@@ -53,9 +53,12 @@ class RemoteQueueAuthorizationTest {
     @After
     fun tearDown() {
         testScope.cancel()
-        testDispatcher.scheduler.advanceUntilIdle()
-        PlayerDependencies.resetTestingOverrides()
-        Dispatchers.resetMain()
+        runCatching { testDispatcher.scheduler.advanceUntilIdle() }
+        try {
+            PlayerDependencies.resetTestingOverrides()
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     @Test

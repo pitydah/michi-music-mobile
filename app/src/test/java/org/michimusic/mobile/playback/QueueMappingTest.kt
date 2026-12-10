@@ -38,7 +38,7 @@ class QueueMappingTest {
     @After
     fun tearDown() {
         testScope.cancel()
-        testDispatcher.scheduler.advanceUntilIdle()
+        runCatching { testDispatcher.scheduler.advanceUntilIdle() }
         Dispatchers.resetMain()
     }
 

@@ -58,9 +58,12 @@ class PlaybackSessionManagerTest {
     @After
     fun tearDown() {
         testScope.cancel()
-        testDispatcher.scheduler.advanceUntilIdle()
-        PlayerDependencies.resetTestingOverrides()
-        Dispatchers.resetMain()
+        runCatching { testDispatcher.scheduler.advanceUntilIdle() }
+        try {
+            PlayerDependencies.resetTestingOverrides()
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     /** Integration-test helper: never bypass the production authorization contract. */

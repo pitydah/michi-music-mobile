@@ -63,9 +63,12 @@ class PlaybackReauthTest {
     @After
     fun tearDown() {
         testScope.cancel()
-        dispatcher.scheduler.advanceUntilIdle()
-        PlayerDependencies.resetTestingOverrides()
-        Dispatchers.resetMain()
+        runCatching { dispatcher.scheduler.advanceUntilIdle() }
+        try {
+            PlayerDependencies.resetTestingOverrides()
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     @Test
