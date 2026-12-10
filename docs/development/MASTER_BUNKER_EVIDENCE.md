@@ -185,3 +185,15 @@ Directory `/tmp/opencode/mb2/apk-26c94453/`.
 ### Repository state
 - `master` = `origin/master` = `26c94453190a2578a350cf01ace63d9a5d147f31` at the time of this evidence.
 - Annotated tag `audit/master-bunker-02-integration-01` remains at `2051556c`; PR #35 merged as `394ba4d4`; Mega Wave branches retired only after 662/662 canonical preservation and zero deletions; no force-push or history rewrite.
+
+## 2026-12-10 — Final code HEAD `0d320af4` (test-only closure)
+
+`0d320af4` contains only test-side closure on top of `26c94453`: the legacy remote-control test no longer auto-confirms a pending queue action it intends to prove was not written; a test-only `CoroutineExceptionHandler` prevents a leaked background collector from being re-reported as `UncaughtExceptionsBeforeTest`; and all PSM test scopes are drained best-effort while `Dispatchers.resetMain()` always runs.
+
+- Exact-HEAD CI run `48458063623` for `0d320af47098cd2ee76f7ea2ada2a4f7329c4fc4`: **success**, all nine jobs green (Lint; Unit Normal; Unit F-Droid; Room; Build Normal; Build F-Droid; Instrumented API 36; UI7 Gate; Quality Gate).
+- URL https://github.com/pitydah/michi-music-mobile/actions/runs/48458063623
+- Instrumented Job G: success (AeroMotion on a fresh emulator, then the remaining suite).
+- APK bytes are unchanged from `26c94453` because `0d320af4` touches only `app/src/test`; use the hashes in the `26c94453` section above.
+- `master` = `origin/master` = `0d320af47098cd2ee76f7ea2ada2a4f7329c4fc4`.
+
+Status remains CI/static/emulator certification, not physical H20/D5 certification and not a signed production release.
