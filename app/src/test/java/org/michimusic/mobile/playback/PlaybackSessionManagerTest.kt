@@ -347,7 +347,7 @@ class PlaybackSessionManagerTest {
         
         assertFalse("Handoff debe fallar si el formato es UNKNOWN", successResult)
         assertTrue(message.contains("Esperando formato de audio"))
-        coVerify(exactly = 0) { linkClient.createReceiverLiteSession(any()) }
+        coVerify(exactly = 0) { linkClient.createReceiverLiteSessionOwned(any(), any()) }
     }
 
     @Test
@@ -370,7 +370,7 @@ class PlaybackSessionManagerTest {
                 )
             )
         )
-        coEvery { linkClient.createReceiverLiteSession(any()) } returns Result.success(
+        coEvery { linkClient.createReceiverLiteSessionOwned(any(), any()) } returns Result.success(
             ReceiverSessionCreateResponse(
                 sessionId = "s1",
                 sessionToken = "tok",
@@ -448,7 +448,7 @@ class PlaybackSessionManagerTest {
                 )
             )
         )
-        coEvery { linkClient.createReceiverLiteSession(match { it.sampleRate == 44100 }) } returns Result.success(
+        coEvery { linkClient.createReceiverLiteSessionOwned(match { it.sampleRate == 44100 }, any()) } returns Result.success(
             ReceiverSessionCreateResponse(
                 sessionId = "s_44100",
                 sessionToken = "tok_44100",
@@ -468,7 +468,7 @@ class PlaybackSessionManagerTest {
                 )
             )
         )
-        coEvery { linkClient.createReceiverLiteSession(match { it.sampleRate == 48000 }) } returns Result.success(
+        coEvery { linkClient.createReceiverLiteSessionOwned(match { it.sampleRate == 48000 }, any()) } returns Result.success(
             ReceiverSessionCreateResponse(
                 sessionId = "s_48000",
                 sessionToken = "tok_48000",
@@ -516,7 +516,7 @@ class PlaybackSessionManagerTest {
         testDispatcher.scheduler.advanceUntilIdle()
 
         // Verify initial 44.1 kHz session was established
-        coVerify(exactly = 1) { linkClient.createReceiverLiteSession(match { it.sampleRate == 44100 }) }
+        coVerify(exactly = 1) { linkClient.createReceiverLiteSessionOwned(match { it.sampleRate == 44100 }, any()) }
 
         // Simulate next track starting with 48 kHz format
         formatFlow.value = PcmFormat(sampleRate = 48000, channels = 2, bitDepth = 16, codec = "pcm_s16le")
@@ -524,7 +524,7 @@ class PlaybackSessionManagerTest {
 
         // Verify old session was deleted and new 48 kHz session was created
         coVerify(atLeast = 1) { linkClient.deleteReceiverLiteSession("tok_44100") }
-        coVerify(exactly = 1) { linkClient.createReceiverLiteSession(match { it.sampleRate == 48000 }) }
+        coVerify(exactly = 1) { linkClient.createReceiverLiteSessionOwned(match { it.sampleRate == 48000 }, any()) }
     }
 
     @Test
@@ -549,7 +549,7 @@ class PlaybackSessionManagerTest {
                 )
             )
         )
-        coEvery { linkClient.createReceiverLiteSession(any()) } returns Result.success(
+        coEvery { linkClient.createReceiverLiteSessionOwned(any(), any()) } returns Result.success(
             ReceiverSessionCreateResponse(
                 sessionId = "s_44100",
                 sessionToken = "tok_44100",
@@ -633,7 +633,7 @@ class PlaybackSessionManagerTest {
             )
         )
         // First session succeeds, subsequent renegotiation call fails
-        coEvery { linkClient.createReceiverLiteSession(match { it.sampleRate == 44100 }) } returns Result.success(
+        coEvery { linkClient.createReceiverLiteSessionOwned(match { it.sampleRate == 44100 }, any()) } returns Result.success(
             ReceiverSessionCreateResponse(
                 sessionId = "s_44100",
                 sessionToken = "tok_44100",
@@ -653,7 +653,7 @@ class PlaybackSessionManagerTest {
                 )
             )
         )
-        coEvery { linkClient.createReceiverLiteSession(match { it.sampleRate == 48000 }) } returns Result.failure(
+        coEvery { linkClient.createReceiverLiteSessionOwned(match { it.sampleRate == 48000 }, any()) } returns Result.failure(
             Exception("Receiver overloaded")
         )
         coEvery { linkClient.deleteReceiverLiteSession(any()) } returns Result.success(Unit)
@@ -718,7 +718,7 @@ class PlaybackSessionManagerTest {
                 )
             )
         )
-        coEvery { linkClient.createReceiverLiteSession(match { it.sampleRate == 44100 }) } returns Result.success(
+        coEvery { linkClient.createReceiverLiteSessionOwned(match { it.sampleRate == 44100 }, any()) } returns Result.success(
             ReceiverSessionCreateResponse(
                 sessionId = "s_44100",
                 sessionToken = "tok_44100",
@@ -797,7 +797,7 @@ class PlaybackSessionManagerTest {
                 )
             )
         )
-        coEvery { linkClient.createReceiverLiteSession(match { it.sampleRate == 44100 }) } returns Result.success(
+        coEvery { linkClient.createReceiverLiteSessionOwned(match { it.sampleRate == 44100 }, any()) } returns Result.success(
             ReceiverSessionCreateResponse(
                 sessionId = "s_44100",
                 sessionToken = "tok_44100",
@@ -877,7 +877,7 @@ class PlaybackSessionManagerTest {
                 )
             )
         )
-        coEvery { linkClient.createReceiverLiteSession(match { it.sampleRate == 44100 }) } returns Result.success(
+        coEvery { linkClient.createReceiverLiteSessionOwned(match { it.sampleRate == 44100 }, any()) } returns Result.success(
             ReceiverSessionCreateResponse(
                 sessionId = "s_44100",
                 sessionToken = "tok_44100",
@@ -897,7 +897,7 @@ class PlaybackSessionManagerTest {
                 )
             )
         )
-        coEvery { linkClient.createReceiverLiteSession(match { it.sampleRate == 48000 }) } returns Result.success(
+        coEvery { linkClient.createReceiverLiteSessionOwned(match { it.sampleRate == 48000 }, any()) } returns Result.success(
             ReceiverSessionCreateResponse(
                 sessionId = "s_48000",
                 sessionToken = "tok_48000",
@@ -1617,7 +1617,7 @@ class PlaybackSessionManagerTest {
                 )
             )
         )
-        coEvery { linkClient.createReceiverLiteSession(any()) } returns Result.success(
+        coEvery { linkClient.createReceiverLiteSessionOwned(any(), any()) } returns Result.success(
             ReceiverSessionCreateResponse(
                 sessionId = "s_44100",
                 sessionToken = "tok_44100",

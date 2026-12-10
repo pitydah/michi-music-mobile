@@ -105,10 +105,12 @@ internal class UI9HostBatch {
     }
 
     /** Even a failed transport may have reached the host. Do not retry or invert it blindly. */
-    fun finished(current: UI9HostStamp, command: UI9HostCommand, snapshot: UI9HostSnapshot?) {
+    fun finished(current: UI9HostStamp, command: UI9HostCommand, snapshot: UI9HostSnapshot?,
+                 responseValue: Int? = null) {
         select(current)
         command.field?.let { field ->
-            if (command.observed(snapshot)) unobserved.remove(field) else unobserved[field] = command
+            if (responseValue == command.value || command.observed(snapshot)) unobserved.remove(field)
+            else unobserved[field] = command
         }
         if (command.wire == "stop") {
             unobserved[UI9HostField.PLAYING] = UI9HostCommand("pause", UI9HostField.PLAYING, 0)

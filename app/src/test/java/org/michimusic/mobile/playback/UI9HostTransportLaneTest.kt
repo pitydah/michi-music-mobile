@@ -92,6 +92,23 @@ class UI9HostTransportLaneTest {
         assertNull(batch.resolve(stamp, UI9HostAction.SET_SHUFFLE, -1, null))
     }
 
+    @Test fun canonicalResponseEvidenceRetiresAnAbsoluteFieldBeforeReadback() {
+        val batch = UI9HostBatch()
+        val repeat = batch.resolve(stamp, UI9HostAction.SET_REPEAT, 2, state(repeat = 0))!!
+        // The mutation response is causal evidence even when the follow-up GET
+        // still carries the pre-mutation snapshot.
+        batch.finished(stamp, repeat, state(repeat = 0), responseValue = 2)
+        val next = batch.resolve(stamp, UI9HostAction.CYCLE_REPEAT, null, state(repeat = 2))!!
+        assertEquals(0, next.value)
+    }
+
+    @Test fun contradictoryResponseDoesNotRetireAnUnobservedField() {
+        val batch = UI9HostBatch()
+        val shuffle = batch.resolve(stamp, UI9HostAction.SET_SHUFFLE, 1, state(shuffle = false))!!
+        batch.finished(stamp, shuffle, null, responseValue = 0)
+        assertNull(batch.resolve(stamp, UI9HostAction.TOGGLE_SHUFFLE, null, state(shuffle = false)))
+    }
+
     @Test fun unobservedTargetSurvivesIdleWorkerRestart() = runBlocking {
         val lane = UI9HostTransportLane(this)
         val firstDone = CompletableDeferred<Unit>()

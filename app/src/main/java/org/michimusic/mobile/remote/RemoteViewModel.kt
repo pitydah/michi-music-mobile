@@ -213,9 +213,9 @@ class RemoteViewModel(
     fun setVolume(volume: Int) {
         val activeEndpoint = sessionManager.sessionState.value.activeEndpoint
         if (!activeEndpoint.isLocal) {
-            viewModelScope.launch(ioDispatcher) {
-                connectionManager.getClient(activeEndpoint.id)?.sendSetVolume(volume.coerceIn(0, 100))
-            }
+            // Home-enrolled endpoints are reachable only through the session
+            // manager's current lease, never a stale raw connection client.
+            sessionManager.setRemoteVolume(volume.coerceIn(0, 100))
         }
     }
 

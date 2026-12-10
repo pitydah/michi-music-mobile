@@ -101,11 +101,11 @@ class PlaybackSessionManager(
                 it.type != EndpointType.STREAM_RECEIVER &&
                 "AUDIO_OUTPUT" !in it.capabilities && "REMOTE_CONTROL" in it.capabilities }
             .distinctBy { it.id }.take(8).forEach { endpoint ->
-                val client = connectionManager.getClient(endpoint.id) ?: return@forEach
+                val client = currentClient(endpoint.id) ?: return@forEach
                 scope.launch(ioDispatcher) {
                     val state = runCatching { client.getPlaybackState() }.getOrNull()?.getOrNull()
                     withContext(Dispatchers.Main) {
-                        if (epoch != controlPreviewEpoch.get() || connectionManager.getClient(endpoint.id) !== client) return@withContext
+                        if (epoch != controlPreviewEpoch.get() || currentClient(endpoint.id) !== client) return@withContext
                         if (_sessionState.value.availableEndpoints.none {
                             it.id == endpoint.id && it.isConnected }) return@withContext
                         val preview = RemoteEndpointPreview(
@@ -128,7 +128,7 @@ class PlaybackSessionManager(
 
     @androidx.annotation.VisibleForTesting
     internal fun registerTicketForTesting(ticket: RemoteQueueAuthorizationTicket) {
-        val client = connectionManager.getClient(ticket.endpointId) ?: return
+        val client = currentClient(ticket.endpointId) ?: return
         ui9ConfirmationBinding.issue(ticket, client)
         _issuedTickets[ticket.ticketId] = ticket
     }
@@ -856,7 +856,7 @@ class PlaybackSessionManager(
     }
 
     private fun ui9HostTrackUri(deviceId: String, trackId: String): String =
-        connectionManager.getClient(deviceId)?.baseUrl?.takeIf { it.isNotBlank() }
+        currentClient(deviceId)?.baseUrl?.takeIf { it.isNotBlank() }
             ?.let { "$it/api/v1/stream/$trackId" }.orEmpty()
 
     private fun ui9HostQueueTrack(track: org.michimusic.link.dto.QueueTrackDto, deviceId: String): Track =
@@ -966,7 +966,7 @@ class PlaybackSessionManager(
             val live = _sessionState.value
             isRemotePlaybackHost && currentSessionEpoch == record.epoch && live.activeEndpoint.id == record.endpointId &&
                 live.lastRemoteCommand?.commandId == record.commandId && live.lastRemoteCommand?.status == outcome.status &&
-                _activeQueuePlaybackOp.get() == lease.queueIntent && connectionManager.getClient(record.endpointId) === client &&
+                _activeQueuePlaybackOp.get() == lease.queueIntent && currentClient(record.endpointId) === client &&
                 (definiteRejection || (remoteObservationGeneration.get() == observation && verify() &&
                     remoteObservationGeneration.get() == observation))
         }
@@ -980,7 +980,7 @@ class PlaybackSessionManager(
 
     private fun ui9RemoteCommandClientCurrent(record: RemoteCommandRecord, client: LinkClient?): Boolean {
         if (!ui9RemoteCommandCurrent(record)) return false
-        if (connectionManager.getClient(record.endpointId) === client) return true
+        if (currentClient(record.endpointId) === client) return true
         _sessionState.value = _sessionState.value.copy(lastRemoteCommand = record.copy(
             status = RemoteCommandStatus.OBSOLETE, resultMessage = "La conexión cambió; resultado no confirmado"),
             statusMessage = "La conexión cambió; resultado no confirmado")
@@ -1005,7 +1005,7 @@ class PlaybackSessionManager(
     private fun ui9StartExistingHostTrack(track: Track, revision: org.michimusic.link.dto.UI9QueueRevision, index: Int) {
         val shown = _sessionState.value
         val endpoint = shown.activeEndpoint
-        val client = connectionManager.getClient(endpoint.id)
+        val client = currentClient(endpoint.id)
         if (client == null || !revision.valid() || index !in revision.trackIds.indices ||
             revision.trackIds[index] != track.id || revision.trackIds.count { it == track.id } != 1) {
             _sessionState.value = shown.copy(statusMessage = "No se puede iniciar esta aparición sin ambigüedad")
@@ -1240,7 +1240,7 @@ class PlaybackSessionManager(
         activeRtpSenderGeneration = 0L
         val activeEp = _sessionState.value.activeEndpoint
         if (activeEp.type == EndpointType.STREAM_RECEIVER || activeEp.capabilities.contains("AUDIO_OUTPUT")) {
-            val client = connectionManager.getClient(activeEp.id)
+            val client = currentClient(activeEp.id)
             val sTok = activeReceiverSessionToken
             if (sTok != null) {
                 scope.launch(ioDispatcher) {
@@ -1405,7 +1405,7 @@ class PlaybackSessionManager(
         if (target.isLocal) {
             // Handoff Remote -> Local (K46D-32)
             val prevEndpoint = _sessionState.value.activeEndpoint
-            val client = connectionManager.getClient(prevEndpoint.id)
+            val client = currentClient(prevEndpoint.id)
             val wasPlaying = _sessionState.value.isPlaying
             val q = _sessionState.value.queue.toList()
             val idx = _sessionState.value.queueIndex
@@ -1414,7 +1414,7 @@ class PlaybackSessionManager(
             val token = activeReceiverSessionToken
             fun currentTransfer() = _sessionEpoch.get() == transferEpoch &&
                 _sessionState.value.activeEndpoint.id == prevEndpoint.id && activeReceiverSessionToken == token &&
-                (prevEndpoint.isLocal || connectionManager.getClient(prevEndpoint.id) === client) &&
+                (prevEndpoint.isLocal || currentClient(prevEndpoint.id) === client) &&
                 _activeQueuePlaybackOp.get() == null
 
             scope.launch {
@@ -1499,7 +1499,7 @@ class PlaybackSessionManager(
             // Handoff Local -> Remote
             val prevEp = _sessionState.value.activeEndpoint
             if (prevEp.id != target.id && (prevEp.type == EndpointType.STREAM_RECEIVER || prevEp.capabilities.contains("AUDIO_OUTPUT"))) {
-                val prevClient = connectionManager.getClient(prevEp.id)
+                val prevClient = currentClient(prevEp.id)
                 val prevTok = activeReceiverSessionToken
                 scope.launch(ioDispatcher) {
                     prevClient?.deleteReceiverLiteSession(prevTok)
@@ -1516,7 +1516,7 @@ class PlaybackSessionManager(
             }
 
             // Canonical ReceiverLite protocol for Michi Stream
-            val client = connectionManager.getClient(target.id)
+            val client = currentClient(target.id)
             if (client == null) {
                 onResult(false, "No hay conexión activa con ${target.name}")
                 return
@@ -1524,7 +1524,7 @@ class PlaybackSessionManager(
 
             val receiverTransfer = UI9RemoteOperationOwner(currentSessionEpoch, prevEp.id, client, _activeQueuePlaybackOp.get())
             fun receiverTransferCurrent() = receiverTransfer.current(currentSessionEpoch,
-                _sessionState.value.activeEndpoint.id, connectionManager.getClient(target.id), _activeQueuePlaybackOp.get())
+                _sessionState.value.activeEndpoint.id, currentClient(target.id), _activeQueuePlaybackOp.get())
             scope.launch {
                 if (!receiverTransferCurrent()) {
                     finishHandoff(UI9HandoffKind.OBSOLETE, false, "Traspaso sustituido; sesión no instalada")
@@ -1558,7 +1558,7 @@ class PlaybackSessionManager(
                     finishHandoff(UI9HandoffKind.OBSOLETE, false, "Traspaso sustituido; sesión no instalada")
                     return@launch
                 }
-                client.createReceiverLiteSession(req).onSuccess { sessionResp ->
+                client.createReceiverLiteSessionOwned(req, ::receiverTransferCurrent).onSuccess { sessionResp ->
                     if (!receiverTransferCurrent()) {
                         // Do not install PCM or issue a cleanup through a retired connection.
                         // The remote lease expires according to the existing protocol.
@@ -1627,7 +1627,7 @@ class PlaybackSessionManager(
                     val installedEpoch = currentSessionEpoch
                     fun installedReceiverCurrent() = receiverRenegotiation == null && isRemoteSelected && currentSessionEpoch == installedEpoch &&
                         _sessionState.value.activeEndpoint.id == target.id && activeReceiverSessionId == sessionResp.sessionId &&
-                        activeReceiverSessionToken == sessionResp.sessionToken && connectionManager.getClient(target.id) === client
+                        activeReceiverSessionToken == sessionResp.sessionToken && currentClient(target.id) === client
                     receiverHeartbeatJob?.cancel()
                     val intervalMs = (sessionResp.leaseSeconds / 3).coerceAtLeast(1) * 1000L
                     receiverHeartbeatJob = scope.launch(ioDispatcher) {
@@ -1701,7 +1701,7 @@ class PlaybackSessionManager(
             }
         } else {
             // Handoff Local -> Remote Playback Host (SERVER / DESKTOP_PLAYER)
-            val client = connectionManager.getClient(target.id)
+            val client = currentClient(target.id)
 
             if (client == null) {
                 onResult(false, "No hay conexión activa con ${target.name}")
@@ -1727,7 +1727,7 @@ class PlaybackSessionManager(
             fun currentIntent() = isQueuePlaybackCurrent(intent.operationId, intent.epoch, intent.endpointId) &&
                 sourceModeSequence == localModeSequence &&
                 (!origin.isRemoteActive || intent.remoteCurrent(ui9RemoteCommandGeneration))
-            fun current() = currentIntent() && connectionManager.getClient(target.id) === client
+            fun current() = currentIntent() && currentClient(target.id) === client
             fun exactSource() = current() && snapshot.matches(handoffPresentation())
             // Obsolete callbacks must not close a newer dialog. Finish the intelligence
             // fence without publishing a result to the retired UI owner.
@@ -1812,7 +1812,7 @@ class PlaybackSessionManager(
                             sessionEpoch = _sessionEpoch.get(), snapshotFingerprint = ui9HostQueueFingerprint(probeQ))
                         if (decision is RemoteQueuePreflightDecision.ConfirmationRequired) {
                             _issuedTickets.values.removeIf { it.endpointId == target.id }
-                            if (connectionManager.getClient(target.id) !== client) {
+                            if (currentClient(target.id) !== client) {
                                 onResult(false, "La conexión del host cambió; vuelve a iniciar el traspaso")
                                 return@launch
                             }
@@ -1927,7 +1927,7 @@ class PlaybackSessionManager(
                         sessionEpoch = _sessionEpoch.get(), snapshotFingerprint = ui9HostQueueFingerprint(remoteQ))
                     if (decision is RemoteQueuePreflightDecision.ConfirmationRequired) {
                         _issuedTickets.values.removeIf { it.endpointId == target.id }
-                        if (connectionManager.getClient(target.id) !== client) {
+                        if (currentClient(target.id) !== client) {
                             onResult(false, "La conexión del host cambió; vuelve a iniciar el traspaso")
                             return@launch
                         }
@@ -1998,7 +1998,7 @@ class PlaybackSessionManager(
                     finishHandoff(UI9HandoffKind.HOST_OBSERVED, true,
                         "Cola y canción verificadas en ${target.name}; salida física no confirmada") {
                         val actual = _sessionState.value
-                        explicit && connectionManager.getClient(target.id) === client &&
+                        explicit && currentClient(target.id) === client &&
                             _activeQueuePlaybackOp.get() == intentAtReadback && localModeSequence == sequenceAtReadback &&
                             actual.isRemoteActive && actual.activeEndpoint.id == target.id && actual.queueIndex == idx &&
                             actual.queue.map { it.id } == ids && actual.currentTrack?.id == ids[idx] &&
@@ -2026,7 +2026,7 @@ class PlaybackSessionManager(
 
     private fun enqueueHostTransport(action: UI9HostAction, value: Int? = null, feedbackTicket: UI9FeedbackTicket? = null): Boolean {
         val endpointId = _sessionState.value.activeEndpoint.id
-        val client = connectionManager.getClient(endpointId)
+        val client = currentClient(endpointId)
         val stamp = UI9HostStamp(_sessionEpoch.get(), endpointId, client)
         if (!hostTransportCurrent(stamp) || client == null) {
             _sessionState.value = _sessionState.value.copy(statusMessage = "Control remoto no disponible")
@@ -2044,7 +2044,7 @@ class PlaybackSessionManager(
         val queueIntent = _activeQueuePlaybackOp.get()
         val admitted = hostTransportLane.submit(onAdmitted = ::ui9RemoteCommandAdmitted) { batch ->
             if (ui9TransportLeaseCurrent(stamp, _sessionEpoch.get(), _sessionState.value.activeEndpoint.id,
-                    connectionManager.getClient(endpointId), queueIntent, _activeQueuePlaybackOp.get()))
+                    currentClient(endpointId), queueIntent, _activeQueuePlaybackOp.get()))
                 executeHostTransport(stamp, action, value, batch, feedbackTicket, queueIntent, client)
             else if (hostTransportCurrent(stamp) && queueIntent == _activeQueuePlaybackOp.get()) {
                 _sessionState.value = _sessionState.value.copy(statusMessage = "La conexión cambió; orden no enviada")
@@ -2058,7 +2058,7 @@ class PlaybackSessionManager(
 
     private suspend fun executeHostTransport(stamp: UI9HostStamp, action: UI9HostAction, value: Int?, batch: UI9HostBatch, feedbackTicket: UI9FeedbackTicket?, queueIntent: String?, client: LinkClient) {
         if (!hostTransportCurrent(stamp) || !ui9TransportLeaseCurrent(stamp, _sessionEpoch.get(),
-                _sessionState.value.activeEndpoint.id, connectionManager.getClient(stamp.endpointId),
+                _sessionState.value.activeEndpoint.id, currentClient(stamp.endpointId),
                 queueIntent, _activeQueuePlaybackOp.get())) return
         // Do not steal the command record from a pending queue mutation.
         if (_sessionState.value.lastRemoteCommand?.let {
@@ -2073,7 +2073,7 @@ class PlaybackSessionManager(
         _sessionState.value = _sessionState.value.copy(lastRemoteCommand = record, statusMessage = "Orden de reproducción en curso")
         fun current() = hostTransportCurrent(stamp) && ui9RemoteCommandCurrent(record) &&
             ui9TransportLeaseCurrent(stamp, _sessionEpoch.get(), _sessionState.value.activeEndpoint.id,
-                connectionManager.getClient(stamp.endpointId), queueIntent, _activeQueuePlaybackOp.get())
+                currentClient(stamp.endpointId), queueIntent, _activeQueuePlaybackOp.get())
         fun finish(status: RemoteCommandStatus, message: String? = null, param: String? = null,
                    definiteRejection: Boolean = false) {
             if (current()) {
@@ -2085,7 +2085,7 @@ class PlaybackSessionManager(
                 if (ui9FeedbackAuthority.current(feedbackTicket)) ui9RemoteResultFeedback(status, definiteRejection)?.let { feedback ->
                     _ui9Feedback.tryEmit(UI9RemoteFeedbackEvent(record.commandId, stamp.epoch, stamp.endpointId, feedback,
                         feedbackTicket, queueIntent, proof = {
-                            hostTransportCurrent(stamp) && connectionManager.getClient(stamp.endpointId) === client &&
+                            hostTransportCurrent(stamp) && currentClient(stamp.endpointId) === client &&
                                 (definiteRejection || remoteObservationGeneration.get() == observation)
                         }))
                 }
@@ -2118,6 +2118,20 @@ class PlaybackSessionManager(
                 finish(status, reason, command.value?.toString())
                 return
             }
+            // Canonical mutation responses are causal evidence for absolute fields.
+            // A contradictory readback still wins: never confirm a value the host
+            // later reports differently.
+            val responseField = when (val body = result.getOrNull()) {
+                is org.michimusic.link.dto.QueueShuffleResponseDto ->
+                    if (body.effectiveShuffle) 1 else 0
+                is org.michimusic.link.dto.QueueRepeatResponseDto -> when (body.effectiveMode.trim().lowercase()) {
+                    "off" -> 0
+                    "one" -> 1
+                    "all" -> 2
+                    else -> null
+                }
+                else -> null
+            }
             if (_sessionState.value.ui9QueueRevision == null) {
                 when (command.wire) {
                     "play" -> _sessionState.value = _sessionState.value.copy(
@@ -2141,8 +2155,13 @@ class PlaybackSessionManager(
             val observedDto = client.getPlaybackState().getOrNull()
             if (!current()) return
             val observed = observedDto?.let(::hostSnapshot)
-            batch.finished(stamp, command, observed)
-            val confirmed = command.observed(observed)
+            batch.finished(stamp, command, observed, responseField)
+            val readbackField = command.field?.let { observed?.value(it) }
+            val confirmed = when {
+                responseField != null -> responseField == command.value &&
+                    (readbackField == null || readbackField == responseField)
+                else -> command.observed(observed)
+            }
             // Publish a coherent track/queue snapshot, never a play flag attributed to stale art.
             val queue = if (observedDto != null) client.getQueue().getOrNull() else null
             if (!current()) return
@@ -2184,7 +2203,7 @@ class PlaybackSessionManager(
             _sessionState.value = _sessionState.value.copy(statusMessage = "La sesión del receptor ya no está disponible")
             return false
         }
-        val client = connectionManager.getClient(authority.stamp.endpointId)
+        val client = currentClient(authority.stamp.endpointId)
         val live = currentTransportPresentation()
         val observed = audioController?.verifiedPlayWhenReady(live.occurrenceId)
         val intent = receiverIntents.reserve(authority, action, observed, live.occurrenceId)
@@ -2214,7 +2233,7 @@ class PlaybackSessionManager(
         feedbackTicket: UI9FeedbackTicket?, queueIntent: String?) {
         val authority = intent.authority
         fun ownerCurrent() = isStreamReceiver && authority == receiverAuthority() &&
-            isReceiverCommandCurrent(authority.stamp) && connectionManager.getClient(authority.stamp.endpointId) === client
+            isReceiverCommandCurrent(authority.stamp) && currentClient(authority.stamp.endpointId) === client
         fun occurrenceCurrent() = intent.occurrence != null &&
             currentTransportPresentation().occurrenceId == intent.occurrence
         if (!intent.paused && !occurrenceCurrent()) {
@@ -2542,7 +2561,7 @@ class PlaybackSessionManager(
         pendingRemoteSeek === request && isRemotePlaybackHost && request.epoch == currentSessionEpoch &&
             request.endpointId == _sessionState.value.activeEndpoint.id &&
             request.sequence == localModeSequence && request.queueIntent == _activeQueuePlaybackOp.get() &&
-            connectionManager.getClient(request.endpointId) === request.client
+            currentClient(request.endpointId) === request.client
 
     private fun ui9SeekTargetCurrent(request: RemoteSeekRequest): Boolean =
         ui9SeekOwnerCurrent(request) && currentSeekTarget() == request.target &&
@@ -2665,7 +2684,7 @@ class PlaybackSessionManager(
         val queueIntent = _activeQueuePlaybackOp.get()
         val ticket = ui9FeedbackAuthority.reserve()
         if (target.remoteHost) {
-            val client = connectionManager.getClient(target.endpointId)
+            val client = currentClient(target.endpointId)
             val live = _sessionState.value
             if (client == null || live.lastRemoteCommand?.let { it.epoch == target.epoch &&
                     it.endpointId == target.endpointId && it.status == RemoteCommandStatus.PENDING &&
@@ -3226,7 +3245,7 @@ class PlaybackSessionManager(
         if (isRemotePlaybackHost) {
             val targetEndpoint = _sessionState.value.activeEndpoint
             val opEpoch = _sessionEpoch.get()
-            val client = connectionManager.getClient(targetEndpoint.id)
+            val client = currentClient(targetEndpoint.id)
             val currentQ = _sessionState.value.queue
             if (index in currentQ.indices) {
                 val item = currentQ[index]
@@ -3751,7 +3770,7 @@ class PlaybackSessionManager(
                     "El destino o la sesión cambiaron durante la confirmación")
             }
             if (_issuedTickets[confirmedTicket.ticketId] !== confirmedTicket ||
-                !ui9ConfirmationBinding.matches(confirmedTicket, connectionManager.getClient(live.id))) {
+                !ui9ConfirmationBinding.matches(confirmedTicket, currentClient(live.id))) {
                 return@withContext QueuePlaybackOutcome.Rejected(java.util.UUID.randomUUID().toString(),
                     live.id, tracks.size, startIndex, epoch,
                     "El ticket de confirmación no fue emitido por esta sesión o ya ha sido consumido")
@@ -3829,7 +3848,7 @@ class PlaybackSessionManager(
 
         // Authority 2: Remote Playback Host
         if (isRemotePlaybackHost) {
-            val client = connectionManager.getClient(activeEp.id)
+            val client = currentClient(activeEp.id)
             if (client == null) {
                 val cmd = RemoteCommandRecord(
                     commandId = opId,
@@ -3860,7 +3879,7 @@ class PlaybackSessionManager(
                 if (commandGeneration != ui9RemoteCommandGeneration) return false
                 val activeCommand = _sessionState.value.lastRemoteCommand
                 if (activeCommand?.status == RemoteCommandStatus.PENDING && activeCommand.commandId != opId) return false
-                if (isRemotePlaybackHost && connectionManager.getClient(activeEp.id) === client) return true
+                if (isRemotePlaybackHost && currentClient(activeEp.id) === client) return true
                 val state = _sessionState.value
                 val pending = state.lastRemoteCommand
                 if (pending?.commandId == opId && pending.status == RemoteCommandStatus.PENDING) {
@@ -4494,7 +4513,7 @@ class PlaybackSessionManager(
         val snapshot = conf.proposedTracks.toList()
         val reason = conf.ticket.ui9ProposalRejection(snapshot, conf.proposedStartIndex)
         if (_issuedTickets[conf.ticket.ticketId] !== conf.ticket || reason != null ||
-            !ui9ConfirmationBinding.matches(conf.ticket, connectionManager.getClient(conf.ticket.endpointId))) {
+            !ui9ConfirmationBinding.matches(conf.ticket, currentClient(conf.ticket.endpointId))) {
             _issuedTickets.remove(conf.ticket.ticketId, conf.ticket)
             ui9ConfirmationBinding.retire(conf.ticket)
             _sessionState.value = _sessionState.value.copy(statusMessage = reason ?: "La confirmación ya no está vigente")
@@ -4522,7 +4541,7 @@ class PlaybackSessionManager(
             if (!ui9CanSendHostTrack(track, targetEndpoint)) return
             if (ui9DispatchVersionedEdit(org.michimusic.link.dto.UI9VersionedQueueMutation.Insert(track.id, true))) return
             val opEpoch = _sessionEpoch.get()
-            val client = connectionManager.getClient(targetEndpoint.id)
+            val client = currentClient(targetEndpoint.id)
             val cmd = RemoteCommandRecord(
                 endpointId = targetEndpoint.id,
                 epoch = opEpoch,
@@ -4579,7 +4598,7 @@ class PlaybackSessionManager(
             if (!ui9CanSendHostTrack(track, targetEndpoint)) return
             if (ui9DispatchVersionedEdit(org.michimusic.link.dto.UI9VersionedQueueMutation.Insert(track.id, false))) return
             val opEpoch = _sessionEpoch.get()
-            val client = connectionManager.getClient(targetEndpoint.id)
+            val client = currentClient(targetEndpoint.id)
             val cmd = RemoteCommandRecord(
                 endpointId = targetEndpoint.id,
                 epoch = opEpoch,
@@ -4731,7 +4750,7 @@ class PlaybackSessionManager(
         if (isRemotePlaybackHost) {
             val targetEndpoint = _sessionState.value.activeEndpoint
             val opEpoch = _sessionEpoch.get()
-            val client = connectionManager.getClient(targetEndpoint.id)
+            val client = currentClient(targetEndpoint.id)
             val cmd = RemoteCommandRecord(
                 endpointId = targetEndpoint.id,
                 epoch = opEpoch,
@@ -4776,7 +4795,7 @@ class PlaybackSessionManager(
         if (isRemotePlaybackHost) {
             val targetEndpoint = _sessionState.value.activeEndpoint
             val opEpoch = _sessionEpoch.get()
-            val client = connectionManager.getClient(targetEndpoint.id)
+            val client = currentClient(targetEndpoint.id)
             val cmd = RemoteCommandRecord(
                 endpointId = targetEndpoint.id,
                 epoch = opEpoch,
@@ -4941,7 +4960,7 @@ class PlaybackSessionManager(
 
     private fun ui9ReceiverSessionCurrent(owner: UI9ReceiverSessionOwner): Boolean =
         owner.current(isStreamReceiver, currentSessionEpoch, _sessionState.value.activeEndpoint.id,
-            connectionManager.getClient(owner.endpoint), activeReceiverSessionId, activeReceiverSessionToken)
+            currentClient(owner.endpoint), activeReceiverSessionId, activeReceiverSessionToken)
 
     private suspend fun handleDynamicReceiverFormatChange(
         target: PlaybackEndpoint,
@@ -5000,7 +5019,7 @@ class PlaybackSessionManager(
                 return
             }
             if (!current()) return
-            val result = client.createReceiverLiteSession(newReq)
+            val result = client.createReceiverLiteSessionOwned(newReq, ::current)
             if (!current()) return // The uninstalled remote lease expires; do not clean up through a retired connection.
             val sessionResp = result.getOrNull()
             if (sessionResp == null) {
