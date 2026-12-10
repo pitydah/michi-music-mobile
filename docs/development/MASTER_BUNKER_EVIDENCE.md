@@ -305,3 +305,32 @@ Directory `/tmp/opencode/mb2/apk-7c6271f2/`; versionCode **1048**, versionName `
 - bundle `michi-music-mobile-7c6271f2-apk-bundle.zip` 681,453,694 bytes sha256 `5720218e7db908ff02c967788208e683f7d1dfe66b9ebb85b3fdf7a3bc82d8d3`.
 
 APK 1042 and 1033 remain archived. This is CI/static/emulator certification, not physical H20/D5 certification; release APKs remain unsigned.
+
+## 2026-12-10 — MB4-R3 modern-authority and transaction hardening (K39–K44)
+
+Baseline: `f8322fd9424678b7af7289e4dbbe67548a3a0849` (MB4-R2 green, CI 9/9 run `48613298130`). Code HEAD: `f3a3fed5389698d76e5b28dc4f6e03c95a82b962`.
+
+### Closed routes
+- **K39 — Modern authority over legacy capability:** `legacyQueueAuthorityAllowed(endpoint, revision)` requires the verified `LEGACY_QUEUE` capability, no Home anchor, and no observed `ui9QueueRevision`; a modern revision forces modern commands even when the endpoint declares legacy support.
+- **K40 — Exact handoff occurrence:** legacy handoff derives the destination occurrence with `ui9RemoteObservedIndex`, then requires the exact index, a nonblank exact track id and a known position within 3000 ms before pausing the source. Unknown or ambiguous destination occurrences reject and the origin keeps playing.
+- **K41 — Command fencing:** legacy `playNow` and `setRepeatMode` admit through `ui9RemoteCommandAdmitted`, recheck client authority after each suspension, and publish only when the command is still current. Older results cannot overwrite a newer command.
+- **K42 — Seek drain:** every exit path of the coalesced seek drain rechecks for a newer pending request under the lock and continues; a request queued while a failed or superseded send is finishing is never orphaned.
+- **K43 — Strict queue wire:** a present `queue_version` that is not a non-negative integer fails the response with a structured `IllegalStateException`; there is no legacy fallback and no manufactured version zero. Legacy `items` rows without positions remain legacy.
+- **K44 — Atomic ReceiverLite ownership:** claim and token installation share one critical section; `createReceiverLiteSession` delegates to the owned path; deletion clears only its exact token; retired and superseded creations return structured `LinkException.ReceiverOwnerRetired` / `LinkException.ReceiverSessionSuperseded`.
+
+### Verification
+- Targeted K39–K44 suites: `RemoteCommandAuthorityTest`, `QueueMappingTest`, `LinkClientTest`, `UI9VersionedQueueWireTest` — exit 0, no failed tasks.
+- Full local suites: `:app:testNormalDebugUnitTest`, `:app:testFdroidDebugUnitTest`, `:data:testDebugUnitTest`, `:michi-link-client:testDebugUnitTest`, `:player:testDebugUnitTest` — exit 0, no failed tasks.
+- Lint: `:player:lintDebug`, `:app:lintNormalDebug`, `:app:lintFdroidDebug`, `:metadata-fixture:lintDebug` — green. AndroidTest compile Normal + F-Droid — green. Settings architecture gate PASS.
+- KILLCRITIC at `f3a3fed5`: `KILLCRITIC_RESPONSIVE=14/14 PASS`, `KILLCRITIC_WIRING=14/14 PASS`.
+- Exact-HEAD CI run `48663198227` for `f3a3fed5`: **SUCCESS 9/9** — Lint; Unit Normal; Unit F-Droid; Room; Build Normal; Build F-Droid; Instrumented API 36; UI7 Release Gate; Quality Gate. URL https://github.com/pitydah/michi-music-mobile/actions/runs/48663198227
+
+### APK 1050
+Directory `/tmp/opencode/mb2/apk-f3a3fed5/`; versionCode **1050**, versionName `0.1.0-alpha` / `0.1.0-alpha-fdroid`, debug package `org.michimusic.mobile.debug`, release package `org.michimusic.mobile`, minSdk 31, targetSdk 35, compileSdk 36, ABIs `arm64-v8a armeabi-v7a x86 x86_64`; debug V2 signer `CN=Android Debug` SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`; release APKs unsigned.
+- normal debug 266,478,854 bytes `f5344a899dfa7b67f60ff68ef51b06edffeb9cc761f77c5f828ef6a04266428e`
+- fdroid debug 266,495,254 bytes `2d6ecc442a3a11719749bdc3cbaa42c3efb8e9b9c0d4f6c7564482d505cc89ff`
+- normal release unsigned 165,428,305 bytes `abd363943a5d98615eb51dec28eec02d286520022135e89969bc6165eaa3038b`
+- fdroid release unsigned 165,428,321 bytes `e066546b3fd7855ecb3231c7bb094c79c1ea4dea6727ad7f337547607513f66c`
+- bundle `michi-music-mobile-f3a3fed5-apk-bundle.zip` 681,454,652 bytes sha256 `b886430a07db656e5c63cda1bacf891a9138e5b3e3984ca29ba995a6bf35a849`.
+
+APK 1048, 1042 and 1033 remain archived. This is CI/static/emulator certification, not physical H20/D5 certification; release APKs remain unsigned.
