@@ -262,3 +262,17 @@ Directory `/tmp/opencode/mb2/apk-535fc52e/` (earlier checkpoints preserved in `/
 - Annotated tag `audit/master-bunker-02-integration-01` remains at `2051556c`; PR #35 merged as `394ba4d4`; no Mega Wave branch remains and no force-push or history rewrite occurred.
 
 Status remains CI/static/emulator certification, not physical H20/D5 certification and not a signed production release.
+
+## 2026-12-10 — MB4 test-only closure and exact-HEAD CI
+
+After the MB4 verification block, three test/documentation-only commits followed:
+
+- `1dc05225` — MB4 evidence document.
+- `35def754` — stabilized the 480dp/2x genre-detail instrumented navigation with semantics activation and isolated the two instrumented report directories between the AeroMotion and full-suite invocations.
+- `1e231a9b` — restored the EventClient SSE reconnect, server-restart and malformed-event tests (7 tests total) and kept token-provider-at-connection coverage.
+
+Exact-HEAD CI run `48558840567` for `1e231a9b8391d85d930656e315d6b80323507d44`: **success 9/9** — Lint; Unit Normal; Unit F-Droid; Room; Build Normal; Build F-Droid; Instrumented API 36; UI7 Release Gate; Quality Gate. URL https://github.com/pitydah/michi-music-mobile/actions/runs/48558840567
+
+The APK 1042 artifacts above were built at `535fc52e`. The later commits touch only documentation, CI workflow and `app/src/androidTest`/`michi-link-client/src/test` files, so the product binary is unchanged; use the `apk-535fc52e` hashes. `master` = `origin/master` = `1e231a9b8391d85d930656e315d6b80323507d44`.
+
+Status remains CI/static/emulator certification, not physical H20/D5 certification and not a signed production release.
