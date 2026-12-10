@@ -141,3 +141,47 @@ Directory `/tmp/opencode/mb2/apk-0365ba4f/` (not in Git history).
 - Remote Mega Wave branches were retired only after that proof; no `refs/heads/feat/mega-wave*` remains.
 - Annotated audit tag `audit/master-bunker-02-integration-01` remains at `2051556c`.
 - No force-push, no new branch, no history rewrite.
+
+## 2026-12-10 — Final canonical green revision `26c94453`
+
+Status: CI (build, lint, unit, emulator instrumented, Room, release gate) green. **Not physical H20/D5 certification; release APKs remain unsigned because no owner keystore is present.**
+
+### Flake closure after the first green checkpoint
+The first green run (`48418366676`, `0365ba4f`) still had two CI-only classes of instability:
+- `PlaybackSessionManagerTest` leaked process-wide `Dispatchers.Main` state and PSM collector jobs across test methods; this caused an intermittent `isRemoteActive` assertion and `UncaughtExceptionsBeforeTest`.
+- `AeroMotionComposeTest` used repeated `captureToImage()` of a moving SwiftShader Canvas; the emulator graphics process died mid-test and UTP recorded an empty failure.
+
+Fixes, each verified locally and in CI:
+- `ec850d5d`: per-class JVM isolation in `app/build.gradle.kts` (`forkEvery = 1`, `maxParallelForks = 1`); AeroMotion probes the resolved palette through an opt-in callback instead of pixel capture; all PSM test classes pass an explicit `testScope`.
+- `fdf09838`: PSM teardown cancels its scope, drains best-effort, and always resets Main in `finally`; a teardown leak can no longer skip `Dispatchers.resetMain()`.
+- `26c94453`: the coalesced legacy remote seek uses the manager's injected `ioDispatcher` instead of `Dispatchers.IO`, so `advanceUntilIdle()` deterministically observes `sendSeek(9900)`.
+
+AeroMotion now runs first on a fresh emulator via a single-line Gradle command; the remaining suite runs with that class excluded. Both invocations pass.
+
+### Exact-HEAD CI — run `48444009457`
+- Head SHA `26c94453190a2578a350cf01ace63d9a5d147f31`.
+- Status `completed`, conclusion `success`; created `2026-12-10T00:55:38Z`, completed `2026-12-10T01:23:30Z`.
+- URL https://github.com/pitydah/michi-music-mobile/actions/runs/48444009457
+- All nine jobs green: Lint; Unit Tests Normal; Unit Tests F-Droid; Room Migrations & Schemas; Build Normal; Build F-Droid; Instrumented Tests (Normal, API 36); UI7 Release Gate; Quality Gate.
+- Instrumented: AeroMotion 8/8 on the fresh emulator, then 233 tests with 0 failures/45 skipped in 686.19s. Combined 241 tests, 0 failures.
+
+### Local evidence at `26c94453`
+- Full `:app:testNormalDebugUnitTest` and `:app:testFdroidDebugUnitTest` green with per-class JVM isolation.
+- PSM five suites, Data 1117, Michi Link 352 (2 skipped), player unit tests, settings architecture gate: green (previously verified; only the PSM seek one-liner changed afterwards and was re-tested).
+- `:app:lintNormalDebug`, `:app:lintFdroidDebug`, AndroidTest compilation both flavors: green.
+- KILLCRITIC: `KILLCRITIC_RESPONSIVE=14/14 PASS`, `KILLCRITIC_WIRING=14/14 PASS`.
+
+### APK artifacts at `26c94453`
+Directory `/tmp/opencode/mb2/apk-26c94453/`.
+- Normal debug 266,446,086 bytes, sha256 `1703631fafe11a33d3a10f02e26fb356ad6f7be53156c94fecf1c8d1e8c43560`.
+- F-Droid debug 266,446,102 bytes, sha256 `24ddcc576cf7007e8644bed7363bc1fff6a2ee4d9b5443e74ad805a97f9de911`.
+- Normal release unsigned 165,411,921 bytes, sha256 `b0374e350b4411e66761af7e3c5a10cf6aba641bedd4ef3fb9076600f7cfcd0e`.
+- F-Droid release unsigned 165,411,937 bytes, sha256 `d0825c55e50c8841787f19e7e5ab0887c3eb667b6a670d0d8a38c0608a206b65`.
+- versionCode **1033**; versionName `0.1.0-alpha` / `0.1.0-alpha-fdroid`; debug package `org.michimusic.mobile.debug`, release `org.michimusic.mobile`.
+- Debug V2 signer `CN=Android Debug`, SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
+- Release APKs: `DOES NOT VERIFY` (missing META-INF/MANIFEST.MF); owner keystore required to sign.
+- Bundle `/tmp/opencode/mb2/michi-music-mobile-26c94453-apk-bundle.zip`, 681,415,326 bytes, sha256 `864fa89948db507ee356da2761308948e66ba131dd8f73381a75e45ec97f8704`.
+
+### Repository state
+- `master` = `origin/master` = `26c94453190a2578a350cf01ace63d9a5d147f31` at the time of this evidence.
+- Annotated tag `audit/master-bunker-02-integration-01` remains at `2051556c`; PR #35 merged as `394ba4d4`; Mega Wave branches retired only after 662/662 canonical preservation and zero deletions; no force-push or history rewrite.
