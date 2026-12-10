@@ -7,6 +7,9 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import kotlin.math.pow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.michimusic.core.models.Track
 
 @OptIn(UnstableApi::class)
@@ -56,6 +59,9 @@ class ReplayGainAudioProcessor : BaseAudioProcessor() {
 
     @Volatile private var mode: ReplayGainMode = ReplayGainMode.OFF
     @Volatile private var preAmp: ReplayGainPreAmp = ReplayGainPreAmp()
+    private val effectiveModeState = MutableStateFlow(ReplayGainMode.OFF)
+    /** Effective processor configuration, never the saved preference. */
+    val modeState: StateFlow<ReplayGainMode> = effectiveModeState.asStateFlow()
     private var currentSong: Track? = null
     private var isInAlbumContext = false
     // Null means OFF, bypass or no identified song; true/false distinguishes the selected tag branch.
@@ -143,6 +149,7 @@ class ReplayGainAudioProcessor : BaseAudioProcessor() {
         this.mode = mode
         this.preAmp = preAmp
         this.isInAlbumContext = inAlbumContext
+        effectiveModeState.value = mode
         applyGain(currentSong)
         return pcmReceipt.captureRevision()
     }

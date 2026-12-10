@@ -222,6 +222,16 @@ class ReplayGainAudioProcessorTest {
         assertEquals(20000.toShort(), processSingleSample(p, 20000.toShort()))
     }
 
+    @Test
+    fun effectiveModeStatePublishesConfiguredMode() {
+        val p = processor()
+        assertEquals(ReplayGainMode.OFF, p.modeState.value)
+        p.configure(ReplayGainMode.TRACK, ReplayGainPreAmp())
+        assertEquals(ReplayGainMode.TRACK, p.modeState.value)
+        p.configure(ReplayGainMode.ALBUM, ReplayGainPreAmp())
+        assertEquals(ReplayGainMode.ALBUM, p.modeState.value)
+    }
+
     private fun processSingleSample(p: ReplayGainAudioProcessor, input: Short): Short {
         p.configure(AudioProcessor.AudioFormat(44100, 1, C.ENCODING_PCM_16BIT))
         p.flush()

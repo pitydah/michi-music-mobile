@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.michimusic.core.models.AudioProcessingMode
 import org.michimusic.mobile.ui.theme.OnSurfaceVariant
 import org.michimusic.player.PlayerDependencies
@@ -152,8 +153,12 @@ internal fun SignalTruthReplayGainControls() {
     val savedPreferenceMode by produceState<ReplayGainMode?>(initialValue = null, preferenceObserver) {
         preferenceObserver.observe().collect { value = it }
     }
-    val active = PlayerDependencies.replayGainMode
-        .takeIf { PlayerDependencies.replayGainProcessor != null }
+    val processor = PlayerDependencies.replayGainProcessor
+    val effectiveModeFlow = remember(processor) {
+        processor?.modeState ?: MutableStateFlow(ReplayGainMode.OFF)
+    }
+    val effectiveMode by effectiveModeFlow.collectAsStateWithLifecycle()
+    val active = effectiveMode.takeIf { processor != null }
     val enabled = active != null && outputAuthority.isLocal && outputAuthority.endpointId == "local_phone"
     val modes = listOf(ReplayGainMode.OFF, ReplayGainMode.TRACK,
         ReplayGainMode.ALBUM, ReplayGainMode.DYNAMIC)
