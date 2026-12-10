@@ -191,7 +191,7 @@ class PlaybackSessionManagerTest {
         testDispatcher.scheduler.advanceUntilIdle() // let init flows process
         manager.selectLocalEndpoint()
         
-        val endpoint = PlaybackEndpoint("remote_1", "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false)
+        val endpoint = PlaybackEndpoint("remote_1", "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         
         var successResult = false
         manager.handoffTo(endpoint) { success, _ ->
@@ -1235,7 +1235,7 @@ class PlaybackSessionManagerTest {
             scope = testScope,
         )
 
-        val remoteEndpoint = PlaybackEndpoint("remote_host_1", "Remote Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false)
+        val remoteEndpoint = PlaybackEndpoint("remote_host_1", "Remote Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(remoteEndpoint) { _, _ -> }
         testDispatcher.scheduler.advanceUntilIdle()
 
@@ -1379,7 +1379,7 @@ class PlaybackSessionManagerTest {
             name = "Desktop Studio",
             type = EndpointType.DESKTOP_PLAYER,
             isLocal = false,
-            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LIBRARY_SYNC")
+            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LIBRARY_SYNC", "LEGACY_QUEUE")
         )
         manager.attachRemote(hostEndpoint) { _, _ -> }
         testDispatcher.scheduler.advanceUntilIdle()
@@ -1438,7 +1438,7 @@ class PlaybackSessionManagerTest {
             name = "Desktop Studio",
             type = EndpointType.DESKTOP_PLAYER,
             isLocal = false,
-            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL")
+            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE")
         )
         manager.attachRemote(hostEndpoint) { _, _ -> }
         testDispatcher.scheduler.advanceUntilIdle()
@@ -1461,9 +1461,30 @@ class PlaybackSessionManagerTest {
     @Test
     fun playQueue_remotePlaybackHost_whenPlayCommandFails_reportsFailure() {
         val linkClient = mockk<LinkClient>(relaxed = true)
-        coEvery { linkClient.getPlaybackState() } returns Result.success(PlaybackStateDto())
-        coEvery { linkClient.getQueue() } returns Result.success(org.michimusic.link.dto.QueueDto())
-        coEvery { linkClient.transferQueue(any()) } returns Result.success(QueueTransferResponse(success = true, sessionId = "s1"))
+        var transferred = false
+        coEvery { linkClient.getPlaybackState() } answers {
+            if (transferred) {
+                Result.success(PlaybackStateDto(state = "paused", playing = false,
+                    trackId = "srv_1", queueIndex = 0, queueSize = 2))
+            } else {
+                Result.success(PlaybackStateDto(state = "stopped", playing = false))
+            }
+        }
+        coEvery { linkClient.getQueue() } answers {
+            if (transferred) {
+                Result.success(org.michimusic.link.dto.QueueDto(
+                    tracks = listOf(
+                        org.michimusic.link.dto.QueueTrackDto(trackId = "srv_1"),
+                        org.michimusic.link.dto.QueueTrackDto(trackId = "srv_2"),
+                    ), currentIndex = 0))
+            } else {
+                Result.success(org.michimusic.link.dto.QueueDto())
+            }
+        }
+        coEvery { linkClient.transferQueue(any()) } answers {
+            transferred = true
+            Result.success(QueueTransferResponse(success = true, sessionId = "s1"))
+        }
         coEvery { linkClient.sendPlaybackCommand("play") } returns Result.failure(java.io.IOException("Play command failed"))
 
         val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
@@ -1492,7 +1513,7 @@ class PlaybackSessionManagerTest {
             name = "Desktop Studio",
             type = EndpointType.DESKTOP_PLAYER,
             isLocal = false,
-            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL")
+            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE")
         )
         manager.attachRemote(hostEndpoint) { _, _ -> }
         testDispatcher.scheduler.advanceUntilIdle()
@@ -1571,7 +1592,7 @@ class PlaybackSessionManagerTest {
             scope = testScope,
         )
 
-        val remoteEndpoint = PlaybackEndpoint("remote_host_1", "Remote Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false)
+        val remoteEndpoint = PlaybackEndpoint("remote_host_1", "Remote Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(remoteEndpoint) { _, _ -> }
         testDispatcher.scheduler.advanceUntilIdle()
 
@@ -1715,7 +1736,7 @@ class PlaybackSessionManagerTest {
             scope = testScope,
         )
 
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         val outcome = manager.approvedQueuePlayback(listOf(track), 0)
@@ -1764,7 +1785,7 @@ class PlaybackSessionManagerTest {
             scope = testScope,
         )
 
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         val outcome = manager.approvedQueuePlayback(listOf(track1, track2), 0)
@@ -1772,6 +1793,99 @@ class PlaybackSessionManagerTest {
         assertTrue("Expected Accepted on queue mismatch, but got $outcome", outcome is QueuePlaybackOutcome.Accepted)
         val accepted = outcome as QueuePlaybackOutcome.Accepted
         assertTrue("Message should explain queue length mismatch: ${accepted.message}", accepted.message.contains("longitud de cola no coincide", ignoreCase = true))
+        coVerify(exactly = 0) { linkClient.sendPlaybackCommand("play") }
+    }
+
+    @Test
+    fun requestQueuePlayback_withMissingInstalledState_neverSendsPlay() = kotlinx.coroutines.test.runTest {
+        val linkClient = mockk<LinkClient>(relaxed = true)
+        val track1 = Track(id = "srv_1", title = "Song 1", artist = "Artist 1", filepath = "http://srv/1", source = TrackSource.STREAMING)
+        val track2 = Track(id = "srv_2", title = "Song 2", artist = "Artist 1", filepath = "http://srv/2", source = TrackSource.STREAMING)
+        var transferred = false
+        coEvery { linkClient.transferQueue(any()) } answers {
+            transferred = true
+            Result.success(QueueTransferResponse(success = true, sessionId = "s_1"))
+        }
+        coEvery { linkClient.sendPlaybackCommand("play") } returns Result.success("ok")
+        coEvery { linkClient.getPlaybackState() } answers {
+            if (transferred) Result.failure(java.io.IOException("state unavailable"))
+            else Result.success(PlaybackStateDto(state = "stopped", playing = false, queueIndex = -1))
+        }
+        coEvery { linkClient.getQueue() } answers {
+            if (!transferred) Result.success(org.michimusic.link.dto.QueueDto())
+            else Result.success(
+                org.michimusic.link.dto.QueueDto(
+                    tracks = listOf(
+                        org.michimusic.link.dto.QueueTrackDto(trackId = "srv_1", title = "Song 1"),
+                        org.michimusic.link.dto.QueueTrackDto(trackId = "srv_2", title = "Song 2"),
+                    ), currentIndex = 0,
+                ),
+            )
+        }
+        val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
+            override fun getClient(deviceId: String): LinkClient? = if (deviceId == "remote_1") linkClient else null
+        }
+        connectionManager.updateState("remote_1", SyncConnectionState.CONNECTED)
+        val audioController = mockk<AudioController>(relaxed = true)
+        every { audioController.state } returns MutableStateFlow(PlayerState())
+        val linkDiscovery = mockk<LinkDiscovery>(relaxed = true)
+        every { linkDiscovery.peers } returns MutableStateFlow(emptyMap())
+        val registry = mockk<PairedDeviceRegistry>(relaxed = true)
+        every { registry.getAllDevices() } returns emptyList()
+        val manager = PlaybackSessionManager(
+            audioController = audioController, connectionManager = connectionManager,
+            linkDiscovery = linkDiscovery, registry = registry, scope = testScope,
+        )
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER,
+            isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
+        manager.attachRemote(targetEp) { _, _ -> }
+
+        val outcome = manager.approvedQueuePlayback(listOf(track1, track2), 0)
+
+        assertTrue("Missing state must not confirm playback: $outcome", outcome is QueuePlaybackOutcome.Accepted)
+        coVerify(exactly = 0) { linkClient.sendPlaybackCommand("play") }
+    }
+
+    @Test
+    fun requestQueuePlayback_withAmbiguousOccurrence_neverSendsPlay() = kotlinx.coroutines.test.runTest {
+        val linkClient = mockk<LinkClient>(relaxed = true)
+        val track1 = Track(id = "srv_1", title = "Song 1", artist = "Artist 1", filepath = "http://srv/1", source = TrackSource.STREAMING)
+        coEvery { linkClient.transferQueue(any()) } returns Result.success(QueueTransferResponse(success = true, sessionId = "s_1"))
+        coEvery { linkClient.sendPlaybackCommand("play") } returns Result.success("ok")
+        coEvery { linkClient.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(state = "playing", playing = true, trackId = "srv_1", queueIndex = 0,
+                position = 0L, duration = 180_000L),
+        )
+        coEvery { linkClient.getQueue() } returns Result.success(
+            org.michimusic.link.dto.QueueDto(
+                tracks = listOf(
+                    org.michimusic.link.dto.QueueTrackDto(trackId = "srv_1", title = "Song 1"),
+                    org.michimusic.link.dto.QueueTrackDto(trackId = "srv_1", title = "Song 1 bis"),
+                ), currentIndex = -1,
+            ),
+        )
+        val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
+            override fun getClient(deviceId: String): LinkClient? = if (deviceId == "remote_1") linkClient else null
+        }
+        connectionManager.updateState("remote_1", SyncConnectionState.CONNECTED)
+        val audioController = mockk<AudioController>(relaxed = true)
+        every { audioController.state } returns MutableStateFlow(PlayerState())
+        val linkDiscovery = mockk<LinkDiscovery>(relaxed = true)
+        every { linkDiscovery.peers } returns MutableStateFlow(emptyMap())
+        val registry = mockk<PairedDeviceRegistry>(relaxed = true)
+        every { registry.getAllDevices() } returns emptyList()
+        val manager = PlaybackSessionManager(
+            audioController = audioController, connectionManager = connectionManager,
+            linkDiscovery = linkDiscovery, registry = registry, scope = testScope,
+        )
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER,
+            isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
+        manager.attachRemote(targetEp) { _, _ -> }
+
+        val outcome = manager.approvedQueuePlayback(listOf(track1), 0)
+
+        assertTrue("Ambiguous occurrence must not send Play: $outcome", outcome is QueuePlaybackOutcome.Accepted)
+        coVerify(exactly = 0) { linkClient.sendPlaybackCommand("play") }
     }
 
     @Test
@@ -1812,7 +1926,7 @@ class PlaybackSessionManagerTest {
             scope = testScope,
         )
 
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         val outcome = manager.approvedQueuePlayback(listOf(track1), 0)
@@ -1861,7 +1975,7 @@ class PlaybackSessionManagerTest {
             scope = testScope,
         )
 
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         val outcome = manager.approvedQueuePlayback(listOf(track1), 0)
@@ -1869,6 +1983,7 @@ class PlaybackSessionManagerTest {
         assertTrue("Expected Accepted when trackId mismatches, but got $outcome", outcome is QueuePlaybackOutcome.Accepted)
         val accepted = outcome as QueuePlaybackOutcome.Accepted
         assertTrue("Message should indicate active track mismatch: ${accepted.message}", accepted.message.contains("no coincide con pista solicitada", ignoreCase = true))
+        coVerify(exactly = 0) { linkClient.sendPlaybackCommand("play") }
     }
 
     @Test
@@ -1895,7 +2010,7 @@ class PlaybackSessionManagerTest {
             scope = testScope,
         )
 
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         // Preflight must have a real, empty host snapshot before mutation.
@@ -1981,7 +2096,7 @@ class PlaybackSessionManagerTest {
             scope = testScope,
         )
 
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         val outcome = manager.approvedQueuePlayback(listOf(track1), 0)
@@ -1989,6 +2104,7 @@ class PlaybackSessionManagerTest {
         // K47-01: Must NOT be Confirmed when remote queue has extra tracks! Must be Accepted.
         assertTrue("Expected Accepted (not Confirmed) due to extra tracks, got $outcome", outcome is QueuePlaybackOutcome.Accepted)
         assertEquals(RemoteCommandStatus.ACCEPTED, manager.sessionState.value.lastRemoteCommand?.status)
+        coVerify(exactly = 0) { linkClient.sendPlaybackCommand("play") }
     }
 
     @Test
@@ -2028,13 +2144,14 @@ class PlaybackSessionManagerTest {
             scope = testScope,
         )
 
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         val outcome = manager.approvedQueuePlayback(listOf(track1, track2), 0)
 
         // K47-01: Must NOT be Confirmed when remote queue is permuted!
         assertTrue("Expected Accepted (not Confirmed) due to permuted order, got $outcome", outcome is QueuePlaybackOutcome.Accepted)
+        coVerify(exactly = 0) { linkClient.sendPlaybackCommand("play") }
     }
 
     @Test
@@ -2062,7 +2179,7 @@ class PlaybackSessionManagerTest {
             scope = testScope,
         )
 
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         val qTrack2 = QueueTrackDto(trackId = "srv_2", title = "Song 2", artist = "Artist 2")

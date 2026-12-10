@@ -1654,11 +1654,17 @@ class LinkClient(
                 shuffle = shuffleField,
                 repeat = repeatField,
             ).takeIf { it.playing != null || it.shuffle != null || it.repeat != null }
+            val queueVersionElement = obj["queue_version"]
+            val queueVersionPresent = queueVersionElement != null && queueVersionElement !is JsonNull
+            val queueVersion = queueVersionElement?.takeIf { it !is JsonNull }
+                ?.jsonPrimitive?.longOrNull
+            val queueVersionValid = queueVersionPresent && queueVersion != null && queueVersion >= 0L
             Result.success(
                 dto.copy(
                     ui9Fields = fieldEvidence,
-                    ui9QueueVersion = obj["queue_version"]?.takeIf { it !is JsonNull }
-                        ?.jsonPrimitive?.longOrNull,
+                    ui9QueueVersion = queueVersion,
+                    ui9QueueVersionPresent = queueVersionPresent,
+                    ui9QueueVersionValid = queueVersionValid,
                     ui9ServerBootId = rawString("server_boot_id")?.takeIf { it.isNotBlank() },
                     ui9CurrentItemId = rawString("current_item_id")?.takeIf { it.isNotBlank() },
                     ui9CurrentIndex = rawInt("current_index"),
@@ -1793,12 +1799,29 @@ class LinkClient(
             // R1.4 `ActiveQueueCoordinator` shape first: items carry queue-item
             // identity, queue_version and queue_degraded.
             val obj = Json.parseToJsonElement(raw).jsonObject
-            val serverShape = obj.containsKey("queue_version") || obj.containsKey("current_item_id")
+            val rawItems = obj["items"]?.takeIf { it !is JsonNull }?.jsonArray
+            val queueVersionElement = obj["queue_version"]
+            val queueVersionPresent = queueVersionElement != null && queueVersionElement !is JsonNull
+            val queueVersion = queueVersionElement?.takeIf { it !is JsonNull }
+                ?.jsonPrimitive?.longOrNull
+            val queueVersionValid = queueVersionPresent && queueVersion != null && queueVersion >= 0L
+            val canonicalItems = rawItems?.firstOrNull()?.let { element ->
+                // A canonical server occurrence carries an explicit position.
+                // Legacy `items` rows are Track objects (track_id/title) and
+                // must not be promoted to a modern queue without versioned
+                // identity evidence.
+                element is kotlinx.serialization.json.JsonObject && element.containsKey("position")
+            } == true
+            val serverShape = queueVersionPresent || obj.containsKey("current_item_id") ||
+                (rawItems != null && canonicalItems)
             val server = if (serverShape) runCatching { json.decodeFromString<ServerQueueDto>(raw) }.getOrNull() else null
+            if (serverShape && server == null) {
+                return@withContext Result.failure(
+                    IllegalStateException("Malformed modern queue response; legacy fallback is not authorized"))
+            }
             if (server != null) {
                 val itemIds = server.items.map { it.id }
                 val trackIds = server.items.map { it.trackId }
-                val rawItems = obj["items"]?.takeIf { it !is JsonNull }?.jsonArray
                 val positionsExact = when {
                     server.items.isEmpty() -> rawItems == null || rawItems.isEmpty()
                     rawItems == null || rawItems.size != server.items.size -> false
@@ -1818,7 +1841,8 @@ class LinkClient(
                     (currentIndex != null && itemIds.getOrNull(currentIndex) == currentItem)
                 val trackCorrespondence = server.currentTrackId.isNullOrBlank() || currentIndex == null ||
                     trackIds.getOrNull(currentIndex) == server.currentTrackId
-                val revisionBase = server.queueId.isNotBlank() && server.serverBootId.isNotBlank() &&
+                val revisionBase = queueVersionPresent && queueVersionValid &&
+                    server.queueId.isNotBlank() && server.serverBootId.isNotBlank() &&
                     server.queueVersion >= 0L && !server.queueDegraded && positionsExact &&
                     itemIds.all { it.isNotBlank() } && itemIds.toSet().size == itemIds.size &&
                     trackIds.all { it.isNotBlank() } && trackIds.size == itemIds.size
@@ -1837,7 +1861,7 @@ class LinkClient(
                         items = server.items,
                         currentIndex = server.currentIndex ?: -1,
                         queueId = server.queueId,
-                        queueVersion = server.queueVersion,
+                        queueVersion = if (queueVersionPresent && queueVersionValid) server.queueVersion else -1L,
                         serverBootId = server.serverBootId,
                         currentItemId = server.currentItemId,
                         queueDegraded = server.queueDegraded,
@@ -1857,6 +1881,8 @@ class LinkClient(
                         ui9Revision = revision,
                         ui9CurrentItemId = currentItem?.takeIf { currentIndex != null &&
                             itemIds.getOrNull(currentIndex) == it },
+                        ui9QueueVersionPresent = queueVersionPresent,
+                        ui9QueueVersionValid = queueVersionValid,
                     ),
                 )
             }

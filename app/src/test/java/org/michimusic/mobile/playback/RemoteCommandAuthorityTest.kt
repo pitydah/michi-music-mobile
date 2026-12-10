@@ -22,6 +22,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.michimusic.core.models.Track
@@ -55,6 +56,7 @@ class RemoteCommandAuthorityTest {
         type = EndpointType.DESKTOP_PLAYER,
         isLocal = false,
         isConnected = true,
+        capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"),
     )
 
     private val trackA = Track(
@@ -313,9 +315,12 @@ class RemoteCommandAuthorityTest {
         coEvery { client.getPlaybackState() } returns Result.success(PlaybackStateDto(playing = true))
         coEvery { client.getQueue() } returns Result.success(
             QueueDto(
-                tracks = listOf(QueueTrackDto(trackId = "trk-a", title = "Track A")),
+                tracks = listOf(
+                    QueueTrackDto(trackId = "trk-a", title = "Track A"),
+                    QueueTrackDto(trackId = "trk-b", title = "Track B"),
+                ),
                 currentIndex = 0,
-                itemIds = listOf("item-a"),
+                itemIds = listOf("item-a", "item-b"),
                 queueId = "q1",
                 queueVersion = 1,
             )
@@ -327,9 +332,12 @@ class RemoteCommandAuthorityTest {
         // Now remove it
         coEvery { client.getQueue() } returns Result.success(
             QueueDto(
-                tracks = listOf(QueueTrackDto(trackId = "trk-a", title = "Track A")),
+                tracks = listOf(
+                    QueueTrackDto(trackId = "trk-a", title = "Track A"),
+                    QueueTrackDto(trackId = "trk-b", title = "Track B"),
+                ),
                 currentIndex = 0,
-                itemIds = listOf("item-a"),
+                itemIds = listOf("item-a", "item-b"),
                 queueId = "q1",
                 queueVersion = 1,
             )
@@ -357,6 +365,40 @@ class RemoteCommandAuthorityTest {
         val state = sessionManager.sessionState.value
         assertEquals(1, state.queue.size)
         assertEquals("trk-b", state.queue[0].id)
+    }
+
+    @Test
+    fun remotePlayback_removeFromQueue_rejectsAmbiguousTrackOccurrenceWithoutMutation() = runTest(testDispatcher) {
+        val client = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns client
+        every { client.baseUrl } returns "http://192.168.1.50:8400"
+        every { client.deviceToken } returns "valid-token"
+        coEvery { client.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(playing = true, trackId = "trk-a", queueIndex = 0, queueSize = 2)
+        )
+        coEvery { client.getQueue() } returns Result.success(
+            QueueDto(
+                tracks = listOf(
+                    QueueTrackDto(trackId = "trk-a", title = "Track A"),
+                    QueueTrackDto(trackId = "trk-a", title = "Track A duplicate"),
+                ),
+                currentIndex = 0,
+                itemIds = listOf("item-a", "item-a"),
+                queueId = "q1",
+                queueVersion = 1,
+            )
+        )
+
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        advanceUntilIdle()
+        sessionManager.removeFromQueue(0)
+        advanceUntilIdle()
+
+        val lastCmd = sessionManager.sessionState.value.lastRemoteCommand
+        assertNotNull(lastCmd)
+        assertEquals(RemoteCommandStatus.REJECTED, lastCmd!!.status)
+        assertTrue(lastCmd.resultMessage.orEmpty().contains("no es verificable", ignoreCase = true))
+        coVerify(exactly = 0) { client.removeQueueItem(any(), any(), any(), any()) }
     }
 
     @Test
@@ -502,6 +544,39 @@ class RemoteCommandAuthorityTest {
         advanceUntilIdle()
 
         coVerify(exactly = 1) { client.sendSeek(9_900L) }
+    }
+
+    @Test
+    fun remoteSeek_keepsTheLatestRequestArrivingWhileAnEarlierSendIsInFlight() = runTest(testDispatcher) {
+        val client = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns client
+        every { client.baseUrl } returns "http://192.168.1.50:8400"
+        every { client.deviceToken } returns "valid-token"
+        val firstStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val releaseFirst = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var first = true
+        coEvery { client.sendSeek(any()) } coAnswers {
+            if (first) {
+                first = false
+                firstStarted.complete(Unit)
+                releaseFirst.await()
+            }
+            Result.success("OK")
+        }
+
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        advanceUntilIdle()
+
+        sessionManager.seekTo(100L)
+        advanceUntilIdle()
+        firstStarted.await()
+        sessionManager.seekTo(200L)
+        advanceUntilIdle()
+        releaseFirst.complete(Unit)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { client.sendSeek(100L) }
+        coVerify(exactly = 1) { client.sendSeek(200L) }
     }
 
     @Test

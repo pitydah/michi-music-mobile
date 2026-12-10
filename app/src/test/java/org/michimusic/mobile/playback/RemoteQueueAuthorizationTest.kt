@@ -173,7 +173,7 @@ class RemoteQueueAuthorizationTest {
             scope = testScope,
         )
 
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         // Simulate existing remote queue
@@ -234,7 +234,7 @@ class RemoteQueueAuthorizationTest {
             scope = testScope,
         )
 
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         // Obtain the real preflight ticket; do not bypass user authorization in tests.
@@ -299,7 +299,7 @@ class RemoteQueueAuthorizationTest {
             scope = testScope,
         )
 
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         // Populate session state with old track
@@ -355,7 +355,7 @@ class RemoteQueueAuthorizationTest {
             scope = testScope,
         )
         manager.attachRemote(PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER,
-            isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))) { _, _ -> }
+            isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))) { _, _ -> }
         val outcome = manager.requestQueuePlayback(listOf(track), 0, RemoteQueueAction.REPLACE)
         assertTrue(outcome is QueuePlaybackOutcome.Rejected)
         coVerify(exactly = 0) { client.transferQueue(any()) }
@@ -387,7 +387,7 @@ class RemoteQueueAuthorizationTest {
             registry = registry,
             scope = testScope,
         )
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         // Expired ticket (issued 70 seconds ago, duration 60s)
@@ -441,7 +441,7 @@ class RemoteQueueAuthorizationTest {
             registry = registry,
             scope = testScope,
         )
-        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Michi Desktop", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         // Ticket was issued when host had only 1 track
@@ -487,7 +487,7 @@ class RemoteQueueAuthorizationTest {
             scope = testScope,
         )
         manager.attachRemote(PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER,
-            isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))) { _, _ -> }
+            isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))) { _, _ -> }
 
         // Arbitrary unissued ticket created by external caller (K50-02)
         val unissuedTicket = RemoteQueueAuthorizationTicket(
@@ -532,7 +532,7 @@ class RemoteQueueAuthorizationTest {
             scope = testScope,
         )
         manager.attachRemote(PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER,
-            isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))) { _, _ -> }
+            isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))) { _, _ -> }
 
         // 1. Issue genuine ticket via preflight
         val pending = manager.requestQueuePlayback(listOf(track), 0)
@@ -588,7 +588,7 @@ class RemoteQueueAuthorizationTest {
             scope = testScope,
         )
         manager.attachRemote(PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER,
-            isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))) { _, _ -> }
+            isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))) { _, _ -> }
 
         // Initial request with confirmedAction = null
         val outcome = manager.requestQueuePlayback(listOf(track), 0)
@@ -628,7 +628,7 @@ class RemoteQueueAuthorizationTest {
             registry = registry,
             scope = testScope,
         )
-        val targetEp = PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         // Ticket authorized for trackA
@@ -685,7 +685,7 @@ class RemoteQueueAuthorizationTest {
             registry = registry,
             scope = testScope,
         )
-        val targetEp = PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"))
+        val targetEp = PlaybackEndpoint("remote_1", "Host", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
         manager.attachRemote(targetEp) { _, _ -> }
 
         // Ticket authorized for tracks A & B starting at index 0
@@ -746,7 +746,7 @@ class RemoteQueueAuthorizationTest {
         dummyPlayerState.value = dummyPlayerState.value.copy(queue = listOf(localTrack), queueIndex = 0)
         manager.selectLocalEndpoint()
 
-        val targetEndpoint = PlaybackEndpoint("remote_1", "Remote Server", EndpointType.SERVER, isLocal = false)
+        val targetEndpoint = PlaybackEndpoint("remote_1", "Remote Server", EndpointType.SERVER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
 
         var handoffReportedSuccess: Boolean? = null
         manager.handoffTo(targetEndpoint) { success, _ ->
@@ -808,7 +808,7 @@ class RemoteQueueAuthorizationTest {
         dummyPlayerState.value = dummyPlayerState.value.copy(queue = listOf(localTrack), queueIndex = 0)
         manager.selectLocalEndpoint()
 
-        val targetEndpoint = PlaybackEndpoint("remote_1", "Remote Server", EndpointType.SERVER, isLocal = false)
+        val targetEndpoint = PlaybackEndpoint("remote_1", "Remote Server", EndpointType.SERVER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"))
 
         var handoffReportedSuccess = false
         manager.handoffTo(targetEndpoint) { success, _ ->

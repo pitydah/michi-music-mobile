@@ -14,6 +14,8 @@ data class ResolvedCapabilities(
     val isPlaybackHost: Boolean,
     val isSyncHost: Boolean,
     val isReceiverLite: Boolean,
+    /** Explicitly declared legacy queue contract; absence is not legacy evidence. */
+    val isLegacyQueue: Boolean,
     val audioCapabilities: AudioCapabilitiesDto?,
     val rawRoles: List<String>,
     val features: List<String>,
@@ -26,6 +28,7 @@ data class ResolvedCapabilities(
             isPlaybackHost = false,
             isSyncHost = false,
             isReceiverLite = false,
+            isLegacyQueue = false,
             audioCapabilities = null,
             rawRoles = emptyList(),
             features = emptyList(),
@@ -50,6 +53,8 @@ object CapabilityResolver {
         }
 
         val lowerRoles = roles.map { it.lowercase() }
+        val lowerFeatures = features.map { it.lowercase() }
+        val isLegacyQueue = lowerFeatures.contains("queue_legacy") || lowerFeatures.contains("legacy_queue")
         val isReceiverLite = (apiVersion.equals("v1-lite", ignoreCase = true) ||
             michiLinkVersion.startsWith("1.") ||
             michiLinkVersion.startsWith("v1")) &&
@@ -68,6 +73,7 @@ object CapabilityResolver {
             isPlaybackHost = isPlaybackHost,
             isSyncHost = isSyncHost,
             isReceiverLite = isReceiverLite,
+            isLegacyQueue = isLegacyQueue,
             audioCapabilities = audioCapabilities,
             rawRoles = roles,
             features = features,

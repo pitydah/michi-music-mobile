@@ -88,9 +88,20 @@ class PlaybackSessionManager(
     @Volatile private var boundRemoteDeviceId: String? = null
     @Volatile private var boundHomeGeneration: Long = 0L
     private val remoteSnapshotBarrier = java.util.concurrent.atomic.AtomicLong(0L)
-    @Volatile private var pendingLegacySeekMs: Long? = null
+    private data class LegacySeekRequest(
+        val endpointId: String,
+        val epoch: Long,
+        val client: LinkClient,
+        val trackId: String?,
+        val occurrenceId: String?,
+        val sequence: Long,
+        val positionMs: Long,
+    )
+
+    @Volatile private var pendingLegacySeek: LegacySeekRequest? = null
     private var legacySeekJob: Job? = null
     private val legacySeekLock = Any()
+    private val legacySeekSequence = java.util.concurrent.atomic.AtomicLong(0L)
 
     /** Explicit refresh on opening Michi Control. Bounded, not repeated by recomposition. */
     fun refreshControlPreviews() {
@@ -374,6 +385,7 @@ class PlaybackSessionManager(
                 if (caps.isAudioReceiver) capSet.add("AUDIO_OUTPUT")
                 if (caps.isPlaybackHost || caps.isMusicServer) capSet.add("REMOTE_CONTROL")
                 if (caps.isLibraryHost) capSet.add("LIBRARY")
+                if (caps.isLegacyQueue) capSet.add("LEGACY_QUEUE")
 
                 endpoints.add(PlaybackEndpoint(
                     id = pd.deviceId,
@@ -414,6 +426,7 @@ class PlaybackSessionManager(
         if (caps.isAudioReceiver) capSet.add("AUDIO_OUTPUT")
         if (caps.isPlaybackHost || caps.isMusicServer) capSet.add("REMOTE_CONTROL")
         if (caps.isLibraryHost) capSet.add("LIBRARY")
+        if (caps.isLegacyQueue) capSet.add("LEGACY_QUEUE")
 
         return PlaybackEndpoint(
             id = peer.deviceId.ifEmpty { "${peer.ip}:${peer.port}" },
@@ -668,7 +681,8 @@ class PlaybackSessionManager(
         commandReadback: Boolean, allowApply: () -> Boolean): UI9RemoteReadLease? =
         withContext(Dispatchers.Main.immediate) {
             val owner = ui9RemoteReadOwner()
-            if (!owner.admits(deviceId, client, commandReadback) || !allowApply()) null
+            val admits = owner.admits(deviceId, client, commandReadback)
+            if (!admits || !allowApply()) null
             else UI9RemoteReadLease(owner, remoteObservationGeneration.incrementAndGet(), commandReadback)
         }
 
@@ -683,16 +697,17 @@ class PlaybackSessionManager(
         // Read with the supplied transport first: a valid Home lease must be used
         // as-is, and an injected/test client must observe the read. Reauth happens
         // only for an explicit Unauthorized/boot-mismatch response below.
+        val refreshEpoch = currentSessionEpoch
         var activeClient = client
         var effectiveAllow = allowApply
         if (anchor != null && homeSession != null) {
             // Establish a Home lease before the read, but keep the supplied
-            // transport if the lease is stale: the read is the authority probe.
-            // A 401 below performs the single renewal.
-            val initial = homeSession.ensureAuthenticated(anchor).getOrNull()
-            if (initial != null && initial.matches(anchor)) activeClient = initial.client
+            // transport: the read is the authority probe. A 401 below performs
+            // the single renewal.
+            homeSession.ensureAuthenticated(anchor)
         }
-        var lease = ui9BeginRemoteRead(activeClient, deviceId, commandReadback, allowApply) ?: return true
+        var lease = ui9BeginRemoteRead(activeClient, deviceId, commandReadback, allowApply)
+        lease = lease ?: return true
         val barrier = remoteSnapshotBarrier.incrementAndGet()
         var stateResult = activeClient.getPlaybackState()
         // R1.6: a server restart/concurrent session rotation can invalidate a
@@ -707,10 +722,15 @@ class PlaybackSessionManager(
             val renewed = homeSession.ensureAuthenticated(anchor).getOrNull() ?: return false
             if (renewed.generation <= previousGeneration) return false
             activeClient = renewed.client
-            // The binding that launched this read still names the old lease;
-            // the renewed lease is the new authority, and the lease/Home
-            // identity checks below still fence a stale snapshot.
-            effectiveAllow = { true }
+            // The intent that launched this read still names the old lease.
+            // Preserve its epoch/endpoint/client barriers but bind the renewed
+            // client and the read's own snapshot barrier. Never use { true }.
+            effectiveAllow = {
+                isRemotePlaybackHost && currentSessionEpoch == refreshEpoch &&
+                    _sessionState.value.activeEndpoint.id == deviceId &&
+                    currentClient(deviceId) === activeClient &&
+                    barrier == remoteSnapshotBarrier.get()
+            }
             lease = ui9BeginRemoteRead(activeClient, deviceId, commandReadback, effectiveAllow) ?: return true
             stateResult = activeClient.getPlaybackState()
         }
@@ -1168,10 +1188,12 @@ class PlaybackSessionManager(
     }
 
     /**
-     * A legacy fallback is permitted only when the host itself demonstrated the
-     * legacy queue shape. Missing version fields alone are UNKNOWN, never legacy.
+     * Explicit authority classification. A missing revision is never legacy
+     * evidence by itself: the endpoint must declare the legacy queue contract,
+     * and a Home-anchored endpoint never downgrades.
      */
     private fun remoteQueueAuthority(
+        endpoint: PlaybackEndpoint,
         queue: org.michimusic.link.dto.QueueDto?,
         state: org.michimusic.link.dto.PlaybackStateDto? = null,
     ): RemoteQueueAuthority {
@@ -1182,15 +1204,24 @@ class PlaybackSessionManager(
                 RemoteQueueAuthority.MODERN_DEGRADED
             } else RemoteQueueAuthority.MODERN
         }
-        // Legacy authority is demonstrated by a legacy occurrence shape, not
-        // merely by a missing revision: no versioned items/itemIds and no
-        // degraded flag. A legacy server may still publish queue id/version as
-        // metadata; only a present-but-contradictory occurrence list is degraded.
+        if (homeAnchorFor(endpoint.id) != null) return RemoteQueueAuthority.MODERN_DEGRADED
         val noVersionedOccurrences = queue.items.isEmpty() && queue.itemIds.isEmpty()
-        if (noVersionedOccurrences) return RemoteQueueAuthority.LEGACY_DEMONSTRATED
-        val modernShape = queue.items.isNotEmpty() || queue.itemIds.isNotEmpty()
-        return if (modernShape) RemoteQueueAuthority.MODERN_DEGRADED else RemoteQueueAuthority.UNKNOWN
+        val modernSignal = queue.ui9QueueVersionPresent || !noVersionedOccurrences
+        if (modernSignal) return RemoteQueueAuthority.MODERN_DEGRADED
+        if (endpoint.capabilities.contains("LEGACY_QUEUE")) {
+            return RemoteQueueAuthority.LEGACY_DEMONSTRATED
+        }
+        return RemoteQueueAuthority.UNKNOWN
     }
+
+    /**
+     * Legacy queue commands are allowed only for an endpoint that explicitly
+     * declared the legacy queue contract and is not Home-anchored.
+     */
+    private fun isLegacyQueueEndpoint(
+        endpoint: PlaybackEndpoint = _sessionState.value.activeEndpoint,
+    ): Boolean = endpoint.capabilities.contains("LEGACY_QUEUE") &&
+        homeAnchorFor(endpoint.id) == null
 
     internal val isRemotePlaybackHost: Boolean
         get() {
@@ -1748,7 +1779,7 @@ class PlaybackSessionManager(
                     onResult(false, "No se pudo verificar la cola de ${target.name}; no se modificó su estado")
                     return@launch
                 }
-                val probeAuthority = remoteQueueAuthority(probeQ, probeSt)
+                val probeAuthority = remoteQueueAuthority(target, probeQ, probeSt)
                 when (probeAuthority) {
                     RemoteQueueAuthority.MODERN_DEGRADED -> {
                         onResult(false, "El host declara una cola degradada o contradictoria; no se modificó su estado")
@@ -1837,20 +1868,44 @@ class PlaybackSessionManager(
                         onResult(false, "No se confirmó la transferencia a ${target.name}")
                         return@launch
                     }
-                    // G3/K29: an ACK is not transfer proof. Read the destination
-                    // back before interrupting the source. If the host cannot
-                    // account for the exact rows and active row, keep the origin.
-                    val readState = runCatching { client.getPlaybackState().getOrNull() }.getOrNull()
-                    val readQueue = runCatching { client.getQueue().getOrNull() }.getOrNull()
+                    // G3/K35: an ACK is not transfer proof. Read the installed queue,
+                    // then require the destination to play it before interrupting the
+                    // source. A readback without playback is not a completed handoff.
+                    var readQueue = runCatching { client.getQueue().getOrNull() }.getOrNull()
+                    if (!current()) { abandoned(); return@launch }
+                    val queueExact = readQueue != null &&
+                        readQueue.effectiveTracks.map { it.trackId } == legacyMapped.map { it.id } &&
+                        (readQueue.currentIndex < 0 || readQueue.currentIndex == idx)
+                    if (!queueExact) {
+                        onResult(false, "El host no acreditó la cola transferida; el origen permanece activo")
+                        return@launch
+                    }
+                    if (origin.isPlaying) {
+                        val play = client.sendPlaybackCommand("play")
+                        if (!current()) { abandoned(); return@launch }
+                        if (play.isFailure) {
+                            onResult(false, "El host no confirmó la reproducción; el origen permanece activo")
+                            return@launch
+                        }
+                    }
+                    var readState = runCatching { client.getPlaybackState().getOrNull() }.getOrNull()
+                    if (!current()) { abandoned(); return@launch }
+                    readQueue = runCatching { client.getQueue().getOrNull() }.getOrNull()
+                    if (!current()) { abandoned(); return@launch }
                     val readTracks = readQueue?.effectiveTracks?.map { it.trackId }.orEmpty()
                     val readIndex = readState?.queueIndex ?: -1
                     val readCurrent = readState?.effectiveTrackId.orEmpty()
+                    val destinationPlaying = readState?.effectiveState == "playing" || readState?.playing == true
+                    val readPosition = readState?.effectivePosition ?: -1L
+                    val positionWithinTolerance = readPosition < 0L || origin.position < 0L ||
+                        kotlin.math.abs(readPosition - origin.position) <= 3_000L
                     val destinationProven = readState != null && readQueue != null &&
                         readTracks == legacyMapped.map { it.id } &&
                         (readIndex < 0 || readIndex == idx) &&
-                        (readCurrent.isBlank() || readCurrent == legacyMapped[idx].id)
+                        (readCurrent.isBlank() || readCurrent == legacyMapped[idx].id) &&
+                        (!origin.isPlaying || destinationPlaying) && positionWithinTolerance
                     if (!destinationProven) {
-                        onResult(false, "El host no acreditó la cola transferida; el origen permanece activo")
+                        onResult(false, "El host no acreditó la reproducción transferida; el origen permanece activo")
                         return@launch
                     }
                     if (origin.endpoint.isLocal) audioController?.pause()
@@ -2132,7 +2187,7 @@ class PlaybackSessionManager(
                 }
                 else -> null
             }
-            if (_sessionState.value.ui9QueueRevision == null) {
+            if (isLegacyQueueEndpoint()) {
                 when (command.wire) {
                     "play" -> _sessionState.value = _sessionState.value.copy(
                         isPlaying = true,
@@ -2716,13 +2771,22 @@ class PlaybackSessionManager(
     fun seekTo(positionMs: Long) {
         if (isRemotePlaybackHost) {
             val state = _sessionState.value
-            if (state.ui9QueueRevision == null) {
+            if (isLegacyQueueEndpoint(state.activeEndpoint)) {
                 val endpoint = state.activeEndpoint
                 val client = currentClient(endpoint.id) ?: return
+                val request = LegacySeekRequest(
+                    endpointId = endpoint.id,
+                    epoch = _sessionEpoch.get(),
+                    client = client,
+                    trackId = state.currentTrack?.id,
+                    occurrenceId = state.queueItemIds.getOrNull(state.queueIndex),
+                    sequence = legacySeekSequence.incrementAndGet(),
+                    positionMs = positionMs,
+                )
                 synchronized(legacySeekLock) {
-                    pendingLegacySeekMs = positionMs
+                    pendingLegacySeek = request
                     if (legacySeekJob?.isActive == true) return
-                    legacySeekJob = scope.launch { drainLegacySeeks(endpoint.id, client) }
+                    legacySeekJob = scope.launch { drainLegacySeeks() }
                 }
             } else {
                 seekToIfCurrent(currentSeekTarget(), positionMs)
@@ -2737,33 +2801,47 @@ class PlaybackSessionManager(
      * requested position without dropping a request that arrives while the
      * previous send is in flight, and never retry an ambiguous mutation.
      */
-    private suspend fun drainLegacySeeks(endpointId: String, client: LinkClient) {
+    private suspend fun drainLegacySeeks() {
         while (true) {
-            val target = synchronized(legacySeekLock) {
-                val next = pendingLegacySeekMs
-                pendingLegacySeekMs = null
+            val request = synchronized(legacySeekLock) {
+                val next = pendingLegacySeek
+                pendingLegacySeek = null
                 if (next == null) {
                     legacySeekJob = null
                     return
                 }
                 next
             }
-            if (!isRemoteSelected || _sessionState.value.activeEndpoint.id != endpointId ||
-                currentClient(endpointId) !== client) {
+            val live = _sessionState.value
+            val occurrenceCurrent = request.occurrenceId == null ||
+                live.queueItemIds.getOrNull(live.queueIndex) == request.occurrenceId
+            val trackCurrent = request.trackId == null || live.currentTrack?.id == request.trackId
+            if (!isRemoteSelected || !isRemotePlaybackHost ||
+                _sessionEpoch.get() != request.epoch ||
+                live.activeEndpoint.id != request.endpointId ||
+                currentClient(request.endpointId) !== request.client ||
+                !occurrenceCurrent || !trackCurrent) {
+                // A request for a superseded authority is never sent to a new host.
                 synchronized(legacySeekLock) { legacySeekJob = null }
                 return
             }
-            val result = withContext(ioDispatcher) { client.sendSeek(target) }
+            val result = withContext(ioDispatcher) { request.client.sendSeek(request.positionMs) }
+            if (!isRemoteSelected || _sessionEpoch.get() != request.epoch ||
+                _sessionState.value.activeEndpoint.id != request.endpointId ||
+                currentClient(request.endpointId) !== request.client) {
+                synchronized(legacySeekLock) { legacySeekJob = null }
+                return
+            }
             if (result.isFailure) {
-                val (status, message) = resolveFailureStatus(client, result)
+                val (status, message) = resolveFailureStatus(request.client, result)
                 withContext(Dispatchers.Main.immediate) {
-                    if (isRemoteSelected && _sessionState.value.activeEndpoint.id == endpointId) {
+                    if (isRemoteSelected && _sessionState.value.activeEndpoint.id == request.endpointId) {
                         _sessionState.value = _sessionState.value.copy(
                             lastRemoteCommand = RemoteCommandRecord(
-                                endpointId = endpointId,
-                                epoch = _sessionEpoch.get(),
+                                endpointId = request.endpointId,
+                                epoch = request.epoch,
                                 action = "seek",
-                                param = target.toString(),
+                                param = request.positionMs.toString(),
                                 status = status,
                                 resultMessage = message,
                             ),
@@ -3249,7 +3327,7 @@ class PlaybackSessionManager(
             val currentQ = _sessionState.value.queue
             if (index in currentQ.indices) {
                 val item = currentQ[index]
-                if (_sessionState.value.ui9QueueRevision == null) {
+                if (isLegacyQueueEndpoint(targetEndpoint)) {
                     val queueItemId = _sessionState.value.queueItemIds.getOrNull(index) ?: item.id
                     removeFromQueueLegacy(index, queueItemId, _sessionState.value)
                     return
@@ -3400,15 +3478,36 @@ class PlaybackSessionManager(
         )
         if (client == null) return
         scope.launch(ioDispatcher) {
-            // Legacy hosts do not version commands. Capture the pre-delete queue
-            // before mutating, then require a fresh post-delete observation.
-            client.getQueue().getOrNull()
-            val result = client.removeQueueItem(queueItemId)
-            if (!isRemoteSelected || _sessionState.value.activeEndpoint.id != endpoint.id) return@launch
+            // K37: exact remove needs the pre-delete occurrence and order.
+            val before = client.getQueue().getOrNull()
+            if (!ui9RemoteCommandClientCurrent(base, client)) return@launch
+            val beforeItems = before?.effectiveItemIds
+            val beforeTracks = before?.effectiveTracks?.map { it.trackId }
+            val occurrence = beforeItems?.getOrNull(index)
+            val expectedTracks = state.queue.map { it.id }
+            val occurrenceUnique = occurrence != null && beforeItems.count { it == occurrence } == 1
+            val idWasItem = occurrence != null && occurrence == queueItemId
+            val idWasTrackWithUniqueOccurrence = occurrenceUnique &&
+                queueItemId == state.queue.getOrNull(index)?.id
+            val exactBaseline = before != null && before.hasStableItemIds() &&
+                occurrence != null && (idWasItem || idWasTrackWithUniqueOccurrence) &&
+                beforeTracks == expectedTracks && index in expectedTracks.indices
+            if (!exactBaseline) {
+                val message = "La ocurrencia a eliminar no es verificable; no se envió la eliminación"
+                _sessionState.value = _sessionState.value.copy(
+                    lastRemoteCommand = base.copy(
+                        status = RemoteCommandStatus.REJECTED, resultMessage = message),
+                    statusMessage = message)
+                return@launch
+            }
+            val actualItemId = requireNotNull(occurrence)
+            val command = base.copy(param = actualItemId)
+            val result = client.removeQueueItem(actualItemId)
+            if (!ui9RemoteCommandClientCurrent(command, client)) return@launch
             if (result.isFailure) {
                 val (status, message) = resolveFailureStatus(client, result)
                 _sessionState.value = _sessionState.value.copy(
-                    lastRemoteCommand = base.copy(status = status, resultMessage = message),
+                    lastRemoteCommand = command.copy(status = status, resultMessage = message),
                     statusMessage = message,
                 )
                 return@launch
@@ -3416,17 +3515,22 @@ class PlaybackSessionManager(
             val playback = client.getPlaybackState().getOrNull()
             val queue = client.getQueue().getOrNull()
             withContext(Dispatchers.Main.immediate) {
-                if (!isRemoteSelected || _sessionState.value.activeEndpoint.id != endpoint.id) return@withContext
+                if (!ui9RemoteCommandCurrent(command)) return@withContext
                 if (playback != null) {
                     applyRemoteState(null, playback, queue, endpoint.id)
                 } else if (queue != null) {
                     applyRemoteQueueOnly(queue, endpoint.id)
                 }
-                val removed = queue != null && queueItemId !in queue.effectiveItemIds
+                val afterItems = queue?.effectiveItemIds
+                val afterTracks = queue?.effectiveTracks?.map { it.trackId }
+                val expectedItems = requireNotNull(beforeItems).filterIndexed { i, _ -> i != index }
+                val expectedAfterTracks = expectedTracks.filterIndexed { i, _ -> i != index }
+                val removed = queue != null && queue.hasStableItemIds() &&
+                    afterItems == expectedItems && afterTracks == expectedAfterTracks
                 val message = if (removed) "Elemento eliminado de la cola remota"
                     else "Comando aceptado; eliminación exacta no confirmada"
                 _sessionState.value = _sessionState.value.copy(
-                    lastRemoteCommand = base.copy(
+                    lastRemoteCommand = command.copy(
                         status = if (removed) RemoteCommandStatus.CONFIRMED else RemoteCommandStatus.ACCEPTED,
                         resultMessage = message,
                     ),
@@ -3501,8 +3605,13 @@ class PlaybackSessionManager(
         if (isRemotePlaybackHost) {
             val state = _sessionState.value
             val revision = state.ui9QueueRevision
-            if (revision == null) {
+            if (isLegacyQueueEndpoint(state.activeEndpoint)) {
                 playNowLegacy(track, state)
+                return
+            }
+            if (revision == null) {
+                _sessionState.value = state.copy(
+                    statusMessage = "El host no acreditó autoridad de cola; selección no enviada")
                 return
             }
             if (!ui9CanSendHostTrack(track, state.activeEndpoint)) return
@@ -3939,7 +4048,7 @@ class PlaybackSessionManager(
                     return QueuePlaybackOutcome.Failed(opId, activeEp.id, tracks.size, validIndex, opEpoch,
                         "No se pudo comprobar el estado actual de la cola remota; no se ha enviado ninguna modificación")
                 }
-                when (remoteQueueAuthority(freshQ, freshSt)) {
+                when (remoteQueueAuthority(activeEp, freshQ, freshSt)) {
                     RemoteQueueAuthority.LEGACY_DEMONSTRATED -> legacyHost = true
                     RemoteQueueAuthority.MODERN -> Unit
                     RemoteQueueAuthority.MODERN_DEGRADED -> return QueuePlaybackOutcome.Rejected(
@@ -4048,7 +4157,7 @@ class PlaybackSessionManager(
                     "No se pudo verificar la cola del host; modificación no enviada")
             }
 
-            when (remoteQueueAuthority(liveQ, liveSt)) {
+            when (remoteQueueAuthority(activeEp, liveQ, liveSt)) {
                 RemoteQueueAuthority.LEGACY_DEMONSTRATED -> legacyHost = true
                 RemoteQueueAuthority.MODERN -> legacyHost = false
                 RemoteQueueAuthority.MODERN_DEGRADED -> return QueuePlaybackOutcome.Rejected(
@@ -4243,9 +4352,39 @@ class PlaybackSessionManager(
                 }
                 val installedRevision = installedQ?.ui9Revision
                 if (installedRevision == null) {
+                    // K33: a transfer ACK is not permission to play. Verify the installed
+                    // queue occurrence first; only then send Play, then read the result.
+                    val installedExact = installedQ != null && installedSt != null &&
+                        installedQ.effectiveTracks.map { it.trackId } == finalTracks.map { it.id } &&
+                        ui9HandoffReadbackMatches(trackIds, finalIndex, installedSt, installedQ)
+                    if (!installedExact) {
+                        if (installedSt != null) applyRemoteState(null, installedSt, installedQ, activeEp.id)
+                        else if (installedQ != null) applyRemoteQueueOnly(installedQ, activeEp.id)
+                        val sizeMismatch = installedQ != null &&
+                            installedQ.effectiveTracks.size != finalTracks.size
+                        val trackMismatch = installedSt != null &&
+                            installedSt.effectiveTrackId.isNotBlank() &&
+                            installedSt.effectiveTrackId != finalTracks[finalIndex].id
+                        val reason = when {
+                            sizeMismatch ->
+                                "Transferencia recibida; la longitud de cola no coincide con la solicitada. No se envió Play."
+                            trackMismatch ->
+                                "Transferencia recibida; la pista activa no coincide con pista solicitada. No se envió Play."
+                            else ->
+                                "Transferencia recibida; la cola instalada no acredita identidad, orden y ocurrencia. No se envió Play."
+                        }
+                        _sessionState.value = _sessionState.value.copy(
+                            lastRemoteCommand = cmd.copy(
+                                status = RemoteCommandStatus.ACCEPTED, resultMessage = reason),
+                            statusMessage = reason)
+                        return QueuePlaybackOutcome.Accepted(
+                            opId, activeEp.id, finalTracks.size, finalIndex, opEpoch, reason)
+                    }
+                    if (!currentRemote()) return QueuePlaybackOutcome.Obsolete(
+                        opId, activeEp.id, finalTracks.size, finalIndex, opEpoch)
                     val playRes = client.sendPlaybackCommand("play")
-                    if (!currentRemote()) return QueuePlaybackOutcome.Obsolete(opId, activeEp.id,
-                        finalTracks.size, finalIndex, opEpoch)
+                    if (!currentRemote()) return QueuePlaybackOutcome.Obsolete(
+                        opId, activeEp.id, finalTracks.size, finalIndex, opEpoch)
                     if (playRes.isFailure) {
                         val (status, reason) = resolveFailureStatus(client, playRes)
                         _sessionState.value = _sessionState.value.copy(
@@ -4254,30 +4393,27 @@ class PlaybackSessionManager(
                         return QueuePlaybackOutcome.Failed(opId, activeEp.id, finalTracks.size,
                             finalIndex, opEpoch, "$status: $reason")
                     }
-                    // A transfer ACK and a pre-existing play state are not proof that the
-                    // requested queue/occurrence was installed. Legacy hosts still need an
-                    // exact readback before Play can be reported as confirmed.
-                    val legacyExact = installedQ != null && installedSt != null &&
-                        installedQ.effectiveTracks.size == finalTracks.size &&
-                        installedQ.effectiveTracks.map { it.trackId } == finalTracks.map { it.id } &&
-                        installedSt.queueIndex == finalIndex &&
-                        (installedSt.effectiveTrackId.isBlank() ||
-                            installedSt.effectiveTrackId == finalTracks[finalIndex].id)
-                    val playingConfirmed = installedSt?.effectiveState == "playing" && legacyExact
-                    val sizeMismatch = installedQ != null &&
-                        installedQ.effectiveTracks.size != finalTracks.size
-                    val trackMismatch = installedSt != null &&
-                        installedSt.effectiveTrackId.isNotBlank() &&
-                        installedSt.effectiveTrackId != finalTracks[finalIndex].id
+                    val observedQ = client.getQueue().getOrNull()
+                    if (!currentRemote()) return QueuePlaybackOutcome.Obsolete(
+                        opId, activeEp.id, finalTracks.size, finalIndex, opEpoch)
+                    val observedSt = client.getPlaybackState().getOrNull()
+                    if (!currentRemote()) return QueuePlaybackOutcome.Obsolete(
+                        opId, activeEp.id, finalTracks.size, finalIndex, opEpoch)
+                    if (observedSt != null) applyRemoteState(null, observedSt, observedQ, activeEp.id)
+                    else if (observedQ != null) applyRemoteQueueOnly(observedQ, activeEp.id)
+                    // K33: only the post-command readback can confirm Play.
+                    val observedExact = observedQ != null && observedSt != null &&
+                        observedQ.effectiveTracks.map { it.trackId } == finalTracks.map { it.id } &&
+                        ui9HandoffReadbackMatches(trackIds, finalIndex, observedSt, observedQ)
+                    val playingConfirmed = observedSt?.effectiveState == "playing" && observedExact
                     val message = when {
-                        playingConfirmed -> "Cola transferida y reproducción confirmada por ${activeEp.name}"
-                        sizeMismatch ->
-                            "Transferencia recibida; la longitud de cola no coincide con la solicitada. No se envió Play."
-                        trackMismatch ->
-                            "Transferencia recibida; la pista activa no coincide con pista solicitada. No se envió Play."
-                        installedSt?.effectiveState == "playing" ->
-                            "Cola transferida; la identidad de la cola o la pista activa no coincide con la solicitada. No se envió Play."
-                        else -> "Cola transferida; ${activeEp.name} está en pausa y no confirma reproducción activa"
+                        playingConfirmed ->
+                            "Cola transferida y reproducción confirmada por ${activeEp.name}"
+                        observedSt?.playing == false ||
+                            observedSt?.effectiveState == "paused" ->
+                            "Play enviado; ${activeEp.name} quedó en pausa y no confirma reproducción activa"
+                        else ->
+                            "Play enviado; ${activeEp.name} no acreditó reproducción de la pista y ocurrencia solicitadas"
                     }
                     _sessionState.value = _sessionState.value.copy(
                         lastRemoteCommand = cmd.copy(
@@ -4565,7 +4701,8 @@ class PlaybackSessionManager(
                     ?: 0.takeIf { expected.isEmpty() && before?.currentIndex == -1 }
                 val wanted = if (baseline == expected && _sessionState.value.queue.map(::ui9ActionIdentity) == expected &&
                     insertIndex != null && insertIndex in 0..expected.size) expected.toMutableList().apply { add(insertIndex, added) } else null
-                if (before == null || before.ui9Revision != null || _sessionState.value.ui9QueueRevision != null || wanted == null) {
+                if (before == null || before.ui9Revision != null || _sessionState.value.ui9QueueRevision != null ||
+                    !isLegacyQueueEndpoint(targetEndpoint) || wanted == null) {
                     ui9FinishRemoteEdit(cmd, client, feedback, cmd.copy(status = RemoteCommandStatus.REJECTED,
                         resultMessage = "La edición necesita una revisión de cola verificable; no se envió"), definiteRejection = true)
                     return@launch
@@ -4621,7 +4758,8 @@ class PlaybackSessionManager(
                 val insertIndex = expected.size
                 val wanted = if (baseline == expected && _sessionState.value.queue.map(::ui9ActionIdentity) == expected &&
                     insertIndex != null && insertIndex in 0..expected.size) expected.toMutableList().apply { add(insertIndex, added) } else null
-                if (before == null || before.ui9Revision != null || _sessionState.value.ui9QueueRevision != null || wanted == null) {
+                if (before == null || before.ui9Revision != null || _sessionState.value.ui9QueueRevision != null ||
+                    !isLegacyQueueEndpoint(targetEndpoint) || wanted == null) {
                     ui9FinishRemoteEdit(cmd, client, feedback, cmd.copy(status = RemoteCommandStatus.REJECTED,
                         resultMessage = "La edición necesita una revisión de cola verificable; no se envió"), definiteRejection = true)
                     return@launch
@@ -4898,7 +5036,7 @@ class PlaybackSessionManager(
     fun setRepeatMode(mode: Int) {
         if (isRemotePlaybackHost) {
             val state = _sessionState.value
-            if (state.ui9QueueRevision == null) setRepeatModeLegacy(mode, state)
+            if (isLegacyQueueEndpoint(state.activeEndpoint)) setRepeatModeLegacy(mode, state)
             else enqueueHostTransport(UI9HostAction.SET_REPEAT, mode)
         } else {
             _sessionState.value = _sessionState.value.copy(repeatMode = mode)

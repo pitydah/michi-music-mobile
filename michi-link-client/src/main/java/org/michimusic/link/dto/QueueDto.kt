@@ -39,6 +39,8 @@ data class QueueDto(
     // UI9-46 queue evidence is a runtime projection; never serialized back.
     @kotlinx.serialization.Transient val ui9Revision: UI9QueueRevision? = null,
     @kotlinx.serialization.Transient val ui9CurrentItemId: String? = null,
+    @kotlinx.serialization.Transient val ui9QueueVersionPresent: Boolean = false,
+    @kotlinx.serialization.Transient val ui9QueueVersionValid: Boolean = false,
 ) {
     fun itemIdAt(index: Int): String? =
         items.getOrNull(index)?.id?.takeIf { it.isNotBlank() }

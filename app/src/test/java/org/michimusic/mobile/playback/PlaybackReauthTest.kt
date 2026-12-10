@@ -135,7 +135,7 @@ class PlaybackReauthTest {
             scope = testScope,
         )
         manager.attachRemote(
-            PlaybackEndpoint("remote_1", "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false),
+            PlaybackEndpoint("remote_1", "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE")),
         ) { _, _ -> }
         dispatcher.scheduler.advanceUntilIdle()
 

@@ -114,7 +114,7 @@ class QueueMappingTest {
             name = "Michi Server",
             type = EndpointType.SERVER,
             isLocal = false,
-            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL")
+            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE")
         )
 
         var handoffResult = false
@@ -186,7 +186,7 @@ class QueueMappingTest {
             name = "Michi Server",
             type = EndpointType.SERVER,
             isLocal = false,
-            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL")
+            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE")
         )
 
         var handoffResult = false
@@ -246,7 +246,7 @@ class QueueMappingTest {
             name = "Michi Server",
             type = EndpointType.SERVER,
             isLocal = false,
-            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL")
+            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE")
         )
 
         var handoffResult = false
@@ -303,7 +303,7 @@ class QueueMappingTest {
             name = "Michi Server",
             type = EndpointType.SERVER,
             isLocal = false,
-            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL")
+            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE")
         )
 
         var handoffResult = true
@@ -363,7 +363,7 @@ class QueueMappingTest {
             name = "Michi Server",
             type = EndpointType.SERVER,
             isLocal = false,
-            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL")
+            capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE")
         )
 
         var handoffResult = true

@@ -221,6 +221,19 @@ class UI9VersionedQueueWireTest {
         assertEquals("item-0", contradictory.ui9CurrentItemId)
     }
 
+    @Test fun canonicalQueueWithoutVersionNeverManufacturesModernZeroOrLegacyFallback() = runTest {
+        val c = client(MockEngine { _ ->
+            respond("""{"queue_id":"queue","server_boot_id":"boot","items":[{"id":"item-0","track_id":"song-0","position":0}],"current_index":0}""",
+                HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+        val queue = c.getQueue().getOrThrow()
+        assertFalse(queue.ui9QueueVersionPresent)
+        assertFalse(queue.ui9QueueVersionValid)
+        assertNull(queue.ui9Revision)
+        assertEquals(-1L, queue.queueVersion)
+        assertEquals(listOf("item-0"), queue.itemIds)
+    }
+
     @Test fun explicitHostPlayUsesCanonicalTrackAndPositionNotLegacyCommand() = runTest {
         val c = client(MockEngine { request ->
             assertEquals(HttpMethod.Post, request.method)
