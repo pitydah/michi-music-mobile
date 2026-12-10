@@ -20,6 +20,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -186,6 +187,85 @@ class RemoteCommandAuthorityTest {
         assertNotNull(command)
         assertEquals(RemoteCommandStatus.ACCEPTED, command!!.status)
         assertEquals("trk-b", sessionManager.sessionState.value.currentTrack?.id)
+    }
+
+    @Test
+    fun remotePlayback_playNow_duplicateTrackIdentityStillConfirmsTheActiveOccurrence() = runTest(testDispatcher) {
+        val client = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns client
+        every { client.baseUrl } returns "http://192.168.1.50:8400"
+        every { client.deviceToken } returns "valid-token"
+        coEvery { client.sendPlaybackCommand("play", "", "trk-a") } returns Result.success("OK")
+        coEvery { client.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(playing = true, trackId = "trk-a", queueIndex = 1),
+        )
+        coEvery { client.getQueue() } returns Result.success(
+            QueueDto(
+                tracks = listOf(
+                    QueueTrackDto(trackId = "trk-a", title = "Track A"),
+                    QueueTrackDto(trackId = "trk-a", title = "Track A"),
+                ),
+                currentIndex = 1,
+            ),
+        )
+
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        sessionManager.playNow(trackA)
+        advanceUntilIdle()
+
+        assertEquals(RemoteCommandStatus.CONFIRMED, sessionManager.sessionState.value.lastRemoteCommand?.status)
+        assertEquals(1, sessionManager.sessionState.value.queueIndex)
+    }
+
+    @Test
+    fun remotePlayback_playNow_contradictoryOccurrenceNeverConfirms() = runTest(testDispatcher) {
+        val client = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns client
+        every { client.baseUrl } returns "http://192.168.1.50:8400"
+        every { client.deviceToken } returns "valid-token"
+        coEvery { client.sendPlaybackCommand("play", "", "trk-a") } returns Result.success("OK")
+        coEvery { client.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(playing = true, trackId = "trk-a", queueIndex = 1),
+        )
+        coEvery { client.getQueue() } returns Result.success(
+            QueueDto(
+                tracks = listOf(
+                    QueueTrackDto(trackId = "trk-a", title = "Track A"),
+                    QueueTrackDto(trackId = "trk-b", title = "Track B"),
+                ),
+                currentIndex = 1,
+            ),
+        )
+
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        sessionManager.playNow(trackA)
+        advanceUntilIdle()
+
+        assertEquals(RemoteCommandStatus.ACCEPTED, sessionManager.sessionState.value.lastRemoteCommand?.status)
+    }
+
+    @Test
+    fun remotePlayback_playNow_authorityChangeNeverConfirmsThePreviousEndpoint() = runTest(testDispatcher) {
+        val clientA = mockk<LinkClient>(relaxed = true)
+        val clientB = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns clientA
+        every { connectionManager.getClient("desktop-node-2") } returns clientB
+        listOf(clientA, clientB).forEach { client ->
+            every { client.baseUrl } returns "http://192.168.1.50:8400"
+            every { client.deviceToken } returns "valid-token"
+            coEvery { client.getPlaybackState() } returns Result.success(PlaybackStateDto())
+            coEvery { client.getQueue() } returns Result.success(QueueDto())
+        }
+        coEvery { clientA.sendPlaybackCommand("play", "", "trk-a") } returns Result.success("OK")
+        val other = remoteEndpoint.copy(id = "desktop-node-2", name = "Desktop Two")
+
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        sessionManager.playNow(trackA)
+        sessionManager.attachRemote(other) { _, _ -> }
+        advanceUntilIdle()
+
+        assertEquals("desktop-node-2", sessionManager.sessionState.value.activeEndpoint.id)
+        assertNotEquals(RemoteCommandStatus.CONFIRMED, sessionManager.sessionState.value.lastRemoteCommand?.status)
     }
 
     @Test

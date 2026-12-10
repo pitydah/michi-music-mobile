@@ -3363,10 +3363,12 @@ class PlaybackSessionManager(
                 // requested track as the active occurrence, not merely playing.
                 val activeIndex = playback.queueIndex?.takeIf { it in (queue?.effectiveTracks?.indices ?: IntRange.EMPTY) }
                     ?: queue?.currentIndex?.takeIf { it in queue.effectiveTracks.indices }
-                val activeTrackId = playback.effectiveTrackId.ifBlank {
-                    activeIndex?.let { queue?.effectiveTracks?.getOrNull(it)?.trackId }.orEmpty()
-                }
-                val confirmed = playback.playing && queue != null && activeTrackId == track.id
+                val activeQueueTrackId = activeIndex?.let { queue?.effectiveTracks?.getOrNull(it)?.trackId }
+                val occurrenceAgrees = activeQueueTrackId == null ||
+                    playback.effectiveTrackId.isBlank() || activeQueueTrackId == playback.effectiveTrackId
+                val activeTrackId = playback.effectiveTrackId.ifBlank { activeQueueTrackId.orEmpty() }
+                val confirmed = playback.playing && queue != null &&
+                    activeTrackId == track.id && occurrenceAgrees
                 val message = if (confirmed) {
                     "Reproducción confirmada por ${endpoint.name}"
                 } else {
