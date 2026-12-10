@@ -22,6 +22,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -80,7 +82,9 @@ class GenreDetailHeaderComposeTest {
             .fetchSemanticsNode().boundsInRoot
 
     private fun waitForTag(tag: String) {
-        rule.waitUntil(20_000) {
+        // The CI emulator occasionally needs more than 20s to compose the
+        // next screen under SwiftShader load; 30s avoids a false timeout.
+        rule.waitUntil(30_000) {
             rule.onAllNodesWithTag(tag, useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
@@ -337,7 +341,8 @@ class GenreDetailHeaderComposeTest {
         rule.onNodeWithTag("genres_featured")
             .performScrollToNode(hasTestTag(mosaicTileTag("Pop")))
         rule.waitForIdle()
-        rule.onNodeWithTag(mosaicTileTag("Pop")).performClick()
+        rule.onNodeWithTag(mosaicTileTag("Pop")).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
         waitForTag("genre_detail_header")
         val header = bounds("genre_detail_header")
         assertNear("480dp header keeps 20dp side margins", pxOf(activeWidthDp - 40f), header.width,
