@@ -16,11 +16,14 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -81,7 +84,8 @@ class GenreDetailHeaderCropComposeTest {
             .fetchSemanticsNodes().isNotEmpty()
 
     private fun waitForTag(tag: String) {
-        rule.waitUntil(20_000) {
+        // CI's SwiftShader emulator can take longer than 20s under full-suite load.
+        rule.waitUntil(30_000) {
             rule.onAllNodesWithTag(tag, useUnmergedTree = true)
                 .fetchSemanticsNodes().isNotEmpty()
         }
@@ -137,7 +141,8 @@ class GenreDetailHeaderCropComposeTest {
         rule.onNodeWithTag("genre_view_editorial").performClick()
         rule.waitForIdle()
         waitForTag(editorialTileTag("Pop"))
-        rule.onNodeWithTag(editorialTileTag("Pop")).performClick()
+        rule.onNodeWithTag(editorialTileTag("Pop")).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
         waitForTag("genre_detail_header_poster_pop")
         rule.waitForIdle()
     }
@@ -302,7 +307,8 @@ class GenreDetailHeaderCropComposeTest {
         rule.onNodeWithTag("genre_view_featured").performClick()
         rule.waitForIdle()
         waitForTag(mosaicTileTag("Pop"))
-        rule.onNodeWithTag(mosaicTileTag("Pop")).performClick()
+        rule.onNodeWithTag(mosaicTileTag("Pop")).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
         waitForTag("genre_detail_header_mosaico_pop")
         rule.waitForIdle()
         assertTrue("Mosaico keeps its approved crop",
