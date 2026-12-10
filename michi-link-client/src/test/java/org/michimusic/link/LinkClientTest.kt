@@ -13,7 +13,9 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -991,6 +993,93 @@ class LinkClientTest {
 
         assertTrue(result.isFailure)
         assertEquals(0, calls)
+        client.close()
+    }
+
+    @Test
+    fun anOwnedReceiverCreationWithoutAuthorityFailsWithAStructuredError() = runBlocking {
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.OK)
+        }
+        val client = LinkClient.createForTest(
+            baseUrl = "http://127.0.0.1:53318",
+            deviceToken = "tok",
+            httpClient = jsonClient(engine),
+        )
+
+        val result = client.createReceiverLiteSessionOwned(
+            org.michimusic.link.dto.ReceiverSessionCreateRequest(),
+        ) { false }
+
+        assertTrue(result.exceptionOrNull() is LinkException.ReceiverOwnerRetired)
+        assertEquals(0, calls)
+        client.close()
+    }
+
+    @Test
+    fun deletingAnOldReceiverTokenDoesNotClearANewerSession() = runBlocking {
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.OK)
+        }
+        val client = LinkClient.createForTest(
+            baseUrl = "http://127.0.0.1:53318",
+            deviceToken = "tok",
+            httpClient = jsonClient(engine),
+        )
+        client.currentReceiverSessionToken = "new-token"
+
+        val result = client.deleteReceiverLiteSession("old-token")
+
+        assertTrue(result.isSuccess)
+        assertEquals(1, calls)
+        assertEquals("new-token", client.currentReceiverSessionToken)
+        client.close()
+    }
+
+    @Test
+    fun aSupersededOwnedReceiverCreationNeverInstallsItsToken() = runBlocking {
+        val firstStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val releaseFirst = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var call = 0
+        val engine = MockEngine {
+            val current = call++
+            if (current == 0) {
+                firstStarted.complete(Unit)
+                releaseFirst.await()
+                respond(
+                    """{"session_id":"s-old","session_token":"old-token","effective":{}}""",
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            } else {
+                respond(
+                    """{"session_id":"s-new","session_token":"new-token","effective":{}}""",
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            }
+        }
+        val client = LinkClient.createForTest(
+            baseUrl = "http://127.0.0.1:53318",
+            deviceToken = "tok",
+            httpClient = jsonClient(engine),
+        )
+
+        val first = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).async {
+            client.createReceiverLiteSessionOwned(org.michimusic.link.dto.ReceiverSessionCreateRequest()) { true }
+        }
+        firstStarted.await()
+        val second = client.createReceiverLiteSessionOwned(org.michimusic.link.dto.ReceiverSessionCreateRequest()) { true }
+        assertTrue(second.isSuccess)
+        releaseFirst.complete(Unit)
+        val firstResult = first.await()
+
+        assertTrue(firstResult.exceptionOrNull() is LinkException.ReceiverSessionSuperseded)
+        assertEquals("new-token", client.currentReceiverSessionToken)
         client.close()
     }
 

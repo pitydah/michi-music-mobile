@@ -320,6 +320,55 @@ class QueueMappingTest {
     }
 
     @Test
+    fun handoffRejectsUnknownDestinationOccurrenceAndKeepsOriginPlaying() = runTest(testDispatcher) {
+        val linkClient = mockk<LinkClient>(relaxed = true)
+        every { linkClient.baseUrl } returns "http://192.168.1.100:8400"
+        mockVerifiedTransfer(linkClient)
+        coEvery { linkClient.getPlaybackState() } returns Result.success(
+            org.michimusic.link.dto.PlaybackStateDto(
+                state = "playing", trackId = "", queueIndex = -1, queueSize = 1, queueId = "queue-1",
+            ),
+        )
+
+        val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
+            override fun getClient(deviceId: String): LinkClient? = if (deviceId == "server_1") linkClient else null
+        }
+        connectionManager.updateState("server_1", SyncConnectionState.CONNECTED)
+        val track = Track(
+            id = "server_track_42", title = "Song", artist = "Artist",
+            source = TrackSource.STREAMING, sourceId = "server_1",
+        )
+        val audioController = mockk<AudioController>(relaxed = true)
+        every { audioController.selectionPending } returns MutableStateFlow(false)
+        every { audioController.state } returns MutableStateFlow(
+            PlayerState(queue = listOf(track), queueIndex = 0, currentTrack = track, isPlaying = true)
+        )
+        val linkDiscovery = mockk<LinkDiscovery>(relaxed = true)
+        every { linkDiscovery.peers } returns MutableStateFlow(emptyMap())
+        val registry = mockk<PairedDeviceRegistry>(relaxed = true)
+        every { registry.getAllDevices() } returns emptyList()
+        val manager = PlaybackSessionManager(
+            audioController = audioController,
+            connectionManager = connectionManager,
+            linkDiscovery = linkDiscovery,
+            registry = registry,
+            ioDispatcher = testDispatcher,
+            scope = testScope,
+        )
+        val endpoint = PlaybackEndpoint(
+            id = "server_1", name = "Michi Server", type = EndpointType.SERVER,
+            isLocal = false, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL", "LEGACY_QUEUE"),
+        )
+
+        var handoffResult = true
+        manager.handoffTo(endpoint) { success, _ -> handoffResult = success }
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assertFalse("Unknown destination occurrence must not complete handoff", handoffResult)
+        verify(exactly = 0) { audioController.pause() }
+    }
+
+    @Test
     fun contentUriTrackIsNeverSentDirectlyAsRemoteTrackId() = runTest(testDispatcher) {
         val linkClient = mockk<LinkClient>(relaxed = true)
         every { linkClient.baseUrl } returns "http://192.168.1.100:8400"

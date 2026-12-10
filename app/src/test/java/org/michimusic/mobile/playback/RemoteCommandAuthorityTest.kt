@@ -165,6 +165,42 @@ class RemoteCommandAuthorityTest {
     }
 
     @Test
+    fun remotePlayback_playNow_olderResultCannotOverwriteANewerCommand() = runTest(testDispatcher) {
+        val client = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns client
+        every { client.baseUrl } returns "http://192.168.1.50:8400"
+        every { client.deviceToken } returns "valid-token"
+        val firstStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val releaseFirst = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var first = true
+        coEvery { client.sendPlaybackCommand("play", "", any()) } coAnswers {
+            if (first) {
+                first = false
+                firstStarted.complete(Unit)
+                releaseFirst.await()
+            }
+            Result.success("OK")
+        }
+        coEvery { client.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(playing = true, queueIndex = 0, trackId = "trk-b"),
+        )
+        coEvery { client.getQueue() } returns Result.success(
+            QueueDto(tracks = listOf(QueueTrackDto(trackId = "trk-b")), currentIndex = 0),
+        )
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+
+        sessionManager.playNow(trackA)
+        advanceUntilIdle()
+        firstStarted.await()
+        sessionManager.playNow(trackB)
+        advanceUntilIdle()
+        releaseFirst.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("trk-b", sessionManager.sessionState.value.lastRemoteCommand?.param)
+    }
+
+    @Test
     fun remotePlayback_playNow_neverConfirmsWhenServerPlaysAnotherTrack() = runTest(testDispatcher) {
         val client = mockk<LinkClient>(relaxed = true)
         every { connectionManager.getClient("desktop-node-1") } returns client
@@ -528,6 +564,20 @@ class RemoteCommandAuthorityTest {
     }
 
     @Test
+    fun legacyCapabilityCannotSelectLegacyWhenAModernRevisionIsPresent() {
+        val revision = org.michimusic.link.dto.UI9QueueRevision(
+            bootId = "boot-1",
+            queueId = "queue-1",
+            version = 1,
+            itemIds = listOf("item-a"),
+            trackIds = listOf("trk-a"),
+        )
+
+        assertFalse(sessionManager.legacyQueueAuthorityAllowed(remoteEndpoint, revision))
+        assertTrue(sessionManager.legacyQueueAuthorityAllowed(remoteEndpoint, null))
+    }
+
+    @Test
     fun remoteSeek_burstIsCoalescedAndFinalPositionWins() = runTest(testDispatcher) {
         val client = mockk<LinkClient>(relaxed = true)
         every { connectionManager.getClient("desktop-node-1") } returns client
@@ -562,6 +612,39 @@ class RemoteCommandAuthorityTest {
                 releaseFirst.await()
             }
             Result.success("OK")
+        }
+
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        advanceUntilIdle()
+
+        sessionManager.seekTo(100L)
+        advanceUntilIdle()
+        firstStarted.await()
+        sessionManager.seekTo(200L)
+        advanceUntilIdle()
+        releaseFirst.complete(Unit)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { client.sendSeek(100L) }
+        coVerify(exactly = 1) { client.sendSeek(200L) }
+    }
+
+    @Test
+    fun remoteSeek_doesNotOrphanARequestQueuedWhileAFailedSendIsFinishing() = runTest(testDispatcher) {
+        val client = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns client
+        var first = true
+        val firstStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val releaseFirst = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { client.sendSeek(any()) } coAnswers {
+            if (first) {
+                first = false
+                firstStarted.complete(Unit)
+                releaseFirst.await()
+                Result.failure(java.io.IOException("seek failed"))
+            } else {
+                Result.success("OK")
+            }
         }
 
         sessionManager.attachRemote(remoteEndpoint) { _, _ -> }

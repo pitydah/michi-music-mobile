@@ -196,6 +196,7 @@ class LinkClient(
     // K07: owned receiver creations are admitted by a monotonically increasing
     // claim; a late response can never install over a newer session.
     private val receiverSessionClaim = java.util.concurrent.atomic.AtomicLong(0L)
+    private val receiverSessionLock = Any()
     private var pinnedAirCatMetadata = false
     /**
      * Test-only transport for the pinned raw-file phase. Production always
@@ -1805,6 +1806,13 @@ class LinkClient(
             val queueVersion = queueVersionElement?.takeIf { it !is JsonNull }
                 ?.jsonPrimitive?.longOrNull
             val queueVersionValid = queueVersionPresent && queueVersion != null && queueVersion >= 0L
+            // K43: a present but malformed queue_version is a malformed modern
+            // response. Never coerce its type or fall back to legacy parsing.
+            if (queueVersionPresent && (queueVersionElement !is kotlinx.serialization.json.JsonPrimitive ||
+                    queueVersionElement.isString || !queueVersionValid)) {
+                return@withContext Result.failure(
+                    IllegalStateException("Malformed queue_version in modern queue response"))
+            }
             val canonicalItems = rawItems?.firstOrNull()?.let { element ->
                 // A canonical server occurrence carries an explicit position.
                 // Legacy `items` rows are Track objects (track_id/title) and
@@ -2451,23 +2459,10 @@ class LinkClient(
 
     suspend fun createReceiverLiteSession(
         request: ReceiverSessionCreateRequest = ReceiverSessionCreateRequest()
-    ): Result<ReceiverSessionCreateResponse> = withContext(Dispatchers.IO) {
-        try {
-            val response = client.post("$baseUrl/api/v1/receiver-lite/session") {
-                contentType(ContentType.Application.Json)
-                michiAuthorization(MichiAuthPolicy.LEGACY_DEVICE)
-                val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
-                if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
-                setBody(request)
-            }
-            response.errorOrNull()?.let { return@withContext Result.failure(it) }
-            val resp: ReceiverSessionCreateResponse = response.body()
-            currentReceiverSessionToken = resp.sessionToken
-            Result.success(resp)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+    ): Result<ReceiverSessionCreateResponse> =
+        // K44: the unowned entry point is still a writer. Route it through the
+        // same claim/token transition so it cannot race an owned creation.
+        createReceiverLiteSessionOwned(request) { true }
 
     /**
      * UI9-46 ownership-aware receiver creation. The caller predicate is checked
@@ -2477,8 +2472,9 @@ class LinkClient(
         request: ReceiverSessionCreateRequest,
         ownerCurrent: () -> Boolean,
     ): Result<ReceiverSessionCreateResponse> = withContext(Dispatchers.IO) {
-        if (!ownerCurrent()) return@withContext Result.failure(IllegalStateException("Receiver owner retired"))
-        val claim = receiverSessionClaim.incrementAndGet()
+        if (!ownerCurrent()) return@withContext Result.failure(
+            org.michimusic.link.errors.LinkException.ReceiverOwnerRetired)
+        val claim = synchronized(receiverSessionLock) { receiverSessionClaim.incrementAndGet() }
         try {
             val response = client.post("$baseUrl/api/v1/receiver-lite/session") {
                 contentType(ContentType.Application.Json)
@@ -2489,11 +2485,16 @@ class LinkClient(
             }
             response.errorOrNull()?.let { return@withContext Result.failure(it) }
             val resp: ReceiverSessionCreateResponse = response.body()
-            // Do not install a stale token. A later creation owns the transport.
-            if (!ownerCurrent() || receiverSessionClaim.get() != claim) {
-                return@withContext Result.failure(IllegalStateException("Receiver session superseded"))
+            // K44: claim validation and token installation are one critical
+            // section. A concurrent create or delete cannot interleave between
+            // the ownership check and the token write.
+            synchronized(receiverSessionLock) {
+                if (!ownerCurrent() || receiverSessionClaim.get() != claim) {
+                    return@withContext Result.failure(
+                        org.michimusic.link.errors.LinkException.ReceiverSessionSuperseded)
+                }
+                currentReceiverSessionToken = resp.sessionToken
             }
-            currentReceiverSessionToken = resp.sessionToken
             Result.success(resp)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -2545,15 +2546,23 @@ class LinkClient(
         sessionToken: String? = currentReceiverSessionToken
     ): Result<Unit> = withContext(Dispatchers.IO) {
         try {
+            // K44: deletion is a writer too. Invalidate in-flight creations and
+            // only clear the token if this deletion still owns the current
+            // session; a newer session must survive an old revocation.
+            val targetToken = sessionToken ?: currentReceiverSessionToken
+            synchronized(receiverSessionLock) { receiverSessionClaim.incrementAndGet() }
             val response = client.delete("$baseUrl/api/v1/receiver-lite/session") {
                 michiAuthorization(MichiAuthPolicy.LEGACY_DEVICE)
                 val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }
                 if (devId.isNotEmpty()) header("X-Michi-Device-Id", devId)
-                val sTok = sessionToken ?: currentReceiverSessionToken
-                if (!sTok.isNullOrEmpty()) header("X-Michi-Session", sTok)
+                if (!targetToken.isNullOrEmpty()) header("X-Michi-Session", targetToken)
             }
             response.errorOrNull()?.let { return@withContext Result.failure(it) }
-            currentReceiverSessionToken = null
+            synchronized(receiverSessionLock) {
+                if (targetToken.isNullOrEmpty() || currentReceiverSessionToken == targetToken) {
+                    currentReceiverSessionToken = null
+                }
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)

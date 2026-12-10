@@ -234,6 +234,18 @@ class UI9VersionedQueueWireTest {
         assertEquals(listOf("item-0"), queue.itemIds)
     }
 
+    @Test fun malformedQueueVersionNeverFallsBackToLegacyOrManufacturesEvidence() = runTest {
+        val c = client(MockEngine { _ ->
+            respond(
+                """{"queue_id":"queue","server_boot_id":"boot","queue_version":"7","items":[{"id":"item-0","track_id":"song-0","position":0}],"current_index":0}""",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        })
+        val result = c.getQueue()
+        assertTrue("A malformed modern queue_version must fail closed", result.isFailure)
+    }
+
     @Test fun explicitHostPlayUsesCanonicalTrackAndPositionNotLegacyCommand() = runTest {
         val c = client(MockEngine { request ->
             assertEquals(HttpMethod.Post, request.method)

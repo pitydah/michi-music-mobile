@@ -39,4 +39,6 @@ sealed class LinkException(message: String) : Exception(message) {
         LinkException("La cola cambió; actualizá antes de reintentar")
     data object QueueItemNotFound : LinkException("El ítem de cola ya no existe")
     data object ConflictingSelectors : LinkException("Selectores de cola contradictorios")
+    data object ReceiverOwnerRetired : LinkException("La sesión Receiver perdió su autoridad")
+    data object ReceiverSessionSuperseded : LinkException("Otra sesión Receiver reemplazó esta creación")
 }
