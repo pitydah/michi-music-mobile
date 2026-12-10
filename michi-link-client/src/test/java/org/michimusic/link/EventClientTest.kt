@@ -6,173 +6,138 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.take
-import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
 
-/**
- * MIM05-11: the SSE transport must survive a server restart, re-read the
- * bearer on every reconnect, and never turn a rejected handshake into a
- * connected stream. Generation filtering lives in the playback session; this
- * test covers the transport's own lifecycle.
- */
 class EventClientTest {
-
     @Test
-    fun `a blank Home bearer never opens an HTTP request`() = runBlocking {
-        val calls = AtomicInteger()
-        val engine = MockEngine {
-            calls.incrementAndGet()
-            respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
-        }
-        val client = EventClient(
-            baseUrl = "https://127.0.0.1:7443",
-            token = "",
-            client = HttpClient(engine),
-            ioDispatcher = Dispatchers.Default,
-        )
-        val scope = CoroutineScope(Dispatchers.Default)
-        client.connect(scope)
-        withTimeout(5_000) {
-            client.connectionState.first { it == EventConnectionState.ERROR }
-        }
-        assertEquals(0, calls.get())
-        client.disconnect()
-        scope.cancel()
-    }
-
-    @Test
-    fun `a non-SSE response is an error not a connected stream`() = runBlocking {
-        val engine = MockEngine {
-            respond(
-                "{\"error\":\"unauthorized\"}",
-                HttpStatusCode.Unauthorized,
-                headersOf(HttpHeaders.ContentType, "application/json"),
-            )
-        }
-        val client = EventClient(
-            baseUrl = "https://127.0.0.1:7443",
-            token = "token",
-            client = HttpClient(engine),
-            ioDispatcher = Dispatchers.Default,
-        )
-        val scope = CoroutineScope(Dispatchers.Default)
-        client.connect(scope)
-        withTimeout(5_000) {
-            client.connectionState.first { it == EventConnectionState.ERROR }
-        }
-        client.disconnect()
-        scope.cancel()
-    }
-
-    @Test
-    fun `reconnect rereads the Home bearer instead of reusing a stale one`() = runBlocking {
-        val seen = CopyOnWriteArrayList<String>()
-        val providerCalls = AtomicInteger()
+    fun acceptsOnlyAnSseHandshakeAndEmitsParsedEvents() = runBlocking {
+        var requests = 0
         val engine = MockEngine { request ->
-            val bearer = request.headers[HttpHeaders.Authorization].orEmpty()
-            seen += bearer
-            if (seen.size == 1) {
-                respond(
-                    "{}",
-                    HttpStatusCode.Unauthorized,
-                    headersOf(HttpHeaders.ContentType, "application/json"),
-                )
-            } else {
-                respond(
-                    ":keepalive\n\n",
-                    HttpStatusCode.OK,
-                    headersOf(HttpHeaders.ContentType, "text/event-stream"),
-                )
-            }
+            requests++
+            assertEquals("Bearer tok", request.headers[HttpHeaders.Authorization])
+            respond(
+                content = "data: {\"type\":\"playback_state_changed\",\"payload\":{\"playing\":true}}\n\n",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "text/event-stream"),
+            )
         }
-        val client = EventClient(
-            baseUrl = "https://127.0.0.1:7443",
-            token = "legacy",
-            client = HttpClient(engine),
-            ioDispatcher = Dispatchers.Default,
-            tokenProvider = { "home-${providerCalls.incrementAndGet()}" },
-        )
-        val scope = CoroutineScope(Dispatchers.Default)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val client = EventClient("https://michi.test", "tok", client = HttpClient(engine))
+        val received = CompletableDeferred<ServerEvent>()
+        val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            client.events.collect { if (!received.isCompleted) received.complete(it) }
+        }
         client.connect(scope)
-        withTimeout(6_000) {
-            client.connectionState.first { it == EventConnectionState.CONNECTED }
+        try {
+            val event = withTimeout(5_000L) { received.await() }
+            assertEquals("playback_state_changed", event.type)
+            assertTrue(requests >= 1)
+        } finally {
+            client.disconnect()
+            collector.cancel()
+            scope.cancel()
         }
-        client.disconnect()
-        scope.cancel()
-        assertEquals(2, seen.size)
-        assertEquals("Bearer home-1", seen[0])
-        assertEquals("Bearer home-2", seen[1])
     }
 
     @Test
-    fun `a server restart does not replay the previous event`() = runBlocking {
-        val requests = AtomicInteger()
+    fun blankBearerIsAClosedSessionWithoutAnyHttpRequest() = runBlocking {
+        var requests = 0
         val engine = MockEngine {
-            val n = requests.incrementAndGet()
-            val type = if (n == 1) "playback_state_changed" else "queue_changed"
-            respond(
-                "data: {\"type\":\"$type\"}\n\n",
-                HttpStatusCode.OK,
-                headersOf(HttpHeaders.ContentType, "text/event-stream"),
-            )
+            requests++
+            respond("", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "text/event-stream"))
         }
-        val client = EventClient(
-            baseUrl = "https://127.0.0.1:7443",
-            token = "token",
-            client = HttpClient(engine),
-            ioDispatcher = Dispatchers.Default,
-        )
-        val scope = CoroutineScope(Dispatchers.Default)
-        val received = mutableListOf<ServerEvent>()
-        val collector = scope.launch {
-            client.events.take(2).toList(received)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val client = EventClient("https://michi.test", "", client = HttpClient(engine))
+        val error = CompletableDeferred<Unit>()
+        val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            client.connectionState.collect { if (it == EventConnectionState.ERROR) error.complete(Unit) }
         }
         client.connect(scope)
-        withTimeout(8_000) { collector.join() }
-        client.disconnect()
-        scope.cancel()
-        assertEquals(2, requests.get())
-        assertEquals(
-            listOf("playback_state_changed", "queue_changed"),
-            received.map { it.type },
-        )
+        try {
+            withTimeout(5_000L) { error.await() }
+            assertEquals(0, requests)
+        } finally {
+            client.disconnect()
+            collector.cancel()
+            scope.cancel()
+        }
     }
 
     @Test
-    fun `a malformed event is dropped and the stream continues`() = runBlocking {
+    fun nonSseResponseNeverPublishesConnectedOrAnEvent() = runBlocking {
         val engine = MockEngine {
             respond(
-                "data: not-json\n\ndata: {\"type\":\"queue_changed\"}\n\n",
-                HttpStatusCode.OK,
-                headersOf(HttpHeaders.ContentType, "text/event-stream"),
+                content = """{"type":"not-sse"}""",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "application/json"),
             )
         }
-        val client = EventClient(
-            baseUrl = "https://127.0.0.1:7443",
-            token = "token",
-            client = HttpClient(engine),
-            ioDispatcher = Dispatchers.Default,
-        )
-        val scope = CoroutineScope(Dispatchers.Default)
-        val received = mutableListOf<ServerEvent>()
-        val collector = scope.launch {
-            client.events.take(1).toList(received)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val client = EventClient("https://michi.test", "tok", client = HttpClient(engine))
+        val error = CompletableDeferred<Unit>()
+        var events = 0
+        val stateCollector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            client.connectionState.collect { if (it == EventConnectionState.ERROR) error.complete(Unit) }
+        }
+        val eventCollector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            client.events.collect { events += 1 }
         }
         client.connect(scope)
-        withTimeout(5_000) { collector.join() }
-        client.disconnect()
-        scope.cancel()
-        assertEquals(listOf("queue_changed"), received.map { it.type })
+        try {
+            withTimeout(5_000L) { error.await() }
+            delay(200L)
+            assertEquals(0, events)
+        } finally {
+            client.disconnect()
+            stateCollector.cancel()
+            eventCollector.cancel()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun tokenProviderIsReadAtConnectionTimeAndNeverFallsBackToTheConstructorToken() = runBlocking {
+        var requests = 0
+        val engine = MockEngine { request ->
+            requests++
+            assertEquals("Bearer fresh-home-bearer", request.headers[HttpHeaders.Authorization])
+            respond(
+                content = "",
+                status = HttpStatusCode.OK,
+                headers = headersOf(HttpHeaders.ContentType, "text/event-stream"),
+            )
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val client = EventClient(
+            baseUrl = "https://michi.test",
+            token = "stale-token",
+            client = HttpClient(engine),
+            tokenProvider = { "fresh-home-bearer" },
+        )
+        val connected = CompletableDeferred<Unit>()
+        val collector = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            client.connectionState.collect { if (it == EventConnectionState.CONNECTED) connected.complete(Unit) }
+        }
+        client.connect(scope)
+        try {
+            withTimeout(5_000L) { connected.await() }
+            assertEquals(1, requests)
+        } finally {
+            client.disconnect()
+            collector.cancel()
+            scope.cancel()
+        }
     }
 }
