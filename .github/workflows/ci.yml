@@ -253,7 +253,7 @@ jobs:
           # continuations are not preserved, so each Gradle invocation must be
           # a single physical line.
           script: |
-            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMotionComposeTest
+            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMotionComposeTest ; status=$?; mkdir -p app/build/reports/androidTests/connected-aero app/build/outputs/androidTest-results/connected-aero ; cp -a app/build/reports/androidTests/connected/. app/build/reports/androidTests/connected-aero/ 2>/dev/null || true ; cp -a app/build/outputs/androidTest-results/connected/. app/build/outputs/androidTest-results/connected-aero/ 2>/dev/null || true ; test $status -eq 0 || exit $status
             ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.notClass=org.michimusic.mobile.ui.motion.AeroMotionComposeTest
       - name: Upload instrumented test reports
         if: always()
@@ -263,6 +263,8 @@ jobs:
           path: |
             app/build/reports/androidTests/connected/**
             app/build/outputs/androidTest-results/connected/**
+            app/build/reports/androidTests/connected-aero/**
+            app/build/outputs/androidTest-results/connected-aero/**
           retention-days: 7
 
   quality-gate:
