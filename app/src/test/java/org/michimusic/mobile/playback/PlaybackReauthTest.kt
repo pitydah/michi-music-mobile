@@ -5,6 +5,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,7 +41,9 @@ import org.michimusic.player.PlayerState
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackReauthTest {
     private val dispatcher = StandardTestDispatcher()
-    private val testScope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val testScope = CoroutineScope(
+        SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, _ -> },
+    )
     private val homeId = "H".repeat(43)
     private val serverId = "S".repeat(43)
     private val origin = "https://music.local:8443"

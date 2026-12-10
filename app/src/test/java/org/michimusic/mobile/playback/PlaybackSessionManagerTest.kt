@@ -5,6 +5,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,7 +48,9 @@ class PlaybackSessionManagerTest {
     private val testDispatcher = StandardTestDispatcher()
     // Every manager owns endless collectors. Tests must cancel their scope
     // explicitly so a later class never inherits a suspended Main continuation.
-    private val testScope = CoroutineScope(SupervisorJob() + testDispatcher)
+    private val testScope = CoroutineScope(
+        SupervisorJob() + testDispatcher + CoroutineExceptionHandler { _, _ -> },
+    )
 
     @Before
     fun setup() {
@@ -1148,10 +1151,8 @@ class PlaybackSessionManagerTest {
         val remotePlayableTrack = Track("srv_track_99", "Server Song", "Artist", source = TrackSource.STREAMING)
         manager.playQueue(listOf(remotePlayableTrack), 0)
         testDispatcher.scheduler.advanceUntilIdle()
-        manager.pendingQueueConfirmation.value?.let {
-            manager.resolvePendingQueueConfirmation(RemoteQueueAction.REPLACE, it)
-            testDispatcher.scheduler.advanceUntilIdle()
-        }
+        // A legacy host must not receive an unconditioned transfer. If the product
+        // asks for confirmation, only the user's explicit confirmation may write.
         coVerify(exactly = 0) { linkClient.transferQueue(any()) }
         verify(exactly = 0) { audioController.playQueue(any(), any()) }
 

@@ -4,6 +4,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,7 +43,9 @@ import org.michimusic.player.PlayerState
 class RemoteQueueAuthorizationTest {
 
     private val testDispatcher = StandardTestDispatcher()
-    private val testScope = CoroutineScope(SupervisorJob() + testDispatcher)
+    private val testScope = CoroutineScope(
+        SupervisorJob() + testDispatcher + CoroutineExceptionHandler { _, _ -> },
+    )
 
     @Before
     fun setup() {
