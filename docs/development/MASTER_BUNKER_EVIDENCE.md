@@ -197,3 +197,68 @@ Directory `/tmp/opencode/mb2/apk-26c94453/`.
 - `master` = `origin/master` = `0d320af47098cd2ee76f7ea2ada2a4f7329c4fc4`.
 
 Status remains CI/static/emulator certification, not physical H20/D5 certification and not a signed production release.
+
+
+## 2026-12-10 — MB4 post-green hardening (G1–G7)
+
+Baseline before this block: `c595ff0b1a1000a13c8879d2512050d3226803b8` (CI 9/9 run `48463114288`). Code HEAD at evidence capture: `535fc52e37be108e103578b3545834a909755b09`.
+
+Status: CI, lint, unit and emulator instrumented suites green. **Not physical H20/D5 certification; release APKs remain unsigned because no owner keystore is present.**
+
+### G1 — explicit remote queue authority
+- `LinkClient.getPlaybackState()` now projects `ui9Fields` from raw JSON presence only (`state`, `playing`, `shuffle`/`shuffle_enabled` alias conflict -> null, `repeat`/`repeat_mode` alias conflict -> null) and `ui9CurrentIndex` with explicit zero preserved. Absent, null and contradictory fields never borrow evidence; explicit `track_id:null` remains the canonical idle `""`.
+- `LinkClient.getQueue()` builds an explicit `UI9QueueRevision` for empty queues too, requires exact item positions, non-blank unique item/track ids, non-degraded payloads, and current item/track correspondence. Degraded or contradictory queues keep display data but never receive a revision.
+- `PlaybackSessionManager.remoteQueueAuthority(queue, state)` distinguishes `MODERN`, `MODERN_DEGRADED`, `LEGACY_DEMONSTRATED` and `UNKNOWN`. Legacy is admitted only when all versioned occurrence fields are absent, not merely when `ui9QueueRevision` is missing. Degraded, contradictory and unknown authorities are rejected with explicit messages; no legacy fallback runs on an invalid Home lease.
+
+### G2 — exact musical selection
+- Legacy `playNow` no longer confirms on `playback.playing && queue != null`. It requires the active queue occurrence, the playback identity and the requested track to agree. A host playing B after a request for A stays `ACCEPTED`; it is never declared `CONFIRMED`.
+- Adversarial tests cover duplicate track identities (active occurrence still confirms), contradictory queue/state identity (never confirms) and authority change to another endpoint before completion (never confirms the previous endpoint).
+
+### G3 — safe handoff
+- Handoff classifies the destination queue with the same explicit authority enum. A title-only search result can never authorize a local track: local tracks require a non-blank content hash and a unique digest match; streaming tracks require the canonical wire id.
+- An occupancy preflight still asks for confirmation instead of mutating an active host.
+- After a transfer ACK, the source is paused only after the destination readback proves queue order, current index and current track. An unproven transfer keeps the origin active and reports failure; an attach failure restores local playback when the origin was playing.
+
+### G4 — transport, concurrency and Home authority
+- Every PSM playback acquisition/fence now uses the Home-aware `currentClient(deviceId)`; `RemoteViewModel` volume no longer bypasses the Home lease.
+- ReceiverLite creation uses `createReceiverLiteSessionOwned` so ownership is installed atomically and a superseded claim cannot become the active session.
+- Absolute repeat/shuffle commands are confirmed by the canonical mutation response (`QueueRepeatResponseDto.effectiveMode`, `QueueShuffleResponseDto.effectiveShuffle`), with contradictory readback blocking confirmation. Relative commands wait for the previous absolute target.
+- Legacy seek uses a lock-protected drain loop; a burst of 100 requests produces exactly one `sendSeek` with the final position, and a seek arriving during a send is preserved.
+- Versioned remove/skip/move/clear keep preconditions, post-read confirmation and structured failure mapping; ambiguous mutations are not retried.
+
+### G5 — test integrity
+- All PSM test scopes now record unexpected coroutine failures and fail their owning test in teardown. `grep` finds no empty `CoroutineExceptionHandler { _, _ -> }` in app, link, data or player tests.
+- Scopes are cancelled and drained best-effort; `Dispatchers.resetMain()` always runs.
+- `.github/workflows/ci.yml` preserves the AeroMotion instrumented reports under `connected-aero` before the second invocation and uploads both report/output sets.
+- Tests modified during MB3/MB4 were audited. The changes strengthen contracts: explicit `testScope` ownership, ReceiverLite `Owned` stubs, digest-bearing handoff fixtures, post-transfer readback fixtures, exact queue authority, no auto-confirmation of pending actions, and no pixel-capture dependency in motion tests.
+
+### G6 — Signal Truth, SSE and ReplayGain
+- `EventClientTest` covers the real SSE handshake with bearer authorization, parsed events, blank-bearer zero-request rejection, non-SSE content rejection without a false `CONNECTED`, and token-provider evaluation at connection time.
+- `LinkDiscoveryTest`/`R16DiscoveryStatusTest` and `LinkClientTest` remain the discovery/transport coverage. No regression was accepted in this block.
+- Bluetooth profile access keeps one justified class-level `MissingPermission` suppression; the effective `permitted()` gate and `SecurityException` handling remain.
+- `ReplayGainPreferenceModeObserverTest` verifies live SharedPreferences reactivity, including invalid values mapping to `OFF`.
+- `ReplayGainAudioProcessor.modeState` exposes the effective configured mode as a `StateFlow`; `SignalTruthReplayGainControls` collects it and `SignalTruthReplayGainControlsTest` proves recomposition from `OFF` to `TRACK` while the saved preference remains a separate fact.
+
+### G7 — final verification and artifacts
+- Full local suites at `535fc52e`: `:app:testNormalDebugUnitTest`, `:app:testFdroidDebugUnitTest`, `:data:testDebugUnitTest`, `:michi-link-client:testDebugUnitTest`, `:player:testDebugUnitTest` — exit 0, no failed tasks (1597s).
+- Lint at `535fc52e`: `:player:lintDebug`, `:app:lintNormalDebug`, `:app:lintFdroidDebug` — exit 0.
+- KILLCRITIC at `535fc52e`: `KILLCRITIC_RESPONSIVE=14/14 PASS`, `KILLCRITIC_WIRING=14/14 PASS`.
+- Exact-HEAD CI run `48545248744` for `535fc52e`: **success 9/9** — Lint; Unit Normal; Unit F-Droid; Room; Build Normal; Build F-Droid; Instrumented API 36; UI7 Release Gate; Quality Gate. URL https://github.com/pitydah/michi-music-mobile/actions/runs/48545248744
+
+### APK artifacts at `535fc52e`
+Directory `/tmp/opencode/mb2/apk-535fc52e/` (earlier checkpoints preserved in `/home/cristian/michi-apk-archive/`).
+- Normal debug 266,462,474 bytes, sha256 `ebd09f00a99dacfb53ec154e84203cdd6c4683d824415a28842ea0485f32de72`.
+- F-Droid debug 266,462,486 bytes, sha256 `da6469c1bfc9d127d0900f59c506ad0b1ac296cf93badb6c6ec53ce2a0d93b17`.
+- Normal release unsigned 165,428,305 bytes, sha256 `39f888da6c5eca96479353a362c41eb87c168f0f9cfd8cf55897286f560689d0`.
+- F-Droid release unsigned 165,428,321 bytes, sha256 `bcc973dbb8a91ec17810b96c1c6c73706129f2ed6abc86e3e3f8f80db5e96ddb`.
+- versionCode **1042**; versionName `0.1.0-alpha` / `0.1.0-alpha-fdroid`; package `org.michimusic.mobile.debug` (debug), targetSdk 35, native ABIs `arm64-v8a armeabi-v7a x86 x86_64`.
+- Debug V2 signer `CN=Android Debug`, SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`.
+- Release APKs: `DOES NOT VERIFY`; no owner keystore exists in the repository or worktree.
+- Bundle `/tmp/opencode/mb2/michi-music-mobile-535fc52e-apk-bundle.zip`, 681,435,747 bytes, sha256 `8f6cdc04084d774b44de2735bcff24d6e722c31d4985954a4582069e96e2acf6`.
+
+### Repository state
+- `master` code HEAD at evidence capture: `535fc52e37be108e103578b3545834a909755b09`; this documentation commit follows it.
+- Previous APK 1033 (`26c94453`), 1029 (`0365ba4f`) and 1026 (`4fb626fe`) artifacts are preserved outside the repository.
+- Annotated tag `audit/master-bunker-02-integration-01` remains at `2051556c`; PR #35 merged as `394ba4d4`; no Mega Wave branch remains and no force-push or history rewrite occurred.
+
+Status remains CI/static/emulator certification, not physical H20/D5 certification and not a signed production release.
