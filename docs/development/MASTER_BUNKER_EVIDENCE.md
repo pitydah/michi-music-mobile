@@ -276,3 +276,32 @@ Exact-HEAD CI run `48558840567` for `1e231a9b8391d85d930656e315d6b80323507d44`: 
 The APK 1042 artifacts above were built at `535fc52e`. The later commits touch only documentation, CI workflow and `app/src/androidTest`/`michi-link-client/src/test` files, so the product binary is unchanged; use the `apk-535fc52e` hashes. `master` = `origin/master` = `1e231a9b8391d85d930656e315d6b80323507d44`.
 
 Status remains CI/static/emulator certification, not physical H20/D5 certification and not a signed production release.
+
+## 2026-12-10 — MB4-R2 final authority hardening (K33–K38)
+
+Baseline: `535fc52e37be108e103578b3545834a909755b09` (MB4 G1–G7 green, CI 9/9 run `48545248744`). Code HEAD: `7c6271f22380e131f033f21d57a9fec525bd6ae7`.
+
+### Closed routes
+- **K33 — Play before verification:** legacy `requestReservedQueuePlayback` now transfers, reads the installed queue/state, verifies order, identity and occurrence, rechecks authority, and only then sends Play; post-command readback is the only confirmation source. Mismatch, extra row, permutation, wrong track, missing state, ambiguous occurrence and authority change all produce zero Play calls and truthful messages.
+- **K34 — Explicit legacy capability:** `RemoteQueueAuthority` keeps MODERN/MODERN_DEGRADED/LEGACY_DEMONSTRATED/UNKNOWN, but legacy requires the verified `LEGACY_QUEUE` capability; empty DTOs no longer imply legacy. Home-anchored contexts cannot downgrade. `LinkClient` records raw `queue_version` presence/validity, rejects malformed modern payloads instead of legacy fallback, and never manufactures version zero.
+- **K35 — Transactional handoff:** destination queue, index, track identity, playing state and position tolerance are verified before pausing the source; title-only mapping remains removed; failure keeps the origin and avoids stale-session rollback.
+- **K36 — Legacy command fencing:** `playNowLegacy`, `removeFromQueueLegacy`, `setRepeatModeLegacy`, `drainLegacySeeks`, handoff and requestQueuePlayback use session epoch, endpoint identity, current client/Home lease and command identity before mutations and after each suspension. Reauth replaces `effectiveAllow` with a bounded epoch/endpoint/client/barrier predicate, never `{ true }`.
+- **K37 — Exact remove:** pre-queue occurrence/order/authority is validated; post-queue is compared exactly; empty-list absence is not proof; ambiguous item/track occurrences reject without mutation.
+- **K38 — Seek ownership:** immutable `LegacySeekRequest` carries endpoint, epoch, client, track/occurrence, sequence and position; coalescing preserves the latest request while an earlier send is suspended and rejects authority changes.
+
+### Verification
+- Full local suites: `:app:testNormalDebugUnitTest`, `:app:testFdroidDebugUnitTest`, `:data:testDebugUnitTest`, `:michi-link-client:testDebugUnitTest`, `:player:testDebugUnitTest` — exit 0, no failed tasks.
+- Lint: `:player:lintDebug`, `:app:lintNormalDebug`, `:app:lintFdroidDebug`, `:metadata-fixture:lintDebug` — green.
+- AndroidTest compile Normal + F-Droid — green. Settings architecture gate PASS.
+- KILLCRITIC at `7c6271f2`: `KILLCRITIC_RESPONSIVE=14/14 PASS`, `KILLCRITIC_WIRING=14/14 PASS`.
+- Exact-HEAD CI run `48603275292` for `7c6271f2`: **SUCCESS 9/9** after rerunning failed jobs. Initial failures were environmental: Maven Central HTTP 429 for `metadata-fixture` lint and one `UI8PlaylistCatalogAppearanceTest` suite-order failure that passed in isolation and on rerun. All nine jobs completed success.
+
+### APK 1048
+Directory `/tmp/opencode/mb2/apk-7c6271f2/`; versionCode **1048**, versionName `0.1.0-alpha` / `0.1.0-alpha-fdroid`, package `org.michimusic.mobile.debug`, minSdk 31, targetSdk 35, compileSdk 36, ABIs `arm64-v8a armeabi-v7a x86 x86_64`; debug V2 signer `CN=Android Debug` SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`; release APKs unsigned.
+- normal debug `f6f7b4bb2da5ae1abc5cf28c03462824edbdc4332e74814543af217b945d10eb`
+- fdroid debug `1a65a59233e144d9932ba52eece81c44d13aa7f2c23186e51d792ff4e6f5732d`
+- normal release unsigned `58fde9d35c7f9a93295534b5c5bb6f4d0928c6b1ce108584ab17585b58f0651f`
+- fdroid release unsigned `869d8d75c0a2282960fc0053936bd4eb6e7b25cbad73f83aa1fecba6fac41cdb`
+- bundle `michi-music-mobile-7c6271f2-apk-bundle.zip` 681,453,694 bytes sha256 `5720218e7db908ff02c967788208e683f7d1dfe66b9ebb85b3fdf7a3bc82d8d3`.
+
+APK 1042 and 1033 remain archived. This is CI/static/emulator certification, not physical H20/D5 certification; release APKs remain unsigned.
