@@ -162,6 +162,33 @@ class RemoteCommandAuthorityTest {
     }
 
     @Test
+    fun remotePlayback_playNow_neverConfirmsWhenServerPlaysAnotherTrack() = runTest(testDispatcher) {
+        val client = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns client
+        every { client.baseUrl } returns "http://192.168.1.50:8400"
+        every { client.deviceToken } returns "valid-token"
+        coEvery { client.sendPlaybackCommand("play", "", "trk-a") } returns Result.success("OK")
+        coEvery { client.getPlaybackState() } returns Result.success(
+            PlaybackStateDto(playing = true, trackId = "trk-b", queueIndex = 0),
+        )
+        coEvery { client.getQueue() } returns Result.success(
+            QueueDto(
+                tracks = listOf(QueueTrackDto(trackId = "trk-b", title = "Track B")),
+                currentIndex = 0,
+            ),
+        )
+
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        sessionManager.playNow(trackA)
+        advanceUntilIdle()
+
+        val command = sessionManager.sessionState.value.lastRemoteCommand
+        assertNotNull(command)
+        assertEquals(RemoteCommandStatus.ACCEPTED, command!!.status)
+        assertEquals("trk-b", sessionManager.sessionState.value.currentTrack?.id)
+    }
+
+    @Test
     fun remotePlayback_playNow_onFailure_marksRejectedAndDoesNotMutateQueue() = runTest(testDispatcher) {
         val client = mockk<LinkClient>(relaxed = true)
         every { connectionManager.getClient("desktop-node-1") } returns client

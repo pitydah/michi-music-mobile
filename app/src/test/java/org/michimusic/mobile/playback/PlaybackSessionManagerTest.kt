@@ -46,10 +46,11 @@ import org.michimusic.player.PlayerState
 class PlaybackSessionManagerTest {
 
     private val testDispatcher = StandardTestDispatcher()
+    private val uncaught = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
     // Every manager owns endless collectors. Tests must cancel their scope
     // explicitly so a later class never inherits a suspended Main continuation.
     private val testScope = CoroutineScope(
-        SupervisorJob() + testDispatcher + CoroutineExceptionHandler { _, _ -> },
+        SupervisorJob() + testDispatcher + CoroutineExceptionHandler { _, throwable -> uncaught += throwable },
     )
 
     @Before
@@ -66,6 +67,9 @@ class PlaybackSessionManagerTest {
             PlayerDependencies.resetTestingOverrides()
         } finally {
             Dispatchers.resetMain()
+        }
+        if (uncaught.isNotEmpty()) {
+            throw AssertionError("Unexpected coroutine failure", uncaught.first())
         }
     }
 
@@ -153,10 +157,25 @@ class PlaybackSessionManagerTest {
         val registry = mockk<PairedDeviceRegistry>(relaxed = true)
         every { registry.getAllDevices() } returns emptyList()
         
-        coEvery { linkClient.getPlaybackState() } returns Result.success(PlaybackStateDto(playing = false))
-        coEvery { linkClient.getQueue() } returns Result.success(org.michimusic.link.dto.QueueDto(tracks = emptyList(), currentIndex = -1))
-        coEvery { linkClient.search(any()) } returns Result.success(listOf(TrackResponseDto(id = "srv_t1", title = "Test")))
-        coEvery { linkClient.transferQueue(any()) } returns Result.success(QueueTransferResponse(success = true, sessionId = "s1"))
+        val hash = "ab".repeat(32)
+        var transferred = false
+        coEvery { linkClient.getPlaybackState() } answers {
+            if (transferred) Result.success(PlaybackStateDto(state = "paused", playing = false, trackId = "srv_t1",
+                queueIndex = 0, queueSize = 1, queueId = "queue-1", currentIndex = 0))
+            else Result.success(PlaybackStateDto(playing = false))
+        }
+        coEvery { linkClient.getQueue() } answers {
+            if (transferred) Result.success(org.michimusic.link.dto.QueueDto(
+                tracks = listOf(org.michimusic.link.dto.QueueTrackDto(trackId = "srv_t1")),
+                currentIndex = 0, queueId = "queue-1"))
+            else Result.success(org.michimusic.link.dto.QueueDto(tracks = emptyList(), currentIndex = -1))
+        }
+        coEvery { linkClient.search(any()) } returns Result.success(listOf(TrackResponseDto(
+            id = "srv_t1", title = "Test", contentHash = hash)))
+        coEvery { linkClient.transferQueue(any()) } answers {
+            transferred = true
+            Result.success(QueueTransferResponse(success = true, sessionId = "s1"))
+        }
 
         val manager = PlaybackSessionManager(
             audioController = audioController,
@@ -166,7 +185,7 @@ class PlaybackSessionManagerTest {
             scope = testScope,
         )
         
-        val track = Track("t1", "Test", "Artist", source = TrackSource.LOCAL)
+        val track = Track("t1", "Test", "Artist", source = TrackSource.LOCAL, contentHash = hash)
         dummyStateFlow.value = dummyStateFlow.value.copy(queue = listOf(track))
         
         testDispatcher.scheduler.advanceUntilIdle() // let init flows process

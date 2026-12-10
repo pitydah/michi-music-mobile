@@ -28,9 +28,10 @@ import org.michimusic.player.PlayerState
 @OptIn(ExperimentalCoroutinesApi::class)
 class QueueMappingTest {
 
+    private val uncaught = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
     private val testDispatcher = StandardTestDispatcher()
     private val testScope = CoroutineScope(
-        SupervisorJob() + testDispatcher + CoroutineExceptionHandler { _, _ -> },
+        SupervisorJob() + testDispatcher + CoroutineExceptionHandler { _, throwable -> uncaught += throwable },
     )
 
     @Before
@@ -43,6 +44,9 @@ class QueueMappingTest {
         testScope.cancel()
         runCatching { testDispatcher.scheduler.advanceUntilIdle() }
         Dispatchers.resetMain()
+        if (uncaught.isNotEmpty()) {
+            throw AssertionError("Unexpected coroutine failure", uncaught.first())
+        }
     }
 
     private fun mockVerifiedTransfer(client: LinkClient) {

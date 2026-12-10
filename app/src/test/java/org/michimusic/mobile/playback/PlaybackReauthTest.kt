@@ -41,8 +41,9 @@ import org.michimusic.player.PlayerState
 @OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackReauthTest {
     private val dispatcher = StandardTestDispatcher()
+    private val uncaught = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
     private val testScope = CoroutineScope(
-        SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, _ -> },
+        SupervisorJob() + dispatcher + CoroutineExceptionHandler { _, throwable -> uncaught += throwable },
     )
     private val homeId = "H".repeat(43)
     private val serverId = "S".repeat(43)
@@ -71,6 +72,9 @@ class PlaybackReauthTest {
             PlayerDependencies.resetTestingOverrides()
         } finally {
             Dispatchers.resetMain()
+        }
+        if (uncaught.isNotEmpty()) {
+            throw AssertionError("Unexpected coroutine failure", uncaught.first())
         }
     }
 

@@ -33,7 +33,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -58,6 +62,7 @@ import org.michimusic.link.dto.PairStartRequestDto
 import org.michimusic.link.dto.PairStartResponseDto
 import org.michimusic.link.dto.PlaybackControlRequestDto
 import org.michimusic.link.dto.PlaybackStateDto
+import org.michimusic.link.dto.UI9PlaybackFieldEvidence
 import org.michimusic.link.dto.PlaylistCreateRequest
 import org.michimusic.link.dto.PlaylistDetailDto
 import org.michimusic.link.dto.PlaylistTracksUpdateRequest
@@ -1623,16 +1628,42 @@ class LinkClient(
             val element = Json.parseToJsonElement(response.bodyAsText())
             val obj = element.jsonObject
             val dto = json.decodeFromJsonElement<PlaybackStateDto>(element)
+            fun rawString(key: String): String? = obj[key]?.takeIf { it !is JsonNull }?.jsonPrimitive?.content
+            fun rawBoolean(key: String): Boolean? = obj[key]?.takeIf { it !is JsonNull }?.jsonPrimitive?.booleanOrNull
+            fun rawInt(key: String): Int? = obj[key]?.takeIf { it !is JsonNull }?.jsonPrimitive?.intOrNull
+            fun aliasBoolean(canonical: Boolean?, legacy: Boolean?): Boolean? = when {
+                canonical == null -> legacy
+                legacy == null -> canonical
+                canonical == legacy -> canonical
+                else -> null
+            }
+            fun aliasString(canonical: String?, legacy: String?): String? = when {
+                canonical == null -> legacy
+                legacy == null -> canonical
+                canonical == legacy -> canonical
+                else -> null
+            }
+            val stateField = rawString("state")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            val playingField = rawBoolean("playing")
+            val shuffleField = aliasBoolean(rawBoolean("shuffle_enabled"), rawBoolean("shuffle"))
+            val repeatField = aliasString(rawString("repeat_mode"), rawString("repeat"))
+                ?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            val fieldEvidence = UI9PlaybackFieldEvidence.fromFields(
+                state = stateField,
+                playing = playingField,
+                shuffle = shuffleField,
+                repeat = repeatField,
+            ).takeIf { it.playing != null || it.shuffle != null || it.repeat != null }
             Result.success(
                 dto.copy(
-                    ui9QueueVersion = obj["queue_version"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }
+                    ui9Fields = fieldEvidence,
+                    ui9QueueVersion = obj["queue_version"]?.takeIf { it !is JsonNull }
                         ?.jsonPrimitive?.longOrNull,
-                    ui9ServerBootId = obj["server_boot_id"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }
-                        ?.jsonPrimitive?.content,
-                    ui9CurrentItemId = obj["current_item_id"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }
-                        ?.jsonPrimitive?.content,
+                    ui9ServerBootId = rawString("server_boot_id")?.takeIf { it.isNotBlank() },
+                    ui9CurrentItemId = rawString("current_item_id")?.takeIf { it.isNotBlank() },
+                    ui9CurrentIndex = rawInt("current_index"),
                     trackId = if (obj.containsKey("track_id") &&
-                        obj["track_id"] is kotlinx.serialization.json.JsonNull) "" else dto.trackId,
+                        obj["track_id"] is JsonNull) "" else dto.trackId,
                 ),
             )
         } catch (e: Exception) {
@@ -1766,15 +1797,38 @@ class LinkClient(
             val server = if (serverShape) runCatching { json.decodeFromString<ServerQueueDto>(raw) }.getOrNull() else null
             if (server != null) {
                 val itemIds = server.items.map { it.id }
-                val revision = if (itemIds.isNotEmpty() && itemIds.all { it.isNotBlank() } &&
-                    itemIds.toSet().size == itemIds.size && server.queueId.isNotBlank() &&
-                    server.serverBootId.isNotBlank() && server.queueVersion >= 0L) {
+                val trackIds = server.items.map { it.trackId }
+                val rawItems = obj["items"]?.takeIf { it !is JsonNull }?.jsonArray
+                val positionsExact = when {
+                    server.items.isEmpty() -> rawItems == null || rawItems.isEmpty()
+                    rawItems == null || rawItems.size != server.items.size -> false
+                    else -> rawItems.indices.all { index ->
+                        rawItems[index].jsonObject["position"]
+                            ?.takeIf { it !is JsonNull }?.jsonPrimitive?.intOrNull == index
+                    }
+                }
+                val currentIndex = server.currentIndex
+                val currentItem = server.currentItemId?.takeIf { it.isNotBlank() }
+                val indexExact = when {
+                    server.items.isEmpty() -> currentIndex == null || currentIndex == -1
+                    currentIndex == null -> true
+                    else -> currentIndex in server.items.indices
+                }
+                val itemCorrespondence = currentItem == null ||
+                    (currentIndex != null && itemIds.getOrNull(currentIndex) == currentItem)
+                val trackCorrespondence = server.currentTrackId.isNullOrBlank() || currentIndex == null ||
+                    trackIds.getOrNull(currentIndex) == server.currentTrackId
+                val revisionBase = server.queueId.isNotBlank() && server.serverBootId.isNotBlank() &&
+                    server.queueVersion >= 0L && !server.queueDegraded && positionsExact &&
+                    itemIds.all { it.isNotBlank() } && itemIds.toSet().size == itemIds.size &&
+                    trackIds.all { it.isNotBlank() } && trackIds.size == itemIds.size
+                val revision = if (revisionBase && indexExact && itemCorrespondence && trackCorrespondence) {
                     org.michimusic.link.dto.UI9QueueRevision(
                         bootId = server.serverBootId,
                         queueId = server.queueId,
                         version = server.queueVersion,
                         itemIds = itemIds,
-                        trackIds = server.items.map { it.trackId },
+                        trackIds = trackIds,
                     )
                 } else null
                 return@withContext Result.success(
@@ -1801,7 +1855,8 @@ class LinkClient(
                         itemIds = itemIds,
                         itemPositions = server.items.map { it.position },
                         ui9Revision = revision,
-                        ui9CurrentItemId = server.currentItemId?.takeIf { it in itemIds },
+                        ui9CurrentItemId = currentItem?.takeIf { currentIndex != null &&
+                            itemIds.getOrNull(currentIndex) == it },
                     ),
                 )
             }

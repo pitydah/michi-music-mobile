@@ -42,9 +42,10 @@ import org.michimusic.player.PlayerState
 @OptIn(ExperimentalCoroutinesApi::class)
 class RemoteQueueAuthorizationTest {
 
+    private val uncaught = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
     private val testDispatcher = StandardTestDispatcher()
     private val testScope = CoroutineScope(
-        SupervisorJob() + testDispatcher + CoroutineExceptionHandler { _, _ -> },
+        SupervisorJob() + testDispatcher + CoroutineExceptionHandler { _, throwable -> uncaught += throwable },
     )
 
     @Before
@@ -61,6 +62,9 @@ class RemoteQueueAuthorizationTest {
             PlayerDependencies.resetTestingOverrides()
         } finally {
             Dispatchers.resetMain()
+        }
+        if (uncaught.isNotEmpty()) {
+            throw AssertionError("Unexpected coroutine failure", uncaught.first())
         }
     }
 
@@ -713,9 +717,11 @@ class RemoteQueueAuthorizationTest {
         val occupiedTrack = QueueTrackDto(trackId = "srv_remote", title = "Remote Playing Track", artist = "Artist")
         val occupiedQueue = QueueDto(tracks = listOf(occupiedTrack), currentIndex = 0)
 
+        val hash = "ab".repeat(32)
         coEvery { linkClient.getPlaybackState() } returns Result.success(PlaybackStateDto(playing = true, title = "Remote Playing Track"))
         coEvery { linkClient.getQueue() } returns Result.success(occupiedQueue)
-        coEvery { linkClient.search(any()) } returns Result.success(listOf(org.michimusic.link.dto.TrackResponseDto(id = "srv_local", title = "Local Track")))
+        coEvery { linkClient.search(any()) } returns Result.success(listOf(
+            org.michimusic.link.dto.TrackResponseDto(id = "srv_local", title = "Local Track", contentHash = hash)))
 
         val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
             override fun getClient(deviceId: String): LinkClient? = if (deviceId == "remote_1") linkClient else null
@@ -736,7 +742,7 @@ class RemoteQueueAuthorizationTest {
             registry = registry,
             scope = testScope,
         )
-        val localTrack = Track("local_1", "Local Track", "Artist", source = TrackSource.LOCAL)
+        val localTrack = Track("local_1", "Local Track", "Artist", source = TrackSource.LOCAL, contentHash = hash)
         dummyPlayerState.value = dummyPlayerState.value.copy(queue = listOf(localTrack), queueIndex = 0)
         manager.selectLocalEndpoint()
 
@@ -760,10 +766,24 @@ class RemoteQueueAuthorizationTest {
     @Test
     fun handoffTo_whenRemoteHostIdleAndEmpty_proceedsDirectly() = runTest {
         val linkClient = mockk<LinkClient>(relaxed = true)
-        coEvery { linkClient.getPlaybackState() } returns Result.success(PlaybackStateDto(playing = false))
-        coEvery { linkClient.getQueue() } returns Result.success(QueueDto(tracks = emptyList(), currentIndex = -1))
-        coEvery { linkClient.search(any()) } returns Result.success(listOf(org.michimusic.link.dto.TrackResponseDto(id = "srv_local", title = "Local Track")))
-        coEvery { linkClient.transferQueue(any()) } returns Result.success(QueueTransferResponse(success = true))
+        val hash = "ab".repeat(32)
+        var transferred = false
+        coEvery { linkClient.getPlaybackState() } answers {
+            if (transferred) Result.success(PlaybackStateDto(state = "paused", trackId = "srv_local",
+                queueIndex = 0, queueSize = 1, queueId = "queue-1", currentIndex = 0))
+            else Result.success(PlaybackStateDto(playing = false))
+        }
+        coEvery { linkClient.getQueue() } answers {
+            if (transferred) Result.success(QueueDto(
+                tracks = listOf(QueueTrackDto(trackId = "srv_local")), currentIndex = 0, queueId = "queue-1"))
+            else Result.success(QueueDto(tracks = emptyList(), currentIndex = -1))
+        }
+        coEvery { linkClient.search(any()) } returns Result.success(listOf(
+            org.michimusic.link.dto.TrackResponseDto(id = "srv_local", title = "Local Track", contentHash = hash)))
+        coEvery { linkClient.transferQueue(any()) } answers {
+            transferred = true
+            Result.success(QueueTransferResponse(success = true))
+        }
 
         val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
             override fun getClient(deviceId: String): LinkClient? = if (deviceId == "remote_1") linkClient else null
@@ -784,7 +804,7 @@ class RemoteQueueAuthorizationTest {
             registry = registry,
             scope = testScope,
         )
-        val localTrack = Track("local_1", "Local Track", "Artist", source = TrackSource.LOCAL)
+        val localTrack = Track("local_1", "Local Track", "Artist", source = TrackSource.LOCAL, contentHash = hash)
         dummyPlayerState.value = dummyPlayerState.value.copy(queue = listOf(localTrack), queueIndex = 0)
         manager.selectLocalEndpoint()
 

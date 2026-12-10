@@ -90,6 +90,7 @@ class PlaybackSessionManager(
     private val remoteSnapshotBarrier = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile private var pendingLegacySeekMs: Long? = null
     private var legacySeekJob: Job? = null
+    private val legacySeekLock = Any()
 
     /** Explicit refresh on opening Michi Control. Bounded, not repeated by recomposition. */
     fun refreshControlPreviews() {
@@ -1162,6 +1163,35 @@ class PlaybackSessionManager(
         return null
     }
 
+    private enum class RemoteQueueAuthority {
+        MODERN, MODERN_DEGRADED, LEGACY_DEMONSTRATED, UNKNOWN
+    }
+
+    /**
+     * A legacy fallback is permitted only when the host itself demonstrated the
+     * legacy queue shape. Missing version fields alone are UNKNOWN, never legacy.
+     */
+    private fun remoteQueueAuthority(
+        queue: org.michimusic.link.dto.QueueDto?,
+        state: org.michimusic.link.dto.PlaybackStateDto? = null,
+    ): RemoteQueueAuthority {
+        if (queue == null) return RemoteQueueAuthority.UNKNOWN
+        if (queue.queueDegraded) return RemoteQueueAuthority.MODERN_DEGRADED
+        if (queue.ui9Revision != null) {
+            return if (state != null && !ui9RemoteQueueCompatible(state, queue)) {
+                RemoteQueueAuthority.MODERN_DEGRADED
+            } else RemoteQueueAuthority.MODERN
+        }
+        // Legacy authority is demonstrated by a legacy occurrence shape, not
+        // merely by a missing revision: no versioned items/itemIds and no
+        // degraded flag. A legacy server may still publish queue id/version as
+        // metadata; only a present-but-contradictory occurrence list is degraded.
+        val noVersionedOccurrences = queue.items.isEmpty() && queue.itemIds.isEmpty()
+        if (noVersionedOccurrences) return RemoteQueueAuthority.LEGACY_DEMONSTRATED
+        val modernShape = queue.items.isNotEmpty() || queue.itemIds.isNotEmpty()
+        return if (modernShape) RemoteQueueAuthority.MODERN_DEGRADED else RemoteQueueAuthority.UNKNOWN
+    }
+
     internal val isRemotePlaybackHost: Boolean
         get() {
             val state = _sessionState.value
@@ -1718,7 +1748,19 @@ class PlaybackSessionManager(
                     onResult(false, "No se pudo verificar la cola de ${target.name}; no se modificó su estado")
                     return@launch
                 }
-                if (probeQ.ui9Revision == null) {
+                val probeAuthority = remoteQueueAuthority(probeQ, probeSt)
+                when (probeAuthority) {
+                    RemoteQueueAuthority.MODERN_DEGRADED -> {
+                        onResult(false, "El host declara una cola degradada o contradictoria; no se modificó su estado")
+                        return@launch
+                    }
+                    RemoteQueueAuthority.UNKNOWN -> {
+                        onResult(false, "El host no acreditó una autoridad de cola moderna ni legacy; no se transfirió la cola")
+                        return@launch
+                    }
+                    else -> Unit
+                }
+                if (probeAuthority == RemoteQueueAuthority.LEGACY_DEMONSTRATED) {
                     // Legacy host: no versioned queue identity is available. Map each
                     // source row by streaming id or a unique catalog match, then require
                     // the server ACK and any preflight confirmation. Never claim exact
@@ -1735,7 +1777,7 @@ class PlaybackSessionManager(
                             if (track.contentHash.isNotBlank()) {
                                 candidates.filter { it.contentHash.equals(track.contentHash, ignoreCase = true) }
                                     .singleOrNull()?.id
-                            } else candidates.singleOrNull()?.id
+                            } else null
                         }
                         if (remoteId == null) {
                             onResult(false, "No se pudo verificar una canción del catálogo de ${target.name}; no se transfirió la cola")
@@ -1795,6 +1837,22 @@ class PlaybackSessionManager(
                         onResult(false, "No se confirmó la transferencia a ${target.name}")
                         return@launch
                     }
+                    // G3/K29: an ACK is not transfer proof. Read the destination
+                    // back before interrupting the source. If the host cannot
+                    // account for the exact rows and active row, keep the origin.
+                    val readState = runCatching { client.getPlaybackState().getOrNull() }.getOrNull()
+                    val readQueue = runCatching { client.getQueue().getOrNull() }.getOrNull()
+                    val readTracks = readQueue?.effectiveTracks?.map { it.trackId }.orEmpty()
+                    val readIndex = readState?.queueIndex ?: -1
+                    val readCurrent = readState?.effectiveTrackId.orEmpty()
+                    val destinationProven = readState != null && readQueue != null &&
+                        readTracks == legacyMapped.map { it.id } &&
+                        (readIndex < 0 || readIndex == idx) &&
+                        (readCurrent.isBlank() || readCurrent == legacyMapped[idx].id)
+                    if (!destinationProven) {
+                        onResult(false, "El host no acreditó la cola transferida; el origen permanece activo")
+                        return@launch
+                    }
                     if (origin.endpoint.isLocal) audioController?.pause()
                     var attached = false
                     val attachEpoch = currentSessionEpoch
@@ -1802,6 +1860,7 @@ class PlaybackSessionManager(
                     attachRemote(target) { success, _ -> attached = success }
                     if (!attached && currentSessionEpoch == attachEpoch) receiptEpoch = attachEpoch
                     if (!attached || _sessionState.value.activeEndpoint.id != target.id) {
+                        if (origin.endpoint.isLocal && origin.isPlaying) audioController?.play()
                         onResult(false, "La cola se transfirió, pero no se pudo seleccionar ${target.name}")
                         return@launch
                     }
@@ -2639,20 +2698,63 @@ class PlaybackSessionManager(
         if (isRemotePlaybackHost) {
             val state = _sessionState.value
             if (state.ui9QueueRevision == null) {
-                val client = currentClient(state.activeEndpoint.id) ?: return
-                pendingLegacySeekMs = positionMs
-                if (legacySeekJob?.isActive == true) return
-                legacySeekJob = scope.launch {
-                    kotlinx.coroutines.yield()
-                    val target = pendingLegacySeekMs ?: return@launch
-                    pendingLegacySeekMs = null
-                    withContext(ioDispatcher) { client.sendSeek(target) }
+                val endpoint = state.activeEndpoint
+                val client = currentClient(endpoint.id) ?: return
+                synchronized(legacySeekLock) {
+                    pendingLegacySeekMs = positionMs
+                    if (legacySeekJob?.isActive == true) return
+                    legacySeekJob = scope.launch { drainLegacySeeks(endpoint.id, client) }
                 }
             } else {
                 seekToIfCurrent(currentSeekTarget(), positionMs)
             }
         } else {
             audioController?.seekTo(positionMs)
+        }
+    }
+
+    /**
+     * Legacy hosts do not expose a versioned seek. Coalesce a burst to the last
+     * requested position without dropping a request that arrives while the
+     * previous send is in flight, and never retry an ambiguous mutation.
+     */
+    private suspend fun drainLegacySeeks(endpointId: String, client: LinkClient) {
+        while (true) {
+            val target = synchronized(legacySeekLock) {
+                val next = pendingLegacySeekMs
+                pendingLegacySeekMs = null
+                if (next == null) {
+                    legacySeekJob = null
+                    return
+                }
+                next
+            }
+            if (!isRemoteSelected || _sessionState.value.activeEndpoint.id != endpointId ||
+                currentClient(endpointId) !== client) {
+                synchronized(legacySeekLock) { legacySeekJob = null }
+                return
+            }
+            val result = withContext(ioDispatcher) { client.sendSeek(target) }
+            if (result.isFailure) {
+                val (status, message) = resolveFailureStatus(client, result)
+                withContext(Dispatchers.Main.immediate) {
+                    if (isRemoteSelected && _sessionState.value.activeEndpoint.id == endpointId) {
+                        _sessionState.value = _sessionState.value.copy(
+                            lastRemoteCommand = RemoteCommandRecord(
+                                endpointId = endpointId,
+                                epoch = _sessionEpoch.get(),
+                                action = "seek",
+                                param = target.toString(),
+                                status = status,
+                                resultMessage = message,
+                            ),
+                            statusMessage = message,
+                        )
+                    }
+                }
+                synchronized(legacySeekLock) { legacySeekJob = null }
+                return
+            }
         }
     }
 
@@ -3237,7 +3339,15 @@ class PlaybackSessionManager(
                         )
                     }
                 }
-                val confirmed = playback.playing && queue != null
+                // K28: an ACK plus a generic GET is not proof of the requested
+                // song. Confirmation requires the host to report the exact
+                // requested track as the active occurrence, not merely playing.
+                val activeIndex = playback.queueIndex?.takeIf { it in (queue?.effectiveTracks?.indices ?: IntRange.EMPTY) }
+                    ?: queue?.currentIndex?.takeIf { it in queue.effectiveTracks.indices }
+                val activeTrackId = playback.effectiveTrackId.ifBlank {
+                    activeIndex?.let { queue?.effectiveTracks?.getOrNull(it)?.trackId }.orEmpty()
+                }
+                val confirmed = playback.playing && queue != null && activeTrackId == track.id
                 val message = if (confirmed) {
                     "Reproducción confirmada por ${endpoint.name}"
                 } else {
@@ -3335,11 +3445,31 @@ class PlaybackSessionManager(
                 )
                 return@launch
             }
+            val response = result.getOrNull()
+            val responseMode = when (response?.effectiveMode?.trim()?.lowercase()) {
+                "off" -> 0
+                "one" -> 1
+                "all" -> 2
+                else -> null
+            }
+            val stateMode = if (responseMode == null) {
+                client.getPlaybackState().getOrNull()?.ui9Fields?.repeat
+            } else null
+            val observedMode = responseMode ?: stateMode
             withContext(Dispatchers.Main.immediate) {
-                val message = "Repetición remota confirmada"
+                if (!isRemoteSelected || _sessionState.value.activeEndpoint.id != endpoint.id) return@withContext
+                val confirmed = observedMode == mode
+                val message = if (confirmed) {
+                    "Repetición remota confirmada"
+                } else {
+                    "Comando aceptado; repetición exacta no confirmada por el host"
+                }
                 _sessionState.value = _sessionState.value.copy(
-                    repeatMode = mode,
-                    lastRemoteCommand = base.copy(status = RemoteCommandStatus.CONFIRMED, resultMessage = message),
+                    repeatMode = if (confirmed) mode else _sessionState.value.repeatMode,
+                    lastRemoteCommand = base.copy(
+                        status = if (confirmed) RemoteCommandStatus.CONFIRMED else RemoteCommandStatus.ACCEPTED,
+                        resultMessage = message,
+                    ),
                     statusMessage = message,
                 )
             }
@@ -3747,27 +3877,12 @@ class PlaybackSessionManager(
                 return QueuePlaybackOutcome.Obsolete(opId, activeEp.id, tracks.size, validIndex, opEpoch,
                     "La conexión que emitió la confirmación ya no está disponible")
             }
-            // A UI9 revision host must prove every occurrence. A legacy MW host
-            // has no revision/identity vector; its preflight + transfer queue is
-            // the authoritative path, so catalog ownership cannot block it.
-            val legacyHost = _sessionState.value.ui9QueueRevision == null
+            // A UI9 revision host must prove every occurrence. A legacy host is
+            // admitted only when its own queue payload demonstrated the legacy
+            // tracks-only shape; missing evidence is UNKNOWN, never legacy.
+            var legacyHost = false
             val allRemotePlayable = tracks.all { t ->
                 ui9HostOwnsTrack(ui9ActionIdentity(t), activeEp.id, ui9HostTrackUri(activeEp.id, t.id))
-            }
-
-            if (!legacyHost && !allRemotePlayable) {
-                val reasonMsg = "La cola incluye canciones sin identidad verificable en ${activeEp.name}. Selecciona ese catálogo o cambia la salida a 'Este teléfono'."
-                _sessionState.value = _sessionState.value.copy(
-                    statusMessage = reasonMsg
-                )
-                return QueuePlaybackOutcome.Rejected(
-                    operationId = opId,
-                    endpointId = activeEp.id,
-                    requestedTrackCount = tracks.size,
-                    requestedIndex = validIndex,
-                    epoch = opEpoch,
-                    reason = reasonMsg
-                )
             }
 
             // K49-03: Pre-dispatch authorization evaluation before issuing destructive remote queue replacements.
@@ -3803,10 +3918,32 @@ class PlaybackSessionManager(
                     return QueuePlaybackOutcome.Failed(opId, activeEp.id, tracks.size, validIndex, opEpoch,
                         "No se pudo comprobar el estado actual de la cola remota; no se ha enviado ninguna modificación")
                 }
+                when (remoteQueueAuthority(freshQ, freshSt)) {
+                    RemoteQueueAuthority.LEGACY_DEMONSTRATED -> legacyHost = true
+                    RemoteQueueAuthority.MODERN -> Unit
+                    RemoteQueueAuthority.MODERN_DEGRADED -> return QueuePlaybackOutcome.Rejected(
+                        opId, activeEp.id, tracks.size, validIndex, opEpoch,
+                        "El host declara una cola degradada o contradictoria; no se modificó su estado")
+                    RemoteQueueAuthority.UNKNOWN -> return QueuePlaybackOutcome.Rejected(
+                        opId, activeEp.id, tracks.size, validIndex, opEpoch,
+                        "El host no acreditó una autoridad de cola moderna ni legacy; no se envió ninguna modificación")
+                }
                 if (!legacyHost && (freshQ.ui9Revision?.valid() != true || !ui9RemoteQueueCompatible(freshSt, freshQ))) {
                     return QueuePlaybackOutcome.Rejected(
                         opId, activeEp.id, tracks.size, validIndex, opEpoch,
                         "Estado y revisión de cola no coinciden; vuelve a seleccionar")
+                }
+                if (!legacyHost && !allRemotePlayable) {
+                    val reasonMsg = "La cola incluye canciones sin identidad verificable en ${activeEp.name}. Selecciona ese catálogo o cambia la salida a 'Este teléfono'."
+                    _sessionState.value = _sessionState.value.copy(statusMessage = reasonMsg)
+                    return QueuePlaybackOutcome.Rejected(
+                        operationId = opId,
+                        endpointId = activeEp.id,
+                        requestedTrackCount = tracks.size,
+                        requestedIndex = validIndex,
+                        epoch = opEpoch,
+                        reason = reasonMsg
+                    )
                 }
                 applyRemoteState(null, freshSt, freshQ, activeEp.id)
                 val remoteFingerprint = ui9HostQueueFingerprint(freshQ)
@@ -3890,6 +4027,16 @@ class PlaybackSessionManager(
                     "No se pudo verificar la cola del host; modificación no enviada")
             }
 
+            when (remoteQueueAuthority(liveQ, liveSt)) {
+                RemoteQueueAuthority.LEGACY_DEMONSTRATED -> legacyHost = true
+                RemoteQueueAuthority.MODERN -> legacyHost = false
+                RemoteQueueAuthority.MODERN_DEGRADED -> return QueuePlaybackOutcome.Rejected(
+                    opId, activeEp.id, tracks.size, validIndex, opEpoch,
+                    "El host declara una cola degradada o contradictoria; no se modificó su estado")
+                RemoteQueueAuthority.UNKNOWN -> return QueuePlaybackOutcome.Rejected(
+                    opId, activeEp.id, tracks.size, validIndex, opEpoch,
+                    "El host no acreditó una autoridad de cola moderna ni legacy; no se modificó la cola")
+            }
             val authorizedRevision = liveQ.ui9Revision
             if (!legacyHost && (authorizedRevision?.valid() != true || !ui9RemoteQueueCompatible(liveSt, liveQ))) {
                 return QueuePlaybackOutcome.Rejected(

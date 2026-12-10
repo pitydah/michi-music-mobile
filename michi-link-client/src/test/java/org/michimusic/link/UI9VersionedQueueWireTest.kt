@@ -152,6 +152,75 @@ class UI9VersionedQueueWireTest {
         assertNull(state.ui9CurrentItemId)
     }
 
+    @Test fun playbackStateProjectsExplicitFieldEvidenceAndCanonicalIndex() = runTest {
+        val c = client(MockEngine { _ ->
+            respond("""{"state":"playing","playing":true,"shuffle_enabled":false,"shuffle":false,"repeat_mode":"all","repeat":"all","current_index":0,"current_item_id":"item1","queue_version":0,"server_boot_id":"boot","track_id":"song"}""",
+                HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+        val state = c.getPlaybackState().getOrThrow()
+        assertEquals(true, state.ui9Fields?.playing)
+        assertEquals(false, state.ui9Fields?.shuffle)
+        assertEquals(2, state.ui9Fields?.repeat)
+        assertEquals(0, state.ui9CurrentIndex)
+        assertEquals(0L, state.ui9QueueVersion)
+        assertEquals("item1", state.ui9CurrentItemId)
+    }
+
+    @Test fun playbackStateNeverBorrowsEvidenceFromAbsentOrConflictingFields() = runTest {
+        val absent = client(MockEngine { _ ->
+            respond("{}", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        }).getPlaybackState().getOrThrow()
+        assertNull(absent.ui9Fields)
+        assertNull(absent.ui9CurrentIndex)
+
+        val conflict = client(MockEngine { _ ->
+            respond("""{"state":"playing","playing":false,"shuffle_enabled":true,"shuffle":false,"repeat_mode":"off","repeat":"all"}""",
+                HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        }).getPlaybackState().getOrThrow()
+        assertNull(conflict.ui9Fields)
+    }
+
+    @Test fun emptyQueueStillCarriesAnExplicitRevision() = runTest {
+        val c = client(MockEngine { _ ->
+            respond("""{"queue_id":"queue","queue_version":0,"server_boot_id":"boot","items":[],"current_index":null,"current_item_id":null}""",
+                HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+        val queue = c.getQueue().getOrThrow()
+        assertNotNull(queue.ui9Revision)
+        assertEquals("queue", queue.ui9Revision?.queueId)
+        assertEquals("boot", queue.ui9Revision?.bootId)
+        assertEquals(0L, queue.ui9Revision?.version)
+        assertTrue(queue.ui9Revision?.itemIds?.isEmpty() == true)
+        assertNull(queue.ui9CurrentItemId)
+    }
+
+    @Test fun queueRevisionRequiresExactPositionsAndCurrentOccurrenceIdentity() = runTest {
+        val c = client(MockEngine { _ ->
+            respond("""{"queue_id":"queue","queue_version":4,"server_boot_id":"boot","current_index":0,"current_item_id":"item-1","current_track_id":"song-1","items":[{"id":"item-0","track_id":"song-0","position":1},{"id":"item-1","track_id":"song-1","position":0}]}""",
+                HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        })
+        val queue = c.getQueue().getOrThrow()
+        assertNull(queue.ui9Revision)
+        assertEquals(listOf("item-0", "item-1"), queue.itemIds)
+        assertNull(queue.ui9CurrentItemId)
+    }
+
+    @Test fun queueRevisionRejectsDegradedOrContradictoryCurrentTrack() = runTest {
+        val degraded = client(MockEngine { _ ->
+            respond("""{"queue_id":"queue","queue_version":4,"server_boot_id":"boot","queue_degraded":true,"items":[{"id":"item-0","track_id":"song-0","position":0}],"current_index":0,"current_item_id":"item-0"}""",
+                HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        }).getQueue().getOrThrow()
+        assertNull(degraded.ui9Revision)
+        assertEquals(listOf("item-0"), degraded.itemIds)
+
+        val contradictory = client(MockEngine { _ ->
+            respond("""{"queue_id":"queue","queue_version":4,"server_boot_id":"boot","items":[{"id":"item-0","track_id":"song-0","position":0}],"current_index":0,"current_item_id":"item-0","current_track_id":"other"}""",
+                HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+        }).getQueue().getOrThrow()
+        assertNull(contradictory.ui9Revision)
+        assertEquals("item-0", contradictory.ui9CurrentItemId)
+    }
+
     @Test fun explicitHostPlayUsesCanonicalTrackAndPositionNotLegacyCommand() = runTest {
         val c = client(MockEngine { request ->
             assertEquals(HttpMethod.Post, request.method)
