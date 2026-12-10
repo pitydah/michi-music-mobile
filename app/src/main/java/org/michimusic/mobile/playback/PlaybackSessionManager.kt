@@ -2646,7 +2646,7 @@ class PlaybackSessionManager(
                     kotlinx.coroutines.yield()
                     val target = pendingLegacySeekMs ?: return@launch
                     pendingLegacySeekMs = null
-                    withContext(Dispatchers.IO) { client.sendSeek(target) }
+                    withContext(ioDispatcher) { client.sendSeek(target) }
                 }
             } else {
                 seekToIfCurrent(currentSeekTarget(), positionMs)
