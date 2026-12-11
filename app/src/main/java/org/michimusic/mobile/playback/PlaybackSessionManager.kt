@@ -3559,6 +3559,9 @@ class PlaybackSessionManager(
                 return@launch
             }
             val playback = client.getPlaybackState().getOrNull()
+            // K50: the client/authority may change across the first suspension.
+            // Do not spend another request on a retired transport.
+            if (!ui9RemoteCommandClientCurrent(command, client)) return@launch
             val queue = client.getQueue().getOrNull()
             if (!ui9RemoteCommandClientCurrent(command, client)) return@launch
             withContext(Dispatchers.Main.immediate) {

@@ -2576,11 +2576,11 @@ class LinkClient(
         if (sessionToken.isNullOrBlank()) return@withContext Result.failure(
             org.michimusic.link.errors.LinkException.ReceiverSessionTokenRequired)
         try {
-            // K44: deletion is a writer too. Invalidate in-flight creations and
-            // only clear the token if this deletion still owns the current
-            // session; a newer session must survive an old revocation.
+            // K44: deletion only owns the exact token it names. It must not
+            // advance the creation claim: a newer creation whose HTTP response
+            // is still pending is a different session and must be allowed to
+            // install after this revocation completes.
             val targetToken = sessionToken
-            synchronized(receiverSessionLock) { receiverSessionClaim.incrementAndGet() }
             val response = client.delete("$baseUrl/api/v1/receiver-lite/session") {
                 michiAuthorization(MichiAuthPolicy.LEGACY_DEVICE)
                 val devId = pairedClientDeviceId.ifEmpty { clientDeviceId }

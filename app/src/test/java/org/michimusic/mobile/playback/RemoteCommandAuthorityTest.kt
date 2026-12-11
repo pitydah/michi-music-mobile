@@ -404,6 +404,65 @@ class RemoteCommandAuthorityTest {
     }
 
     @Test
+    fun remotePlayback_removeFromQueue_neverReadsAQueueFromARetiredClient() = runTest(testDispatcher) {
+        val clientA = mockk<LinkClient>(relaxed = true)
+        val clientB = mockk<LinkClient>(relaxed = true)
+        every { connectionManager.getClient("desktop-node-1") } returns clientA
+        every { connectionManager.getClient("desktop-node-2") } returns clientB
+        listOf(clientA, clientB).forEach { client ->
+            every { client.baseUrl } returns "http://192.168.1.50:8400"
+            every { client.deviceToken } returns "valid-token"
+            coEvery { client.getPlaybackState() } returns Result.success(PlaybackStateDto())
+            coEvery { client.getQueue() } returns Result.success(QueueDto())
+        }
+        val exact = QueueDto(
+            tracks = listOf(
+                QueueTrackDto(trackId = "trk-a", title = "Track A"),
+                QueueTrackDto(trackId = "trk-b", title = "Track B"),
+            ),
+            currentIndex = 0,
+            itemIds = listOf("item-a", "item-b"),
+            queueId = "q1",
+            queueVersion = 1,
+        )
+        var queueCalls = 0
+        var suspendState = false
+        val stateStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val releaseState = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { clientA.getQueue() } coAnswers {
+            queueCalls++
+            Result.success(exact)
+        }
+        coEvery { clientA.getPlaybackState() } coAnswers {
+            if (suspendState) {
+                stateStarted.complete(Unit)
+                releaseState.await()
+            }
+            Result.success(PlaybackStateDto(playing = true, trackId = "trk-a", queueIndex = 0))
+        }
+        coEvery { clientA.removeQueueItem("item-a", any(), any(), any()) } returns Result.success(Unit)
+        val other = remoteEndpoint.copy(id = "desktop-node-2", name = "Desktop Two")
+
+        sessionManager.attachRemote(remoteEndpoint) { _, _ -> }
+        sessionManager.playNow(trackA)
+        advanceUntilIdle()
+        queueCalls = 0
+        suspendState = true
+
+        sessionManager.removeFromQueue(0)
+        advanceUntilIdle()
+        stateStarted.await()
+        sessionManager.attachRemote(other) { _, _ -> }
+        advanceUntilIdle()
+        releaseState.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("desktop-node-2", sessionManager.sessionState.value.activeEndpoint.id)
+        assertEquals(1, queueCalls)
+        assertNotEquals(RemoteCommandStatus.CONFIRMED, sessionManager.sessionState.value.lastRemoteCommand?.status)
+    }
+
+    @Test
     fun remotePlayback_removeFromQueue_rejectsAmbiguousTrackOccurrenceWithoutMutation() = runTest(testDispatcher) {
         val client = mockk<LinkClient>(relaxed = true)
         every { connectionManager.getClient("desktop-node-1") } returns client
