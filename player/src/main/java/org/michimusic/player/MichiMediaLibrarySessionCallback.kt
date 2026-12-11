@@ -32,10 +32,12 @@ class MichiMediaLibrarySessionCallback(
     private val libraryProvider: LibraryProvider,
     private val stateStore: PlaybackStateStore,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.IO),
+    onExternalInterruption: () -> Unit = {},
 ) : MediaLibraryService.MediaLibrarySession.Callback {
 
     internal val queueRequestEpoch = UI9QueueRequestEpoch()
-    internal val externalQueueAuthority = UI9ExternalQueueAuthority(queueRequestEpoch)
+    internal val externalQueueAuthority =
+        UI9ExternalQueueAuthority(queueRequestEpoch, onInterruption = onExternalInterruption)
 
     /** CUE programs have their own atomic replacement fence. */
     private val queueEpoch = Wave2CueMediaSessionEpoch()

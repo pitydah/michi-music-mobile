@@ -6,7 +6,12 @@ import androidx.media3.common.Player
 /** Session-owned authority. All state is ordered by the same monitor as local queue commits.
  * Publishing a future is not installation. The actual session player must consume its receipt.
  */
-internal class UI9ExternalQueueAuthority(private val epoch: UI9QueueRequestEpoch) {
+internal class UI9ExternalQueueAuthority(
+    private val epoch: UI9QueueRequestEpoch,
+    /** External replacements and seeks are transport interruptions; the service
+     * injects its controller-owned manual-stall invalidation here. */
+    private val onInterruption: () -> Unit = {},
+) {
     private data class Permit(val generation: Long, val receipt: UI9QueueCommitReceipt,
                               val vector: List<UI9CommitIdentity>, val index: Int, val position: Long)
     private var replacement: Permit? = null
@@ -92,6 +97,7 @@ internal class UI9ExternalQueueAuthority(private val epoch: UI9QueueRequestEpoch
         if (!current()) return@synchronized false
         // Preserve play intent only after a verified replacement. Never let an old playWhenReady
         // implicitly start a newly installed but not-yet-verified item.
+        onInterruption()
         val wasPlaying = player.playWhenReady
         player.pause()
         if (!current()) return@synchronized false
@@ -121,9 +127,13 @@ internal class UI9ExternalQueueAuthority(private val epoch: UI9QueueRequestEpoch
 
     fun admitExplicitPlay(player: Player): Boolean = admitControl { mayPlay(player) }
 
-    fun admitSeek(player: Player, index: Int, position: Long): Boolean = admitControl {
-        index in 0 until player.mediaItemCount &&
-            (position >= 0L || position == androidx.media3.common.C.TIME_UNSET) && mayPlay(player)
+    fun admitSeek(player: Player, index: Int, position: Long): Boolean {
+        val admitted = admitControl {
+            index in 0 until player.mediaItemCount &&
+                (position >= 0L || position == androidx.media3.common.C.TIME_UNSET) && mayPlay(player)
+        }
+        if (admitted) onInterruption()
+        return admitted
     }
 
     // Repeat/shuffle are queue-wide modes, including an empty queue. They are

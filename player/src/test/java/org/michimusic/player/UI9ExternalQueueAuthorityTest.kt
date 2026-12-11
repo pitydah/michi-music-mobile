@@ -31,6 +31,23 @@ class UI9ExternalQueueAuthorityTest {
         every { p.replaceMediaItems(any<Int>(), any<Int>(), any<List<MediaItem>>()) } answers { items = items.take(firstArg<Int>()) + thirdArg<List<MediaItem>>() + items.drop(secondArg<Int>()) }
         return p
     }
+    @Test fun verifiedExternalInstallInvalidatesManualStallBeforeEngineMutation() {
+        var interruptions = 0
+        val authority = UI9ExternalQueueAuthority(UI9QueueRequestEpoch(), onInterruption = { interruptions++ })
+        val p = engine()
+        assertTrue(authority.stage(authority.begin(), UI9QueueCommitReceipt(a) { true }, 0, 0L))
+        assertTrue(authority.install(p, a, 0, 0L))
+        assertEquals(1, interruptions)
+    }
+
+    @Test fun admittedExternalSeekInvalidatesManualStall() {
+        var interruptions = 0
+        val authority = UI9ExternalQueueAuthority(UI9QueueRequestEpoch(), onInterruption = { interruptions++ })
+        val p = engine()
+        assertTrue(authority.admitSeek(p, 0, 1_000L))
+        assertEquals(1, interruptions)
+    }
+
     @Test fun rejectedReplacementCannotResumeOldQueue() {
         val authority = UI9ExternalQueueAuthority(UI9QueueRequestEpoch())
         val p = engine()

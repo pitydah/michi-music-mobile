@@ -290,7 +290,10 @@ class MichiPlaybackService : MediaLibraryService() {
                 requireIndexedAuthority = true,
                 localReferenceCurrent = { snapshot -> sharedCatalog?.playbackCatalogReferenceCurrent(snapshot) == true },
                 selectedFileReadable = { track -> ui9SelectedFileReadable(this, track) })
-            val callback = MichiMediaLibrarySessionCallback(libraryProvider, stateStore, saveScope)
+            val callback = MichiMediaLibrarySessionCallback(
+                libraryProvider, stateStore, saveScope,
+                onExternalInterruption = controller::invalidateManualStallTicket,
+            )
 
             setMediaNotificationProvider(DefaultMediaNotificationProvider(this))
 
@@ -325,6 +328,14 @@ class MichiPlaybackService : MediaLibraryService() {
             guardedPlayer.onSameItemSeekCommand = { index, position ->
                 Wave2InAppManualPlayLease.invalidate()
                 controller.onUsbSameItemSeekCommand(index, position)
+            }
+            // API 31/32 media keys bypass UI9SessionPlayer, so the gate itself must
+            // consult the same external queue authority before any recovery/Play.
+            guardedPlayer.legacyPlayAdmission = {
+                callback.externalQueueAuthority.admitExplicitPlay(guardedPlayer)
+            }
+            guardedPlayer.legacyPlayCurrent = {
+                callback.externalQueueAuthority.mayPlay(guardedPlayer)
             }
             // UI9 fences external queue replacement/edits before they reach the USB play gate.
             val sessionQueuePlayer = UI9SessionPlayer(guardedPlayer, callback.externalQueueAuthority)

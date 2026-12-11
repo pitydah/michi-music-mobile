@@ -60,20 +60,20 @@ class UI9ServiceEvidenceTest {
     }
     @Test fun handoffResumesOnlyExactPreparedOccurrence() {
         val p = player()
-        assertTrue(ui9ResumePreparedQueue(p, UI9PreparedHandoff(1, entries, 1, 0L)) { true })
+        assertTrue(ui9ResumePreparedQueue(p, UI9PreparedHandoff(1, entries, 1, 0L), origin = PlayCommandOrigin.IN_APP_UI_BUTTON) { true })
         verify(exactly = 1) { p.play() }
     }
     @Test fun handoffRejectsChangedPosition() {
         val p = player()
         every { p.currentPosition } returns 5_000L
-        assertFalse(ui9ResumePreparedQueue(p, UI9PreparedHandoff(1, entries, 1, 0L)) { true })
+        assertFalse(ui9ResumePreparedQueue(p, UI9PreparedHandoff(1, entries, 1, 0L), origin = PlayCommandOrigin.IN_APP_UI_BUTTON) { true })
         verify(exactly = 0) { p.play() }
     }
     @Test fun handoffRejectsChangedQueueOrAuthority() {
         val p = player(queue = listOf(items[2], items[1], items[0]))
-        assertFalse(ui9ResumePreparedQueue(p, UI9PreparedHandoff(1, entries, 1, 0L)) { true })
+        assertFalse(ui9ResumePreparedQueue(p, UI9PreparedHandoff(1, entries, 1, 0L), origin = PlayCommandOrigin.IN_APP_UI_BUTTON) { true })
         val intact = player()
-        assertFalse(ui9ResumePreparedQueue(intact, UI9PreparedHandoff(1, entries, 1, 0L)) { false })
+        assertFalse(ui9ResumePreparedQueue(intact, UI9PreparedHandoff(1, entries, 1, 0L), origin = PlayCommandOrigin.IN_APP_UI_BUTTON) { false })
         verify(exactly = 0) { p.play() }
         verify(exactly = 0) { intact.play() }
     }
@@ -103,7 +103,7 @@ class UI9ServiceEvidenceTest {
             this[1] = this[1].buildUpon().setMediaMetadata(PlaybackMediaMetadata.build(b.copy(contentHash = "changed"))).build()
         }
         val p = player(queue = changed)
-        assertFalse(ui9ResumePreparedQueue(p, UI9PreparedHandoff(1, entries, 1, 0L)) { true })
+        assertFalse(ui9ResumePreparedQueue(p, UI9PreparedHandoff(1, entries, 1, 0L), origin = PlayCommandOrigin.IN_APP_UI_BUTTON) { true })
         verify(exactly = 0) { p.play() }
     }
     @Test fun commitVectorIncludesRevisionAndRejectsLegacyMissingEvidence() {

@@ -44,6 +44,12 @@ class Wave2MediaSessionPlayGatePlayer(
     /** Assigned immediately after MediaLibrarySession.Builder.build(). */
     @Volatile var sessionSupplier: () -> MediaSession? = { null }
 
+    /** Bound by the owning service to the same UI9 external queue authority used by
+     * UI9SessionPlayer. A legacy media key is a Play command and therefore needs
+     * both the Mega Wave gate and the current UI9 musical identity. */
+    internal var legacyPlayAdmission: (() -> Boolean)? = null
+    internal var legacyPlayCurrent: (() -> Boolean)? = null
+
     private val legacyKeys = Wave2LegacyMediaKeyGate()
     // Assigned by the owning service before publishing the MediaSession.
     internal var onStopCommand: (() -> Unit)? = null
@@ -76,6 +82,12 @@ class Wave2MediaSessionPlayGatePlayer(
         }
         if (!isLocalPhoneOwner() || hasPendingHandoff() || mediaItemCount == 0 ||
             !isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) return true
+        // The MediaSession callback must not grant Play without the same UI9 queue
+        // authority that UI9SessionPlayer enforces for ordinary controller commands.
+        // A null binding is only valid for isolated policy tests; the owning service
+        // binds both callbacks before publishing the session.
+        if (!(legacyPlayAdmission?.invoke() ?: true)) return true
+        if (legacyPlayCurrent?.invoke() == false) return true
         val origin = if (notification) PlayCommandOrigin.NOTIFICATION_MEDIA_BUTTON
             else PlayCommandOrigin.WIRED_OR_BT_HEADSET_KEY
         // Execute within this callback, not via a later null-controller command.

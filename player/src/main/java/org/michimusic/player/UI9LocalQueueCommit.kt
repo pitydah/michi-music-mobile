@@ -29,7 +29,7 @@ internal fun ui9InstallVerifiedQueue(
     player: Player, entries: List<QueueEntry>, resolved: List<MediaItem>,
     index: Int, positionMs: Long, autoPlay: Boolean,
     preflightMutation: () -> Boolean = { true },
-    admitPlay: () -> Boolean = { true },
+    admitPlay: () -> LocalPlayAdmission = { LocalPlayAdmission.Allowed },
     current: () -> Boolean,
 ): Boolean {
     if (!current() || index !in entries.indices || positionMs < 0 || resolved.size != entries.size ||
@@ -57,9 +57,23 @@ internal fun ui9InstallVerifiedQueue(
     if (autoPlay) {
         // Mega Wave route/USB/manual-stall authority is a separate admission from
         // UI9 queue identity. A prepared queue must not become audible by bypassing it.
-        // A negative admission may mean Mega Wave already owns the final Play
-        // (manual-stall retry or sensitive recovery), so never pause after it.
-        if (!admitPlay()) return false
+        // PlaybackHandled means another authority owns the final Play (manual-stall
+        // retry or sensitive recovery). The queue is installed, so return success:
+        // a false result would leave the UI9 replacement epoch blocked forever.
+        when (admitPlay()) {
+            LocalPlayAdmission.Allowed -> Unit
+            LocalPlayAdmission.PlaybackHandled -> return current() && player.playerError == null &&
+                player.currentMediaItemIndex == index && ui9EngineVector(player) == expectedVector &&
+                player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } == expectedVector[index]
+            LocalPlayAdmission.Rejected, LocalPlayAdmission.Revoked -> return false
+        }
+        // Admission may have executed a recovery, invalidated the generation or
+        // mutated the queue. Revalidate the exact installation immediately before
+        // the one Play this caller is allowed to issue.
+        if (!current() || player.playerError != null || player.currentMediaItemIndex != index ||
+            player.mediaItemCount != entries.size || ui9EngineVector(player) != expectedVector ||
+            player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } !=
+            expectedVector[index]) return false
         player.play()
     }
     return current() && player.playerError == null && player.currentMediaItemIndex == index &&
@@ -96,11 +110,11 @@ internal class UI9LocalQueueCommit(
     private val player: Player,
     private val provider: LibraryProvider,
     private val epoch: UI9QueueRequestEpoch,
-    private val preflightMutation: (PlayCommandOrigin) -> Boolean = { true },
-    private val admitPlay: (PlayCommandOrigin) -> Boolean = { true },
+    private val preflightMutation: (PlayCommandOrigin) -> Boolean,
+    private val admitPlay: (PlayCommandOrigin) -> LocalPlayAdmission,
     /** Direct UI9 transport commands bypass the MediaSession gate hooks, so the
      * service invalidates its controller-owned one-shot recovery context here. */
-    private val onInterruption: () -> Unit = {},
+    private val onInterruption: () -> Unit,
 ) {
     private val observedOccurrences = UI9OccurrenceLedger<UI9CommitIdentity>()
     private val observationFence = UI9PlaybackObservationFence<UI9CommitIdentity>()
@@ -306,7 +320,7 @@ internal class UI9LocalQueueCommit(
     }
 
     fun resumePrepared(token: String,
-        origin: PlayCommandOrigin = PlayCommandOrigin.IN_APP_UI_BUTTON,
+        origin: PlayCommandOrigin,
         current: () -> Boolean,
     ): Boolean {
         val candidate = prepared ?: return false
@@ -335,7 +349,7 @@ internal class UI9LocalQueueCommit(
     }
 
     fun resumeCurrent(entry: QueueEntry, index: Int, count: Int,
-        origin: PlayCommandOrigin = PlayCommandOrigin.IN_APP_UI_BUTTON,
+        origin: PlayCommandOrigin,
         current: () -> Boolean): Boolean {
         if (!epoch.canResume() || prepared?.generation == epoch.current() || !current()) return false
         if (android.os.Looper.myLooper() != player.applicationLooper) return false
@@ -490,14 +504,14 @@ internal object UI9LocalQueueTransport {
     fun position(entry: QueueEntry, index: Int, count: Int): Long? = endpoint?.position(entry, index, count)
 
     fun resumePrepared(token: String,
-        origin: PlayCommandOrigin = PlayCommandOrigin.IN_APP_UI_BUTTON,
+        origin: PlayCommandOrigin,
         current: () -> Boolean,
     ): Boolean {
         val target = endpoint ?: return false
         return target.resumePrepared(token, origin) { endpoint === target && current() }
     }
     fun resumeCurrent(entry: QueueEntry, index: Int, count: Int,
-        origin: PlayCommandOrigin = PlayCommandOrigin.IN_APP_UI_BUTTON,
+        origin: PlayCommandOrigin,
         current: () -> Boolean): Boolean {
         val target = endpoint ?: return false
         return target.resumeCurrent(entry, index, count, origin) { endpoint === target && current() }

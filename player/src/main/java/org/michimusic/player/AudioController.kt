@@ -277,7 +277,7 @@ class AudioController(
         ensureConnected()
         Log.d(TAG, "play requested")
         val ctrl = mediaController ?: return
-        resumeObserved(ctrl)
+        resumeObserved(ctrl, PlayCommandOrigin.IN_APP_UI_BUTTON) { true }
     }
 
     /** Resume without claiming a human gesture; sensitive recovery remains locked. */
@@ -285,7 +285,7 @@ class AudioController(
         if (pendingSelection != null || !resumeFence.allowed || pendingCueCommit != null) return false
         ensureConnected()
         val ctrl = mediaController ?: return false
-        return resumeObserved(ctrl, PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK)
+        return resumeObserved(ctrl, PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK) { true }
     }
 
     /** UI toggle uses current MediaController intent, not a delayed isPlaying snapshot. */
@@ -391,7 +391,9 @@ class AudioController(
         return try {
             // Only this dedicated UI path proves an in-app human gesture to MediaSession.
             Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
-            val accepted = resumeObserved(ctrl) { current() && PlayerDependencies.outputAuthority.value == owner }
+            val accepted = resumeObserved(ctrl, PlayCommandOrigin.IN_APP_UI_BUTTON) {
+                current() && PlayerDependencies.outputAuthority.value == owner
+            }
             if (!accepted) Wave2InAppManualPlayLease.invalidate()
             if (!accepted && manager?.recoveredSpeakerDeviceId != null) manager.failSpeakerRecovery()
             accepted
@@ -577,8 +579,8 @@ class AudioController(
     }
 
     private fun resumeObserved(ctrl: MediaController,
-        origin: PlayCommandOrigin = PlayCommandOrigin.IN_APP_UI_BUTTON,
-        current: () -> Boolean = { true }): Boolean {
+        origin: PlayCommandOrigin,
+        current: () -> Boolean): Boolean {
         val snapshot = _state.value
         val index = snapshot.queueIndex
         val entry = snapshot.queueEntries.getOrNull(index) ?: return false

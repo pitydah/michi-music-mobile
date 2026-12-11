@@ -83,8 +83,28 @@ class UI9LocalQueueCommitTest {
         val p = player()
         var admissions = 0
         assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, true,
-            admitPlay = { admissions++; false }, current = { true }))
+            admitPlay = { admissions++; LocalPlayAdmission.Rejected }, current = { true }))
         assertEquals(1, admissions)
+        verify { p.setMediaItems(resolved, 2, 0L); p.prepare() }
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun handledInstallAdmissionDoesNotIssueASecondPlay() {
+        val p = player()
+        var admissions = 0
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, true,
+            admitPlay = { admissions++; LocalPlayAdmission.PlaybackHandled }, current = { true }))
+        assertEquals(1, admissions)
+        verify { p.setMediaItems(resolved, 2, 0L); p.prepare() }
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun admissionThatRevokesTheGenerationCannotPlay() {
+        val p = player()
+        var current = true
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, true,
+            admitPlay = { current = false; LocalPlayAdmission.Allowed },
+            current = { current }))
         verify { p.setMediaItems(resolved, 2, 0L); p.prepare() }
         verify(exactly = 0) { p.play() }
     }
@@ -114,7 +134,15 @@ class UI9LocalQueueCommitTest {
     @Test fun deniedObservedResumeAdmissionNeverPlays() {
         val p = player()
         assertFalse(ui9ResumeObservedQueue(p, entries[2], 2, 3,
-            admitPlay = { false }, current = { true }))
+            admitPlay = { LocalPlayAdmission.Rejected }, current = { true }))
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun handledObservedResumeAdmissionDoesNotIssueSecondPlay() {
+        val p = player()
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, false) { true })
+        assertTrue(ui9ResumeObservedQueue(p, entries[2], 2, 3,
+            admitPlay = { LocalPlayAdmission.PlaybackHandled }, current = { true }))
         verify(exactly = 0) { p.play() }
     }
 
@@ -123,7 +151,38 @@ class UI9LocalQueueCommitTest {
         val prepared = UI9PreparedHandoff(1L, entries, 1, 0L)
         assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, false) { true })
         assertFalse(ui9ResumePreparedQueue(p, prepared,
-            admitPlay = { false }, current = { true }))
+            admitPlay = { LocalPlayAdmission.Rejected },
+            origin = PlayCommandOrigin.IN_APP_UI_BUTTON,
+            current = { true }))
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun handledPreparedResumeAdmissionDoesNotIssueSecondPlay() {
+        val p = player()
+        val prepared = UI9PreparedHandoff(1L, entries, 1, 0L)
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, false) { true })
+        assertTrue(ui9ResumePreparedQueue(p, prepared,
+            admitPlay = { LocalPlayAdmission.PlaybackHandled },
+            origin = PlayCommandOrigin.IN_APP_UI_BUTTON,
+            current = { true }))
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun handledSubmitConfirmsTheReplacementWithoutPermanentBlock() = runBlocking {
+        val p = player()
+        val epoch = UI9QueueRequestEpoch()
+        val generation = epoch.reserveLocalReplacement()
+        val provider = mockk<LibraryProvider>(relaxed = true)
+        coEvery { provider.ensureLoaded() } returns Unit
+        coEvery { provider.resolveForPlayback(any()) } returns resolved
+        coEvery { provider.revalidateForCommit(resolved, 0) } returns
+            UI9QueueCommitReceipt(resolved) { true }
+        val commit = UI9LocalQueueCommit(p, provider, epoch,
+            preflightMutation = { true },
+            admitPlay = { LocalPlayAdmission.PlaybackHandled },
+            onInterruption = {})
+        assertTrue(commit.submit(entries, 0, 0L, true, generation) { true })
+        assertTrue(epoch.canResume())
         verify(exactly = 0) { p.play() }
     }
 
@@ -268,7 +327,9 @@ class UI9LocalQueueCommitTest {
         assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, false) { true })
         var seen: PlayCommandOrigin? = null
         val commit = UI9LocalQueueCommit(p, mockk(relaxed = true), UI9QueueRequestEpoch(),
-            admitPlay = { seen = it; false })
+            preflightMutation = { true },
+            admitPlay = { seen = it; LocalPlayAdmission.Rejected },
+            onInterruption = {})
         assertFalse(commit.resumeCurrent(entries[2], 2, entries.size,
             PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK) { true })
         assertEquals(PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK, seen)
@@ -281,7 +342,7 @@ class UI9LocalQueueCommitTest {
         var seen: PlayCommandOrigin? = null
         val prepared = UI9PreparedHandoff(1L, entries, 1, 0L)
         assertFalse(ui9ResumePreparedQueue(p, prepared,
-            admitPlay = { seen = it; false },
+            admitPlay = { seen = it; LocalPlayAdmission.Rejected },
             origin = PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK,
             current = { true }))
         assertEquals(PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK, seen)
@@ -295,6 +356,8 @@ class UI9LocalQueueCommitTest {
         assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, false) { true })
         var interruptions = 0
         val commit = UI9LocalQueueCommit(p, mockk(relaxed = true), UI9QueueRequestEpoch(),
+            preflightMutation = { true },
+            admitPlay = { LocalPlayAdmission.Allowed },
             onInterruption = { interruptions++ })
         commit.seekVerified(entries, 1, 42_000L, { true }) {}
         assertEquals(1, interruptions)
@@ -305,6 +368,8 @@ class UI9LocalQueueCommitTest {
         val p = player()
         var interruptions = 0
         val commit = UI9LocalQueueCommit(p, mockk(relaxed = true), UI9QueueRequestEpoch(),
+            preflightMutation = { true },
+            admitPlay = { LocalPlayAdmission.Allowed },
             onInterruption = { interruptions++ })
         assertTrue(commit.cancelAndPause())
         assertEquals(1, interruptions)
@@ -319,6 +384,8 @@ class UI9LocalQueueCommitTest {
         val provider = mockk<LibraryProvider>(relaxed = true)
         coEvery { provider.ensureLoaded() } throws IllegalStateException("resolution stopped")
         val commit = UI9LocalQueueCommit(p, provider, epoch,
+            preflightMutation = { true },
+            admitPlay = { LocalPlayAdmission.Allowed },
             onInterruption = { interruptions++ })
         try {
             commit.submit(entries, 0, 0L, false, generation) { true }

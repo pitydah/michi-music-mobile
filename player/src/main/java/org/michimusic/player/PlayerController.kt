@@ -1976,25 +1976,31 @@ class PlayerController(
      * "pause": sensitive recovery or a one-shot manual-stall retry may own the
      * final Play, and the caller must not overwrite it.
      */
-    internal fun admitLocalPlay(origin: PlayCommandOrigin): Boolean {
-        if (controllerReleased) return false
+    internal fun admitLocalPlay(origin: PlayCommandOrigin): LocalPlayAdmission {
+        if (controllerReleased) return LocalPlayAdmission.Revoked
         val owner = PlayerDependencies.outputAuthority.value
         val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
         if (!owner.isLocal || owner.endpointId != "local_phone" ||
-            !intent.localAllowed || intent.pending || player.mediaItemCount <= 0) return false
+            !intent.localAllowed || intent.pending || player.mediaItemCount <= 0) {
+            return LocalPlayAdmission.Rejected
+        }
         if (requiresSensitivePlayAuthorization()) {
             // playFromUserGesture arms this lease only after its explicit recovery
             // transaction. Automatic callbacks and unknown controllers must never
             // borrow a gesture that never happened.
             if (originMayConsumeSensitivePlayLease(origin) &&
-                Wave2InAppManualPlayLease.consume(android.os.SystemClock.elapsedRealtime())) return true
+                Wave2InAppManualPlayLease.consume(android.os.SystemClock.elapsedRealtime())) {
+                return LocalPlayAdmission.Allowed
+            }
+            // Production recovery owns the final Play (or its rejection). The caller
+            // must not issue another Play, even when this transaction declines.
             onAuthorizedSensitivePlay(origin)
-            return false
+            return LocalPlayAdmission.PlaybackHandled
         }
         return when (onAuthorizedManualStallPlay(origin)) {
-            ManualStallPlayOutcome.NO_TICKET -> true
-            ManualStallPlayOutcome.RETRY_SUCCEEDED,
-            ManualStallPlayOutcome.RETRY_REJECTED -> false
+            ManualStallPlayOutcome.NO_TICKET -> LocalPlayAdmission.Allowed
+            ManualStallPlayOutcome.RETRY_SUCCEEDED -> LocalPlayAdmission.PlaybackHandled
+            ManualStallPlayOutcome.RETRY_REJECTED -> LocalPlayAdmission.Rejected
         }
     }
 
