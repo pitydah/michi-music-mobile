@@ -1,30 +1,30 @@
 # SCI integration matrix
 
 Weights are frozen by the SCI-R1 mandate. A percentage is not reported because
-the full regression and exact-HEAD CI gates are not yet complete. Partial blocks
-receive no full credit.
+semantic reconciliation is still partial and the exact-HEAD CI gate for the
+hardening commit is not yet complete. Partial blocks receive no full credit.
 
 | Block | Weight | Current state | Evidence | Remaining |
 |---|---:|---|---|---|
 | SCI-01 Preservation | 5% | AUDITED | 19 shared paths reconstructed; 490 UI9-only and 643 Mega-Wave-only paths identified; historical refs preserved | Full path-level classification |
 | SCI-02 Semantic reconciliation | 10% | AUDITED / PARTIAL | 19 shared files reviewed; adaptations sampled by risk | Remaining unsampled files |
-| SCI-03 Joint playback authority | 15% | IMPLEMENTED / TESTED | preflight + final admission; denied-mutation and denied-play tests | Full suites; adversarial authority-change matrix |
-| SCI-04 MediaSession compatibility | 10% | IMPLEMENTED / TESTED | gate-binding unit tests; API 31/32/33/36 branch tests; wrapper callback test | Physical AVRCP |
-| SCI-05 USB/HAL/recovery | 10% | AUDITED / PARTIAL | existing policy tests; origin propagation; pause/recovery invalidations audited | Direct UI9 seek/jump stall-ticket invalidation follow-up; device DAC/hotplug tests |
+| SCI-03 Joint playback authority | 15% | IMPLEMENTED / TESTED | preflight + final admission; denied-mutation, denied-play and lost-authority tests; five-module suite PASS (run 0120) | Exact-HEAD CI; physical run |
+| SCI-04 MediaSession compatibility | 10% | IMPLEMENTED / TESTED | gate-binding unit tests; API 31/32/33/36 branch tests; wrapper callback test; five-module suite PASS | Exact-HEAD CI; physical AVRCP |
+| SCI-05 USB/HAL/recovery | 10% | AUDITED / PARTIAL | existing policy tests; explicit/automatic origin propagation; direct UI9 seek/jump/pause/clear/cancel/insert and explicit queue replacement now invalidate controller manual-stall context before dispatch (targeted PASS, five-module suite PASS); app CUE via external MediaSession remains disclosed residual | Exact-HEAD CI; physical DAC/hotplug tests |
 | SCI-06 Queue/identity/CUE | 10% | AUDITED / TESTED | CUE queue mutation and receipt tests; UI9 identity suites | Full regression |
 | SCI-07 DSP/Precision Sink | 10% | AUDITED / TESTED | existing DSP suites; lint; service owns MW DSP graph | Physical output certification |
-| SCI-08 Now Playing/Aero/Signal Truth | 8% | AUDITED | Signal Truth projector/coordinator suites; no UI redesign | Full UI suites |
-| SCI-09 Persistence/SAF/history | 5% | AUDITED / TESTED | PlaybackStateStore identity tests; SAF restore path | Full regression |
-| SCI-10 Control/AirCat/RTP/handoff | 7% | AUDITED / TESTED | MB4-R4 remote authority and handoff suites | Lab/hardware |
-| SCI-11 Concurrency/performance | 5% | PARTIAL | queue generations, leases, command fences, scope isolation | Adversarial A-B-A and race matrix |
-| SCI-12 Regressions/certification | 5% | PARTIAL | targeted tests green; full suite in progress at ledger creation | Full suites, lint, AndroidTest, CI |
+| SCI-08 Now Playing/Aero/Signal Truth | 8% | AUDITED / TESTED | Signal Truth projector/coordinator suites; full app Normal and F-Droid suites PASS (run 0120); no UI redesign | Physical UI/Aero run |
+| SCI-09 Persistence/SAF/history | 5% | AUDITED / TESTED | PlaybackStateStore identity tests; SAF restore path; full app suites PASS | Physical process-death/SAF run |
+| SCI-10 Control/AirCat/RTP/handoff | 7% | AUDITED / TESTED | MB4-R4 remote authority and handoff suites; full app suites PASS | Lab/hardware |
+| SCI-11 Concurrency/performance | 5% | PARTIAL | queue generations, leases, command fences, scope isolation, lost-authority and command-race tests | Adversarial A-B-A and race matrix |
+| SCI-12 Regressions/certification | 5% | PARTIAL | five-module suite, multi-flavor lint, AndroidTest compile and settings gate PASS | Exact-HEAD CI; instrumented/physical |
 
 ## Product connection vs certification
 
 - **Development state**: implementation present.
 - **Product connection**: productive consumers identified for the P0 paths.
-- **Automated certification**: targeted tests only at matrix creation.
-- **Instrumented certification**: pending.
+- **Automated certification**: targeted tests plus the five-module suite and multi-flavor lint/compile pass locally.
+- **Instrumented certification**: compilation passes; execution pending exact-HEAD CI.
 - **Physical certification**: pending; no H20/D5 claim.
 
 ## No-go conditions

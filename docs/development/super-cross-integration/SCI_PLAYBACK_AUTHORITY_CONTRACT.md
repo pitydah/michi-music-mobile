@@ -32,6 +32,22 @@ current() + admission → play → current()/error/vector check`
 A false admission after installation never pauses. Sensitive recovery or a
 one-shot stall retry may already own the final Play.
 
+## Direct UI9 controls and interruption
+
+Direct UI9 seek, jump, relative skip, pause, clear, cancel, insert, queue
+mutations and explicit queue replacement reach the engine without passing
+through the MediaSession gate hooks. `UI9LocalQueueCommit` therefore calls
+`onInterruption` after its UI9 identity, current and receipt checks but before
+dispatching those operations. `PlayerController.playQueue` and its local CUE
+projection also invalidate before engine work. The service injects
+`controller::invalidateManualStallTicket`, so a direct human control retires
+one-shot manual-stall recovery context instead of leaving a stale ticket armed.
+Automatic resume paths (`resumeCurrent`, `resumePrepared`) do not call
+`onInterruption`; they are governed by `admitPlay` and may consume the armed
+ticket through the final admission policy. App CUE replacement through the
+MediaSession external queue authority is not claimed by this rule; it is a
+disclosed residual.
+
 ## Origins
 
 | Origin | Meaning | Sensitive-route authority |

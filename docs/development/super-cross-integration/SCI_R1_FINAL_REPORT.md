@@ -7,9 +7,12 @@ Status: **IN PROGRESS — NOT COMPLETE**
 - Worktree: `/tmp/opencode/mb2/merge-wt`
 - Branch: `fix/sci-r1-unified-playback-authority`
 - Base: `425a22074d4e5c550791470930269f0eca379ae5`
-- Commits on branch at report creation: none (changes uncommitted)
-- Remote: `origin/master` unchanged at the base
-- Draft PR: not created
+- Commits on branch: `9f617ebb` (playback authority), `28282f72` (SCI docs),
+  `513d7d8a` (manual-stall interruption hardening)
+- Remote: branch `origin/fix/sci-r1-unified-playback-authority` published;
+  `origin/master` unchanged at the base
+- Draft PR: [#37](https://github.com/pitydah/michi-music-mobile/pull/37), open,
+  not merged
 
 ## B. Metrics
 
@@ -23,10 +26,10 @@ not reported because broad regression and exact-HEAD CI are incomplete.
 | Mega Wave-only changed paths reconstructed | 643 |
 | Confirmed P0 defects addressed | 2 |
 | Re-audited residual hypotheses | 3 |
-| New targeted tests added | 17 |
+| New targeted tests added | 20 |
 | Targeted tests PASS | yes |
-| Full suites PASS | yes (five-module run 0114) |
-| Lint PASS | yes (run 0115) |
+| Full suites PASS | yes (run 0120, five modules, exit 0) |
+| Lint PASS | yes (runs 0121/0122/0123; F-Droid detector flake rerun) |
 | Instrumented PASS | compile PASS; execution pending CI |
 | Physical certification | not performed |
 
@@ -51,10 +54,15 @@ Play admission. `UI9SessionPlayer` fences external MediaSession queue edits and
 declares its exact gate; `Wave2MediaSessionPlayGatePlayer` classifies origin and
 owns USB/manual-stall recovery. No second player exists.
 
-Known residual follow-up: direct UI9 seek/jump operations do not pass through the
-MediaSession gate hooks that invalidate controller-owned manual-stall context.
-Pause/stop/clear invalidations were audited; the seek/jump case is recorded as
-`SCI-05A` and is not claimed fixed.
+`SCI-05A` hardening: direct UI9 seek, jump, relative skip, pause, clear, cancel,
+insert, mutation and explicit queue replacement paths now invoke the
+controller-owned interruption callback before raw engine dispatch, so a direct
+UI9 command cannot leave a one-shot manual-stall ticket alive.
+`PlayerController.playQueue` and its local CUE projection do the same before
+engine work. App CUE replacement through MediaSession is not claimed as fixed;
+it remains a disclosed residual in the external queue-authority path. This is
+implemented, targeted-tested and covered by the green five-module suite (run
+0120); the new exact-head CI remains the closure gate.
 
 ## E. Twelve-block matrix
 
@@ -65,7 +73,14 @@ remain incomplete.
 ## F. Verification
 
 Targeted Gradle commands and results are recorded in `SCI_REGRESSION_EVIDENCE.md`.
-No exact-HEAD CI run exists for this branch yet.
+The five-module unit suite passed after the final explicit-replacement edit
+(run 0120, exit 0, `failed_tasks=[]`). Multi-flavor lint and AndroidTest
+compilation passed (runs 0121/0122/0123; the first F-Droid lint attempt hit a
+nondeterministic `GradleDetector` `ConcurrentModificationException` and passed on
+the isolated rerun). The settings architecture gate and `git diff --check` pass.
+Draft PR #37 exact-head CI run `48700002576` passed 9/9 after a Maven Central
+429 retry of the instrumented job. The interruption-hardening commit is newer and
+must pass its own exact-head CI before this report can close.
 
 ## G. Original Mega Wave backlog
 
@@ -81,11 +96,11 @@ physical H20/D5 certification is claimed.
 
 | Verdict | Value |
 |---|---|
-| `STRUCTURAL_INTEGRATION_GO` | not yet evaluated on a committed tree |
-| `SEMANTIC_INTEGRATION_GO` | not yet |
-| `LOCAL_PLAYBACK_AUTHORITY_GO` | targeted GO, broad pending |
-| `MEDIASESSION_INTEGRATION_GO` | targeted GO, broad pending |
-| `CROSS_INTEGRATION_AUTOMATED_GO` | pending full suites/CI |
+| `STRUCTURAL_INTEGRATION_GO` | GO on this branch (single engine, 19 shared paths) |
+| `SEMANTIC_INTEGRATION_GO` | not yet (SCI-02 remains partial) |
+| `LOCAL_PLAYBACK_AUTHORITY_GO` | GO in automated tests (targeted + five-module suite) |
+| `MEDIASESSION_INTEGRATION_GO` | GO in automated tests (unit matrix + compiled instrumentation) |
+| `CROSS_INTEGRATION_AUTOMATED_GO` | pending exact-HEAD CI for the hardening commit |
 | `PHYSICAL_CERTIFICATION` | PENDING |
 | `RELEASE_GO` | NO-GO |
 
@@ -93,10 +108,9 @@ physical H20/D5 certification is claimed.
 
 ## Required next actions
 
-1. Complete the five-module unit suite and fix any regression.
-2. Run player/app Normal/app F-Droid lint and AndroidTest compile.
-3. Add the remaining adversarial matrix cases (authority change between preflight
-   and Play, stale prepared handoff, API 31/32 callback on instrumented hardware).
-4. Commit by coherent blocks and run exact-HEAD CI on the branch.
-5. Only after those gates, reassess this report. Do not merge without explicit
+1. Commit the interruption-hardening block and run exact-HEAD CI on PR #37.
+2. Add the remaining adversarial matrix cases (stale prepared handoff and the
+   physical API 31/32 callback path); the preflight/Play authority-change case is
+   already covered by the lost-authority test.
+3. Only after those gates, reassess this report. Do not merge without explicit
    owner authorization.
