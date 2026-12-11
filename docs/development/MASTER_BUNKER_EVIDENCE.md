@@ -334,3 +334,32 @@ Directory `/tmp/opencode/mb2/apk-f3a3fed5/`; versionCode **1050**, versionName `
 - bundle `michi-music-mobile-f3a3fed5-apk-bundle.zip` 681,454,652 bytes sha256 `b886430a07db656e5c63cda1bacf891a9138e5b3e3984ca29ba995a6bf35a849`.
 
 APK 1048, 1042 and 1033 remain archived. This is CI/static/emulator certification, not physical H20/D5 certification; release APKs remain unsigned.
+
+## 2026-12-10 — MB4-R4 terminal closure (K45–K50)
+
+Baseline: `08a6aff4ee456da1d8b497c9acdf41cbf5e4c346`. Code HEAD: `a9cf5b57e930edc4402b9176766914c351588c5b`.
+
+### Closed routes
+- **K45 — Effective queue authority:** legacy is permitted only with the explicit `LEGACY_QUEUE` capability, no Home anchor, no queue revision, no observed queue-version evidence, and no degradation. A modern revision, queue-version presence or degraded evidence outranks the legacy declaration. `applyRemoteState` and `applyRemoteQueueOnly` now record queue-version presence explicitly.
+- **K46/K50 — Handoff occurrence:** legacy mapping uses the canonical `ui9HandoffCatalogId` route; the destination queue must exactly match the mapped order and `currentIndex == idx` before Play. Unknown or ambiguous occurrences reject before Play and keep the origin active. The adversarial fixture now proves the transfer phase is reached, exactly one transfer occurs, and neither Play nor origin pause is called.
+- **K47 — Command fencing:** legacy Play Now, Remove and Repeat verify the current client, epoch, command and endpoint immediately before dispatch and after every suspension; stale results cannot publish or overwrite a newer command. Play Now identity/occurrence confirmation and the seek drain preserve K41/K42 behavior.
+- **K48 — Receiver token ownership:** `currentReceiverSessionToken` has a private setter and a locked test seam. Deletion without an exact nonblank token fails with structured `ReceiverSessionTokenRequired` before any HTTP request and cannot clear a newer session. Claim, cancellation, revocation and supersession remain coordinated under the receiver lock.
+- **K49 — Wire type parity:** `getPlaybackState` and `getQueue` reject malformed `queue_version` and `current_index` with structured `IllegalStateException` instead of manufacturing defaults or falling back to legacy. Queue-version presence/validity remains explicit.
+- **K19/K21–K23:** structured errors preserved; the seven EventClient SSE tests cover handshake, blank bearer, non-SSE rejection, token-provider-at-connect, reconnect bearer refresh, server restart without replay and malformed-event drop. Bluetooth suppression remains one justified class-level suppression gated by `permitted()` and `runCatching(SecurityException)`; owner/route validity remains enforced.
+
+### Verification
+- Targeted adversarial and PSM/Link suites: `RemoteCommandAuthorityTest`, `QueueMappingTest`, `PlaybackSessionManagerTest`, `PlaybackReauthTest`, `RemoteQueueAuthorizationTest`, `LinkClientTest`, `ReceiverLiteTest`, `UI9VersionedQueueWireTest` — exit 0, no failed tasks.
+- Full local suites: `:app:testNormalDebugUnitTest`, `:app:testFdroidDebugUnitTest`, `:data:testDebugUnitTest`, `:michi-link-client:testDebugUnitTest`, `:player:testDebugUnitTest` — exit 0, no failed tasks.
+- Lint: `:player:lintDebug`, `:app:lintNormalDebug`, `:app:lintFdroidDebug`, `:metadata-fixture:lintDebug` — green. AndroidTest compile Normal + F-Droid — green. Settings architecture gate PASS.
+- KILLCRITIC at `a9cf5b57`: `KILLCRITIC_RESPONSIVE=14/14 PASS`, `KILLCRITIC_WIRING=14/14 PASS`.
+- Exact-HEAD CI run `48678846482` for `a9cf5b57`: **SUCCESS 9/9** — Lint; Unit Normal; Unit F-Droid; Room; Build Normal; Build F-Droid; Instrumented API 36; UI7 Release Gate; Quality Gate. URL https://github.com/pitydah/michi-music-mobile/actions/runs/48678846482
+
+### APK 1052
+Directory `/tmp/opencode/mb2/apk-a9cf5b57/`; versionCode **1052**, versionName `0.1.0-alpha` / `0.1.0-alpha-fdroid`, debug package `org.michimusic.mobile.debug`, release package `org.michimusic.mobile`, minSdk 31, targetSdk 35, compileSdk 36, ABIs `arm64-v8a armeabi-v7a x86 x86_64`; debug V2 signer `CN=Android Debug` SHA-256 `ffc9339e690a0e54979afe2a438f259db6bca0ffc8cfad255e4590adc63b1fcf`; release APKs unsigned.
+- normal debug 266,478,858 bytes `cd3f80762a303e06836a7661fd6f5b8dc6e26b5eda419a25219c88ced118ed92`
+- fdroid debug 266,495,254 bytes `6544566a1f56b2a1b9b586cb22c417fcbe9b110836b2163ca568830b2da0c9f6`
+- normal release unsigned 165,428,305 bytes `ce415a6513bc1edc1e1adbf34ff022ab460e8949e293b0b74f4d2bb05528e28a`
+- fdroid release unsigned 165,428,321 bytes `430fed768528a2fa778d34075d22dc59abc5513af0ba9e6318b32a53cc33e7c8`
+- bundle `michi-music-mobile-a9cf5b57-apk-bundle.zip` 681,460,802 bytes sha256 `0abd0859c69b87b8ff40e8301720048ecbaaa4362abacf82218d22f6be012824`.
+
+APK 1050, 1048, 1042 and 1033 remain archived. Residual non-blocking interoperability debt is classified in `docs/interop/MB4_R4_INTEROP_BACKLOG.md`. This is CI/static/emulator certification, not physical H20/D5 certification; release APKs remain unsigned.
