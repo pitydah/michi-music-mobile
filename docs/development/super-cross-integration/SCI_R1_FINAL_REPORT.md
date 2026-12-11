@@ -1,6 +1,6 @@
 # SCI-R1 final report
 
-Status: **IN PROGRESS — NOT COMPLETE**
+Status: **AUTOMATED GATES GREEN — NOT COMPLETE (semantic reconciliation and physical certification still partial)**
 
 ## A. Repository state
 
@@ -13,6 +13,9 @@ Status: **IN PROGRESS — NOT COMPLETE**
   `origin/master` unchanged at the base
 - Draft PR: [#37](https://github.com/pitydah/michi-music-mobile/pull/37), open,
   not merged
+- Exact-HEAD CI for `7937071b`: run
+  [`48714809549`](https://github.com/pitydah/michi-music-mobile/actions/runs/48714809549),
+  **9/9 jobs PASS**
 
 ## B. Metrics
 
@@ -30,7 +33,8 @@ not reported because broad regression and exact-HEAD CI are incomplete.
 | Targeted tests PASS | yes |
 | Full suites PASS | yes (run 0120, five modules, exit 0) |
 | Lint PASS | yes (runs 0121/0122/0123; F-Droid detector flake rerun) |
-| Instrumented PASS | compile PASS; execution pending CI |
+| Instrumented PASS | yes, API 36 emulator job (`48714809549`) |
+| Exact-HEAD CI PASS | yes, 9/9 for `7937071b` |
 | Physical certification | not performed |
 
 ## C. KILLCRITIC table
@@ -78,9 +82,13 @@ The five-module unit suite passed after the final explicit-replacement edit
 compilation passed (runs 0121/0122/0123; the first F-Droid lint attempt hit a
 nondeterministic `GradleDetector` `ConcurrentModificationException` and passed on
 the isolated rerun). The settings architecture gate and `git diff --check` pass.
+KILLCRITIC responsive and wiring audits both pass 14/14.
 Draft PR #37 exact-head CI run `48700002576` passed 9/9 after a Maven Central
-429 retry of the instrumented job. The interruption-hardening commit is newer and
-must pass its own exact-head CI before this report can close.
+429 retry of the instrumented job. The interruption-hardening head `7937071b`
+passed its own exact-HEAD CI run `48714809549` **9/9**: Lint, Unit Normal, Unit
+F-Droid, Room, Build Normal, Build F-Droid, Instrumented API 36, UI7 Release Gate
+and Quality Gate. This closes the automated gate; semantic reconciliation and
+physical certification remain open.
 
 ## G. Original Mega Wave backlog
 
@@ -100,17 +108,20 @@ physical H20/D5 certification is claimed.
 | `SEMANTIC_INTEGRATION_GO` | not yet (SCI-02 remains partial) |
 | `LOCAL_PLAYBACK_AUTHORITY_GO` | GO in automated tests (targeted + five-module suite) |
 | `MEDIASESSION_INTEGRATION_GO` | GO in automated tests (unit matrix + compiled instrumentation) |
-| `CROSS_INTEGRATION_AUTOMATED_GO` | pending exact-HEAD CI for the hardening commit |
+| `CROSS_INTEGRATION_AUTOMATED_GO` | GO (exact-HEAD CI 9/9, run `48714809549`) |
 | `PHYSICAL_CERTIFICATION` | PENDING |
 | `RELEASE_GO` | NO-GO |
 
-`SCI_INTEGRATION_COMPLETE = FALSE`.
+`SCI_INTEGRATION_COMPLETE = FALSE`: automated integration and exact-HEAD CI are
+green, but semantic reconciliation is partial and no physical certification
+exists. The flag does not deny the completed automated work.
 
 ## Required next actions
 
-1. Commit the interruption-hardening block and run exact-HEAD CI on PR #37.
-2. Add the remaining adversarial matrix cases (stale prepared handoff and the
-   physical API 31/32 callback path); the preflight/Play authority-change case is
-   already covered by the lost-authority test.
-3. Only after those gates, reassess this report. Do not merge without explicit
-   owner authorization.
+1. Finish semantic reconciliation of the unsampled UI9/Mega Wave adaptations
+   (SCI-02) and the remaining SCI-11 adversarial matrix cases (stale prepared
+   handoff, physical API 31/32 callback, A-B-A route/USB sequences).
+2. Run the physical validation protocol on real Android hardware, DAC, USB and
+   Bluetooth before any physical or release verdict.
+3. Do not merge PR #37 without explicit owner authorization. No release signing
+   or H20/D5 certification is claimed.

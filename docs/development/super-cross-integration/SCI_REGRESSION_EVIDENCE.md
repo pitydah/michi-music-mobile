@@ -50,12 +50,22 @@ The five-module unit suite passed at the final automatic-origin source
 - `:app:lintNormalDebug :app:compileFdroidDebugAndroidTestKotlin`: PASS (run 0123, exit 0). `:app:compileNormalDebugAndroidTestKotlin` also completed in run 0121.
 - `python3 tools/check_settings_architecture.py`: PASS.
 - `git diff --check`: clean.
+- KILLCRITIC responsive/wiring audit: `KILLCRITIC_RESPONSIVE=14/14 PASS`, `KILLCRITIC_WIRING=14/14 PASS` after the interruption changes.
+
+## Exact-HEAD CI — GREEN
+
+- PR #37 head `7937071b`: run
+  [`48714809549`](https://github.com/pitydah/michi-music-mobile/actions/runs/48714809549)
+  passed **9/9** jobs (Lint, Unit Normal, Unit F-Droid, Room, Build Normal,
+  Build F-Droid, Instrumented API 36, UI7 Release Gate, Quality Gate). The
+  earlier head `28282f72` passed run `48700002576` after an instrumented-job
+  Maven-429 retry.
 
 ## Not run
 
-- Exact-HEAD CI for the interruption-hardening commit (PR #37's earlier head
-  `28282f72` passed run `48700002576` 9/9 after an instrumented-job retry).
 - Physical Android/DAC/Bluetooth/CUE tests.
+- Remaining semantic reconciliation and adversarial matrix rows listed in the
+  final report.
 
 ## Evidence rules
 
