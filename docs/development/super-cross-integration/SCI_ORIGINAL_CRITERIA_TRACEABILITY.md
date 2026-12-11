@@ -15,7 +15,7 @@ invented IDs, descriptions or percentages would violate the SCI evidence rules.
 |---|---|---|
 | UI9 | 403 repaired-UI9 delta paths; 509 post-base paths; 19 shared with Mega Wave post-base | 328 identical / 75 adapted / 78 deliverables (68 TOUCH, 10 VIS) from external historical docs |
 | Mega Wave | 662 delta paths; 19 shared; 618 identical / 44 adapted in historical label set | 92 criteria; D2-S 95.9917%, D3-S 91.0583%, D2 92.7250%, D3 89.3917% from external historical docs |
-| Union | 1152 paths at `043a5178`; current delta 1203 paths | Net +51 from SCI-R1/R2 code/docs/tests |
+| Union | 1152 paths at `043a5178`; current `871d31aa` delta 1211 paths | Net +59 from SCI-R1/R2 code/docs/tests |
 
 ## What is actually verified now
 

@@ -16,8 +16,10 @@ Status: **FIXED / AUTOMATED-TESTED for MW-UI9-03..10; terminal certification not
   bound by `MichiPlaybackService` to the same authority used by `UI9SessionPlayer`.
 - Tests: real gate with mock delegate/session/controller, declared wrapper,
   trusted and untrusted keys, allowed/denied admission, revoked current, duplicate
-  key. `Wave2MediaSessionPlayGatePlayerTest`, 6 tests, API 32.
-- Commit: pending.
+  key. `Wave2MediaSessionPlayGatePlayerTest`, 6 tests, API 32. Pure policy matrix
+  `Wave2LegacyMediaKeyGateTest` covers API 30/31/32/33/36 and fail-closed
+  malformed/duplicate keys.
+- Commits: `4e121d4a`, `871d31aa`.
 
 ## MW-UI9-07 — post-admission revalidation
 

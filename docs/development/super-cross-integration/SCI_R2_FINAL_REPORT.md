@@ -1,6 +1,6 @@
 # SCI-R2 final report
 
-Status: **AUTOMATED GATES GREEN — TERMINAL CERTIFICATION NOT CLAIMED**
+Status: **AUTOMATED GATES GREEN — EXACT-HEAD CI 9/9; TERMINAL CERTIFICATION NOT CLAIMED**
 
 ## A. Repository state
 
@@ -9,7 +9,9 @@ Status: **AUTOMATED GATES GREEN — TERMINAL CERTIFICATION NOT CLAIMED**
 - `origin/master`: `425a22074d4e5c550791470930269f0eca379ae5`
 - PR: [#37](https://github.com/pitydah/michi-music-mobile/pull/37), draft, open,
   unmerged
-- SCI-R2 code/docs are contained in the SCI-R2 commit (final SHA in git log);
+- SCI-R2 commits: `4e121d4a` (legacy/typed local admission), `e4250ad3`
+  (ReceiverLite and retired-read fences), `126f1b88` (SCI-R2 docs),
+  `871d31aa` (legacy media-key API policy matrix).
   SCI-R1 commits `9f617ebb`, `28282f72`, `513d7d8a`, `8d14c26a` remain.
 - No new branch, no master push, no force-push, no history rewrite.
 
@@ -24,13 +26,13 @@ Status: **AUTOMATED GATES GREEN — TERMINAL CERTIFICATION NOT CLAIMED**
 | Mega Wave paths | 662 |
 | Union at base | 1152 |
 | SCI-R2 findings fixed | 8 (`MW-UI9-03..10`) |
-| New SCI-R2 tests | 17 |
+| New SCI-R2 tests | 19 |
 | Full unit suites | PASS (run 0139, 1530s) |
 | Lint | PASS (run 0140) |
 | AndroidTest compile | PASS, both flavors |
 | Debug assemblies | PASS, Normal and F-Droid (run 0141) |
 | KILLCRITIC | 14/14 responsive, 14/14 wiring |
-| Instrumented execution | not rerun locally; CI pending |
+| Instrumented execution | PASS on CI API 36 emulator, Job G 21m28s |
 | Physical H20/D5 | not performed |
 | Weighted percentage | not reported; 78/92/170 matrix blocked |
 
@@ -61,9 +63,9 @@ remains incomplete.
 ## E. Historical inventory
 
 Verified: 403 repaired-UI9 delta, 509 post-base UI9, 662 Mega Wave, 17/19 shared,
-1152 union, current 1203 (+51 SCI-R1/R2 paths). The historical 78/92 criterion
-tables are not available; `SCI_ORIGINAL_CRITERIA_TRACEABILITY.md` is
-`BLOCKED_EXTERNAL`, not a 170-row claim.
+1152 union, current `871d31aa` delta 1211 (+59 SCI-R1/R2 paths). The historical
+78/92 criterion tables are not available; `SCI_ORIGINAL_CRITERIA_TRACEABILITY.md`
+is `BLOCKED_EXTERNAL`, not a 170-row claim.
 
 ## F. Verification
 
@@ -74,7 +76,13 @@ tables are not available; `SCI_ORIGINAL_CRITERIA_TRACEABILITY.md` is
   AndroidTest compile both flavors — PASS.
 - Settings architecture gate PASS; `git diff --check` clean.
 - KILLCRITIC 14/14 responsive, 14/14 wiring.
-- Exact-HEAD PR CI not yet run for the SCI-R2 commit.
+- Legacy media-key policy matrix run 0142 PASS (API 30/31/32/33/36).
+- Exact-HEAD PR CI run `48849436343` for `871d31aa`: 9/9 PASS. Job G
+  instrumented initially failed on Maven Central HTTP 429 dependency
+  resolution (`kotlin-stdlib`, `auto-service`, `dagger`, `protobuf`,
+  `atomicfu`, and related UTP resolution); no test assertion ran. A
+  `gh run rerun --failed` pass completed Job G in 21m28s and Quality Gate
+  in 4s. This is automated emulator evidence, not physical certification.
 
 ## G. Original Mega Wave backlog
 
@@ -95,7 +103,7 @@ Bluetooth AVRCP, H20/D5 hardware. Emulator/API 36 CI is not physical evidence.
 | `LOCAL_PLAYBACK_AUTHORITY_GO` | GO for automated SCI-R2 tests |
 | `MEDIASESSION_INTEGRATION_GO` | GO for automated joint admission/external interruption |
 | `REMOTE_AUTHORITY_GO` | GO for tested ReceiverLite/remove/wire defects |
-| `CROSS_INTEGRATION_AUTOMATED_GO` | PENDING exact-HEAD CI |
+| `CROSS_INTEGRATION_AUTOMATED_GO` | GO on exact-HEAD CI `48849436343` 9/9 |
 | `SOFTWARE_INTEGRATION_COMPLETE` | FALSE |
 | `SCI_INTEGRATION_COMPLETE` | FALSE |
 | `PHYSICAL_CERTIFICATION` | PENDING |
@@ -103,8 +111,9 @@ Bluetooth AVRCP, H20/D5 hardware. Emulator/API 36 CI is not physical evidence.
 
 ## Next actions
 
-1. Commit SCI-R2 code/tests/docs on the branch; push; verify exact-HEAD PR #37
-   CI 9/9.
+1. Exact-HEAD PR #37 CI for `871d31aa` is verified: run `48849436343` 9/9
+   after the documented Maven-429 rerun. Do not merge without owner
+   authorization.
 2. Obtain the original 78/92 criterion tables and build the 170-row matrix.
 3. Complete the 85-scenario adversarial matrix, external-CUE semantics, and
    API 31/32 instrumented execution.

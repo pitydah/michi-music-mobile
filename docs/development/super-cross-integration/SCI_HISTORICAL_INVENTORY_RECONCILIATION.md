@@ -25,8 +25,9 @@ Status: **PARTIAL — Git facts verified; original UI9/Mega Wave criterion lists
 | Shared UI9 repaired vs Mega Wave (`35545412..0ccd8506` ∩ `043a5178..50e046ac`) | 17 |
 | Shared post-base UI9 vs Mega Wave (`043a5178..ae66a4f8` ∩ `043a5178..50e046ac`) | 19 |
 | UI9/Mega Wave union at `043a5178` | 1152 (509 + 662 − 19) |
-| Current SCI baseline delta `043a5178..8d14c26a` | 1203 |
-| Net growth beyond union | 51 paths (SCI-R1 commits, docs, tests; not new historical features) |
+| SCI-R1 baseline delta `043a5178..8d14c26a` | 1203 |
+| Current SCI-R2 branch delta `043a5178..871d31aa` | 1211 |
+| Net growth beyond union | 59 paths (SCI-R1/SCI-R2 commits, docs, tests; not new historical features) |
 
 ## 17 shared paths (original UI9 ∩ Mega Wave)
 

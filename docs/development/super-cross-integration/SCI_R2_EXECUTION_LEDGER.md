@@ -6,6 +6,7 @@ Status: **AUTOMATED GATES GREEN — NOT TERMINAL**
 
 - Branch: `fix/sci-r1-unified-playback-authority`
 - Baseline commit: `8d14c26a520e5c9911be817b5f900f4d5d7e0fa7`
+- SCI-R2 commits: `4e121d4a`, `e4250ad3`, `126f1b88`, `871d31aa`
 - `origin/master`: `425a22074d4e5c550791470930269f0eca379ae5`
 - PR: #37, draft, open, unmerged
 - Worktree: `/tmp/opencode/mb2/merge-wt`
@@ -24,7 +25,7 @@ Status: **AUTOMATED GATES GREEN — NOT TERMINAL**
 | MW-UI9-04 | Legacy remove could spend a second request after authority changed between `getPlaybackState` and `getQueue` | Client/command fence inserted between the two suspensions and before Main publication | `remotePlayback_removeFromQueue_neverReadsAQueueFromARetiredClient` |
 | MW-UI9-05 | Incomplete malformed wire matrix | Present malformed `queue_version` and non-integer `current_index` fail closed; negative/out-of-range index produces no revision but preserves display ids | 20 `UI9VersionedQueueWireTest` tests |
 
-## Files changed (uncommitted)
+## Files changed in SCI-R2
 
 - Player main: `LocalPlayAdmission.kt`, `Wave2MediaSessionPlayGatePlayer.kt`, `MichiPlaybackService.kt`, `MichiMediaLibrarySessionCallback.kt`, `PlayerController.kt`, `UI9LocalQueueCommit.kt`, `UI9PreparedHandoff.kt`, `UI9ObservedResume.kt`, `UI9ExternalQueueAuthority.kt`, `AudioController.kt`
 - Player tests: `Wave2MediaSessionPlayGatePlayerTest.kt`, `UI9LocalQueueCommitTest.kt`, `UI9ExternalQueueAuthorityTest.kt`, `UI9ServiceEvidenceTest.kt`
@@ -42,9 +43,14 @@ Status: **AUTOMATED GATES GREEN — NOT TERMINAL**
 | Assemble | `:app:assembleNormalDebug :app:assembleFdroidDebug` (0141) | PASS, 20s |
 | Settings gate | `python3 tools/check_settings_architecture.py` | PASS |
 | KILLCRITIC | `/tmp/opencode/mb2/kc.sh` | 14/14 responsive, 14/14 wiring |
+| Legacy key policy | `Wave2LegacyMediaKeyGateTest` (0142) | PASS, API 30/31/32/33/36 matrix |
 | Diff hygiene | `git diff --check` | clean |
+| Exact-HEAD CI | PR #37 run `48849436343` for `871d31aa` | PASS 9/9 after documented Maven-429 rerun; Job G 21m28s |
 
-New tests added in SCI-R2: 17 (11 in tracked test files plus 6 in `Wave2MediaSessionPlayGatePlayerTest`).
+New tests added in SCI-R2: 19 (11 in tracked test files, 6 in
+`Wave2MediaSessionPlayGatePlayerTest`, and 2 in `Wave2LegacyMediaKeyGateTest`).
+The policy matrix in run 0142 covers API 30/31/32/33/36 and fail-closed malformed
+legacy keys.
 
 ## Not closed by this ledger
 
