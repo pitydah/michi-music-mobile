@@ -3,10 +3,12 @@ package org.michimusic.player
 import android.os.Looper
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -284,5 +286,45 @@ class UI9LocalQueueCommitTest {
             current = { true }))
         assertEquals(PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK, seen)
         verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun directSeekInvalidatesManualStallContextBeforeDispatch() {
+        val p = player()
+        every { p.isCurrentMediaItemSeekable } returns true
+        every { p.duration } returns 120_000L
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, false) { true })
+        var interruptions = 0
+        val commit = UI9LocalQueueCommit(p, mockk(relaxed = true), UI9QueueRequestEpoch(),
+            onInterruption = { interruptions++ })
+        commit.seekVerified(entries, 1, 42_000L, { true }) {}
+        assertEquals(1, interruptions)
+        verify(exactly = 1) { p.seekTo(42_000L) }
+    }
+
+    @Test fun directPauseInvalidatesManualStallContextBeforeDispatch() {
+        val p = player()
+        var interruptions = 0
+        val commit = UI9LocalQueueCommit(p, mockk(relaxed = true), UI9QueueRequestEpoch(),
+            onInterruption = { interruptions++ })
+        assertTrue(commit.cancelAndPause())
+        assertEquals(1, interruptions)
+        verify(exactly = 1) { p.pause() }
+    }
+
+    @Test fun explicitReplacementInvalidatesManualStallContextBeforeResolution() = runBlocking {
+        val p = player()
+        var interruptions = 0
+        val epoch = UI9QueueRequestEpoch()
+        val generation = epoch.reserveLocalReplacement()
+        val provider = mockk<LibraryProvider>(relaxed = true)
+        coEvery { provider.ensureLoaded() } throws IllegalStateException("resolution stopped")
+        val commit = UI9LocalQueueCommit(p, provider, epoch,
+            onInterruption = { interruptions++ })
+        try {
+            commit.submit(entries, 0, 0L, false, generation) { true }
+        } catch (_: IllegalStateException) {
+            // Resolution is intentionally stopped after the interruption point.
+        }
+        assertEquals(1, interruptions)
     }
 }

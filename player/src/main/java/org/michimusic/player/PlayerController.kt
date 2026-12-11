@@ -2530,6 +2530,9 @@ class PlayerController(
 
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
         if (startIndex !in tracks.indices) return
+        // A new queue selection retires any one-shot recovery context from the
+        // previous transport intention before the engine is touched.
+        invalidateManualStallTicket()
         val generation = nextQueueGeneration()
         val entries = tracks.mapIndexed { idx, t -> org.michimusic.core.models.QueueEntry(track = t, position = idx) }
         val mediaItems = tracks.mapIndexed { index, track ->
@@ -2581,6 +2584,9 @@ class PlayerController(
             cueText, verifiedLocalFiles, startIndex,
             exactNativeFlac = Wave2CueExactMediaSourceFactory.enabled(),
         ) ?: return false
+        // A verified CUE selection is a new transport intention; it must not
+        // inherit a manual-stall ticket from the previous queue.
+        invalidateManualStallTicket()
         val generation = nextQueueGeneration()
         player.setMediaItems(projected.items, startIndex, 0L)
         enrichArtworkWindow(projected.tracks, startIndex, generation)
