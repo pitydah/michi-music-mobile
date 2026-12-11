@@ -41,4 +41,5 @@ sealed class LinkException(message: String) : Exception(message) {
     data object ConflictingSelectors : LinkException("Selectores de cola contradictorios")
     data object ReceiverOwnerRetired : LinkException("La sesión Receiver perdió su autoridad")
     data object ReceiverSessionSuperseded : LinkException("Otra sesión Receiver reemplazó esta creación")
+    data object ReceiverSessionTokenRequired : LinkException("Se requiere el token exacto de la sesión Receiver")
 }

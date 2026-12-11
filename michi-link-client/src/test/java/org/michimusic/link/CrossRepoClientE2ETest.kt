@@ -230,10 +230,10 @@ class CrossRepoClientE2ETest {
                 install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
             }
         )
-        client.currentReceiverSessionToken = "active_session_token_123"
+        client.installReceiverSessionTokenForTest("active_session_token_123")
 
         // Teardown session
-        val delRes = client.deleteReceiverLiteSession()
+        val delRes = client.deleteReceiverLiteSession("active_session_token_123")
         assertTrue(delRes.isSuccess)
         assertTrue(deleteCalled)
         assertEquals(null, client.currentReceiverSessionToken)

@@ -166,6 +166,12 @@ class LinkClient(
     val baseUrl: String = LinkClientConfig.normalizeBaseUrl(baseUrl)
     @Volatile var tokenRefreshSupported: Boolean? = null
     @Volatile var currentReceiverSessionToken: String? = null
+        private set
+
+    /** Test seam: the only writer outside this class's locked transitions. */
+    internal fun installReceiverSessionTokenForTest(token: String?) {
+        synchronized(receiverSessionLock) { currentReceiverSessionToken = token }
+    }
     /**
      * MIM-06: a `michi_home_*` token is a DIFFERENT authority from a legacy
      * `SERVER_CODE` device token. It lives only in memory, only after the
@@ -1660,6 +1666,19 @@ class LinkClient(
             val queueVersion = queueVersionElement?.takeIf { it !is JsonNull }
                 ?.jsonPrimitive?.longOrNull
             val queueVersionValid = queueVersionPresent && queueVersion != null && queueVersion >= 0L
+            // K49: malformed modern types are contract errors, not absent evidence.
+            if (queueVersionPresent && (queueVersionElement !is kotlinx.serialization.json.JsonPrimitive ||
+                    queueVersionElement.isString || !queueVersionValid)) {
+                return@withContext Result.failure(
+                    IllegalStateException("Malformed queue_version in playback state response"))
+            }
+            val currentIndexElement = obj["current_index"]
+            if (currentIndexElement != null && currentIndexElement !is JsonNull &&
+                (currentIndexElement !is kotlinx.serialization.json.JsonPrimitive ||
+                    currentIndexElement.isString || currentIndexElement.intOrNull == null)) {
+                return@withContext Result.failure(
+                    IllegalStateException("Malformed current_index in playback state response"))
+            }
             Result.success(
                 dto.copy(
                     ui9Fields = fieldEvidence,
@@ -1812,6 +1831,13 @@ class LinkClient(
                     queueVersionElement.isString || !queueVersionValid)) {
                 return@withContext Result.failure(
                     IllegalStateException("Malformed queue_version in modern queue response"))
+            }
+            val currentIndexElement = obj["current_index"]
+            if (currentIndexElement != null && currentIndexElement !is JsonNull &&
+                (currentIndexElement !is kotlinx.serialization.json.JsonPrimitive ||
+                    currentIndexElement.isString || currentIndexElement.intOrNull == null)) {
+                return@withContext Result.failure(
+                    IllegalStateException("Malformed current_index in queue response"))
             }
             val canonicalItems = rawItems?.firstOrNull()?.let { element ->
                 // A canonical server occurrence carries an explicit position.
@@ -2543,13 +2569,17 @@ class LinkClient(
     }
 
     suspend fun deleteReceiverLiteSession(
-        sessionToken: String? = currentReceiverSessionToken
+        sessionToken: String?,
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        // K48: deletion without the exact token could revoke a newer session.
+        // Fail before any HTTP dispatch and leave the current token untouched.
+        if (sessionToken.isNullOrBlank()) return@withContext Result.failure(
+            org.michimusic.link.errors.LinkException.ReceiverSessionTokenRequired)
         try {
             // K44: deletion is a writer too. Invalidate in-flight creations and
             // only clear the token if this deletion still owns the current
             // session; a newer session must survive an old revocation.
-            val targetToken = sessionToken ?: currentReceiverSessionToken
+            val targetToken = sessionToken
             synchronized(receiverSessionLock) { receiverSessionClaim.incrementAndGet() }
             val response = client.delete("$baseUrl/api/v1/receiver-lite/session") {
                 michiAuthorization(MichiAuthPolicy.LEGACY_DEVICE)
@@ -2559,7 +2589,7 @@ class LinkClient(
             }
             response.errorOrNull()?.let { return@withContext Result.failure(it) }
             synchronized(receiverSessionLock) {
-                if (targetToken.isNullOrEmpty() || currentReceiverSessionToken == targetToken) {
+                if (currentReceiverSessionToken == targetToken) {
                     currentReceiverSessionToken = null
                 }
             }

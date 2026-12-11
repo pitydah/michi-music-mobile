@@ -95,7 +95,7 @@ class ReceiverLiteTest {
                 install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
             }
         )
-        client.currentReceiverSessionToken = "tok_123"
+        client.installReceiverSessionTokenForTest("tok_123")
 
         val result = client.sendReceiverLiteHeartbeat(
             sessionId = "550e8400-e29b-41d4-a716-446655440003",
@@ -133,13 +133,13 @@ class ReceiverLiteTest {
                 install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) }
             }
         )
-        client.currentReceiverSessionToken = "tok_abc"
+        client.installReceiverSessionTokenForTest("tok_abc")
 
         val patchResult = client.patchReceiverLiteSession(ReceiverSessionPatchRequest(volume = 80))
         assertTrue(patchResult.isSuccess)
         assertEquals(80, patchResult.getOrThrow().volume)
 
-        val deleteResult = client.deleteReceiverLiteSession()
+        val deleteResult = client.deleteReceiverLiteSession("tok_abc")
         assertTrue(deleteResult.isSuccess)
     }
 

@@ -1019,6 +1019,30 @@ class LinkClientTest {
     }
 
     @Test
+    fun deletingWithoutAnExactTokenFailsBeforeHttpAndPreservesTheSession() = runBlocking {
+        var calls = 0
+        val engine = MockEngine {
+            calls++
+            respond("{}", HttpStatusCode.OK)
+        }
+        val client = LinkClient.createForTest(
+            baseUrl = "http://127.0.0.1:53318",
+            deviceToken = "tok",
+            httpClient = jsonClient(engine),
+        )
+        client.installReceiverSessionTokenForTest("keep-token")
+
+        val missing = client.deleteReceiverLiteSession(null)
+        val blank = client.deleteReceiverLiteSession("  ")
+
+        assertTrue(missing.exceptionOrNull() is LinkException.ReceiverSessionTokenRequired)
+        assertTrue(blank.exceptionOrNull() is LinkException.ReceiverSessionTokenRequired)
+        assertEquals(0, calls)
+        assertEquals("keep-token", client.currentReceiverSessionToken)
+        client.close()
+    }
+
+    @Test
     fun deletingAnOldReceiverTokenDoesNotClearANewerSession() = runBlocking {
         var calls = 0
         val engine = MockEngine {
@@ -1030,7 +1054,7 @@ class LinkClientTest {
             deviceToken = "tok",
             httpClient = jsonClient(engine),
         )
-        client.currentReceiverSessionToken = "new-token"
+        client.installReceiverSessionTokenForTest("new-token")
 
         val result = client.deleteReceiverLiteSession("old-token")
 

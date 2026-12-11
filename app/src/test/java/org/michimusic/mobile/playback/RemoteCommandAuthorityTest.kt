@@ -578,6 +578,28 @@ class RemoteCommandAuthorityTest {
     }
 
     @Test
+    fun legacyCapabilityCannotDowngradeAcrossModernVersionOrDegradedEvidence() {
+        assertFalse(
+            "A present modern queue version must outrank a legacy capability",
+            sessionManager.legacyQueueAuthorityAllowed(
+                remoteEndpoint, null, queueVersionKnown = true, degraded = false,
+            ),
+        )
+        assertFalse(
+            "Degraded modern evidence must outrank a legacy capability",
+            sessionManager.legacyQueueAuthorityAllowed(
+                remoteEndpoint, null, queueVersionKnown = false, degraded = true,
+            ),
+        )
+        assertTrue(
+            "A clean legacy host with no modern evidence stays legacy",
+            sessionManager.legacyQueueAuthorityAllowed(
+                remoteEndpoint, null, queueVersionKnown = false, degraded = false,
+            ),
+        )
+    }
+
+    @Test
     fun remoteSeek_burstIsCoalescedAndFinalPositionWins() = runTest(testDispatcher) {
         val client = mockk<LinkClient>(relaxed = true)
         every { connectionManager.getClient("desktop-node-1") } returns client
@@ -763,6 +785,7 @@ class RemoteCommandAuthorityTest {
             currentIndex = 0,
             queueId = "q-1",
             queueVersion = 4,
+            ui9QueueVersionPresent = true,
             itemIds = listOf("item-1", "item-2"),
         )
         val after = before.copy(currentIndex = 1, queueVersion = 5)
@@ -793,6 +816,7 @@ class RemoteCommandAuthorityTest {
             currentIndex = 0,
             queueId = "q-1",
             queueVersion = 4,
+            ui9QueueVersionPresent = true,
             serverBootId = "boot-1",
             itemIds = listOf("item-1", "item-2"),
         )
@@ -853,6 +877,7 @@ class RemoteCommandAuthorityTest {
         val queue = QueueDto(
             tracks = listOf(QueueTrackDto("trk-a", "A")),
             currentIndex = 0, queueId = "q-0", queueVersion = 0,
+            ui9QueueVersionPresent = true,
             itemIds = listOf("item-0"),
         )
         coEvery { client.getQueue() } returns Result.success(queue)

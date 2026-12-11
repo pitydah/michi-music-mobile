@@ -246,6 +246,42 @@ class UI9VersionedQueueWireTest {
         assertTrue("A malformed modern queue_version must fail closed", result.isFailure)
     }
 
+    @Test fun malformedPlaybackQueueVersionIsAContractError() = runTest {
+        val c = client(MockEngine { _ ->
+            respond(
+                """{"state":"paused","queue_version":"7","server_boot_id":"boot"}""",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        })
+        val result = c.getPlaybackState()
+        assertTrue("A malformed playback queue_version must fail closed", result.isFailure)
+    }
+
+    @Test fun malformedPlaybackCurrentIndexIsAContractError() = runTest {
+        val c = client(MockEngine { _ ->
+            respond(
+                """{"state":"paused","queue_version":1,"current_index":"0"}""",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        })
+        val result = c.getPlaybackState()
+        assertTrue("A malformed playback current_index must fail closed", result.isFailure)
+    }
+
+    @Test fun malformedQueueCurrentIndexIsAContractError() = runTest {
+        val c = client(MockEngine { _ ->
+            respond(
+                """{"queue_id":"queue","queue_version":1,"server_boot_id":"boot","items":[{"id":"item-0","track_id":"song-0","position":0}],"current_index":"0"}""",
+                HttpStatusCode.OK,
+                headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+            )
+        })
+        val result = c.getQueue()
+        assertTrue("A malformed queue current_index must fail closed", result.isFailure)
+    }
+
     @Test fun explicitHostPlayUsesCanonicalTrackAndPositionNotLegacyCommand() = runTest {
         val c = client(MockEngine { request ->
             assertEquals(HttpMethod.Post, request.method)

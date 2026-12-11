@@ -323,12 +323,30 @@ class QueueMappingTest {
     fun handoffRejectsUnknownDestinationOccurrenceAndKeepsOriginPlaying() = runTest(testDispatcher) {
         val linkClient = mockk<LinkClient>(relaxed = true)
         every { linkClient.baseUrl } returns "http://192.168.1.100:8400"
-        mockVerifiedTransfer(linkClient)
-        coEvery { linkClient.getPlaybackState() } returns Result.success(
-            org.michimusic.link.dto.PlaybackStateDto(
-                state = "playing", trackId = "", queueIndex = -1, queueSize = 1, queueId = "queue-1",
-            ),
-        )
+        var transferred = false
+        coEvery { linkClient.transferQueue(any()) } coAnswers {
+            transferred = true
+            Result.success(QueueTransferResponse(success = true, sessionId = "s_1"))
+        }
+        coEvery { linkClient.getPlaybackState() } coAnswers {
+            Result.success(
+                org.michimusic.link.dto.PlaybackStateDto(
+                    state = if (transferred) "playing" else "paused",
+                    trackId = "", queueIndex = -1, queueSize = if (transferred) 1 else 0,
+                    queueId = "queue-1",
+                ),
+            )
+        }
+        coEvery { linkClient.getQueue() } coAnswers {
+            Result.success(
+                org.michimusic.link.dto.QueueDto(
+                    tracks = if (transferred) listOf(
+                        org.michimusic.link.dto.QueueTrackDto(trackId = "server_track_42"),
+                    ) else emptyList(),
+                    currentIndex = -1, queueId = "queue-1",
+                ),
+            )
+        }
 
         val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
             override fun getClient(deviceId: String): LinkClient? = if (deviceId == "server_1") linkClient else null
@@ -365,6 +383,9 @@ class QueueMappingTest {
         testDispatcher.scheduler.advanceUntilIdle()
 
         assertFalse("Unknown destination occurrence must not complete handoff", handoffResult)
+        coVerify(exactly = 1) { linkClient.transferQueue(any()) }
+        coVerify(exactly = 0) { linkClient.sendPlaybackCommand("play") }
+        coVerify(exactly = 0) { linkClient.sendPlaybackCommand("play", "", null) }
         verify(exactly = 0) { audioController.pause() }
     }
 
