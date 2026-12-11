@@ -772,7 +772,7 @@ class PlaybackSessionManagerTest {
         // Playback must resume on local phone
         assertEquals(PlaybackEndpoint.LocalPhone, manager.sessionState.value.activeEndpoint)
         assertEquals(StreamErrorReason.FORMAT_UNSUPPORTED, manager.sessionState.value.lastSessionError)
-        verify(atLeast = 1) { audioController.play() }
+        verify(atLeast = 1) { audioController.resumeAutomatically() }
     }
 
     @Test
@@ -852,6 +852,7 @@ class PlaybackSessionManagerTest {
         assertEquals(PlaybackEndpoint.LocalPhone, manager.sessionState.value.activeEndpoint)
         assertEquals(StreamErrorReason.FORMAT_UNSUPPORTED, manager.sessionState.value.lastSessionError)
         verify(exactly = 0) { audioController.play() }
+        verify(exactly = 0) { audioController.resumeAutomatically() }
     }
 
     @Test
@@ -952,7 +953,7 @@ class PlaybackSessionManagerTest {
         assertEquals(receiverEndpoint, manager.sessionState.value.activeEndpoint)
         assertEquals("s_48000", manager.activeReceiverSessionId)
         assertEquals("tok_48000", manager.activeReceiverSessionToken)
-        verify(atLeast = 1) { audioController.play() }
+        verify(atLeast = 1) { audioController.resumeAutomatically() }
     }
 
     @Test
@@ -993,6 +994,7 @@ class PlaybackSessionManagerTest {
         // audioController.pause() MUST be called to protect speaker, and play() must NOT be called
         verify(exactly = 1) { audioController.pause() }
         verify(exactly = 0) { audioController.play() }
+        verify(exactly = 0) { audioController.resumeAutomatically() }
     }
 
     @Test
@@ -1253,6 +1255,7 @@ class PlaybackSessionManagerTest {
         assertEquals(remoteEndpoint, manager.sessionState.value.activeEndpoint)
         assertTrue(manager.sessionState.value.isRemoteActive)
         verify(exactly = 0) { audioController.play() }
+        verify(exactly = 0) { audioController.resumeAutomatically() }
     }
 
     @Test
@@ -1565,6 +1568,7 @@ class PlaybackSessionManagerTest {
         assertEquals(StreamErrorReason.NETWORK_LOST, manager.sessionState.value.lastSessionError)
         verify(exactly = 1) { audioController.pause() }
         verify(exactly = 0) { audioController.play() }
+        verify(exactly = 0) { audioController.resumeAutomatically() }
     }
 
     @Test
@@ -1612,6 +1616,7 @@ class PlaybackSessionManagerTest {
         // MUST fail safely without starting local audio
         assertFalse("Handoff should have failed when remote pause failed", callbackSuccess)
         verify(exactly = 0) { audioController.play() }
+        verify(exactly = 0) { audioController.resumeAutomatically() }
         verify(exactly = 0) { audioController.playQueue(any(), any()) }
         assertTrue(manager.sessionState.value.isRemoteActive)
     }
@@ -1695,6 +1700,7 @@ class PlaybackSessionManagerTest {
 
         assertFalse("Handoff should fail when stream pause fails", callbackSuccess)
         verify(exactly = 0) { audioController.play() }
+        verify(exactly = 0) { audioController.resumeAutomatically() }
         assertEquals(EndpointType.STREAM_RECEIVER, manager.sessionState.value.activeEndpoint.type)
     }
 

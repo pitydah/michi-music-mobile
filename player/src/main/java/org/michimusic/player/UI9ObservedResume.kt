@@ -21,8 +21,10 @@ internal fun ui9EngineOccurrenceMatches(player: Player, entry: QueueEntry, index
 
 @OptIn(UnstableApi::class)
 internal fun ui9ResumeObservedQueue(player: Player, entry: QueueEntry, index: Int, count: Int,
+                                    admitPlay: () -> Boolean = { true },
                                     current: () -> Boolean): Boolean {
     if (!current() || !ui9EngineOccurrenceMatches(player, entry, index, count) || !current()) return false
+    if (!admitPlay()) return false
     player.play()
     return current() && player.playerError == null && ui9EngineOccurrenceMatches(player, entry, index, count)
     // Dispatch on service thread, not proof of audible playback.

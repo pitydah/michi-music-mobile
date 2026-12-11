@@ -27,7 +27,10 @@ internal fun ui9SelectionItems(entries: List<QueueEntry>): List<MediaItem> = ent
 @OptIn(UnstableApi::class)
 internal fun ui9InstallVerifiedQueue(
     player: Player, entries: List<QueueEntry>, resolved: List<MediaItem>,
-    index: Int, positionMs: Long, autoPlay: Boolean, current: () -> Boolean,
+    index: Int, positionMs: Long, autoPlay: Boolean,
+    preflightMutation: () -> Boolean = { true },
+    admitPlay: () -> Boolean = { true },
+    current: () -> Boolean,
 ): Boolean {
     if (!current() || index !in entries.indices || positionMs < 0 || resolved.size != entries.size ||
         entries.map { it.entryId }.toSet().size != entries.size ||
@@ -35,7 +38,9 @@ internal fun ui9InstallVerifiedQueue(
             savedTrackIdentity(resolved[i]) != ui9TrackIdentity(entries[i].track) ||
             !ui9CatalogRevisionMatches(entries[i].track, resolved[i]) }) return false
     val expectedVector = ui9CommitIdentities(resolved) ?: return false
-    // All checks above are non-mutating. The commit below runs on the player application thread.
+    // All checks above are non-mutating. Route/owner/intent authority is checked
+    // before the engine queue is replaced, and again before preparation mutates it.
+    if (!preflightMutation()) return false
     if (!current()) return false
     player.pause()
     if (!current()) return false
@@ -43,13 +48,20 @@ internal fun ui9InstallVerifiedQueue(
     if (!current() || player.mediaItemCount != entries.size || player.currentMediaItemIndex != index ||
         ui9EngineVector(player) != expectedVector ||
         player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } != expectedVector[index]) return false
-    if (!current()) return false
+    if (!current() || !preflightMutation()) return false
     player.prepare()
     if (player.playerError != null || !current() || player.currentMediaItemIndex != index ||
         player.mediaItemCount != entries.size || ui9EngineVector(player) != expectedVector ||
         player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } != expectedVector[index]) return false
     if (!current()) return false
-    if (autoPlay) player.play()
+    if (autoPlay) {
+        // Mega Wave route/USB/manual-stall authority is a separate admission from
+        // UI9 queue identity. A prepared queue must not become audible by bypassing it.
+        // A negative admission may mean Mega Wave already owns the final Play
+        // (manual-stall retry or sensitive recovery), so never pause after it.
+        if (!admitPlay()) return false
+        player.play()
+    }
     return current() && player.playerError == null && player.currentMediaItemIndex == index &&
         ui9EngineVector(player) == expectedVector &&
         player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } == expectedVector[index]
@@ -84,6 +96,8 @@ internal class UI9LocalQueueCommit(
     private val player: Player,
     private val provider: LibraryProvider,
     private val epoch: UI9QueueRequestEpoch,
+    private val preflightMutation: (PlayCommandOrigin) -> Boolean = { true },
+    private val admitPlay: (PlayCommandOrigin) -> Boolean = { true },
 ) {
     private val observedOccurrences = UI9OccurrenceLedger<UI9CommitIdentity>()
     private val observationFence = UI9PlaybackObservationFence<UI9CommitIdentity>()
@@ -258,7 +272,10 @@ internal class UI9LocalQueueCommit(
         }
     }
 
-    fun resumePrepared(token: String, current: () -> Boolean): Boolean {
+    fun resumePrepared(token: String,
+        origin: PlayCommandOrigin = PlayCommandOrigin.IN_APP_UI_BUTTON,
+        current: () -> Boolean,
+    ): Boolean {
         val candidate = prepared ?: return false
         if (candidate.token != token) return false
         prepared = null // single use, including rejection
@@ -269,10 +286,13 @@ internal class UI9LocalQueueCommit(
         if (ui9EngineVector(player) != expected) return false
         var resumed = false
         epoch.publishIfCurrent(candidate.generation) {
-            resumed = ui9ResumePreparedQueue(player, candidate) {
-                ui9CommitStageAllowed(current, { epoch.isCurrent(candidate.generation) }, receipt::isCurrent) &&
-                    ui9EngineVector(player) == expected
-            }
+            resumed = ui9ResumePreparedQueue(player, candidate,
+                admitPlay = admitPlay,
+                origin = origin,
+                current = {
+                    ui9CommitStageAllowed(current, { epoch.isCurrent(candidate.generation) }, receipt::isCurrent) &&
+                        ui9EngineVector(player) == expected
+                })
         }
         if (!resumed || !epoch.confirmReplacement(candidate.generation) {
                 ui9CommitStageAllowed(current, { epoch.isCurrent(candidate.generation) }, receipt::isCurrent) &&
@@ -281,15 +301,19 @@ internal class UI9LocalQueueCommit(
         return true
     }
 
-    fun resumeCurrent(entry: QueueEntry, index: Int, count: Int, current: () -> Boolean): Boolean {
+    fun resumeCurrent(entry: QueueEntry, index: Int, count: Int,
+        origin: PlayCommandOrigin = PlayCommandOrigin.IN_APP_UI_BUTTON,
+        current: () -> Boolean): Boolean {
         if (!epoch.canResume() || prepared?.generation == epoch.current() || !current()) return false
         if (android.os.Looper.myLooper() != player.applicationLooper) return false
         val generation = epoch.current()
         var resumed = false
         val stillCurrent = epoch.publishIfCurrent(generation) {
-            resumed = ui9ResumeObservedQueue(player, entry, index, count) {
-                epoch.canResume() && current() && epoch.isCurrent(generation)
-            }
+            resumed = ui9ResumeObservedQueue(player, entry, index, count,
+                admitPlay = { admitPlay(origin) },
+                current = {
+                    epoch.canResume() && current() && epoch.isCurrent(generation)
+                })
         }
         // A successful explicit resume is itself a newer transport intention.
         // Revoke old output/selection receipts only after verifying the dispatch;
@@ -315,9 +339,12 @@ internal class UI9LocalQueueCommit(
         currentCoroutineContext().ensureActive()
         var installed = false
         epoch.publishIfCurrent(generation) {
-            installed = ui9InstallVerifiedQueue(player, entries, receipt.items, index, positionMs, autoPlay) {
-                ui9CommitStageAllowed(current, { epoch.isCurrent(generation) }, receipt::isCurrent)
-            }
+            installed = ui9InstallVerifiedQueue(player, entries, receipt.items, index, positionMs, autoPlay,
+                preflightMutation = { preflightMutation(PlayCommandOrigin.IN_APP_UI_BUTTON) },
+                admitPlay = { admitPlay(PlayCommandOrigin.IN_APP_UI_BUTTON) },
+                current = {
+                    ui9CommitStageAllowed(current, { epoch.isCurrent(generation) }, receipt::isCurrent)
+                })
             if (!installed) return@publishIfCurrent
             if (autoPlay) {
                 installed = epoch.confirmReplacement(generation) {
@@ -426,13 +453,18 @@ internal object UI9LocalQueueTransport {
     fun presentation(candidates: List<QueueEntry>): UI9EnginePresentation? = endpoint?.presentation(candidates)
     fun position(entry: QueueEntry, index: Int, count: Int): Long? = endpoint?.position(entry, index, count)
 
-    fun resumePrepared(token: String, current: () -> Boolean): Boolean {
+    fun resumePrepared(token: String,
+        origin: PlayCommandOrigin = PlayCommandOrigin.IN_APP_UI_BUTTON,
+        current: () -> Boolean,
+    ): Boolean {
         val target = endpoint ?: return false
-        return target.resumePrepared(token) { endpoint === target && current() }
+        return target.resumePrepared(token, origin) { endpoint === target && current() }
     }
-    fun resumeCurrent(entry: QueueEntry, index: Int, count: Int, current: () -> Boolean): Boolean {
+    fun resumeCurrent(entry: QueueEntry, index: Int, count: Int,
+        origin: PlayCommandOrigin = PlayCommandOrigin.IN_APP_UI_BUTTON,
+        current: () -> Boolean): Boolean {
         val target = endpoint ?: return false
-        return target.resumeCurrent(entry, index, count) { endpoint === target && current() }
+        return target.resumeCurrent(entry, index, count, origin) { endpoint === target && current() }
     }
     suspend fun submit(entries: List<QueueEntry>, index: Int, positionMs: Long, autoPlay: Boolean,
                        reservation: Pair<UI9LocalQueueCommit, Long>, onProof: ((() -> Boolean) -> Unit)? = null,

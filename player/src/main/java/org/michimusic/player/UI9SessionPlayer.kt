@@ -10,8 +10,12 @@ import com.google.common.util.concurrent.ListenableFuture
 
 /** Only the MediaSession-facing player is wrapped. The same ExoPlayer remains the engine. */
 @OptIn(UnstableApi::class)
-internal class UI9SessionPlayer(private val engine: Player, private val authority: UI9ExternalQueueAuthority) :
-    ForwardingSimpleBasePlayer(engine) {
+internal class UI9SessionPlayer(
+    private val engine: Wave2MediaSessionPlayGatePlayer,
+    private val authority: UI9ExternalQueueAuthority,
+) : ForwardingSimpleBasePlayer(engine), Wave2SessionPlayerBinding {
+    override val boundGate: Wave2MediaSessionPlayGatePlayer get() = engine
+
     override fun handleSetMediaItems(mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long): ListenableFuture<*> {
         if (mediaItems.isEmpty()) {
             // An empty asynchronous resolver result cannot erase a newer queue. Explicit clear

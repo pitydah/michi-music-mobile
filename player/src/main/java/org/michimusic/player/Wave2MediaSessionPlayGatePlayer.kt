@@ -6,6 +6,19 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 
 /**
+ * Declares that a MediaSession-facing Player wraps exactly this gate.
+ * Used instead of a fragile cast when UI9SessionPlayer composes the gate.
+ */
+internal interface Wave2SessionPlayerBinding {
+    val boundGate: Wave2MediaSessionPlayGatePlayer
+}
+
+/** Resolve the exact declared gate, never an arbitrary nested Player wrapper. */
+internal fun wave2SessionGate(player: Player): Wave2MediaSessionPlayGatePlayer? =
+    (player as? Wave2MediaSessionPlayGatePlayer)
+        ?: (player as? Wave2SessionPlayerBinding)?.boundGate
+
+/**
  * Bridges MediaSession's direct Player commands on Android 13+ to Michi's explicit
  * USB hot-unplug recovery. onMediaButtonEvent() alone cannot cover notification and
  * AVRCP commands. Unknown controllers NEVER unlock speaker recovery.
@@ -41,7 +54,10 @@ class Wave2MediaSessionPlayGatePlayer(
      * No pending token is ever exposed to an unrelated controller or focus callback. */
     internal fun onLegacyMediaKey(session: MediaSession, caller: MediaSession.ControllerInfo,
                                   event: android.view.KeyEvent): Boolean {
-        if (sessionSupplier() !== session || session.player !== this) return false
+        // MediaSession may expose this gate directly or through UI9SessionPlayer.
+        // The latter is a declared binding, never an arbitrary Player wrapper.
+        val exposed = session.player
+        if (sessionSupplier() !== session || wave2SessionGate(exposed) !== this) return false
         val now = android.os.SystemClock.uptimeMillis()
         val recovery = isUsbRecoveryRequired()
         val stall = Wave2ManualStallUiHint.hasFreshTicket(android.os.SystemClock.elapsedRealtime())

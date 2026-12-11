@@ -21,6 +21,12 @@ import org.michimusic.player.wave2.Wave2CueBatchPolicy
 import org.michimusic.player.wave2.Wave2CueMediaSessionEpoch
 import org.michimusic.player.wave2.Wave2CueQueueMutationPolicy
 
+/**
+ * Android 12/12L require the legacy MediaSession callback path. API 33+ routes
+ * media buttons through MediaSession's own command handling.
+ */
+internal fun handlesLegacyMediaKeyApi(sdkInt: Int): Boolean = sdkInt in 31..32
+
 @OptIn(UnstableApi::class)
 class MichiMediaLibrarySessionCallback(
     private val libraryProvider: LibraryProvider,
@@ -50,9 +56,10 @@ class MichiMediaLibrarySessionCallback(
     @Suppress("DEPRECATION")
     override fun onMediaButtonEvent(session: MediaSession, controllerInfo: MediaSession.ControllerInfo,
                                     intent: android.content.Intent): Boolean {
-        if (android.os.Build.VERSION.SDK_INT !in 31..32 ||
+        if (!handlesLegacyMediaKeyApi(android.os.Build.VERSION.SDK_INT) ||
             intent.action != android.content.Intent.ACTION_MEDIA_BUTTON) return false
-        val guarded = session.player as? Wave2MediaSessionPlayGatePlayer ?: return false
+        // The session exposes UI9SessionPlayer, which declares its exact bound gate.
+        val guarded = wave2SessionGate(session.player) ?: return false
         val event = try { intent.getParcelableExtra<android.view.KeyEvent>(android.content.Intent.EXTRA_KEY_EVENT) }
             catch (_: RuntimeException) { null } ?: return false
         return guarded.onLegacyMediaKey(session, controllerInfo, event)

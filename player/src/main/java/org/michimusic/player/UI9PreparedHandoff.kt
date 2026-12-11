@@ -11,7 +11,10 @@ internal data class UI9PreparedHandoff(val generation: Long, val entries: List<Q
 
 /** Called on the service application thread, only under the original generation. */
 @OptIn(UnstableApi::class)
-internal fun ui9ResumePreparedQueue(player: Player, prepared: UI9PreparedHandoff, current: () -> Boolean): Boolean {
+internal fun ui9ResumePreparedQueue(player: Player, prepared: UI9PreparedHandoff,
+                                    admitPlay: (PlayCommandOrigin) -> Boolean = { true },
+                                    origin: PlayCommandOrigin = PlayCommandOrigin.IN_APP_UI_BUTTON,
+                                    current: () -> Boolean): Boolean {
     if (!current() || player.playerError != null || player.playWhenReady ||
         player.mediaItemCount != prepared.entries.size || player.currentMediaItemIndex != prepared.index ||
         player.currentPosition != prepared.positionMs || player.playbackState == Player.STATE_IDLE ||
@@ -25,6 +28,7 @@ internal fun ui9ResumePreparedQueue(player: Player, prepared: UI9PreparedHandoff
     if (!ui9EntryMatches(prepared.entries[prepared.index], active) ||
         savedTrackIdentity(active) != ui9TrackIdentity(prepared.entries[prepared.index].track) ||
         !ui9CatalogRevisionMatches(prepared.entries[prepared.index].track, active) || !current()) return false
+    if (!admitPlay(origin)) return false
     player.play()
     return current() && player.playerError == null && player.currentMediaItemIndex == prepared.index &&
         player.mediaItemCount == prepared.entries.size && prepared.entries.indices.all { i ->

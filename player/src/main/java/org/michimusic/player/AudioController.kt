@@ -280,6 +280,14 @@ class AudioController(
         resumeObserved(ctrl)
     }
 
+    /** Resume without claiming a human gesture; sensitive recovery remains locked. */
+    fun resumeAutomatically(): Boolean {
+        if (pendingSelection != null || !resumeFence.allowed || pendingCueCommit != null) return false
+        ensureConnected()
+        val ctrl = mediaController ?: return false
+        return resumeObserved(ctrl, PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK)
+    }
+
     /** UI toggle uses current MediaController intent, not a delayed isPlaying snapshot. */
     fun shouldPauseForUserToggle(): Boolean {
         // A second tap while rebuilding is Pause/cancel, never another Play.
@@ -302,7 +310,7 @@ class AudioController(
         if (pendingSelection != null || !resumeFence.allowed || !current()) return false
         ensureConnected()
         val ctrl = mediaController ?: return false
-        return resumeObserved(ctrl) {
+        return resumeObserved(ctrl, PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK) {
             current() && (expectedOccurrence == null ||
                 _state.value.let { it.queueEntries.getOrNull(it.queueIndex)?.entryId } == expectedOccurrence)
         }
@@ -568,14 +576,16 @@ class AudioController(
         setSleepTimer(0L)
     }
 
-    private fun resumeObserved(ctrl: MediaController, current: () -> Boolean = { true }): Boolean {
+    private fun resumeObserved(ctrl: MediaController,
+        origin: PlayCommandOrigin = PlayCommandOrigin.IN_APP_UI_BUTTON,
+        current: () -> Boolean = { true }): Boolean {
         val snapshot = _state.value
         val index = snapshot.queueIndex
         val entry = snapshot.queueEntries.getOrNull(index) ?: return false
         if (ctrl.currentMediaItemIndex != index || ctrl.mediaItemCount != snapshot.queueEntries.size ||
             ctrl.currentMediaItem?.let { ui9EntryMatches(entry, it) } != true) return false
         val authority = PlayerDependencies.outputAuthority.value
-        return UI9LocalQueueTransport.resumeCurrent(entry, index, snapshot.queueEntries.size) {
+        return UI9LocalQueueTransport.resumeCurrent(entry, index, snapshot.queueEntries.size, origin) {
             resumeFence.allowed && pendingSelection == null && current() && PlayerDependencies.outputAuthority.value == authority
         }
     }
@@ -907,7 +917,9 @@ class AudioController(
         preparedHandoffToken = null
         val ticket = selectionEpoch.current()
         fun current() = selectionEpoch.isCurrent(ticket) && authorityCurrent() && selectionEpoch.isCurrent(ticket)
-        val resumed = pendingSelection == null && UI9LocalQueueTransport.resumePrepared(token, ::current)
+        val resumed = pendingSelection == null && UI9LocalQueueTransport.resumePrepared(
+            token, PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK, ::current,
+        )
         if (!current()) return false
         if (resumed) resumeFence.complete(ticket)
         else reportSelectionRejection()

@@ -1944,6 +1944,60 @@ class PlayerController(
     internal fun requiresSensitivePlayAuthorization(): Boolean = usbResumeInProgress || exclusiveLabTransition || halQualificationBlocked() || exclusiveLabRevoked() || speakerRecoveryRearming || sensitiveResumeRequiresGesture ||
         usbDacManager?.isRecoveryRequired == true || usbDacManager?.speakerRecoveryPendingDeviceId != null
 
+    /**
+     * Non-consuming authority check before a local queue mutation.
+     *
+     * A queue install is not audible by itself, but it must still never replace the
+     * engine queue after the output authority moved away from this local phone or a
+     * pending handoff revoked local intent. Sensitive recovery additionally requires
+     * an explicit human origin; the one-shot lease is consumed only by the final
+     * [admitLocalPlay], never by this preflight.
+     */
+    internal fun preflightLocalQueueMutation(origin: PlayCommandOrigin): Boolean {
+        if (controllerReleased) return false
+        val owner = PlayerDependencies.outputAuthority.value
+        val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
+        return localQueueMutationAdmitted(
+            origin = origin,
+            ownerIsLocal = owner.isLocal,
+            ownerEndpointId = owner.endpointId,
+            intentLocalAllowed = intent.localAllowed,
+            intentPending = intent.pending,
+            sensitiveRoute = requiresSensitivePlayAuthorization(),
+        )
+    }
+
+    /**
+     * One admission for local UI9 queue playback and direct engine resumes.
+     *
+     * MediaSession commands pass through [Wave2MediaSessionPlayGatePlayer]; local
+     * UI9 commands reach ExoPlayer directly and therefore need this same Mega Wave
+     * route/USB/manual-stall authority before any Play. A false result never means
+     * "pause": sensitive recovery or a one-shot manual-stall retry may own the
+     * final Play, and the caller must not overwrite it.
+     */
+    internal fun admitLocalPlay(origin: PlayCommandOrigin): Boolean {
+        if (controllerReleased) return false
+        val owner = PlayerDependencies.outputAuthority.value
+        val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
+        if (!owner.isLocal || owner.endpointId != "local_phone" ||
+            !intent.localAllowed || intent.pending || player.mediaItemCount <= 0) return false
+        if (requiresSensitivePlayAuthorization()) {
+            // playFromUserGesture arms this lease only after its explicit recovery
+            // transaction. Automatic callbacks and unknown controllers must never
+            // borrow a gesture that never happened.
+            if (originMayConsumeSensitivePlayLease(origin) &&
+                Wave2InAppManualPlayLease.consume(android.os.SystemClock.elapsedRealtime())) return true
+            onAuthorizedSensitivePlay(origin)
+            return false
+        }
+        return when (onAuthorizedManualStallPlay(origin)) {
+            ManualStallPlayOutcome.NO_TICKET -> true
+            ManualStallPlayOutcome.RETRY_SUCCEEDED,
+            ManualStallPlayOutcome.RETRY_REJECTED -> false
+        }
+    }
+
     /** MediaSession Pause fence. A repeated pause or any unrelated invalidation
      * cancels a pending rebuild. Never preserve admission or volume receipts. */
     internal fun onUsbPlaybackPauseCommand() {
@@ -2488,9 +2542,14 @@ class PlayerController(
         }
         installingEntries = entries
         try {
-            if (ui9InstallVerifiedQueue(player, entries, mediaItems, startIndex, 0L, true) {
-                    queueGeneration.get() == generation
-                }) enrichArtworkWindow(tracks, startIndex, generation)
+            if (ui9InstallVerifiedQueue(player, entries, mediaItems, startIndex, 0L, true,
+                    preflightMutation = {
+                        preflightLocalQueueMutation(PlayCommandOrigin.IN_APP_UI_BUTTON)
+                    },
+                    admitPlay = { admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON) },
+                    current = { queueGeneration.get() == generation })) {
+                enrichArtworkWindow(tracks, startIndex, generation)
+            }
         } finally {
             if (installingEntries === entries) installingEntries = emptyList()
             reconcilePlayerTimeline()
