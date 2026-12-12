@@ -31,7 +31,8 @@ internal fun ui9ResumePreparedQueue(player: Player, prepared: UI9PreparedHandoff
         !ui9CatalogRevisionMatches(prepared.entries[prepared.index].track, active) || !current()) return false
     when (admitPlay(origin)) {
         LocalPlayAdmission.Allowed -> Unit
-        LocalPlayAdmission.PlaybackHandled -> return current() && player.playerError == null &&
+        LocalPlayAdmission.PlaybackHandled,
+        is LocalPlayAdmission.RecoveryPending -> return current() && player.playerError == null &&
             player.mediaItemCount == prepared.entries.size && player.currentMediaItemIndex == prepared.index &&
             prepared.entries.indices.all { i -> ui9EntryMatches(prepared.entries[i], player.getMediaItemAt(i)) } &&
             player.currentMediaItem?.let { ui9EntryMatches(prepared.entries[prepared.index], it) } == true

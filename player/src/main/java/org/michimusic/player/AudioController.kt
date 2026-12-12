@@ -641,7 +641,7 @@ class AudioController(
         val authority = PlayerDependencies.outputAuthority.value
         val ticket = beginSelection()
         selectionJob = scope.launch(Dispatchers.Main.immediate) {
-            submitSelection(snapshot, startIndex, 0L, true, ticket, feedback) {
+            submitSelection(snapshot, startIndex, 0L, true, ticket, PlayCommandOrigin.IN_APP_UI_BUTTON, feedback) {
                 PlayerDependencies.outputAuthority.value == authority
             }
         }
@@ -729,7 +729,7 @@ class AudioController(
         if (startIndex !in tracks.indices || !authorityCurrent()) return@withContext false
         val authority = PlayerDependencies.outputAuthority.value
         val ticket = beginSelection()
-        submitSelection(tracks.toList(), startIndex, 0L, true, ticket, feedback) {
+        submitSelection(tracks.toList(), startIndex, 0L, true, ticket, PlayCommandOrigin.IN_APP_UI_BUTTON, feedback) {
             authorityCurrent() && PlayerDependencies.outputAuthority.value == authority
         }
     }
@@ -794,7 +794,8 @@ class AudioController(
                     return@withContext false
                 }
                 // No suspension before service submit: it now owns its own replacement generation.
-                submitSelection(result.tracks, result.index, 0L, true, ticket, feedback,
+                submitSelection(result.tracks, result.index, 0L, true, ticket,
+                    PlayCommandOrigin.IN_APP_UI_BUTTON, feedback,
                     { authorityCurrent() && PlayerDependencies.outputAuthority.value == authority }, ::current)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -816,7 +817,8 @@ class AudioController(
                                        authorityCurrent: () -> Boolean): Boolean = withContext(Dispatchers.Main.immediate) {
         if (startIndex !in tracks.indices || positionMs < 0 || !authorityCurrent()) return@withContext false
         val ticket = beginSelection()
-        submitSelection(tracks.toList(), startIndex, positionMs, false, ticket, null, authorityCurrent = authorityCurrent)
+        submitSelection(tracks.toList(), startIndex, positionMs, false, ticket,
+            PlayCommandOrigin.IN_APP_UI_BUTTON, null, authorityCurrent = authorityCurrent)
     }
 
     /** Do not reacquire a replaced service or a newer selection after suspension. */
@@ -833,7 +835,7 @@ class AudioController(
     }
 
     private suspend fun submitSelection(tracks: List<Track>, index: Int, positionMs: Long,
-                                        autoPlay: Boolean, ticket: Long,
+                                        autoPlay: Boolean, ticket: Long, origin: PlayCommandOrigin,
                                         feedback: ((UI9SelectionPlaybackReceipt) -> Unit)? = null,
                                         observationAuthority: (() -> Boolean)? = null,
                                         authorityCurrent: () -> Boolean): Boolean {
@@ -860,7 +862,9 @@ class AudioController(
             }
             var playbackProof: (() -> Boolean)? = null
             val receiveProof: ((() -> Boolean) -> Unit)? = if (feedback == null) null else { proof -> playbackProof = proof }
-            val installed = UI9LocalQueueTransport.submit(entries, index, positionMs, autoPlay, reservation, receiveProof, ::current)
+            val installed = UI9LocalQueueTransport.submit(
+                entries, index, positionMs, autoPlay, reservation, origin, receiveProof, ::current,
+            )
             if (!installed && current()) reportSelectionRejection()
             if (installed && current()) {
                 UI9LocalDiagnostics.record(UI9DiagnosticEvent.SELECTION_INSTALLED)

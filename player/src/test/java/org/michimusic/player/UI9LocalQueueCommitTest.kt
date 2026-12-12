@@ -121,12 +121,26 @@ class UI9LocalQueueCommitTest {
         }
     }
 
-    @Test fun lostQueueMutationAuthorityBeforePrepareNeverPreparesOrPlays() {
+    @Test fun authorityLostAfterPauseNeverMutatesMediaItems() {
         val p = player()
         var preflights = 0
         assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, true,
             preflightMutation = { ++preflights <= 1 }, current = { true }))
         assertEquals(2, preflights)
+        verify(exactly = 1) { p.pause() }
+        verify(exactly = 0) {
+            p.setMediaItems(any<List<MediaItem>>(), any(), any())
+            p.prepare()
+            p.play()
+        }
+    }
+
+    @Test fun lostQueueMutationAuthorityBeforePrepareNeverPreparesOrPlays() {
+        val p = player()
+        var preflights = 0
+        assertFalse(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, true,
+            preflightMutation = { ++preflights <= 2 }, current = { true }))
+        assertEquals(3, preflights)
         verify { p.pause(); p.setMediaItems(resolved, 2, 0L) }
         verify(exactly = 0) { p.prepare(); p.play() }
     }
@@ -181,7 +195,29 @@ class UI9LocalQueueCommitTest {
             preflightMutation = { true },
             admitPlay = { LocalPlayAdmission.PlaybackHandled },
             onInterruption = {})
-        assertTrue(commit.submit(entries, 0, 0L, true, generation) { true })
+        assertTrue(commit.submit(
+            entries, 0, 0L, true, generation, PlayCommandOrigin.IN_APP_UI_BUTTON,
+        ) { true })
+        assertTrue(epoch.canResume())
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun recoveryPendingSubmitKeepsTheInstalledQueueAndNeverIssuesPlay() = runBlocking {
+        val p = player()
+        val epoch = UI9QueueRequestEpoch()
+        val generation = epoch.reserveLocalReplacement()
+        val provider = mockk<LibraryProvider>(relaxed = true)
+        coEvery { provider.ensureLoaded() } returns Unit
+        coEvery { provider.resolveForPlayback(any()) } returns resolved
+        coEvery { provider.revalidateForCommit(resolved, 0) } returns
+            UI9QueueCommitReceipt(resolved) { true }
+        val commit = UI9LocalQueueCommit(p, provider, epoch,
+            preflightMutation = { true },
+            admitPlay = { LocalPlayAdmission.RecoveryPending(1L) },
+            onInterruption = {})
+        assertTrue(commit.submit(
+            entries, 0, 0L, true, generation, PlayCommandOrigin.IN_APP_UI_BUTTON,
+        ) { true })
         assertTrue(epoch.canResume())
         verify(exactly = 0) { p.play() }
     }
@@ -388,7 +424,9 @@ class UI9LocalQueueCommitTest {
             admitPlay = { LocalPlayAdmission.Allowed },
             onInterruption = { interruptions++ })
         try {
-            commit.submit(entries, 0, 0L, false, generation) { true }
+            commit.submit(
+                entries, 0, 0L, false, generation, PlayCommandOrigin.IN_APP_UI_BUTTON,
+            ) { true }
         } catch (_: IllegalStateException) {
             // Resolution is intentionally stopped after the interruption point.
         }

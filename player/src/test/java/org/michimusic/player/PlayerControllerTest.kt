@@ -263,4 +263,36 @@ class PlayerControllerTest {
             playerCtrl.release()
         }
     }
+
+    @Test
+    fun `sensitive recovery refusal is rejected instead of reported as handled`() {
+        val mockUsb = io.mockk.mockk<UsbDacManager>(relaxed = true)
+        io.mockk.every { mockUsb.getAudioRouteObserver() } returns DefaultAudioRouteObserver()
+        io.mockk.every { mockUsb.preferredDeviceFlow } returns
+            kotlinx.coroutines.flow.MutableStateFlow<android.media.AudioDeviceInfo?>(null)
+        io.mockk.every { mockUsb.isRecoveryRequired } returns false
+        io.mockk.every { mockUsb.manualStallRouteGeneration } returns 0L
+
+        val playerCtrl = PlayerController(context = context, usbDacManager = mockUsb)
+        try {
+            val track = Track(
+                id = "m11-red",
+                title = "MW-UI9-11 RED",
+                filepath = "http://fake.url/m11-red.mp3",
+                duration = 10_000L,
+            )
+            playerCtrl.playQueue(listOf(track), 0)
+
+            io.mockk.every { mockUsb.isRecoveryRequired } returns true
+            io.mockk.every { mockUsb.speakerRecoveryPendingDeviceId } returns null
+            io.mockk.every { mockUsb.recoverToSpeakerAfterManualPlay() } returns false
+
+            assertEquals(
+                LocalPlayAdmission.Rejected,
+                playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON),
+            )
+        } finally {
+            playerCtrl.release()
+        }
+    }
 }

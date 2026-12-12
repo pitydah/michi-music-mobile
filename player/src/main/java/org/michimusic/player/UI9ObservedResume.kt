@@ -27,7 +27,8 @@ internal fun ui9ResumeObservedQueue(player: Player, entry: QueueEntry, index: In
     if (!current() || !ui9EngineOccurrenceMatches(player, entry, index, count) || !current()) return false
     when (admitPlay()) {
         LocalPlayAdmission.Allowed -> Unit
-        LocalPlayAdmission.PlaybackHandled -> return current() && player.playerError == null &&
+        LocalPlayAdmission.PlaybackHandled,
+        is LocalPlayAdmission.RecoveryPending -> return current() && player.playerError == null &&
             ui9EngineOccurrenceMatches(player, entry, index, count)
         LocalPlayAdmission.Rejected, LocalPlayAdmission.Revoked -> return false
     }

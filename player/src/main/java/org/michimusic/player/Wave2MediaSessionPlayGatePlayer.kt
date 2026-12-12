@@ -84,10 +84,17 @@ class Wave2MediaSessionPlayGatePlayer(
             !isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) return true
         // The MediaSession callback must not grant Play without the same UI9 queue
         // authority that UI9SessionPlayer enforces for ordinary controller commands.
-        // A null binding is only valid for isolated policy tests; the owning service
-        // binds both callbacks before publishing the session.
-        if (!(legacyPlayAdmission?.invoke() ?: true)) return true
-        if (legacyPlayCurrent?.invoke() == false) return true
+        // A composed session (UI9SessionPlayer) fails closed when either binding is
+        // missing. A direct gate remains usable only as an explicit isolated policy
+        // fixture, never as a production composed session.
+        if (exposed is Wave2SessionPlayerBinding) {
+            val admission = legacyPlayAdmission ?: return true
+            val current = legacyPlayCurrent ?: return true
+            if (!admission() || !current()) return true
+        } else {
+            if (!(legacyPlayAdmission?.invoke() ?: true)) return true
+            if (legacyPlayCurrent?.invoke() == false) return true
+        }
         val origin = if (notification) PlayCommandOrigin.NOTIFICATION_MEDIA_BUTTON
             else PlayCommandOrigin.WIRED_OR_BT_HEADSET_KEY
         // Execute within this callback, not via a later null-controller command.

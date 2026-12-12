@@ -48,8 +48,13 @@ internal class UI9ExternalQueueAuthority(
             !epoch.isCurrent(permit.generation) || !epoch.canResume()) return@synchronized false
         val expected = permit.before.take(from) + permit.added + permit.before.drop(to)
         if (expected.map { it.occurrence }.toSet().size != expected.size) return@synchronized false
+        val active = player.currentMediaItemIndex
         val committed = epoch.advance()
         edits.clear()
+        // Replacing or removing the active item is a transport interruption;
+        // an inert insertion before it is not. Proportional invalidation keeps
+        // a valid reproduction alive across harmless queue edits.
+        if (from < to && active in from until to) onInterruption()
         if (from == to) player.addMediaItems(from, permit.receipt.items)
         else player.replaceMediaItems(from, to, permit.receipt.items)
         epoch.isCurrent(committed) && vector(player) == expected

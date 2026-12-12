@@ -43,7 +43,9 @@ internal fun ui9InstallVerifiedQueue(
     if (!preflightMutation()) return false
     if (!current()) return false
     player.pause()
-    if (!current()) return false
+    // Pause is observable. Route/USB/HAL authority may be revoked between the
+    // preflight and the queue replacement, so ask again before mutating items.
+    if (!preflightMutation() || !current()) return false
     player.setMediaItems(resolved, index, positionMs)
     if (!current() || player.mediaItemCount != entries.size || player.currentMediaItemIndex != index ||
         ui9EngineVector(player) != expectedVector ||
@@ -62,7 +64,8 @@ internal fun ui9InstallVerifiedQueue(
         // a false result would leave the UI9 replacement epoch blocked forever.
         when (admitPlay()) {
             LocalPlayAdmission.Allowed -> Unit
-            LocalPlayAdmission.PlaybackHandled -> return current() && player.playerError == null &&
+            LocalPlayAdmission.PlaybackHandled,
+            is LocalPlayAdmission.RecoveryPending -> return current() && player.playerError == null &&
                 player.currentMediaItemIndex == index && ui9EngineVector(player) == expectedVector &&
                 player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } == expectedVector[index]
             LocalPlayAdmission.Rejected, LocalPlayAdmission.Revoked -> return false
@@ -372,7 +375,8 @@ internal class UI9LocalQueueCommit(
     }
 
     suspend fun submit(entries: List<QueueEntry>, index: Int, positionMs: Long, autoPlay: Boolean,
-                       generation: Long, onProof: ((() -> Boolean) -> Unit)? = null,
+                       generation: Long, origin: PlayCommandOrigin,
+                       onProof: ((() -> Boolean) -> Unit)? = null,
                        current: () -> Boolean): Boolean {
         if (android.os.Looper.myLooper() != player.applicationLooper || !current() || index !in entries.indices ||
             positionMs < 0 || !epoch.consumeLocalReplacement(generation)) return false
@@ -390,8 +394,8 @@ internal class UI9LocalQueueCommit(
         var installed = false
         epoch.publishIfCurrent(generation) {
             installed = ui9InstallVerifiedQueue(player, entries, receipt.items, index, positionMs, autoPlay,
-                preflightMutation = { preflightMutation(PlayCommandOrigin.IN_APP_UI_BUTTON) },
-                admitPlay = { admitPlay(PlayCommandOrigin.IN_APP_UI_BUTTON) },
+                preflightMutation = { preflightMutation(origin) },
+                admitPlay = { admitPlay(origin) },
                 current = {
                     ui9CommitStageAllowed(current, { epoch.isCurrent(generation) }, receipt::isCurrent)
                 })
@@ -517,13 +521,16 @@ internal object UI9LocalQueueTransport {
         return target.resumeCurrent(entry, index, count, origin) { endpoint === target && current() }
     }
     suspend fun submit(entries: List<QueueEntry>, index: Int, positionMs: Long, autoPlay: Boolean,
-                       reservation: Pair<UI9LocalQueueCommit, Long>, onProof: ((() -> Boolean) -> Unit)? = null,
+                       reservation: Pair<UI9LocalQueueCommit, Long>, origin: PlayCommandOrigin,
+                       onProof: ((() -> Boolean) -> Unit)? = null,
                        current: () -> Boolean): Boolean = withContext(Dispatchers.Main.immediate) {
         val target = endpoint ?: return@withContext false
         if (target !== reservation.first || target.selectionGeneration() != reservation.second) return@withContext false
         val guardedProof: ((() -> Boolean) -> Unit)? = onProof?.let { receive ->
             { proof -> receive { endpoint === target && proof() && endpoint === target } }
         }
-        target.submit(entries, index, positionMs, autoPlay, reservation.second, guardedProof) { endpoint === target && current() }
+        target.submit(entries, index, positionMs, autoPlay, reservation.second, origin, guardedProof) {
+            endpoint === target && current()
+        }
     }
 }

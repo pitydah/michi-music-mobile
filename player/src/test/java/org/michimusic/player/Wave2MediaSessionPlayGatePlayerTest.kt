@@ -138,6 +138,44 @@ class Wave2MediaSessionPlayGatePlayerTest {
         verify(exactly = 0) { f.delegate.play() }
     }
 
+    @Test fun composedSessionWithoutAuthorityBindingsFailsClosed() {
+        var recoveries = 0
+        val f = fixture(onPerformSensitivePlay = { recoveries++ })
+        // No legacyPlayAdmission / legacyPlayCurrent: a composed MediaSession
+        // must not fall back to an isolated gate policy that could start
+        // sensitive recovery without UI9 musical authority.
+
+        assertTrue(f.gate.onLegacyMediaKey(f.session, f.caller, f.event))
+
+        assertEquals(0, recoveries)
+        verify(exactly = 0) { f.delegate.play() }
+    }
+
+    @Test fun isolatedDirectGateKeepsItsExplicitTestPolicy() {
+        var recoveries = 0
+        val delegate = engine()
+        val gate = Wave2MediaSessionPlayGatePlayer(
+            delegate = delegate,
+            appPackageName = "org.michimusic.mobile",
+            isUsbRecoveryRequired = { true },
+            isLocalPhoneOwner = { true },
+            hasPendingHandoff = { false },
+            onAuthorizeSpeakerRecovery = { false },
+            onPerformSensitivePlay = { recoveries++ },
+        )
+        val session = mockk<MediaSession>(relaxed = true)
+        val caller = mockk<MediaSession.ControllerInfo>(relaxed = true)
+        every { session.player } returns gate
+        every { session.isMediaNotificationController(caller) } returns false
+        every { caller.isTrusted } returns true
+        every { caller.packageName } returns "android"
+        gate.sessionSupplier = { session }
+
+        assertTrue(gate.onLegacyMediaKey(session, caller,
+            KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY)))
+        assertEquals(1, recoveries)
+    }
+
     @Test fun untrustedPlayKeyNeverReachesAdmission() {
         var admissions = 0
         val f = fixture()

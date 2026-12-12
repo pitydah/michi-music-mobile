@@ -17,6 +17,12 @@ internal sealed interface LocalPlayAdmission {
     /** Another authority owns the Play/recovery transaction; the caller must not play or pause. */
     data object PlaybackHandled : LocalPlayAdmission
 
+    /**
+     * A real asynchronous recovery transaction owns the eventual Play.
+     * [transactionId] identifies it; the caller must not issue a second Play.
+     */
+    data class RecoveryPending(val transactionId: Long) : LocalPlayAdmission
+
     /** The controller, queue, route or session was revoked before dispatch. */
     data object Revoked : LocalPlayAdmission
 }
