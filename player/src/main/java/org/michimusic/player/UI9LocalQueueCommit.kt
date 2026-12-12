@@ -30,6 +30,7 @@ internal fun ui9InstallVerifiedQueue(
     index: Int, positionMs: Long, autoPlay: Boolean,
     preflightMutation: () -> Boolean = { true },
     admitPlay: () -> LocalPlayAdmission = { LocalPlayAdmission.Allowed },
+    onInstalled: () -> Unit = {},
     current: () -> Boolean,
 ): Boolean {
     if (!current() || index !in entries.indices || positionMs < 0 || resolved.size != entries.size ||
@@ -55,6 +56,7 @@ internal fun ui9InstallVerifiedQueue(
     if (player.playerError != null || !current() || player.currentMediaItemIndex != index ||
         player.mediaItemCount != entries.size || ui9EngineVector(player) != expectedVector ||
         player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } != expectedVector[index]) return false
+    onInstalled()
     if (!current()) return false
     if (autoPlay) {
         // Mega Wave route/USB/manual-stall authority is a separate admission from
@@ -374,12 +376,12 @@ internal class UI9LocalQueueCommit(
         }
     }
 
-    suspend fun submit(entries: List<QueueEntry>, index: Int, positionMs: Long, autoPlay: Boolean,
-                       generation: Long, origin: PlayCommandOrigin,
-                       onProof: ((() -> Boolean) -> Unit)? = null,
-                       current: () -> Boolean): Boolean {
+    suspend fun submitOutcome(entries: List<QueueEntry>, index: Int, positionMs: Long, autoPlay: Boolean,
+                              generation: Long, origin: PlayCommandOrigin,
+                              onProof: ((() -> Boolean) -> Unit)? = null,
+                              current: () -> Boolean): UI9InstallOutcome {
         if (android.os.Looper.myLooper() != player.applicationLooper || !current() || index !in entries.indices ||
-            positionMs < 0 || !epoch.consumeLocalReplacement(generation)) return false
+            positionMs < 0 || !epoch.consumeLocalReplacement(generation)) return UI9InstallOutcome.NotInstalled
         // A new explicit selection is an interruption: a manual-stall ticket
         // belongs to the previous transport intention, not to this queue.
         onInterruption()
@@ -389,39 +391,60 @@ internal class UI9LocalQueueCommit(
             val resolved = provider.resolveForPlayback(requests)
             if (!epoch.isCurrent(generation)) return@withContext null
             provider.revalidateForCommit(resolved, index)
-        } ?: return false
+        } ?: return UI9InstallOutcome.NotInstalled
         currentCoroutineContext().ensureActive()
-        var installed = false
+        var admission: LocalPlayAdmission = LocalPlayAdmission.Allowed
+        var sawInstalled = false
+        var confirmed = false
         epoch.publishIfCurrent(generation) {
-            installed = ui9InstallVerifiedQueue(player, entries, receipt.items, index, positionMs, autoPlay,
+            ui9InstallVerifiedQueue(player, entries, receipt.items, index, positionMs, autoPlay,
                 preflightMutation = { preflightMutation(origin) },
-                admitPlay = { admitPlay(origin) },
+                admitPlay = {
+                    admission = admitPlay(origin)
+                    admission
+                },
+                onInstalled = { sawInstalled = true },
                 current = {
                     ui9CommitStageAllowed(current, { epoch.isCurrent(generation) }, receipt::isCurrent)
                 })
-            if (!installed) return@publishIfCurrent
-            if (autoPlay) {
-                installed = epoch.confirmReplacement(generation) {
+            if (!sawInstalled) return@publishIfCurrent
+            confirmed = if (autoPlay) {
+                epoch.confirmReplacement(generation) {
                     ui9CommitStageAllowed(current, { epoch.isCurrent(generation) }, receipt::isCurrent) &&
                         ui9EngineVector(player) == ui9CommitIdentities(receipt.items) && player.playerError == null
                 }
             } else {
-                installed = ui9CommitStageAllowed(current, { epoch.isCurrent(generation) }, receipt::isCurrent)
+                val installed = ui9CommitStageAllowed(current, { epoch.isCurrent(generation) }, receipt::isCurrent)
                 if (installed) {
                     prepared = UI9PreparedHandoff(generation, entries.toList(), index, positionMs)
                     preparedReceipt = receipt
                 }
+                installed
             }
         }
-        if (installed && autoPlay && onProof != null && current() && epoch.isCurrent(generation)) {
+        if (confirmed && current() && epoch.isCurrent(generation) && autoPlay && onProof != null &&
+            admission == LocalPlayAdmission.Allowed) {
             val vector = ui9CommitIdentities(receipt.items)
             // Observation is optional and cannot turn an installed queue into a failed command.
             if (vector != null) try {
                 selectionPlaybackProof(vector, index, generation, receipt::isCurrent)?.let(onProof)
             } catch (_: Exception) { /* No effect without a valid proof. */ }
         }
-        return installed && current() && epoch.isCurrent(generation)
+        return if (confirmed && current() && epoch.isCurrent(generation)) {
+            UI9InstallOutcome.Installed(admission, autoPlay, !autoPlay)
+        } else UI9InstallOutcome.NotInstalled
     }
+
+    suspend fun submit(entries: List<QueueEntry>, index: Int, positionMs: Long, autoPlay: Boolean,
+                       generation: Long, origin: PlayCommandOrigin,
+                       onProof: ((() -> Boolean) -> Unit)? = null,
+                       current: () -> Boolean): Boolean =
+        when (val outcome = submitOutcome(entries, index, positionMs, autoPlay, generation, origin, onProof, current)) {
+            is UI9InstallOutcome.Installed -> outcome.installed &&
+                outcome.admission != LocalPlayAdmission.Rejected &&
+                outcome.admission != LocalPlayAdmission.Revoked
+            UI9InstallOutcome.NotInstalled -> false
+        }
 }
 
 /** Same-process endpoint, scoped to a live service. No queue, worker or retry persists here. */
