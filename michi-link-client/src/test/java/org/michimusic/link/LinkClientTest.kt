@@ -10,6 +10,7 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.serialization.kotlinx.json.json
@@ -1060,6 +1061,44 @@ class LinkClientTest {
 
         assertTrue(result.isSuccess)
         assertEquals(1, calls)
+        assertEquals("new-token", client.currentReceiverSessionToken)
+        client.close()
+    }
+
+    @Test
+    fun deletingAnOldTokenDoesNotSupersedeANewerPendingCreation() = runBlocking {
+        val createStarted = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val releaseCreate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val engine = MockEngine { request ->
+            if (request.method == HttpMethod.Post) {
+                createStarted.complete(Unit)
+                releaseCreate.await()
+                respond(
+                    """{"session_id":"s-new","session_token":"new-token","effective":{}}""",
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            } else {
+                respond("{}", HttpStatusCode.OK)
+            }
+        }
+        val client = LinkClient.createForTest(
+            baseUrl = "http://127.0.0.1:53318",
+            deviceToken = "tok",
+            httpClient = jsonClient(engine),
+        )
+        client.installReceiverSessionTokenForTest("old-token")
+
+        val creation = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).async {
+            client.createReceiverLiteSessionOwned(org.michimusic.link.dto.ReceiverSessionCreateRequest()) { true }
+        }
+        createStarted.await()
+        val deleted = client.deleteReceiverLiteSession("old-token")
+        assertTrue(deleted.isSuccess)
+        releaseCreate.complete(Unit)
+        val created = creation.await()
+
+        assertTrue(created.isSuccess)
         assertEquals("new-token", client.currentReceiverSessionToken)
         client.close()
     }

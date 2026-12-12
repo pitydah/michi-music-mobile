@@ -342,6 +342,7 @@ class PlayerController(
     private val manualStallRetryGate = ManualStallRetryGate().also(Wave2ManualStallUiHint::attach)
     private var manualStallRetryInProgress = false
     private val manualStallCancellationGeneration = AtomicLong(0L)
+    private val sensitiveRecoveryTransaction = AtomicLong(0L)
 
     init {
         player.addListener(object : Player.Listener {
@@ -1944,6 +1945,72 @@ class PlayerController(
     internal fun requiresSensitivePlayAuthorization(): Boolean = usbResumeInProgress || exclusiveLabTransition || halQualificationBlocked() || exclusiveLabRevoked() || speakerRecoveryRearming || sensitiveResumeRequiresGesture ||
         usbDacManager?.isRecoveryRequired == true || usbDacManager?.speakerRecoveryPendingDeviceId != null
 
+    /**
+     * Non-consuming authority check before a local queue mutation.
+     *
+     * A queue install is not audible by itself, but it must still never replace the
+     * engine queue after the output authority moved away from this local phone or a
+     * pending handoff revoked local intent. Sensitive recovery additionally requires
+     * an explicit human origin; the one-shot lease is consumed only by the final
+     * [admitLocalPlay], never by this preflight.
+     */
+    internal fun preflightLocalQueueMutation(origin: PlayCommandOrigin): Boolean {
+        if (controllerReleased) return false
+        val owner = PlayerDependencies.outputAuthority.value
+        val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
+        return localQueueMutationAdmitted(
+            origin = origin,
+            ownerIsLocal = owner.isLocal,
+            ownerEndpointId = owner.endpointId,
+            intentLocalAllowed = intent.localAllowed,
+            intentPending = intent.pending,
+            sensitiveRoute = requiresSensitivePlayAuthorization(),
+        )
+    }
+
+    /**
+     * One admission for local UI9 queue playback and direct engine resumes.
+     *
+     * MediaSession commands pass through [Wave2MediaSessionPlayGatePlayer]; local
+     * UI9 commands reach ExoPlayer directly and therefore need this same Mega Wave
+     * route/USB/manual-stall authority before any Play. A false result never means
+     * "pause": sensitive recovery or a one-shot manual-stall retry may own the
+     * final Play, and the caller must not overwrite it.
+     */
+    internal fun admitLocalPlay(origin: PlayCommandOrigin): LocalPlayAdmission {
+        if (controllerReleased) return LocalPlayAdmission.Revoked
+        val owner = PlayerDependencies.outputAuthority.value
+        val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
+        if (!owner.isLocal || owner.endpointId != "local_phone" ||
+            !intent.localAllowed || intent.pending || player.mediaItemCount <= 0) {
+            return LocalPlayAdmission.Rejected
+        }
+        if (requiresSensitivePlayAuthorization()) {
+            // playFromUserGesture arms this lease only after its explicit recovery
+            // transaction. Automatic callbacks and unknown controllers must never
+            // borrow a gesture that never happened.
+            if (originMayConsumeSensitivePlayLease(origin) &&
+                Wave2InAppManualPlayLease.consume(android.os.SystemClock.elapsedRealtime())) {
+                return LocalPlayAdmission.Allowed
+            }
+            // Production recovery owns the final Play (or its rejection). The
+            // caller must not issue another Play, even when this transaction declines.
+            return when (val outcome = onAuthorizedSensitivePlayResult(origin)) {
+                SensitivePlayOutcome.Dispatched,
+                SensitivePlayOutcome.Handled -> LocalPlayAdmission.PlaybackHandled
+                SensitivePlayOutcome.Rejected -> LocalPlayAdmission.Rejected
+                SensitivePlayOutcome.Revoked -> LocalPlayAdmission.Revoked
+                is SensitivePlayOutcome.RecoveryPending ->
+                    LocalPlayAdmission.RecoveryPending(outcome.transactionId)
+            }
+        }
+        return when (onAuthorizedManualStallPlay(origin)) {
+            ManualStallPlayOutcome.NO_TICKET -> LocalPlayAdmission.Allowed
+            ManualStallPlayOutcome.RETRY_SUCCEEDED -> LocalPlayAdmission.PlaybackHandled
+            ManualStallPlayOutcome.RETRY_REJECTED -> LocalPlayAdmission.Rejected
+        }
+    }
+
     /** MediaSession Pause fence. A repeated pause or any unrelated invalidation
      * cancels a pending rebuild. Never preserve admission or volume receipts. */
     internal fun onUsbPlaybackPauseCommand() {
@@ -1996,14 +2063,18 @@ class PlayerController(
     }
 
     /** Called exclusively from the origin-checked MediaSession Play command. */
-    private fun resumeUsbAfterControlledPause(origin: PlayCommandOrigin, previous: org.michimusic.player.wave2.Wave2UsbLabEntry) {
-        if (usbResumeInProgress || usbResumeAfterPauseEntry !== previous || previous.allowImplicitFeedbackCapture) return
+    private fun resumeUsbAfterControlledPause(
+        origin: PlayCommandOrigin,
+        previous: org.michimusic.player.wave2.Wave2UsbLabEntry,
+    ): Long? {
+        if (usbResumeInProgress || usbResumeAfterPauseEntry !== previous || previous.allowImplicitFeedbackCapture) return null
         if (usbResumeAfterSeekTarget?.let { it != player.currentPosition } == true) {
             usbResumeAfterPauseEntry = null
             usbResumeAfterSeekTarget = null
-            return
+            return null
         }
-        val anchor = captureUsbReentryAnchor(previous) ?: return
+        val anchor = captureUsbReentryAnchor(previous) ?: return null
+        val transaction = sensitiveRecoveryTransaction.incrementAndGet()
         usbResumeAfterPauseEntry = null // one-shot; no automatic retries or focus resume
         usbResumeAfterSeekTarget = null
         usbResumeInProgress = true
@@ -2034,39 +2105,53 @@ class PlayerController(
                 usbResumeInProgress = false
             }
         }
+        return transaction
     }
 
     internal fun onAuthorizedSensitivePlay(origin: PlayCommandOrigin) {
-        val manager = usbDacManager ?: return
+        onAuthorizedSensitivePlayResult(origin)
+    }
+
+    internal fun onAuthorizedSensitivePlayResult(origin: PlayCommandOrigin): SensitivePlayOutcome {
+        val manager = usbDacManager ?: return SensitivePlayOutcome.Rejected
         val owner = PlayerDependencies.outputAuthority.value
         val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
-        if (controllerReleased || halQualificationBlocked() || speakerRecoveryRearming || player.mediaItemCount <= 0 || !intent.localAllowed ||
+        if (controllerReleased) return SensitivePlayOutcome.Revoked
+        if (halQualificationBlocked() || speakerRecoveryRearming || player.mediaItemCount <= 0 || !intent.localAllowed ||
             !UsbHotplugMediaSessionPlayPolicy.authorizesSpeakerRecoveryAfterUsbDetach(
-                origin, owner.isLocal && owner.endpointId == "local_phone", intent.pending)) return
+                origin, owner.isLocal && owner.endpointId == "local_phone", intent.pending)) {
+            return SensitivePlayOutcome.Rejected
+        }
         if (usbAlbumContinuation?.pendingBoundary() != null) {
             invalidateManualStallTicket()
-            return
+            return SensitivePlayOutcome.Rejected
         }
-        if (usbResumeInProgress || exclusiveLabTransition) return
+        if (usbResumeInProgress || exclusiveLabTransition) return SensitivePlayOutcome.Handled
         val expectedUsbEntry = usbLabEntry
         if (exclusiveLabRevoked()) {
             if (expectedUsbEntry != null && tier2LabEntry == null && !manager.isRecoveryRequired &&
-                manager.speakerRecoveryPendingDeviceId == null) resumeUsbAfterControlledPause(origin, expectedUsbEntry)
-            return // never route this request to AudioTrack or the speaker
+                manager.speakerRecoveryPendingDeviceId == null) {
+                val transaction = resumeUsbAfterControlledPause(origin, expectedUsbEntry)
+                    ?: return SensitivePlayOutcome.Rejected
+                return SensitivePlayOutcome.RecoveryPending(transaction)
+            }
+            return SensitivePlayOutcome.Rejected // never route this request to AudioTrack or the speaker
         }
         if (expectedUsbEntry != null && (!usbLabInstalled || !usbLabCurrent() || manager.isRecoveryRequired ||
-            manager.speakerRecoveryPendingDeviceId != null)) return
+            manager.speakerRecoveryPendingDeviceId != null)) return SensitivePlayOutcome.Revoked
         // Claim the single transaction before the manager can emit route callbacks.
         speakerRecoveryRearming = true
         try {
-            if (manager.isRecoveryRequired && !manager.recoverToSpeakerAfterManualPlay()) return
+            if (manager.isRecoveryRequired && !manager.recoverToSpeakerAfterManualPlay()) {
+                return SensitivePlayOutcome.Rejected
+            }
             val pendingSpeaker = manager.speakerRecoveryPendingDeviceId
             if (pendingSpeaker == null) {
                 // Focus/noisy recovery on the existing route: fresh Play, never focus-gain autoplay.
-                if (!sensitiveResumeRequiresGesture) return
+                if (!sensitiveResumeRequiresGesture) return SensitivePlayOutcome.Rejected
                 val cancellation = manualStallCancellationGeneration.get()
                 val route = manager.manualStallRouteGeneration
-                val occurrence = captureStallOccurrence() ?: return
+                val occurrence = captureStallOccurrence() ?: return SensitivePlayOutcome.Rejected
                 fun current() = !controllerReleased && !manager.isRecoveryRequired &&
                     usbLabEntry === expectedUsbEntry && (expectedUsbEntry == null ||
                         (usbLabCurrent() && player.pauseAtEndOfMediaItems && captureUsbRendererPeriodUid() != null)) &&
@@ -2075,24 +2160,34 @@ class PlayerController(
                     org.michimusic.core.intelligence.MichiPlaybackIntentFence.permits(intent.generation)
                 try {
                     if (player.playWhenReady) player.pause()
-                    if (!current()) return
+                    if (!current()) return SensitivePlayOutcome.Revoked
                     expectedUsbEntry?.let { armUsbAlbumContinuation(it) }
-                    if (!current()) { cancelUsbAlbumContinuation(); player.pause(); return }
+                    if (!current()) {
+                        cancelUsbAlbumContinuation()
+                        player.pause()
+                        return SensitivePlayOutcome.Revoked
+                    }
                     if (UsbHotplugResumePolicy.needsPrepare(player.playbackState, player.mediaItemCount)) player.prepare()
-                    if (!current() || player.playWhenReady) { cancelUsbAlbumContinuation(); player.pause(); return }
+                    if (!current() || player.playWhenReady) {
+                        cancelUsbAlbumContinuation()
+                        player.pause()
+                        return SensitivePlayOutcome.Revoked
+                    }
                     sensitiveResumeRequiresGesture = false
                     player.play()
                     if (!current() || sensitiveResumeRequiresGesture) {
                         cancelUsbAlbumContinuation()
                         sensitiveResumeRequiresGesture = true
                         player.pause()
+                        return SensitivePlayOutcome.Revoked
                     }
+                    return SensitivePlayOutcome.Dispatched
                 } catch (error: RuntimeException) {
                     sensitiveResumeRequiresGesture = true
                     player.pause()
                     Log.w(TAG, "Sensitive route resume aborted", error)
+                    return SensitivePlayOutcome.Revoked
                 }
-                return
             }
             // A PLAY request after USB detach is the only entry point. Never
             // re-arm a stale AudioTrack on an automatic route/focus callback.
@@ -2100,7 +2195,7 @@ class PlayerController(
             if (!UsbHotplugResumePolicy.nativeSpeakerMatches(pendingSpeaker, native?.id, native?.type)) {
                 manager.failSpeakerRecovery()
                 player.pause()
-                return
+                return SensitivePlayOutcome.Rejected
             }
             try {
                 val queueEpoch = queueGeneration.get()
@@ -2156,7 +2251,7 @@ class PlayerController(
                 if (!recovered) {
                     manager.failSpeakerRecovery()
                     player.pause()
-                    return
+                    return SensitivePlayOutcome.Rejected
                 }
                 // Acknowledges the preference REQUEST only. Actual routing must
                 // still be verified from the new AudioTrack route observer.
@@ -2197,7 +2292,7 @@ class PlayerController(
                 if (player.playWhenReady || !resumeStillAuthorized()) {
                     manager.failSpeakerRecovery()
                     player.pause()
-                    return
+                    return SensitivePlayOutcome.Revoked
                 }
                 // Only this already-authorized explicit gesture may arm playback.
                 sensitiveResumeRequiresGesture = false
@@ -2205,21 +2300,25 @@ class PlayerController(
                 if (sensitiveResumeRequiresGesture || !resumeStillAuthorized()) {
                     manager.failSpeakerRecovery()
                     player.pause()
-                    return
+                    return SensitivePlayOutcome.Revoked
                 }
+                return SensitivePlayOutcome.Dispatched
             } catch (error: RuntimeException) {
                 Log.w(TAG, "USB: no se pudo reconstruir AudioTrack en altavoz", error)
                 manager.failSpeakerRecovery()
                 player.pause()
+                return SensitivePlayOutcome.Revoked
             }
         } catch (error: RuntimeException) {
             sensitiveResumeRequiresGesture = true
             manager.failSpeakerRecovery()
             player.pause()
             Log.w(TAG, "Sensitive route authorization aborted", error)
+            return SensitivePlayOutcome.Revoked
         } finally {
             speakerRecoveryRearming = false
         }
+        return SensitivePlayOutcome.Rejected
     }
 
     /** Preserve Media3's normal AudioFocus manager. USB/recovery sessions fail closed on loss. */
@@ -2476,6 +2575,9 @@ class PlayerController(
 
     fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
         if (startIndex !in tracks.indices) return
+        // A new queue selection retires any one-shot recovery context from the
+        // previous transport intention before the engine is touched.
+        invalidateManualStallTicket()
         val generation = nextQueueGeneration()
         val entries = tracks.mapIndexed { idx, t -> org.michimusic.core.models.QueueEntry(track = t, position = idx) }
         val mediaItems = tracks.mapIndexed { index, track ->
@@ -2488,9 +2590,14 @@ class PlayerController(
         }
         installingEntries = entries
         try {
-            if (ui9InstallVerifiedQueue(player, entries, mediaItems, startIndex, 0L, true) {
-                    queueGeneration.get() == generation
-                }) enrichArtworkWindow(tracks, startIndex, generation)
+            if (ui9InstallVerifiedQueue(player, entries, mediaItems, startIndex, 0L, true,
+                    preflightMutation = {
+                        preflightLocalQueueMutation(PlayCommandOrigin.IN_APP_UI_BUTTON)
+                    },
+                    admitPlay = { admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON) },
+                    current = { queueGeneration.get() == generation })) {
+                enrichArtworkWindow(tracks, startIndex, generation)
+            }
         } finally {
             if (installingEntries === entries) installingEntries = emptyList()
             reconcilePlayerTimeline()
@@ -2522,6 +2629,9 @@ class PlayerController(
             cueText, verifiedLocalFiles, startIndex,
             exactNativeFlac = Wave2CueExactMediaSourceFactory.enabled(),
         ) ?: return false
+        // A verified CUE selection is a new transport intention; it must not
+        // inherit a manual-stall ticket from the previous queue.
+        invalidateManualStallTicket()
         val generation = nextQueueGeneration()
         player.setMediaItems(projected.items, startIndex, 0L)
         enrichArtworkWindow(projected.tracks, startIndex, generation)

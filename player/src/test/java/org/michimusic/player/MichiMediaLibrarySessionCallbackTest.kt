@@ -1,9 +1,13 @@
 package org.michimusic.player
 
+import android.content.Intent
+import android.view.KeyEvent
 import androidx.media3.common.MediaItem
 import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
@@ -234,5 +238,84 @@ class MichiMediaLibrarySessionCallbackTest {
         val result = future.get()
         assertEquals(1, result.size)
         assertEquals("song/local_999", result.single().mediaId)
+    }
+
+    @Test
+    @Config(sdk = [32])
+    fun `wrapped session resolves the declared gate for a legacy media key`() {
+        val gate = mockk<Wave2MediaSessionPlayGatePlayer>(relaxed = true)
+        val wrapper = mockk<UI9SessionPlayer>(relaxed = true)
+        every { wrapper.boundGate } returns gate
+        val session = mockk<MediaSession>(relaxed = true)
+        every { session.player } returns wrapper
+        val controller = mockk<MediaSession.ControllerInfo>(relaxed = true)
+        val key = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY)
+        every { gate.onLegacyMediaKey(session, controller, key) } returns true
+        val callback = MichiMediaLibrarySessionCallback(
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+        )
+
+        val handled = callback.onMediaButtonEvent(
+            session,
+            controller,
+            Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, key),
+        )
+
+        assertTrue(handled)
+        verify(exactly = 1) { gate.onLegacyMediaKey(session, controller, key) }
+    }
+
+    @Test
+    @Config(sdk = [31])
+    fun `legacy media key gate is active on API 31`() {
+        val gate = mockk<Wave2MediaSessionPlayGatePlayer>(relaxed = true)
+        val wrapper = mockk<UI9SessionPlayer>(relaxed = true)
+        every { wrapper.boundGate } returns gate
+        val session = mockk<MediaSession>(relaxed = true)
+        every { session.player } returns wrapper
+        val controller = mockk<MediaSession.ControllerInfo>(relaxed = true)
+        val key = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+        every { gate.onLegacyMediaKey(session, controller, key) } returns true
+        val callback = MichiMediaLibrarySessionCallback(
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+        )
+
+        assertTrue(callback.onMediaButtonEvent(
+            session, controller, Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, key),
+        ))
+        verify(exactly = 1) { gate.onLegacyMediaKey(session, controller, key) }
+    }
+
+    @Test
+    @Config(sdk = [33])
+    fun `API 33 delegates media button events to MediaSession instead of the legacy gate`() {
+        val gate = mockk<Wave2MediaSessionPlayGatePlayer>(relaxed = true)
+        val wrapper = mockk<UI9SessionPlayer>(relaxed = true)
+        every { wrapper.boundGate } returns gate
+        val session = mockk<MediaSession>(relaxed = true)
+        every { session.player } returns wrapper
+        val controller = mockk<MediaSession.ControllerInfo>(relaxed = true)
+        val key = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY)
+        val callback = MichiMediaLibrarySessionCallback(
+            mockk(relaxed = true),
+            mockk(relaxed = true),
+        )
+
+        org.junit.Assert.assertFalse(callback.onMediaButtonEvent(
+            session, controller, Intent(Intent.ACTION_MEDIA_BUTTON).putExtra(Intent.EXTRA_KEY_EVENT, key),
+        ))
+        verify(exactly = 0) { gate.onLegacyMediaKey(any(), any(), any()) }
+    }
+
+    @Test
+    fun `legacy media key API matrix is limited to Android 12 and 12L`() {
+        org.junit.Assert.assertFalse(handlesLegacyMediaKeyApi(30))
+        assertTrue(handlesLegacyMediaKeyApi(31))
+        assertTrue(handlesLegacyMediaKeyApi(32))
+        org.junit.Assert.assertFalse(handlesLegacyMediaKeyApi(33))
+        org.junit.Assert.assertFalse(handlesLegacyMediaKeyApi(35))
+        org.junit.Assert.assertFalse(handlesLegacyMediaKeyApi(36))
     }
 }

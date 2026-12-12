@@ -282,6 +282,48 @@ class UI9VersionedQueueWireTest {
         assertTrue("A malformed queue current_index must fail closed", result.isFailure)
     }
 
+    @Test fun everyMalformedModernQueueVersionFailsClosed() = runTest {
+        val bodies = listOf(
+            "7.5", "true", "[]", "{}", "\"7\"", "-1", "9223372036854775808",
+        )
+        bodies.forEach { version ->
+            val c = client(MockEngine { _ ->
+                respond(
+                    """{"queue_id":"queue","server_boot_id":"boot","queue_version":$version,"items":[{"id":"item-0","track_id":"song-0","position":0}],"current_index":0}""",
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            })
+            assertTrue("queue_version=$version must fail closed", c.getQueue().isFailure)
+            c.close()
+        }
+    }
+
+    @Test fun contradictoryQueueIndexNeverProducesARevisionOrLegacyAuthorization() = runTest {
+        val bodies = listOf(
+            """{"queue_id":"queue","server_boot_id":"boot","queue_version":1,"items":[{"id":"item-0","track_id":"song-0","position":0}],"current_index":-2}""",
+            """{"queue_id":"queue","server_boot_id":"boot","queue_version":1,"items":[{"id":"item-0","track_id":"song-0","position":0}],"current_index":9}""",
+            """{"queue_id":"queue","server_boot_id":"boot","queue_version":1,"items":[{"id":"item-0","track_id":"song-0","position":0}],"current_index":1.5}""",
+            """{"queue_id":"queue","server_boot_id":"boot","queue_version":1,"items":[{"id":"item-0","track_id":"song-0","position":0}],"current_index":true}""",
+        )
+        bodies.forEach { body ->
+            val c = client(MockEngine { _ ->
+                respond(body, HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()))
+            })
+            val result = c.getQueue()
+            val malformedType = "1.5" in body || "true" in body
+            if (malformedType) {
+                assertTrue("malformed current_index must fail closed", result.isFailure)
+            } else {
+                val queue = result.getOrThrow()
+                assertNull("contradictory queue index cannot authorize a revision", queue.ui9Revision)
+                assertEquals(listOf("item-0"), queue.itemIds)
+            }
+            c.close()
+        }
+    }
+
     @Test fun explicitHostPlayUsesCanonicalTrackAndPositionNotLegacyCommand() = runTest {
         val c = client(MockEngine { request ->
             assertEquals(HttpMethod.Post, request.method)

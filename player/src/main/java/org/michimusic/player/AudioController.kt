@@ -277,7 +277,15 @@ class AudioController(
         ensureConnected()
         Log.d(TAG, "play requested")
         val ctrl = mediaController ?: return
-        resumeObserved(ctrl)
+        resumeObserved(ctrl, PlayCommandOrigin.IN_APP_UI_BUTTON) { true }
+    }
+
+    /** Resume without claiming a human gesture; sensitive recovery remains locked. */
+    fun resumeAutomatically(): Boolean {
+        if (pendingSelection != null || !resumeFence.allowed || pendingCueCommit != null) return false
+        ensureConnected()
+        val ctrl = mediaController ?: return false
+        return resumeObserved(ctrl, PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK) { true }
     }
 
     /** UI toggle uses current MediaController intent, not a delayed isPlaying snapshot. */
@@ -302,7 +310,7 @@ class AudioController(
         if (pendingSelection != null || !resumeFence.allowed || !current()) return false
         ensureConnected()
         val ctrl = mediaController ?: return false
-        return resumeObserved(ctrl) {
+        return resumeObserved(ctrl, PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK) {
             current() && (expectedOccurrence == null ||
                 _state.value.let { it.queueEntries.getOrNull(it.queueIndex)?.entryId } == expectedOccurrence)
         }
@@ -383,7 +391,9 @@ class AudioController(
         return try {
             // Only this dedicated UI path proves an in-app human gesture to MediaSession.
             Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
-            val accepted = resumeObserved(ctrl) { current() && PlayerDependencies.outputAuthority.value == owner }
+            val accepted = resumeObserved(ctrl, PlayCommandOrigin.IN_APP_UI_BUTTON) {
+                current() && PlayerDependencies.outputAuthority.value == owner
+            }
             if (!accepted) Wave2InAppManualPlayLease.invalidate()
             if (!accepted && manager?.recoveredSpeakerDeviceId != null) manager.failSpeakerRecovery()
             accepted
@@ -568,14 +578,16 @@ class AudioController(
         setSleepTimer(0L)
     }
 
-    private fun resumeObserved(ctrl: MediaController, current: () -> Boolean = { true }): Boolean {
+    private fun resumeObserved(ctrl: MediaController,
+        origin: PlayCommandOrigin,
+        current: () -> Boolean): Boolean {
         val snapshot = _state.value
         val index = snapshot.queueIndex
         val entry = snapshot.queueEntries.getOrNull(index) ?: return false
         if (ctrl.currentMediaItemIndex != index || ctrl.mediaItemCount != snapshot.queueEntries.size ||
             ctrl.currentMediaItem?.let { ui9EntryMatches(entry, it) } != true) return false
         val authority = PlayerDependencies.outputAuthority.value
-        return UI9LocalQueueTransport.resumeCurrent(entry, index, snapshot.queueEntries.size) {
+        return UI9LocalQueueTransport.resumeCurrent(entry, index, snapshot.queueEntries.size, origin) {
             resumeFence.allowed && pendingSelection == null && current() && PlayerDependencies.outputAuthority.value == authority
         }
     }
@@ -629,7 +641,7 @@ class AudioController(
         val authority = PlayerDependencies.outputAuthority.value
         val ticket = beginSelection()
         selectionJob = scope.launch(Dispatchers.Main.immediate) {
-            submitSelection(snapshot, startIndex, 0L, true, ticket, feedback) {
+            submitSelection(snapshot, startIndex, 0L, true, ticket, PlayCommandOrigin.IN_APP_UI_BUTTON, feedback) {
                 PlayerDependencies.outputAuthority.value == authority
             }
         }
@@ -717,7 +729,7 @@ class AudioController(
         if (startIndex !in tracks.indices || !authorityCurrent()) return@withContext false
         val authority = PlayerDependencies.outputAuthority.value
         val ticket = beginSelection()
-        submitSelection(tracks.toList(), startIndex, 0L, true, ticket, feedback) {
+        submitSelection(tracks.toList(), startIndex, 0L, true, ticket, PlayCommandOrigin.IN_APP_UI_BUTTON, feedback) {
             authorityCurrent() && PlayerDependencies.outputAuthority.value == authority
         }
     }
@@ -782,7 +794,8 @@ class AudioController(
                     return@withContext false
                 }
                 // No suspension before service submit: it now owns its own replacement generation.
-                submitSelection(result.tracks, result.index, 0L, true, ticket, feedback,
+                submitSelection(result.tracks, result.index, 0L, true, ticket,
+                    PlayCommandOrigin.IN_APP_UI_BUTTON, feedback,
                     { authorityCurrent() && PlayerDependencies.outputAuthority.value == authority }, ::current)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
@@ -804,7 +817,8 @@ class AudioController(
                                        authorityCurrent: () -> Boolean): Boolean = withContext(Dispatchers.Main.immediate) {
         if (startIndex !in tracks.indices || positionMs < 0 || !authorityCurrent()) return@withContext false
         val ticket = beginSelection()
-        submitSelection(tracks.toList(), startIndex, positionMs, false, ticket, null, authorityCurrent = authorityCurrent)
+        submitSelection(tracks.toList(), startIndex, positionMs, false, ticket,
+            PlayCommandOrigin.IN_APP_UI_BUTTON, null, authorityCurrent = authorityCurrent)
     }
 
     /** Do not reacquire a replaced service or a newer selection after suspension. */
@@ -821,7 +835,7 @@ class AudioController(
     }
 
     private suspend fun submitSelection(tracks: List<Track>, index: Int, positionMs: Long,
-                                        autoPlay: Boolean, ticket: Long,
+                                        autoPlay: Boolean, ticket: Long, origin: PlayCommandOrigin,
                                         feedback: ((UI9SelectionPlaybackReceipt) -> Unit)? = null,
                                         observationAuthority: (() -> Boolean)? = null,
                                         authorityCurrent: () -> Boolean): Boolean {
@@ -848,7 +862,9 @@ class AudioController(
             }
             var playbackProof: (() -> Boolean)? = null
             val receiveProof: ((() -> Boolean) -> Unit)? = if (feedback == null) null else { proof -> playbackProof = proof }
-            val installed = UI9LocalQueueTransport.submit(entries, index, positionMs, autoPlay, reservation, receiveProof, ::current)
+            val installed = UI9LocalQueueTransport.submit(
+                entries, index, positionMs, autoPlay, reservation, origin, receiveProof, ::current,
+            )
             if (!installed && current()) reportSelectionRejection()
             if (installed && current()) {
                 UI9LocalDiagnostics.record(UI9DiagnosticEvent.SELECTION_INSTALLED)
@@ -907,7 +923,9 @@ class AudioController(
         preparedHandoffToken = null
         val ticket = selectionEpoch.current()
         fun current() = selectionEpoch.isCurrent(ticket) && authorityCurrent() && selectionEpoch.isCurrent(ticket)
-        val resumed = pendingSelection == null && UI9LocalQueueTransport.resumePrepared(token, ::current)
+        val resumed = pendingSelection == null && UI9LocalQueueTransport.resumePrepared(
+            token, PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK, ::current,
+        )
         if (!current()) return false
         if (resumed) resumeFence.complete(ticket)
         else reportSelectionRejection()

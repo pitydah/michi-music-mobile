@@ -21,8 +21,20 @@ internal fun ui9EngineOccurrenceMatches(player: Player, entry: QueueEntry, index
 
 @OptIn(UnstableApi::class)
 internal fun ui9ResumeObservedQueue(player: Player, entry: QueueEntry, index: Int, count: Int,
+                                    admitPlay: () -> LocalPlayAdmission =
+                                        { LocalPlayAdmission.Allowed },
                                     current: () -> Boolean): Boolean {
     if (!current() || !ui9EngineOccurrenceMatches(player, entry, index, count) || !current()) return false
+    when (admitPlay()) {
+        LocalPlayAdmission.Allowed -> Unit
+        LocalPlayAdmission.PlaybackHandled,
+        is LocalPlayAdmission.RecoveryPending -> return current() && player.playerError == null &&
+            ui9EngineOccurrenceMatches(player, entry, index, count)
+        LocalPlayAdmission.Rejected, LocalPlayAdmission.Revoked -> return false
+    }
+    // The admission may have executed recovery or changed the active occurrence.
+    if (!current() || player.playerError != null || player.playWhenReady ||
+        !ui9EngineOccurrenceMatches(player, entry, index, count) || !current()) return false
     player.play()
     return current() && player.playerError == null && ui9EngineOccurrenceMatches(player, entry, index, count)
     // Dispatch on service thread, not proof of audible playback.

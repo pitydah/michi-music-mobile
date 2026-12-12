@@ -1332,7 +1332,7 @@ class PlaybackSessionManager(
 
 
         if (resumePlayback && !deferPreparedResume) {
-            audioController?.play()
+            audioController?.resumeAutomatically()
         }
     }
 
@@ -1673,7 +1673,7 @@ class PlaybackSessionManager(
 
                     // If queue is populated and not playing, start local playback pipeline so PCM flows
                     if (audioController?.state?.value?.isPlaying == false && _sessionState.value.queue.isNotEmpty()) {
-                        audioController.play()
+                        audioController.resumeAutomatically()
                     }
 
                     isRemoteSelected = true
@@ -1945,7 +1945,7 @@ class PlaybackSessionManager(
                     attachRemote(target) { success, _ -> attached = success }
                     if (!attached && currentSessionEpoch == attachEpoch) receiptEpoch = attachEpoch
                     if (!attached || _sessionState.value.activeEndpoint.id != target.id) {
-                        if (origin.endpoint.isLocal && origin.isPlaying) audioController?.play()
+                        if (origin.endpoint.isLocal && origin.isPlaying) audioController?.resumeAutomatically()
                         onResult(false, "La cola se transfirió, pero no se pudo seleccionar ${target.name}")
                         return@launch
                     }
@@ -3559,6 +3559,9 @@ class PlaybackSessionManager(
                 return@launch
             }
             val playback = client.getPlaybackState().getOrNull()
+            // K50: the client/authority may change across the first suspension.
+            // Do not spend another request on a retired transport.
+            if (!ui9RemoteCommandClientCurrent(command, client)) return@launch
             val queue = client.getQueue().getOrNull()
             if (!ui9RemoteCommandClientCurrent(command, client)) return@launch
             withContext(Dispatchers.Main.immediate) {
@@ -5266,9 +5269,9 @@ class PlaybackSessionManager(
             val decoderOk = runCatching { decoderResume?.invoke() }.getOrNull() != false
             val canResume = wasPlaying && decoderOk && controller != null
             if (canResume) {
-                // Mega Wave resume path: the format flow already announced this track,
-                // so a fresh Play is the authorized resume and keeps the receiver active.
-                controller?.play()
+                // Mega Wave resume path: the format flow already announced this track.
+                // It is an automatic resume, never a human in-app gesture.
+                controller?.resumeAutomatically()
                 _sessionState.value = _sessionState.value.copy(statusMessage = "Formato de Michi Stream renegociado")
             } else {
                 // A new selection may already have started playback independently;

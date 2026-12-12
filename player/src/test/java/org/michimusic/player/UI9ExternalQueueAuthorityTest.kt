@@ -17,6 +17,7 @@ import org.robolectric.annotation.Config
 class UI9ExternalQueueAuthorityTest {
     private val a = ui9SelectionItems(ui9SelectionEntries(listOf(Track(id="a", title="A", filepath="content://ui9/a"))))
     private val b = ui9SelectionItems(ui9SelectionEntries(listOf(Track(id="b", title="B", filepath="content://ui9/b"))))
+    private val c = ui9SelectionItems(ui9SelectionEntries(listOf(Track(id="c", title="C", filepath="content://ui9/c"))))
     private fun engine(initial: List<MediaItem> = a): Player {
         val p = mockk<Player>(relaxed = true)
         var items = initial
@@ -31,6 +32,45 @@ class UI9ExternalQueueAuthorityTest {
         every { p.replaceMediaItems(any<Int>(), any<Int>(), any<List<MediaItem>>()) } answers { items = items.take(firstArg<Int>()) + thirdArg<List<MediaItem>>() + items.drop(secondArg<Int>()) }
         return p
     }
+    @Test fun verifiedExternalInstallInvalidatesManualStallBeforeEngineMutation() {
+        var interruptions = 0
+        val authority = UI9ExternalQueueAuthority(UI9QueueRequestEpoch(), onInterruption = { interruptions++ })
+        val p = engine()
+        assertTrue(authority.stage(authority.begin(), UI9QueueCommitReceipt(a) { true }, 0, 0L))
+        assertTrue(authority.install(p, a, 0, 0L))
+        assertEquals(1, interruptions)
+    }
+
+    @Test fun admittedExternalSeekInvalidatesManualStall() {
+        var interruptions = 0
+        val authority = UI9ExternalQueueAuthority(UI9QueueRequestEpoch(), onInterruption = { interruptions++ })
+        val p = engine()
+        assertTrue(authority.admitSeek(p, 0, 1_000L))
+        assertEquals(1, interruptions)
+    }
+
+    @Test fun replacingTheActiveOccurrenceInvalidatesManualStall() {
+        var interruptions = 0
+        val epoch = UI9QueueRequestEpoch()
+        val authority = UI9ExternalQueueAuthority(epoch, onInterruption = { interruptions++ })
+        val p = engine(a + b)
+        val before = ui9CommitIdentities(a + b)!!
+        assertTrue(authority.stageEdit(epoch.current(), UI9QueueCommitReceipt(c) { true }, before))
+        assertTrue(authority.edit(p, c, 0, 1))
+        assertEquals(1, interruptions)
+    }
+
+    @Test fun inertInsertionAfterTheActiveOccurrencePreservesRecoveryContext() {
+        var interruptions = 0
+        val epoch = UI9QueueRequestEpoch()
+        val authority = UI9ExternalQueueAuthority(epoch, onInterruption = { interruptions++ })
+        val p = engine(a + b)
+        val before = ui9CommitIdentities(a + b)!!
+        assertTrue(authority.stageEdit(epoch.current(), UI9QueueCommitReceipt(c) { true }, before))
+        assertTrue(authority.edit(p, c, 1, 1))
+        assertEquals(0, interruptions)
+    }
+
     @Test fun rejectedReplacementCannotResumeOldQueue() {
         val authority = UI9ExternalQueueAuthority(UI9QueueRequestEpoch())
         val p = engine()
