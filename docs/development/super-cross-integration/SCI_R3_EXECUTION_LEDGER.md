@@ -1,6 +1,6 @@
 # SCI-R3 execution ledger
 
-Status: **IN PROGRESS — local automated gates green; exact-HEAD CI not yet run**
+Status: **IN PROGRESS — local automated gates green; exact-HEAD CI 9/9 for `d8d8d950`**
 
 - Branch: `fix/sci-r1-unified-playback-authority`
 - Baseline: `88bb0d256b5ca584ebb203ccff2557b2c20fc811`

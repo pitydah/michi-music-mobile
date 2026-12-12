@@ -1,6 +1,6 @@
 # SCI-R3 final report
 
-Status: **LOCAL AUTOMATED GATES GREEN — EXACT-HEAD CI PENDING; TERMINAL CERTIFICATION NOT CLAIMED**
+Status: **AUTOMATED GATES GREEN — EXACT-HEAD CI 9/9; TERMINAL CERTIFICATION NOT CLAIMED**
 
 ## Git
 
@@ -23,6 +23,6 @@ Player suite 0153 PASS; broad player + app Normal/F-Droid 0156 PASS; lint + Andr
 
 ## Not complete
 
-Historical 75/44 classification, 78/92/170 traceability, >=100 adversarial scenarios, complete external-CUE semantics, API 31/32 instrumented execution and physical H20/D5 certification remain outstanding. Exact-HEAD CI for this tree has not run yet.
+Historical 75/44 classification, 78/92/170 traceability, >=100 adversarial scenarios, complete external-CUE semantics, API 31/32 instrumented execution and physical H20/D5 certification remain outstanding. Exact-HEAD CI for `d8d8d950` passed run `48917279437` 9/9 (Lint, both unit suites, Room, both builds, Instrumented API36, UI7, Quality Gate).
 
 `SCI_INTEGRATION_COMPLETE = FALSE`; `PHYSICAL_CERTIFICATION = PENDING`; `RELEASE_GO = NO-GO`.
