@@ -63,20 +63,21 @@
       "priority": "P0",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Persistir mandato, backlog, estado, evidencia y checkpoint reanudables.",
       "weight_block": "SCI-12",
       "implementation": [
         "docs/development/super-cross-integration/SCI_R3_MASTER_MANDATE.md"
       ],
       "evidence": [
-        "EV-INF-01"
+        "EV-INF-01",
+        "EV-INF-01-C"
       ],
       "verification": [
         "persistent mandate, backlog, evidence and checkpoint created and inspected"
       ],
       "blocker": null,
-      "next_action": "Evidencia registrada; revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia registrada en el HEAD vigente; reabrir si un cambio posterior toca estas rutas."
     },
     {
       "id": "INF-02",
@@ -107,7 +108,7 @@
       "priority": "P0",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Gate terminal independiente con pruebas de cierre inválido.",
       "weight_block": "SCI-12",
       "implementation": [
@@ -115,18 +116,13 @@
         "tools/tests/test_sci_r3_terminal_gate.py"
       ],
       "evidence": [
-        "EV-INF-03",
-        "EV-INF-03B",
-        "EV-INF-03C",
-        "EV-INF-03D",
-        "EV-INF-03E",
-        "EV-INF-03F"
+        "EV-INF-03-G"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_terminal_gate.py tools/tests/test_sci_r3_supervisor.py"
       ],
       "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "next_action": "Evidencia registrada en el HEAD vigente; reabrir si un cambio posterior toca estas rutas.",
       "reopen_reason": null
     },
     {
@@ -135,7 +131,7 @@
       "priority": "P0",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Supervisor externo reanudable con lock, backoff y detección de estancamiento.",
       "weight_block": "SCI-12",
       "implementation": [
@@ -143,18 +139,13 @@
         "tools/tests/test_sci_r3_supervisor.py"
       ],
       "evidence": [
-        "EV-INF-04",
-        "EV-INF-04B",
-        "EV-INF-04C",
-        "EV-INF-04D",
-        "EV-INF-04E",
-        "EV-INF-04F"
+        "EV-INF-04-G"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_terminal_gate.py tools/tests/test_sci_r3_supervisor.py"
       ],
       "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "next_action": "Evidencia registrada en el HEAD vigente; reabrir si un cambio posterior toca estas rutas.",
       "reopen_reason": null
     },
     {
@@ -3977,36 +3968,40 @@
       "id": "LOOP-10",
       "kind": "defect",
       "priority": "P0",
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "La espera de CI no puede ser un bucle sin candidato publicado, ni ignorar run fallido, presupuesto o interrupcion.",
       "weight_block": "SCI-12",
       "implementation": [
         "tools/sci_r3_supervisor.py",
         "tools/sci_r3_terminal_gate.py"
       ],
-      "evidence": [],
+      "evidence": [
+        "EV-LOOP-10"
+      ],
       "verification": [],
       "blocker": null,
-      "next_action": "Registrar evidencia de las transiciones ausente/pendiente/fallido/exitoso y del corte por presupuesto."
+      "next_action": "Evidencia registrada en el HEAD vigente; reabrir si un cambio posterior toca estas rutas."
     },
     {
       "id": "LOOP-11",
       "kind": "defect",
       "priority": "P0",
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Las tareas terminales INF-05/06/07 deben ser seleccionables por su contrato incumplido, no por la ausencia accidental de trabajo filtrado.",
       "weight_block": "SCI-12",
       "implementation": [
         "tools/sci_r3_supervisor.py"
       ],
-      "evidence": [],
+      "evidence": [
+        "EV-LOOP-11"
+      ],
       "verification": [],
       "blocker": null,
-      "next_action": "Registrar evidencia de seleccion de INF-05 sin escenarios pendientes y de tarea evitada que no cuenta como cerrada."
+      "next_action": "Evidencia registrada en el HEAD vigente; reabrir si un cambio posterior toca estas rutas."
     }
   ],
   "adaptations": {
