@@ -129,8 +129,62 @@ class GateTest(unittest.TestCase):
         finally:
             gate.verify_remote_ci = original
         self.assertTrue(result["computed_flags"]["SCI_SOFTWARE_INTEGRATION_COMPLETE"])
+        # Physical certification is pending in the fixture: the historical
+        # integration contract is not satisfied and must not be aliased.
+        self.assertFalse(result["computed_flags"]["SCI_INTEGRATION_COMPLETE"])
+        self.assertFalse(result["computed_flags"]["RELEASE_GO"])
+
+    def test_physical_certification_unlocks_integration_flag(self) -> None:
+        self._make_complete()
+        state = fixture.read_state(self.root)
+        state["flags"]["PHYSICAL_CERTIFICATION"] = "PASS"
+        fixture.write_state(self.root, state)
+        fixture.commit(self.root, "physical pass")
+        original = gate.verify_remote_ci
+        gate.verify_remote_ci = lambda root, record, tip: (True, "")
+        try:
+            result = evaluate(self.root, verify_ci=True)
+        finally:
+            gate.verify_remote_ci = original
+        self.assertTrue(result["computed_flags"]["SCI_SOFTWARE_INTEGRATION_COMPLETE"])
         self.assertTrue(result["computed_flags"]["SCI_INTEGRATION_COMPLETE"])
         self.assertFalse(result["computed_flags"]["RELEASE_GO"])
+
+    def test_release_evidence_plus_physical_allows_release_go(self) -> None:
+        self._make_complete()
+        state = fixture.read_state(self.root)
+        state["flags"]["PHYSICAL_CERTIFICATION"] = "PASS"
+        fixture.write_state(self.root, state)
+        code_sha = fixture.run(self.root, "git", "rev-parse", "HEAD")
+        evidence_path = self.root / "docs/development/super-cross-integration/SCI_R3_EVIDENCE.jsonl"
+        records = [json.loads(line) for line in evidence_path.read_text().splitlines() if line]
+        records.append({
+            "id": "E-RELEASE", "task_id": "INF-07", "kind": "release_gate", "sha": code_sha,
+            "command": "fixture release", "result": "PASS", "licenses": True, "sbom": True,
+            "signing": True, "distribution": True,
+            "created_at": "2026-12-12T00:00:00+00:00",
+        })
+        fixture.write_evidence(self.root, records)
+        fixture.commit(self.root, "release evidence")
+        original = gate.verify_remote_ci
+        gate.verify_remote_ci = lambda root, record, tip: (True, "")
+        try:
+            result = evaluate(self.root, verify_ci=True)
+        finally:
+            gate.verify_remote_ci = original
+        self.assertTrue(result["computed_flags"]["RELEASE_GO"], result["checks"])
+
+    def test_audit_scenario_needs_independent_audit_evidence(self) -> None:
+        self._make_complete()
+        matrix_path = self.root / "docs/development/super-cross-integration/SCI_R3_ADVERSARIAL_MATRIX.json"
+        matrix = json.loads(matrix_path.read_text())
+        row = matrix["scenarios"][0]
+        row["test"] = "AUDIT: fixture review"
+        # Bound evidence is a test record, not an independent audit.
+        matrix_path.write_text(json.dumps(matrix, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        fixture.commit(self.root, "audit label without audit evidence")
+        result = evaluate(self.root)
+        self.assertEqual(result["code"], 30, result["checks"])
 
     def test_unknown_criterion_identity_is_rejected(self) -> None:
         backlog = fixture.read_backlog(self.root)
@@ -266,7 +320,7 @@ class GateTest(unittest.TestCase):
             "G2_SEMANTIC_CERTIFICATION_VERIFIED": True,
             "G3_TERMINAL_RELEASE_GATE_VERIFIED": True,
             "SCI_SOFTWARE_INTEGRATION_COMPLETE": True,
-            "SCI_INTEGRATION_COMPLETE": True,
+            "SCI_INTEGRATION_COMPLETE": False,
             "RELEASE_GO": False,
             "SCI_R3_COMPLETE": True,
         }.items():

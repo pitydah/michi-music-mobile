@@ -69,3 +69,65 @@ python3 tools/sci_r3_supervisor.py --model deepseek/deepseek-flash
 
 The supervisor holds a lock, logs each iteration, detects stagnation, and never
 treats the model's prose or OpenCode's exit code as a terminal verdict.
+
+## Non-interactive execution contract (2026-12-13)
+
+`opencode run` cannot answer an `ask` rule: a permission request in a
+non-interactive child is auto-rejected and the turn ends asking the operator.
+Two mechanisms exist and neither is implicit:
+
+1. `.opencode/opencode.jsonc` in this worktree grants a narrow allow-list:
+   sprint scripts, unittest/pytest, `./gradlew`, git read/add/commit/apply,
+   `gh run view|list`, `ls`, `rg`. Everything else keeps the global policy.
+2. `--approve-noninteractive` adds `--auto` to the child. It approves every rule
+   that is not explicitly denied, so it is requested per invocation and recorded
+   in `.sci-r3/state.json` (`mode`) and in `iteration-NNNN.meta.json`.
+
+Canonical command once the owner authorizes a real sprint:
+
+```bash
+python3 tools/sci_r3_supervisor.py \
+  --opencode-bin /home/cristian/.opencode/bin/opencode \
+  --model deepseek/deepseek-flash \
+  --agent build \
+  --approve-noninteractive \
+  --max-iterations 0
+```
+
+`JAVA_HOME` and `ANDROID_HOME` are injected only into the child when the
+directories exist (`--java-home`, `--android-home`); the default JDK 21 is the
+Gradle-provisioned `/home/cristian/.gradle/jdks/jetbrains_s_r_o_-21-amd64-linux.2`.
+
+Exit codes: `0` COMPLETE, `10` budget/stagnation pause, `11` PAUSED_PERMISSION,
+`20` blocked or external pause, `30` integrity error, `3` lock held,
+`130` interrupted.
+
+`--max-iterations` now counts iterations started by the current invocation; the
+historical `iteration` counter is preserved separately.
+
+## Terminal obligations (LOOP-10 / LOOP-11)
+
+- **LOOP-10 — CI flow.** A ready local candidate without CI evidence must not
+  wait: publishing is an owner decision, so the supervisor pauses with
+  `PAUSED_EXTERNAL`. A queued run is polled a bounded number of times, the time
+  budget is checked before each wait, and a failed or mismatched run returns to
+  development instead of looping.
+- **LOOP-11 — scheduler.** Terminal tasks (`INF-05` matrix denominator, `INF-06`
+  adaptation reconciliation, `INF-07` independent audit) are selected by their
+  own unmet contract, never by the accidental emptiness of a filtered list. The
+  global pending set and the avoid-filtered eligible set are distinct, so an
+  avoided task is never mistaken for a closed one.
+
+`FB-01..FB-05` are referenced by the improvement plan but their text is not
+present in this worktree; they are recorded as UNKNOWN and must not be invented.
+When the text is available they enter the backlog as ordinary defects, outside
+the frozen 170/120 denominators.
+
+## State authority
+
+`Git` and the productive files are the source of truth. `.sci-r3/state.json` is
+the live operational counter; `SCI_R3_EXECUTION_STATE.json` is the durable
+snapshot; `SCI_R3_CHECKPOINT.md` is a derived projection. `gate_head` records the
+tree the gate evaluated; any later documentation commit descends from it and
+must be documentation-only. Never reconstruct a plan from the checkpoint and
+never reset counters to make a limit disappear.

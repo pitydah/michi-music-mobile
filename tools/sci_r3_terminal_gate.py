@@ -130,6 +130,54 @@ def evidence_for_task(task: dict, records: list[dict]) -> list[dict]:
     return resolved
 
 
+def valid_evidence(root: Path, task: dict, records: list[dict], tip: str) -> tuple[list[dict], list[str]]:
+    """Single source of truth for "this record really accredits this task".
+
+    Used by the gate and by the supervisor's re-open pass so both cannot drift.
+    A record accredits only when: result PASS, nonzero exit rejected, its sha is
+    an ancestor of the evaluated tip, every declared path still exists, and no
+    later commit touched those paths.
+    """
+    passing: list[dict] = []
+    reasons: list[str] = []
+    for record in evidence_for_task(task, records):
+        label = record.get("id")
+        if record.get("result") != "PASS":
+            reasons.append(f"{label}: result {record.get('result')!r}")
+            continue
+        if record.get("exit_code") not in (None, 0):
+            reasons.append(f"{label}: exit_code {record.get('exit_code')!r}")
+            continue
+        sha = record.get("sha") or ""
+        if not is_ancestor(root, sha, tip):
+            reasons.append(f"{label}: sha not an ancestor")
+            continue
+        paths = list(record.get("paths") or []) + list(task.get("implementation") or [])
+        missing = [path for path in paths if path and not (root / path).exists()]
+        if missing:
+            reasons.append(f"{label}: missing paths {missing[:2]}")
+            continue
+        changed = later_changes(root, sha, paths)
+        if changed:
+            reasons.append(f"{label}: superseded by {changed[:2]}")
+            continue
+        passing.append(record)
+    return passing, reasons
+
+
+def task_accredited(root: Path, task: dict, records: list[dict], tip: str) -> tuple[bool, list[str]]:
+    """Task-level accreditation: valid record plus the P0/implementation rules."""
+    passing, reasons = valid_evidence(root, task, records, tip)
+    if not passing:
+        return False, reasons
+    if task.get("priority") == "P0" and not any(
+            record.get("kind") in {"test", "audit", "ci"} for record in passing):
+        return False, ["P0 needs test/audit/ci evidence"]
+    if not task.get("implementation"):
+        return False, ["VERIFIED without productive implementation reference"]
+    return True, []
+
+
 def scenario_test_exists(root: Path, name: str) -> bool:
     symbol = name.split(".")[-1].strip()
     if not symbol:
@@ -260,35 +308,10 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
     for entry in tasks:
         if entry.get("status") != "VERIFIED":
             continue
-        passing = []
-        reasons: list[str] = []
-        for record in evidence_for_task(entry, evidence):
-            if record.get("result") != "PASS":
-                reasons.append(f"{record.get('id')}: result {record.get('result')!r}")
-                continue
-            sha = record.get("sha") or ""
-            if not is_ancestor(root, sha, tip):
-                reasons.append(f"{record.get('id')}: sha not an ancestor")
-                continue
-            paths = list(record.get("paths") or []) + list(entry.get("implementation") or [])
-            missing = [path for path in paths if path and not (root / path).exists()]
-            if missing:
-                reasons.append(f"{record.get('id')}: missing paths {missing[:2]}")
-                continue
-            changed = later_changes(root, sha, paths)
-            if changed:
-                reasons.append(f"{record.get('id')}: superseded by {changed[:2]}")
-                continue
-            passing.append(record)
-        if not passing:
+        ok, reasons = task_accredited(root, entry, evidence, tip)
+        if not ok:
             verified_failures.append(
                 f"{entry['id']}: no valid executed evidence ({'; '.join(reasons[:2])})")
-            continue
-        if entry.get("priority") == "P0" and not any(
-                record.get("kind") in {"test", "audit", "ci"} for record in passing):
-            verified_failures.append(f"{entry['id']}: P0 needs test/audit/ci evidence")
-        if not entry.get("implementation"):
-            verified_failures.append(f"{entry['id']}: VERIFIED without productive implementation reference")
     check("verified_tasks_have_valid_evidence", not verified_failures,
           "; ".join(verified_failures[:8]))
 
@@ -335,6 +358,10 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
                         scenario_errors.append(f"{row['id']}: test not listed by bound evidence")
                     if bound.get("sha") != row.get("sha"):
                         scenario_errors.append(f"{row['id']}: test SHA differs from evidence SHA")
+                    # "AUDIT:" is not a free pass: it must be an independent audit record.
+                    if test.startswith("AUDIT:") and bound.get("kind") != "independent_audit":
+                        scenario_errors.append(
+                            f"{row['id']}: AUDIT scenario needs independent_audit evidence")
         scenarios_open = [row["id"] for row in scenarios if row.get("status") != "PASS"]
     except Exception as exc:  # noqa: BLE001
         scenario_errors.append(str(exc))
@@ -420,9 +447,9 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
     except Exception as exc:  # noqa: BLE001
         state_errors.append(str(exc))
 
+    # G1 covers every P0 defect, not only the historical MW-UI9 prefix.
     g1 = all(entry.get("status") == "VERIFIED" for entry in tasks
-             if entry.get("kind") == "defect" and entry["id"].startswith("MW-UI9-")
-             and entry.get("priority") == "P0")
+             if entry.get("kind") == "defect" and entry.get("priority") == "P0")
     g2 = not criteria_open and not adaptation_errors
     g3 = not scenarios_open and not open_p0 and not tracked_dirty
     open_tasks = [entry["id"] for entry in tasks if entry.get("status") != "VERIFIED"]
@@ -432,17 +459,51 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
                         and record.get("licenses") is True and record.get("sbom") is True
                         and record.get("signing") is True and record.get("distribution") is True
                         and is_ancestor(root, record.get("sha") or "", tip)]
+    # Physical certification is never inferred from software evidence.
+    # Sources: SCI_INTEGRATION_MATRIX.md ("Physical certification: pending; no
+    # H20/D5 claim") and SCI_R3_KILLCRITIC_FINDINGS.md ("No SCI_INTEGRATION_COMPLETE
+    # or physical certification claim" while the physical matrix is incomplete).
+    physical = str(flags.get("PHYSICAL_CERTIFICATION") or "PENDING").upper()
+    physical_ok = physical in {"PASS", "GO", "VERIFIED", "CERTIFIED"}
+
     local_ready = (g1 and g2 and g3 and not open_tasks
                    and not evidence_errors and not state_errors and not structural
                    and matrix_ok and not open_p1_defects and bool(audit_evidence))
-    terminal = local_ready and ci_remote_verified
-    release = terminal and bool(release_evidence)
+    software_ready = local_ready and ci_remote_verified
+    # False completion claims are detected against prerequisites only, never
+    # against the flag being derived (that would be circular).
+    prerequisites = {
+        "G1_TERMINAL_CONTRACT_VERIFIED": g1,
+        "G2_SEMANTIC_CERTIFICATION_VERIFIED": g2,
+        "G3_TERMINAL_RELEASE_GATE_VERIFIED": g3,
+        "SCI_SOFTWARE_INTEGRATION_COMPLETE": software_ready,
+        "SCI_INTEGRATION_COMPLETE": software_ready and physical_ok,
+        "RELEASE_GO": software_ready and physical_ok and bool(release_evidence),
+        "SCI_R3_COMPLETE": software_ready,
+    }
+    false_claims = [name for name in COMPLETION_FLAGS
+                    if flags.get(name) is True and not prerequisites[name]]
+    terminal = software_ready and not false_claims
+    integration = terminal and physical_ok
+    release = integration and bool(release_evidence)
+    check("no_false_completion_claims", not false_claims, ", ".join(false_claims))
+    check("state_matches_git", not state_errors, "; ".join(state_errors))
+
+    hard_failures = [item for item in checks if not item["ok"] and item["name"] in {
+        "authorized_branch", "head_resolved", "backlog_schema", "traceability_matches_backlog",
+        "evidence_file", "verified_tasks_have_valid_evidence", "adversarial_matrix_valid",
+        "no_false_completion_claims", "state_matches_git",
+        "exact_criterion_and_defect_ids"}]
+    # A valid certificate cannot coexist with an integrity failure.
+    if hard_failures:
+        terminal = integration = release = False
+
     computed = {
         "G1_TERMINAL_CONTRACT_VERIFIED": g1,
         "G2_SEMANTIC_CERTIFICATION_VERIFIED": g2,
         "G3_TERMINAL_RELEASE_GATE_VERIFIED": g3,
         "SCI_SOFTWARE_INTEGRATION_COMPLETE": terminal,
-        "SCI_INTEGRATION_COMPLETE": terminal,
+        "SCI_INTEGRATION_COMPLETE": integration,
         "RELEASE_GO": release,
         "SCI_R3_COMPLETE": terminal,
     }
@@ -454,15 +515,6 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
         phase = "REMOTE_CI_PENDING"
     else:
         phase = "COMPLETE"
-    false_claims = [name for name in COMPLETION_FLAGS if flags.get(name) is True and not computed[name]]
-    check("no_false_completion_claims", not false_claims, ", ".join(false_claims))
-    check("state_matches_git", not state_errors, "; ".join(state_errors))
-
-    hard_failures = [item for item in checks if not item["ok"] and item["name"] in {
-        "authorized_branch", "head_resolved", "backlog_schema", "traceability_matches_backlog",
-        "evidence_file", "verified_tasks_have_valid_evidence", "adversarial_matrix_valid",
-        "no_false_completion_claims", "state_matches_git",
-        "exact_criterion_and_defect_ids"}]
 
     tasks_by_id = by_id
     def dependencies_ready(entry: dict) -> bool:

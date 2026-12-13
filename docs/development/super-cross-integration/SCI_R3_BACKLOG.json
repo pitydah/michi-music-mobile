@@ -3972,6 +3972,41 @@
       ],
       "blocker": null,
       "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+    },
+    {
+      "id": "LOOP-10",
+      "kind": "defect",
+      "priority": "P0",
+      "status": "IN_PROGRESS",
+      "dependencies": [],
+      "attempts": 0,
+      "contract": "La espera de CI no puede ser un bucle sin candidato publicado, ni ignorar run fallido, presupuesto o interrupcion.",
+      "weight_block": "SCI-12",
+      "implementation": [
+        "tools/sci_r3_supervisor.py",
+        "tools/sci_r3_terminal_gate.py"
+      ],
+      "evidence": [],
+      "verification": [],
+      "blocker": null,
+      "next_action": "Registrar evidencia de las transiciones ausente/pendiente/fallido/exitoso y del corte por presupuesto."
+    },
+    {
+      "id": "LOOP-11",
+      "kind": "defect",
+      "priority": "P0",
+      "status": "IN_PROGRESS",
+      "dependencies": [],
+      "attempts": 0,
+      "contract": "Las tareas terminales INF-05/06/07 deben ser seleccionables por su contrato incumplido, no por la ausencia accidental de trabajo filtrado.",
+      "weight_block": "SCI-12",
+      "implementation": [
+        "tools/sci_r3_supervisor.py"
+      ],
+      "evidence": [],
+      "verification": [],
+      "blocker": null,
+      "next_action": "Registrar evidencia de seleccion de INF-05 sin escenarios pendientes y de tarea evitada que no cuenta como cerrada."
     }
   ],
   "adaptations": {

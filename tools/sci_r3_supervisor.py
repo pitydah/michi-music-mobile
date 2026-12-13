@@ -5,13 +5,26 @@ Persistent, resumable execution.  The model's prose and OpenCode's exit code are
 never a verdict: only the terminal gate and durable evidence decide.
 
 Exit codes: 0 COMPLETE, 10 CONTINUE/limit, 20 BLOCKED, 30 ERROR, 3 lock held,
-130 interrupted.
+11 PAUSED_PERMISSION, 130 interrupted.
+
+Non-interactive approvals
+-------------------------
+`opencode run` cannot answer an `ask` rule: it auto-rejects.  Two independent
+mechanisms exist, and neither is enabled by default:
+
+* the project config `.opencode/opencode.jsonc` grants a narrow allow-list for
+  read-only, build, git-local and test commands;
+* `--approve-noninteractive` adds `--auto` to the child process, which approves
+  everything that is not explicitly denied.
+
+`--auto` is never inherited silently: it must be requested per invocation and the
+effective mode is written to the live state and the iteration log.
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
+import fcntl
 import json
 import os
 import signal
@@ -26,10 +39,19 @@ import sci_r3_matrices as matrices  # noqa: E402
 import sci_r3_terminal_gate as gate  # noqa: E402
 
 DEFAULT_MODEL = "deepseek/deepseek-flash"
+DEFAULT_AGENT = "build"
 LOCK_NAME = "supervisor.lock"
 NESTED_ENV = "SCI_R3_SUPERVISOR_ACTIVE"
 EXECUTABLE = {"PENDING", "IN_PROGRESS", "IMPLEMENTED", "VERIFYING", "REOPENED"}
-SEMANTIC_KINDS = {"test", "audit", "ci", "independent_audit"}
+PERMISSION_MARKERS = (
+    "auto-rejecting",
+    "cannot ask the user for permission",
+    "permission.rejected",
+)
+# Default locations already present on this machine; only exported to the child
+# when the directory exists.
+DEFAULT_JAVA_HOME = "/home/cristian/.gradle/jdks/jetbrains_s_r_o_-21-amd64-linux.2"
+DEFAULT_ANDROID_HOME = "/home/cristian/Android/Sdk"
 
 
 def now() -> str:
@@ -40,9 +62,10 @@ def docs(root: Path) -> Path:
     return matrices.docs_dir(root)
 
 
-def live_dir(root: Path) -> Path:
+def live_dir(root: Path, create: bool = True) -> Path:
     path = root / ".sci-r3"
-    path.mkdir(parents=True, exist_ok=True)
+    if create:
+        path.mkdir(parents=True, exist_ok=True)
     return path
 
 
@@ -63,45 +86,36 @@ def write_json_atomic(path: Path, payload: dict) -> None:
     temp.replace(path)
 
 
-def process_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+def acquire_lock(root: Path) -> tuple[Path, int]:
+    """Advisory exclusive lock held by an open descriptor.
 
-
-def acquire_lock(root: Path) -> Path:
+    `flock` is released by the kernel when the process dies, so there is no
+    stale-PID heuristic and therefore no race that can delete a live lock.
+    The file keeps the last owner's pid for diagnostics only.
+    """
     lock = live_dir(root) / LOCK_NAME
-    payload = json.dumps({"pid": os.getpid(), "started_at": now()}).encode()
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
     try:
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        os.write(fd, payload)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
         os.close(fd)
-        return lock
-    except FileExistsError:
-        existing = read_json(lock)
-        pid = int(existing.get("pid") or 0)
-        if process_alive(pid):
-            raise SystemExit(3)
-        lock.unlink(missing_ok=True)
-        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        os.write(fd, payload)
-        os.close(fd)
-        return lock
+        raise SystemExit(3)
+    os.ftruncate(fd, 0)
+    os.write(fd, json.dumps({"pid": os.getpid(), "started_at": now()}).encode())
+    os.fsync(fd)
+    return lock, fd
 
 
-def release_lock(lock: Path) -> None:
+def release_lock(lock: Path, fd: int) -> None:
     try:
-        payload = read_json(lock)
-        if int(payload.get("pid") or 0) == os.getpid():
-            lock.unlink(missing_ok=True)
-    except Exception:  # noqa: BLE001
-        lock.unlink(missing_ok=True)
+        os.ftruncate(fd, 0)
+    except OSError:
+        pass
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
 
 
 def load_backlog(root: Path) -> dict:
@@ -113,7 +127,31 @@ def dependencies_ready(entry: dict, by_id: dict[str, dict]) -> bool:
                for dep in entry.get("dependencies", []))
 
 
+def matrix_payload(root: Path) -> dict:
+    return read_json(docs(root) / "SCI_R3_ADVERSARIAL_MATRIX.json")
+
+
+def matrix_structurally_incomplete(payload: dict) -> bool:
+    """The matrix denominator/identity, not the scenario verdicts."""
+    rows = payload.get("scenarios", [])
+    minimum = payload.get("minimum")
+    if minimum != 120 or len(rows) < 120:
+        return True
+    expected = {f"SCN-{number:03d}" for number in range(1, 121)}
+    return {row.get("id") for row in rows} != expected
+
+
 def select_batch(root: Path, backlog: dict, avoid: set[str], lane: str) -> list[dict]:
+    """Return the next coherent batch.
+
+    Two sets are kept apart on purpose:
+
+    * global pending  — every unfinished obligation, independent of `avoid`;
+    * eligible        — the subset that is executable and not temporarily avoided.
+
+    Terminal work (INF-05/06/07) is selected by its own unmet contract instead of
+    by the accidental emptiness of a filtered list.
+    """
     tasks = backlog.get("tasks", [])
     by_id = {entry["id"]: entry for entry in tasks}
     criteria = [entry for entry in tasks
@@ -129,35 +167,43 @@ def select_batch(root: Path, backlog: dict, avoid: set[str], lane: str) -> list[
                        and entry["id"] not in {"INF-05", "INF-06", "INF-07"}
                        and entry.get("status") in EXECUTABLE and entry["id"] not in avoid
                        and dependencies_ready(entry, by_id)]
-    scenarios = read_json(docs(root) / "SCI_R3_ADVERSARIAL_MATRIX.json").get("scenarios", [])
-    pending_scenarios = [row for row in scenarios if row.get("status") != "PASS"]
-    pending_scenarios = [row for row in pending_scenarios if row.get("id") not in avoid]
-    pending_scenarios.sort(key=lambda row: (row.get("family", ""), row["id"]))
+
+    payload = matrix_payload(root)
+    scenarios = payload.get("scenarios", [])
+    global_pending_scenarios = [row for row in scenarios if row.get("status") != "PASS"]
+    eligible_scenarios = [row for row in global_pending_scenarios if row.get("id") not in avoid]
+    eligible_scenarios.sort(key=lambda row: (row.get("family", ""), row["id"]))
+
+    adaptations = backlog.get("adaptations", {})
+    adaptations_pending = adaptations.get("status") != "COMPLETE"
+    matrix_pending = matrix_structurally_incomplete(payload)
+    criteria_pending = any(entry.get("status") != "VERIFIED"
+                           for entry in tasks if entry.get("kind") == "criterion")
+
+    terminal: list[dict] = []
+    if matrix_pending and "INF-05" not in avoid:
+        terminal.append(by_id["INF-05"])
+    if adaptations_pending and "INF-06" not in avoid:
+        terminal.append(by_id["INF-06"])
+    if not criteria_pending and not global_pending_scenarios and not adaptations_pending \
+            and "INF-07" not in avoid and by_id["INF-07"].get("status") in EXECUTABLE:
+        terminal.append(by_id["INF-07"])
 
     if defects:
         return defects[:2]
-    adaptations = backlog.get("adaptations", {})
-    all_criteria = all(entry.get("status") == "VERIFIED" for entry in tasks
-                       if entry.get("kind") == "criterion")
-    all_scenarios = not pending_scenarios
-    if all_criteria and all_scenarios and adaptations.get("status") == "COMPLETE":
-        audit = next((entry for entry in tasks if entry["id"] == "INF-07"
-                      and entry.get("status") in EXECUTABLE and "INF-07" not in avoid), None)
-        if audit is not None:
-            return [audit]
-    if lane == "scenario" and pending_scenarios:
+
+    if lane == "infrastructure":
+        if terminal:
+            return terminal[:2]
+        if infrastructural:
+            return infrastructural[:2]
+
+    if lane == "scenario" and eligible_scenarios:
         return [{"id": row["id"], "kind": "scenario", "priority": "P1",
                  "contract": f"{row['precondition']} → {row['operation']} → {row['expected']}",
                  "next_action": "Ejecutar la prueba real, registrar resultado y vincular evidencia."}
-                for row in pending_scenarios[:15]]
-    if lane == "infrastructure":
-        adaptations = backlog.get("adaptations", {})
-        if adaptations.get("status") != "COMPLETE" and "INF-06" not in avoid:
-            return [next(entry for entry in tasks if entry["id"] == "INF-06")]
-        if pending_scenarios and "INF-05" not in avoid:
-            return [next(entry for entry in tasks if entry["id"] == "INF-05")]
-        if infrastructural:
-            return infrastructural[:2]
+                for row in eligible_scenarios[:15]]
+
     if criteria:
         # Group by weight block to reuse shared implementation and test evidence.
         criteria.sort(key=lambda entry: (0 if entry.get("priority") == "P0" else 1,
@@ -165,11 +211,16 @@ def select_batch(root: Path, backlog: dict, avoid: set[str], lane: str) -> list[
         block = criteria[0].get("weight_block")
         same = [entry for entry in criteria if entry.get("weight_block") == block][:12]
         return same
-    if pending_scenarios:
+
+    # No criterion work left in this lane: terminal obligations stay reachable
+    # even when the scenario/criteria adapters are empty.
+    if terminal:
+        return terminal[:2]
+    if eligible_scenarios:
         return [{"id": row["id"], "kind": "scenario", "priority": "P1",
                  "contract": f"{row['precondition']} → {row['operation']} → {row['expected']}",
                  "next_action": "Ejecutar la prueba real, registrar resultado y vincular evidencia."}
-                for row in pending_scenarios[:15]]
+                for row in eligible_scenarios[:15]]
     if infrastructural:
         return infrastructural[:2]
     return []
@@ -213,42 +264,28 @@ commitéalos con un mensaje convencional antes de continuar.
 
 
 def _task_evidence(root: Path, task: dict, records: list[dict], tip: str) -> bool:
-    for record in gate.evidence_for_task(task, records):
-        if record.get("result") != "PASS":
-            continue
-        sha = record.get("sha") or ""
-        if not gate.is_ancestor(root, sha, tip):
-            continue
-        paths = list(record.get("paths") or []) + list(task.get("implementation") or [])
-        if any(path and not (root / path).exists() for path in paths):
-            continue
-        if gate.later_changes(root, sha, paths):
-            continue
-        if task.get("priority") == "P0" and record.get("kind") not in {"test", "audit", "ci"}:
-            continue
-        return True
-    return False
+    ok, _ = gate.task_accredited(root, task, records, tip)
+    return ok
 
 
-def reconcile_invalidations(root: Path, backlog: dict, tip: str) -> list[str]:
+def reconcile_invalidations(root: Path, backlog: dict, tip: str, write: bool = True) -> list[str]:
     evidence_path = docs(root) / "SCI_R3_EVIDENCE.jsonl"
     records = [json.loads(line) for line in evidence_path.read_text(encoding="utf-8").splitlines()
                if line.strip()] if evidence_path.exists() else []
-    by_task: dict[str, list[dict]] = {}
-    for record in records:
-        by_task.setdefault(record.get("task_id", ""), []).append(record)
     reopened = []
     for task in backlog.get("tasks", []):
         if task.get("status") != "VERIFIED":
             continue
-        if _task_evidence(root, task, by_task.get(task["id"], []), tip):
+        # Every record must reach the resolver: a shared record's task_id names
+        # another task, so filtering by this task's id would hide valid coverage.
+        if _task_evidence(root, task, records, tip):
             continue
         task["status"] = "REOPENED"
         task["attempts"] = int(task.get("attempts") or 0) + 1
         task["reopen_reason"] = "Evidencia invalidada por cambio posterior o ausente"
         task["next_action"] = "Reejecutar la prueba real y registrar evidencia en el HEAD vigente."
         reopened.append(task["id"])
-    if reopened:
+    if reopened and write:
         (docs(root) / "SCI_R3_BACKLOG.json").write_text(
             json.dumps(backlog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         (docs(root) / "SCI_ORIGINAL_CRITERIA_TRACEABILITY.md").write_text(
@@ -257,40 +294,31 @@ def reconcile_invalidations(root: Path, backlog: dict, tip: str) -> list[str]:
 
 
 def semantic_fingerprint(root: Path) -> dict:
+    """Substantive progress only.
+
+    Deliberately excluded: HEAD, new evidence ids, new log lines and label
+    changes. A failed test that only appends a FAIL record must not look like
+    progress.
+    """
     backlog = load_backlog(root)
     tasks = backlog.get("tasks", [])
     verified = {entry["id"] for entry in tasks if entry.get("status") == "VERIFIED"}
     reopened = {entry["id"] for entry in tasks if entry.get("status") == "REOPENED"}
-    evidence_path = docs(root) / "SCI_R3_EVIDENCE.jsonl"
-    evidence_ids = set()
-    task_ids = {entry["id"] for entry in tasks}
-    tip = gate.head(root)
-    if evidence_path.exists():
-        for line in evidence_path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            record = json.loads(line)
-            if record.get("kind") not in SEMANTIC_KINDS:
-                continue
-            if record.get("result") not in {"PASS", "FAIL"}:
-                continue
-            if record.get("task_id") not in task_ids:
-                continue
-            if not gate.is_ancestor(root, record.get("sha") or "", tip):
-                continue
-            evidence_ids.add((record.get("id"), record.get("result"), record.get("task_id")))
     matrix = read_json(docs(root) / "SCI_R3_ADVERSARIAL_MATRIX.json")
     scenarios = {row["id"] for row in matrix.get("scenarios", []) if row.get("status") == "PASS"}
-    adaptations = int(backlog.get("adaptations", {}).get("classified") or 0)
+    adaptations = backlog.get("adaptations", {})
     return {
         "verified": verified,
         "reopened": reopened,
-        "evidence": evidence_ids,
         "scenarios": scenarios,
-        "adaptations": adaptations,
+        "adaptations_classified": int(adaptations.get("classified") or 0),
+        "adaptations_semantic": int(adaptations.get("semantic_verified") or 0),
         "criteria_verified": len([entry for entry in tasks
                                   if entry.get("kind") == "criterion"
                                   and entry.get("status") == "VERIFIED"]),
+        "defects_verified": len([entry for entry in tasks
+                                 if entry.get("kind") == "defect"
+                                 and entry.get("status") == "VERIFIED"]),
     }
 
 
@@ -303,11 +331,21 @@ def strategy_for(strikes: int) -> str:
     }.get(strikes, "posponer esta tarea y continuar con un lote independiente")
 
 
-def consolidate(root: Path, live: dict, result: dict, batch: list[dict]) -> None:
-    """Persist a semantic checkpoint and commit only certification docs.
+CONSOLIDATE_FILES = (
+    "docs/development/super-cross-integration/SCI_R3_EXECUTION_STATE.json",
+    "docs/development/super-cross-integration/SCI_R3_CHECKPOINT.md",
+    "docs/development/super-cross-integration/SCI_R3_BACKLOG.json",
+    "docs/development/super-cross-integration/SCI_R3_EVIDENCE.jsonl",
+    "docs/development/super-cross-integration/SCI_ORIGINAL_CRITERIA_TRACEABILITY.md",
+    "docs/development/super-cross-integration/SCI_R3_ADVERSARIAL_MATRIX.json",
+)
 
-    Productive code remains the agent's responsibility; this keeps the gate's
-    clean-worktree requirement compatible with mutable operational state.
+
+def consolidate(root: Path, live: dict, result: dict, batch: list[dict]) -> None:
+    """Persist a semantic checkpoint and commit only the sprint's own files.
+
+    Staging the whole documentation directory would commit unrelated work; the
+    explicit list keeps the user's index and edits intact.
     """
     docs_dir = docs(root)
     state = read_json(docs_dir / "SCI_R3_EXECUTION_STATE.json")
@@ -315,6 +353,7 @@ def consolidate(root: Path, live: dict, result: dict, batch: list[dict]) -> None
         "iteration": live.get("iteration", 0),
         "updated_at": now(),
         "head": result.get("head"),
+        "gate_head": result.get("head"),
         "branch": result.get("branch"),
         "active_task": batch[0]["id"] if batch else None,
         "last_result": live.get("last_result", ""),
@@ -331,35 +370,41 @@ def consolidate(root: Path, live: dict, result: dict, batch: list[dict]) -> None
     checkpoint.write_text(
         "# SCI-R3 checkpoint\n\n"
         f"- Updated: {now()}\n"
-        f"- HEAD: `{result.get('head')}`\n"
+        f"- HEAD (gate snapshot): `{result.get('head')}`\n"
         f"- Branch: `{result.get('branch')}`\n"
         f"- Gate: **{result.get('verdict')}** ({result.get('code')})\n"
         f"- Active batch: {', '.join(item['id'] for item in batch) or 'none'}\n"
-        f"- Criteria open: {result.get('counts', {}).get('criteria_open')}\n"
+        f"- Criteria open: {result.get('counts', {}).get('criteria_open')}"
+        f"/{result.get('counts', {}).get('criteria')}\n"
         f"- Open P0: {result.get('counts', {}).get('open_p0')}\n"
-        f"- Scenarios open: {result.get('counts', {}).get('scenarios_open')}\n"
+        f"- Scenarios open: {result.get('counts', {}).get('scenarios_open')}"
+        f"/{result.get('counts', {}).get('scenarios')}\n"
         f"- Adaptations classified: {result.get('counts', {}).get('adaptations_classified')}\n"
         f"- Last result: {live.get('last_result', '')}\n\n"
-        "Resume with the mandate and the terminal gate. Do not reconstruct the plan.\n",
+        "Derived projection of the backlog and the gate, not a second plan.\n"
+        "Resume with the mandate and the terminal gate.\n",
         encoding="utf-8",
     )
-    paths = ["docs/development/super-cross-integration"]
-    code, _ = gate.git(root, "add", *paths)
-    if code == 0:
-        code, diff = gate.git(root, "diff", "--cached", "--name-only")
-        if code == 0 and diff.strip():
-            gate.git(root, "commit", "-m",
-                     f"chore(sci): checkpoint after {', '.join(item['id'] for item in batch[:3])}",
-                     "--", *paths)
+    present = [path for path in CONSOLIDATE_FILES if (root / path).exists()]
+    code, _ = gate.git(root, "add", "--", *present)
+    if code != 0:
+        return
+    code, diff = gate.git(root, "diff", "--cached", "--name-only", "--", *present)
+    if code != 0 or not diff.strip():
+        return
+    gate.git(root, "commit", "-m",
+             f"chore(sci): checkpoint after {', '.join(item['id'] for item in batch[:3]) or 'gate'}",
+             "--", *present)
 
 
-def run_child(command: list[str], log_path: Path, timeout: float, stop: dict, root: Path) -> tuple[int, bool]:
+def run_child(command: list[str], log_path: Path, timeout: float, stop: dict, root: Path,
+              env: dict | None = None) -> tuple[int, bool]:
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w", encoding="utf-8") as log:
         log.write(f"$ {' '.join(command)}\n\n")
         log.flush()
         proc = subprocess.Popen(command, cwd=str(root), stdout=log, stderr=subprocess.STDOUT,
-                                text=True, env=child_env(), start_new_session=True)
+                                text=True, env=env or child_env(), start_new_session=True)
         started = time.monotonic()
         while True:
             code = proc.poll()
@@ -375,6 +420,7 @@ def run_child(command: list[str], log_path: Path, timeout: float, stop: dict, ro
 
 
 def terminate_group(proc: subprocess.Popen) -> None:
+    """Terminate the process group this supervisor created and reap it."""
     try:
         os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
         proc.wait(timeout=20)
@@ -383,16 +429,32 @@ def terminate_group(proc: subprocess.Popen) -> None:
             os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
         except Exception:  # noqa: BLE001
             proc.kill()
+    try:
+        proc.wait(timeout=20)
+    except Exception:  # noqa: BLE001
+        pass
 
 
-def child_env() -> dict:
+def log_permission_denied(log_path: Path) -> bool:
+    """True when the child hit an approval it could not answer."""
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
+    return any(marker in text for marker in PERMISSION_MARKERS)
+
+
+def child_env(extra: dict | None = None) -> dict:
     env = dict(os.environ)
     env[NESTED_ENV] = "1"
+    for key, value in (extra or {}).items():
+        if value:
+            env[key] = value
     return env
 
 
 def load_live(root: Path) -> dict:
-    state = read_json(live_state_path(root))
+    state = read_json(live_dir(root, create=False) / "state.json")
     if not state:
         durable = read_json(docs(root) / "SCI_R3_EXECUTION_STATE.json")
         state = {
@@ -408,16 +470,67 @@ def load_live(root: Path) -> dict:
     return state
 
 
+def lock_is_held(root: Path) -> bool:
+    """Read-only lock probe used by --dry-run (never creates or deletes)."""
+    path = root / ".sci-r3" / LOCK_NAME
+    if not path.exists():
+        return False
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
+
+
+def ci_state(result: dict) -> tuple[str, str]:
+    """Classify the remote CI situation from the gate's own check detail."""
+    for item in result.get("checks", []):
+        if item.get("name") != "remote_ci_matches_evidence":
+            continue
+        detail = item.get("detail") or ""
+        if "run conclusion" in detail or "jobs not 9/9" in detail:
+            return "failed", detail
+        if "no CI evidence" in detail:
+            return "missing", detail
+        if "head does not match" in detail:
+            return "stale", detail
+        if "gh" in detail:
+            return "unavailable", detail
+        return "pending", detail
+    return "unknown", ""
+
+
+def write_iteration_meta(root: Path, number: int, payload: dict) -> None:
+    path = live_dir(root) / "logs" / f"iteration-{number:04d}.meta.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]))
     parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--agent", default=DEFAULT_AGENT,
+                        help="executor agent passed to `opencode run --agent`")
     parser.add_argument("--opencode-bin", default="opencode")
-    parser.add_argument("--max-iterations", type=int, default=0)
+    parser.add_argument("--approve-noninteractive", action="store_true",
+                        help="add `--auto` to the child; approves everything not denied")
+    parser.add_argument("--max-iterations", type=int, default=0,
+                        help="iterations started by THIS invocation (0 = unlimited)")
     parser.add_argument("--max-hours", type=float, default=0.0)
     parser.add_argument("--task-max-strikes", type=int, default=4)
     parser.add_argument("--ci-retry-seconds", type=int, default=60)
+    parser.add_argument("--ci-retry-attempts", type=int, default=3)
     parser.add_argument("--iteration-timeout", type=float, default=14400.0)
+    parser.add_argument("--java-home", default=DEFAULT_JAVA_HOME)
+    parser.add_argument("--android-home", default=DEFAULT_ANDROID_HOME)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--allow-nested", action="store_true")
     args = parser.parse_args()
@@ -427,7 +540,13 @@ def main() -> int:
         print("refusing recursive supervisor launch inside a supervised run")
         return 30
 
-    lock = acquire_lock(root)
+    if args.dry_run:
+        if lock_is_held(root):
+            return 3
+        lock = fd = None
+    else:
+        lock, fd = acquire_lock(root)
+
     stop = {"requested": False}
 
     def handle(_signum, _frame):
@@ -436,74 +555,155 @@ def main() -> int:
     signal.signal(signal.SIGINT, handle)
     signal.signal(signal.SIGTERM, handle)
 
+    child_extra = {}
+    for key, value in (("JAVA_HOME", args.java_home), ("ANDROID_HOME", args.android_home)):
+        if value and Path(value).is_dir():
+            child_extra[key] = value
+
     try:
         live = load_live(root)
         started = time.monotonic()
+        run_iterations = int(live.get("run_iterations") or 0)
+        live["run_iterations"] = run_iterations
+        if not args.dry_run:
+            live["mode"] = {"approve_noninteractive": bool(args.approve_noninteractive),
+                            "agent": args.agent, "model": args.model}
+
         while True:
             if stop["requested"]:
                 live["last_result"] = "PAUSED: supervisor interrupted"
-                write_json_atomic(live_state_path(root), live)
+                if not args.dry_run:
+                    write_json_atomic(live_state_path(root), live)
                 return 130
 
             backlog = load_backlog(root)
             tip = gate.head(root)
-            reopened = reconcile_invalidations(root, backlog, tip)
+            reopened = reconcile_invalidations(root, backlog, tip, write=not args.dry_run)
             if reopened:
                 live["last_result"] = f"REOPENED: {', '.join(reopened[:6])}"
-                backlog = load_backlog(root)
+                if args.dry_run:
+                    print(f"would_reopen={','.join(reopened)}")
+                else:
+                    backlog = load_backlog(root)
 
             result = gate.evaluate(root)
-            if result["verdict"] == "ERROR":
+            if result["verdict"] == "ERROR" and not args.dry_run:
                 gate.record_state(result, root)
                 retry = gate.evaluate(root)
                 if retry["verdict"] != "ERROR":
                     result = retry
             if result["verdict"] == "ERROR":
                 live["last_result"] = "ERROR: integrity failure at the terminal gate"
-                write_json_atomic(live_state_path(root), live)
-                consolidate(root, live, result, [])
-                return 30
-            if result.get("phase") in {"READY_FOR_REMOTE_VERIFICATION", "REMOTE_CI_PENDING"}:
-                verified = gate.evaluate(root, verify_ci=True)
-                if verified["verdict"] == "COMPLETE":
-                    live["last_result"] = "COMPLETE certified by the terminal gate and remote CI"
+                if not args.dry_run:
                     write_json_atomic(live_state_path(root), live)
-                    consolidate(root, live, verified, [])
-                    return 0
-                live["last_result"] = (f"{verified.get('phase')}: remote CI pending; "
-                                       f"retry in {args.ci_retry_seconds}s")
-                write_json_atomic(live_state_path(root), live)
-                time.sleep(max(0, args.ci_retry_seconds))
-                continue
+                    consolidate(root, live, result, [])
+                else:
+                    print(f"gate=ERROR batch=- reopen={','.join(reopened)}")
+                return 30
+
             if result["verdict"] == "COMPLETE":
                 live["last_result"] = "COMPLETE certified by the local gate"
-                write_json_atomic(live_state_path(root), live)
-                consolidate(root, live, result, [])
+                if not args.dry_run:
+                    write_json_atomic(live_state_path(root), live)
+                    consolidate(root, live, result, [])
+                print(f"gate=COMPLETE batch=-")
                 return 0
 
-            if args.max_iterations and int(live.get("iteration") or 0) >= args.max_iterations:
-                live["last_result"] = (f"CONTINUE: iteration limit {args.max_iterations} reached; "
-                                       f"previous={live.get('last_result', '')}")
+            phase = result.get("phase")
+            if phase == "READY_FOR_REMOTE_VERIFICATION" and not args.dry_run:
+                # A valid local candidate exists but no CI record does. Publishing
+                # is an owner decision: the supervisor never pushes.
+                live["last_result"] = ("PAUSED_EXTERNAL: local candidate ready without CI evidence; "
+                                       "publish the branch and record the run")
                 write_json_atomic(live_state_path(root), live)
+                consolidate(root, live, result, [])
+                print("PAUSED_EXTERNAL: candidate not published")
+                return 20
+
+            if phase == "REMOTE_CI_PENDING" and not args.dry_run:
+                state, detail = ci_state(gate.evaluate(root, verify_ci=True))
+                if state == "failed":
+                    live["ci_failures"] = int(live.get("ci_failures") or 0) + 1
+                    live["last_result"] = f"CI_FAILED: {detail}; returning to development"
+                    write_json_atomic(live_state_path(root), live)
+                    if live["ci_failures"] >= args.ci_retry_attempts:
+                        consolidate(root, live, result, [])
+                        print(f"BLOCKED_EXTERNAL: CI failed {live['ci_failures']}x")
+                        return 20
+                    time.sleep(min(30, args.ci_retry_seconds))
+                    continue
+                if state == "unavailable":
+                    live["last_result"] = f"PAUSED_EXTERNAL: {detail}"
+                    write_json_atomic(live_state_path(root), live)
+                    consolidate(root, live, result, [])
+                    print(f"PAUSED_EXTERNAL: {detail}")
+                    return 20
+                waited = []
+                for attempt in range(1, max(1, args.ci_retry_attempts) + 1):
+                    if stop["requested"]:
+                        break
+                    if args.max_hours and (time.monotonic() - started) / 3600.0 >= args.max_hours:
+                        live["last_result"] = "PAUSED_BUDGET: time budget reached while waiting for CI"
+                        write_json_atomic(live_state_path(root), live)
+                        consolidate(root, live, result, [])
+                        print("PAUSED_BUDGET")
+                        return 10
+                    waited.append(attempt)
+                    verified = gate.evaluate(root, verify_ci=True)
+                    if verified["verdict"] == "COMPLETE":
+                        live["last_result"] = "COMPLETE certified by the terminal gate and remote CI"
+                        write_json_atomic(live_state_path(root), live)
+                        consolidate(root, live, verified, [])
+                        print("gate=COMPLETE")
+                        return 0
+                    state, detail = ci_state(verified)
+                    if state in {"failed", "unavailable", "stale"}:
+                        break
+                    time.sleep(max(1, args.ci_retry_seconds))
+                live["last_result"] = (f"PAUSED_EXTERNAL: remote CI still pending after "
+                                       f"{len(waited)} checks")
+                write_json_atomic(live_state_path(root), live)
+                consolidate(root, live, result, [])
+                print("PAUSED_EXTERNAL: CI pending")
+                return 20
+
+            if args.max_iterations and run_iterations >= args.max_iterations:
+                live["last_result"] = (f"PAUSED_BUDGET: invocation limit {args.max_iterations} "
+                                       f"reached (historical iteration {live.get('iteration', 0)}); "
+                                       f"previous={live.get('last_result', '')}")
+                if not args.dry_run:
+                    write_json_atomic(live_state_path(root), live)
+                print(f"gate={result['verdict']} batch=- limit={args.max_iterations}")
                 return 10
             if args.max_hours and (time.monotonic() - started) / 3600.0 >= args.max_hours:
-                live["last_result"] = (f"CONTINUE: time budget {args.max_hours}h reached; "
+                live["last_result"] = (f"PAUSED_BUDGET: time budget {args.max_hours}h reached; "
                                        f"previous={live.get('last_result', '')}")
-                write_json_atomic(live_state_path(root), live)
+                if not args.dry_run:
+                    write_json_atomic(live_state_path(root), live)
                 return 10
 
             batch = select_batch(root, backlog, set(live.get("avoided") or []), live.get("lane", "defect"))
             if not batch:
                 # No independent batch remains under the avoidance set: resume
                 # avoided tasks with a different strategy; never stop globally.
-                if live.get("avoided"):
+                if live.get("avoided") and int(live.get("avoid_cycles") or 0) < 2:
+                    live["avoid_cycles"] = int(live.get("avoid_cycles") or 0) + 1
                     live["avoided"] = []
                     batch = select_batch(root, backlog, set(), live.get("lane", "defect"))
                     live["last_result"] = "RESUME: avoided set cleared after no independent batch"
+                if not batch and live.get("avoid_cycles"):
+                    live["last_result"] = ("PAUSED_STAGNATION: no executable task after "
+                                           "clearing the avoided set twice")
+                    if not args.dry_run:
+                        write_json_atomic(live_state_path(root), live)
+                        consolidate(root, live, result, [])
+                    print("PAUSED_STAGNATION")
+                    return 10
             if not batch:
                 live["last_result"] = "BLOCKED: no executable task remains"
-                write_json_atomic(live_state_path(root), live)
-                consolidate(root, live, result, [])
+                if not args.dry_run:
+                    write_json_atomic(live_state_path(root), live)
+                    consolidate(root, live, result, [])
                 return 20
 
             if args.dry_run:
@@ -512,43 +712,93 @@ def main() -> int:
                 print(build_prompt(root, batch, strategy_for(0)))
                 return 0
 
+            run_iterations += 1
+            live["run_iterations"] = run_iterations
             live["iteration"] = int(live.get("iteration") or 0) + 1
-            batch_key = ",".join(item["id"] for item in batch)
-            strikes = int((live.get("task_strikes") or {}).get(batch_key) or 0)
-            strategy = strategy_for(strikes)
+            batch_ids = [item["id"] for item in batch]
+            batch_key = ",".join(batch_ids)
+            strikes_by_task = {task_id: int((live.get("task_strikes") or {}).get(task_id) or 0)
+                               for task_id in batch_ids}
+            lowest = min(strikes_by_task.values()) if strikes_by_task else 0
+            strategy = strategy_for(lowest)
             live["last_result"] = f"RUNNING: {batch_key} ({strategy})"
             write_json_atomic(live_state_path(root), live)
 
             before = semantic_fingerprint(root)
             log_path = live_dir(root) / "logs" / f"iteration-{live['iteration']:04d}.log"
             command = [args.opencode_bin, "run", "--model", args.model,
-                       "--title", f"SCI-R3 iteration {live['iteration']}: {batch_key}",
-                       build_prompt(root, batch, strategy)]
-            code, interrupted = run_child(command, log_path, args.iteration_timeout, stop, root)
+                       "--agent", args.agent,
+                       "--title", f"SCI-R3 iteration {live['iteration']}: {batch_key}"]
+            if args.approve_noninteractive:
+                command.append("--auto")
+            command.append(build_prompt(root, batch, strategy))
+            started_child = time.monotonic()
+            code, interrupted = run_child(command, log_path, args.iteration_timeout, stop, root,
+                                          env=child_env(child_extra))
+            elapsed = round(time.monotonic() - started_child, 1)
             if interrupted:
                 live["last_result"] = "PAUSED: child interrupted"
                 write_json_atomic(live_state_path(root), live)
                 consolidate(root, live, gate.evaluate(root), batch)
+                write_iteration_meta(root, live["iteration"], {
+                    "iteration": live["iteration"], "batch": batch_ids, "agent": args.agent,
+                    "model": args.model, "exit_code": code, "seconds": elapsed,
+                    "outcome": "interrupted", "permission_denied": False,
+                })
                 return 130
 
+            denied = log_permission_denied(log_path)
             after = semantic_fingerprint(root)
             progressed = before != after
+
+            if denied:
+                # A general approval failure is not the fault of the selected
+                # tasks: it must not consume strikes.
+                live["last_result"] = (
+                    "PAUSED_PERMISSION: the child could not answer an approval; "
+                    "add --approve-noninteractive or extend .opencode/opencode.jsonc")
+                write_json_atomic(live_state_path(root), live)
+                write_iteration_meta(root, live["iteration"], {
+                    "iteration": live["iteration"], "batch": batch_ids, "agent": args.agent,
+                    "model": args.model, "exit_code": code, "seconds": elapsed,
+                    "outcome": "permission_denied", "permission_denied": True,
+                    "approve_noninteractive": bool(args.approve_noninteractive),
+                })
+                consolidate(root, live, gate.evaluate(root), batch)
+                print("PAUSED_PERMISSION: approvals rejected in a non-interactive run")
+                return 11
+
             if progressed:
-                live["task_strikes"][batch_key] = 0
-                live["avoided"] = [item for item in live.get("avoided", []) if item not in {b["id"] for b in batch}]
+                for task_id in batch_ids:
+                    live["task_strikes"][task_id] = 0
+                live.setdefault("avoided", [])
+                live["avoided"] = [item for item in live["avoided"] if item not in batch_ids]
                 live["last_result"] = f"PROGRESS: {batch_key}; opencode_exit={code}"
             else:
-                live["task_strikes"][batch_key] = strikes + 1
-                live["avoided"] = sorted(set(live.get("avoided", [])) | {item["id"] for item in batch})
-                live["last_result"] = (f"NO_PROGRESS: {batch_key}; strikes={strikes + 1}; "
-                                       f"next={strategy_for(strikes + 1)}; opencode_exit={code}")
+                for task_id in batch_ids:
+                    live["task_strikes"][task_id] = strikes_by_task[task_id] + 1
+                    if live["task_strikes"][task_id] >= args.task_max_strikes:
+                        live.setdefault("postponed", {})[task_id] = strategy_for(
+                            live["task_strikes"][task_id])
+                live["avoided"] = sorted(set(live.get("avoided", [])) | set(batch_ids))
+                live["last_result"] = (f"NO_PROGRESS: {batch_key}; "
+                                       f"strikes={max(live['task_strikes'][t] for t in batch_ids)}; "
+                                       f"next={strategy_for(lowest + 1)}; opencode_exit={code}")
+            write_iteration_meta(root, live["iteration"], {
+                "iteration": live["iteration"], "batch": batch_ids, "agent": args.agent,
+                "model": args.model, "exit_code": code, "seconds": elapsed,
+                "outcome": "progress" if progressed else "no_progress",
+                "permission_denied": False,
+                "approve_noninteractive": bool(args.approve_noninteractive),
+                "head": gate.head(root),
+                "criteria_verified": after.get("criteria_verified"),
+                "scenarios_pass": len(after.get("scenarios") or ()),
+                "next": strategy_for(lowest + 1),
+            })
             # Alternate productive lanes so criteria, scenarios and history all advance.
             live["lane"] = {"defect": "criterion", "criterion": "scenario",
                             "scenario": "infrastructure", "infrastructure": "criterion"}.get(
                 live.get("lane", "defect"), "criterion")
-            # A task that reached the strike ceiling is postponed, not fatal.
-            if strikes + 1 >= args.task_max_strikes:
-                live.setdefault("postponed", {})[batch_key] = strategy_for(strikes + 1)
             write_json_atomic(live_state_path(root), live)
 
             result = gate.evaluate(root)
@@ -558,16 +808,12 @@ def main() -> int:
             if progressed:
                 consolidate(root, live, result, batch)
 
-            if result["verdict"] == "COMPLETE":
-                verified = gate.evaluate(root, verify_ci=True)
-                if verified["verdict"] == "COMPLETE":
-                    consolidate(root, live, verified, batch)
-                    return 0
             if not progressed and code not in (0, None):
                 # Transient infrastructure failure: bounded backoff, then continue.
-                time.sleep(min(60, 5 * (strikes + 1)))
+                time.sleep(min(60, 5 * (lowest + 1)))
     finally:
-        release_lock(lock)
+        if fd is not None:
+            release_lock(lock, fd)
 
 
 if __name__ == "__main__":

@@ -108,13 +108,15 @@ export JAVA_HOME=/path/to/jdk-21
 
 **Traceability gate:** export `build/verification/michi-audio/skills-used.tsv` with exactly `phase<TAB>skill_id<TAB>state<TAB>evidence_reference`; evidence references must identify real OpenCode native skill calls/session logs, never a fabricated row or a sample placeholder. Run `bash scripts/verify_michi_opencode_skills.sh --inventory` to inspect local skills and plugin hints, then `--check` to validate declared required rows. Plugin-provided skills may NOT exist in standard `.opencode/skills` directories; filesystem-only discovery is not authoritative. The TSV check is only a manifest sanity check; an independent reviewer must inspect original OpenCode logs before `RELEASE_GO`.
 
-**NO-GO policy:** unavailable skill -> `BLOCKED_SKILL_CHRISBANES`, missing invocation evidence -> `BLOCKED_SKILL_EVIDENCE`, failed test -> `FAIL`, missing hardware -> `BLOCKED_HARDWARE`. Never silently change the source provider, equate a receipt with an observed tool call, or elevate `STATIC_GO` into Android/physical certification. Engram continues as the existing memory source; Serena/Context7 remain optional MCP complements, not Chris Banes skills.
+**NO-GO policy:** unavailable skill -> `BLOCKED_SKILL_CHRISBANES`, missing invocation evidence -> `BLOCKED_SKILL_EVIDENCE`, failed test -> `FAIL`, missing hardware -> `BLOCKED_HARDWARE`. Never silently change the source provider, equate a receipt with an observed tool call, or elevate `STATIC_GO` into Android/physical certification. **Memory source: OpenCode-Mem with explicit capture (`autoCaptureEnabled:false`) plus the repository checkpoint — Engram is retired and must not be used or reinstated.** Serena/Context7 remain optional MCP complements, not Chris Banes skills.
 
 ---
 
 ## Master Bunker policy (effective 2026-12-08)
 
 `master` is the canonical development branch. Ordinary development, commits, pushes and CI happen directly on `master` after the applicable tests pass. Do not create development branches or one-off PRs without an exceptional technical need or explicit owner instruction. Do not ask routine confirmation for repository work, commits, pushes or CI fixes.
+
+**Scope of this policy:** it governs ordinary `master` development only. The SCI-R3 worktree runs on `fix/sci-r1-unified-playback-authority` (PR #37) and must not touch `master`, create another branch/PR, force-push or publish a release. In that worktree a normal push to that exact branch, and a local commit of the sprint's own files, are authorized by the SCI-R3 mandate without repeated confirmation; they are still never allowed against `master`. This resolves the conflict with the global rule that forbids unauthorized pushes: the authorization is the SCI-R3 mandate and it is limited to this branch.
 
 The full policy is `docs/development/MASTER_BUNKER_POLICY.md`; state is `docs/development/MASTER_BUNKER_STATE.md`; branch decisions are in `BRANCH_CONSOLIDATION_MATRIX.md`; baseline hashes are in `MASTER_BASELINE_MANIFEST.md`; evidence is in `MASTER_BUNKER_EVIDENCE.md`.
 
