@@ -2,25 +2,26 @@
 
 Weights are frozen by the SCI-R1 mandate. A percentage is not reported because
 semantic reconciliation remains partial and physical certification is absent.
-SCI-R2 automated unit, lint, AndroidTest-compile and exact-HEAD CI gates are
-green at `871d31aa` (run `48849436343` 9/9 after a documented Maven-429
-infrastructure rerun). Partial
-blocks receive no full credit.
+The frozen weights and the criterion→block mapping live in
+`tools/sci_r3_matrices.py`; they cannot be redefined after seeing results.
+SCI-R3 resumed on 2026-12-12 with persistent backlog, a 170-row traceability
+matrix, a 120-scenario adversarial matrix and an independent terminal gate.
+Partial blocks receive no full credit.
 
 | Block | Weight | Current state | Evidence | Remaining |
 |---|---:|---|---|---|
 | SCI-01 Preservation | 5% | AUDITED | 19 shared paths reconstructed; 490 UI9-only and 643 Mega-Wave-only paths identified; historical refs preserved | Full path-level classification |
 | SCI-02 Semantic reconciliation | 10% | AUDITED / PARTIAL | 19 shared files reviewed; adaptations sampled by risk | Remaining unsampled files |
-| SCI-03 Joint playback authority | 15% | IMPLEMENTED / TESTED | preflight + final admission; typed `Allowed/Rejected/PlaybackHandled/Revoked`; post-admission revalidation; `PlaybackHandled` keeps exact queue installed and unblocks the replacement epoch; five-module suite and exact-HEAD CI PASS | Physical run |
+| SCI-03 Joint playback authority | 15% | IMPLEMENTED / VERIFYING | typed `UI9InstallOutcome` now carries the actually issued Play; installed+Rejected and installed+RecoveryPending keep the queue; ambiguous `Handled` removed from exclusive transitions; targeted player tests PASS | Five-module suite + exact-HEAD CI at the final SHA |
 | SCI-04 MediaSession compatibility | 10% | IMPLEMENTED / TESTED | gate-binding resolver; API 31/32/33 branch tests; legacy key joint admission and post-admission current recheck bound to `UI9ExternalQueueAuthority`; five-module suite and exact-HEAD CI PASS | Physical AVRCP/API31/32 device |
-| SCI-05 USB/HAL/recovery | 10% | AUDITED / PARTIAL | explicit/automatic origin separation; direct UI9 seek/jump/pause/clear/cancel/insert/replacement invalidate manual-stall context; external MediaSession installs and admitted seeks now invalidate through the service callback; five-module suite and exact-HEAD CI PASS | External-CUE semantic matrix; physical DAC/hotplug |
-| SCI-06 Queue/identity/CUE | 10% | AUDITED / TESTED | CUE queue mutation and receipt tests; UI9 identity suites | Full regression |
+| SCI-05 USB/HAL/recovery | 10% | IMPLEMENTED / VERIFYING | `SensitiveRecoveryTransactions` publishes Dispatched/Rejected/Revoked/Cancelled/Failed; `usbResumeInProgress` clears on every terminal path; uncorrelated resume is rejected; targeted controller tests PASS | PSM propagation, external-CUE matrix, physical DAC/hotplug |
+| SCI-06 Queue/identity/CUE | 10% | IMPLEMENTED / VERIFYING | remove/move/setPlayWhenReady/clear now cross proportional invalidation; active occurrence invalidates, inert edits preserve context; targeted tests PASS | CUE local/external full matrix; full regression |
 | SCI-07 DSP/Precision Sink | 10% | AUDITED / TESTED | existing DSP suites; lint; service owns MW DSP graph | Physical output certification |
 | SCI-08 Now Playing/Aero/Signal Truth | 8% | AUDITED / TESTED | Signal Truth projector/coordinator suites; full app Normal and F-Droid suites PASS (run 0120); no UI redesign | Physical UI/Aero run |
 | SCI-09 Persistence/SAF/history | 5% | AUDITED / TESTED | PlaybackStateStore identity tests; SAF restore path; full app suites PASS | Physical process-death/SAF run |
-| SCI-10 Control/AirCat/RTP/handoff | 7% | AUDITED / TESTED | MB4-R4 remote authority and handoff suites; full app suites PASS | Lab/hardware |
+| SCI-10 Control/AirCat/RTP/handoff | 7% | IN PROGRESS | `HANDOFF_PREPARATION` origin cannot consume a human lease and is authorized only while a transfer intent is pending; PSM prepare/transfer/consent split pending | PSM integration tests + lab/hardware |
 | SCI-11 Concurrency/performance | 5% | PARTIAL | queue generations, leases, command fences, scope isolation, post-admission revocation, handled-epoch, retired-client remove fence and ReceiverLite A/B tests; five-module suite and exact-HEAD CI PASS | Remaining A-B-A and race matrix rows |
-| SCI-12 Regressions/certification | 5% | PARTIAL | five-module suite run 0139, multi-flavor lint run 0140, AndroidTest compile, both debug assemblies, settings gate and KILLCRITIC PASS locally; exact-HEAD CI `48849436343` 9/9 PASS | Physical certification |
+| SCI-12 Regressions/certification | 5% | PARTIAL | persistent gate (12 tests) and supervisor (7 tests) PASS; G1 targeted suites PASS; five-module suite running for the current HEAD; no CI claim yet | Five-module suite, lint, builds, exact-HEAD CI, independent audit |
 
 ## Product connection vs certification
 

@@ -117,7 +117,7 @@
         "EV-INF-03"
       ],
       "verification": [
-        "python3 -m unittest tools/tests/test_sci_r3_terminal_gate.py"
+        "python3 -m unittest tools/tests/test_sci_r3_terminal_gate.py tools/tests/test_sci_r3_supervisor.py"
       ],
       "blocker": null,
       "next_action": "Evidencia registrada; revalidar si una modificación posterior toca estas rutas."
@@ -139,7 +139,7 @@
         "EV-INF-04"
       ],
       "verification": [
-        "python3 -m unittest tools/tests/test_sci_r3_supervisor.py"
+        "python3 -m unittest tools/tests/test_sci_r3_terminal_gate.py tools/tests/test_sci_r3_supervisor.py"
       ],
       "blocker": null,
       "next_action": "Evidencia registrada; revalidar si una modificación posterior toca estas rutas."
