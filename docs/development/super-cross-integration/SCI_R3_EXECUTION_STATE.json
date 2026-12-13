@@ -1,9 +1,9 @@
 {
   "sprint": "SCI-R3",
   "iteration": 1,
-  "updated_at": "2026-12-13T22:19:19+00:00",
+  "updated_at": "2026-12-13T22:40:27+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "ea91e7da96fadd64ba18ebb0f67589fc168bc9e2",
+  "head": "352ae66050dac04788ea3297effa30b3aa6c6078",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
@@ -22,11 +22,11 @@
   "blockers": [],
   "next_action": "Ejecutar el gate y continuar MW-UI9-16 con resultado de ejecución real.",
   "gate": {
-    "verdict": "ERROR",
-    "code": 30,
-    "computed_at": "2026-12-13T22:19:19+00:00",
+    "verdict": "CONTINUE",
+    "code": 10,
+    "computed_at": "2026-12-13T22:40:27+00:00",
     "counts": {
-      "tasks": 189,
+      "tasks": 194,
       "criteria": 170,
       "criteria_open": 45,
       "open_p0": 3,

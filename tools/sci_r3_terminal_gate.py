@@ -459,12 +459,20 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
                         and record.get("licenses") is True and record.get("sbom") is True
                         and record.get("signing") is True and record.get("distribution") is True
                         and is_ancestor(root, record.get("sha") or "", tip)]
-    # Physical certification is never inferred from software evidence.
-    # Sources: SCI_INTEGRATION_MATRIX.md ("Physical certification: pending; no
-    # H20/D5 claim") and SCI_R3_KILLCRITIC_FINDINGS.md ("No SCI_INTEGRATION_COMPLETE
-    # or physical certification claim" while the physical matrix is incomplete).
-    physical = str(flags.get("PHYSICAL_CERTIFICATION") or "PENDING").upper()
-    physical_ok = physical in {"PASS", "GO", "VERIFIED", "CERTIFIED"}
+    # Physical certification is never inferred from software evidence, and a
+    # flag written by hand is not sufficient: it needs a physical record bound
+    # to an ancestor commit. Sources: SCI_INTEGRATION_MATRIX.md ("Physical
+    # certification: pending; no H20/D5 claim") and SCI_R3_KILLCRITIC_FINDINGS.md.
+    physical_flag = str(flags.get("PHYSICAL_CERTIFICATION") or "PENDING").upper() in {
+        "PASS", "GO", "VERIFIED", "CERTIFIED"}
+    physical_evidence = [record for record in evidence
+                         if record.get("kind") == "physical_certification"
+                         and record.get("result") == "PASS"
+                         and record.get("device")
+                         and is_ancestor(root, record.get("sha") or "", tip)]
+    physical_ok = physical_flag and bool(physical_evidence)
+    check("physical_certification_evidence", not physical_flag or bool(physical_evidence),
+          "flag declared without a physical_certification record")
 
     local_ready = (g1 and g2 and g3 and not open_tasks
                    and not evidence_errors and not state_errors and not structural

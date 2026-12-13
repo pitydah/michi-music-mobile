@@ -4,17 +4,19 @@
   // Project-scoped approvals for the SCI-R3 sprint.
   //
   // `opencode run` cannot answer an `ask` rule: a non-interactive child
-  // auto-rejects it. These rules grant only what an unattended build/verify
-  // cycle needs, inside this worktree. Everything else keeps the global `ask`
-  // policy, and the existing deny rules (force-push, `rm -rf`, browser) are
-  // never re-enabled here.
+  // auto-rejects it. These rules grant only inspection, build and test inside
+  // this worktree. Writing, committing and publishing require
+  // `--approve-noninteractive` (which adds `--auto`), because `edit` stays
+  // `ask` on purpose.
   //
-  // Writing and committing need `--approve-noninteractive` (which adds
-  // `--auto` to the child) because `edit` stays `ask` on purpose.
+  // A shell allow-list is command matching, not a filesystem sandbox: the
+  // explicit deny rules in the global config (force-push, `rm -rf`, browser)
+  // remain the hard limits.
   "permissions": [
-    { "action": "shell", "resource": "python3 tools/sci_r3_*", "effect": "allow" },
+    { "action": "shell", "resource": "python3 tools/sci_r3_terminal_gate.py*", "effect": "allow" },
+    { "action": "shell", "resource": "python3 tools/sci_r3_matrices.py*", "effect": "allow" },
+    { "action": "shell", "resource": "python3 tools/sci_r3_supervisor.py*", "effect": "allow" },
     { "action": "shell", "resource": "python3 -m unittest *", "effect": "allow" },
-    { "action": "shell", "resource": "python3 -m pytest *", "effect": "allow" },
     { "action": "shell", "resource": "python3 -V", "effect": "allow" },
     { "action": "shell", "resource": "./gradlew *", "effect": "allow" },
     { "action": "shell", "resource": "git status*", "effect": "allow" },
@@ -22,13 +24,6 @@
     { "action": "shell", "resource": "git log*", "effect": "allow" },
     { "action": "shell", "resource": "git show*", "effect": "allow" },
     { "action": "shell", "resource": "git rev-parse*", "effect": "allow" },
-    { "action": "shell", "resource": "git branch*", "effect": "allow" },
-    { "action": "shell", "resource": "git add *", "effect": "allow" },
-    { "action": "shell", "resource": "git commit *", "effect": "allow" },
-    { "action": "shell", "resource": "git apply *", "effect": "allow" },
-    { "action": "shell", "resource": "gh run view *", "effect": "allow" },
-    { "action": "shell", "resource": "gh run list*", "effect": "allow" },
-    { "action": "shell", "resource": "ls*", "effect": "allow" },
-    { "action": "shell", "resource": "rg *", "effect": "allow" }
+    { "action": "shell", "resource": "git branch*", "effect": "allow" }
   ]
 }

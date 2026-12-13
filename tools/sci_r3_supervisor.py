@@ -43,11 +43,6 @@ DEFAULT_AGENT = "build"
 LOCK_NAME = "supervisor.lock"
 NESTED_ENV = "SCI_R3_SUPERVISOR_ACTIVE"
 EXECUTABLE = {"PENDING", "IN_PROGRESS", "IMPLEMENTED", "VERIFYING", "REOPENED"}
-PERMISSION_MARKERS = (
-    "auto-rejecting",
-    "cannot ask the user for permission",
-    "permission.rejected",
-)
 # Default locations already present on this machine; only exported to the child
 # when the directory exists.
 DEFAULT_JAVA_HOME = "/home/cristian/.gradle/jdks/jetbrains_s_r_o_-21-amd64-linux.2"
@@ -293,23 +288,54 @@ def reconcile_invalidations(root: Path, backlog: dict, tip: str, write: bool = T
     return reopened
 
 
+STATUS_RANK = {"PENDING": 0, "REOPENED": 1, "IN_PROGRESS": 2,
+               "IMPLEMENTED": 3, "VERIFYING": 4, "VERIFIED": 5}
+
+
 def semantic_fingerprint(root: Path) -> dict:
     """Substantive progress only.
 
-    Deliberately excluded: HEAD, new evidence ids, new log lines and label
-    changes. A failed test that only appends a FAIL record must not look like
-    progress.
+    Counts as progress: a validated new record (executed, PASS, ancestor sha,
+    existing paths), a task moving up the status ladder, a scenario reaching
+    PASS, or new reconciliation work. Does not count: HEAD movement, documents,
+    duplicated records (same task/kind/command/sha), or an id-only change.
     """
     backlog = load_backlog(root)
     tasks = backlog.get("tasks", [])
     verified = {entry["id"] for entry in tasks if entry.get("status") == "VERIFIED"}
     reopened = {entry["id"] for entry in tasks if entry.get("status") == "REOPENED"}
+    statuses = {entry["id"]: STATUS_RANK.get(entry.get("status"), 0) for entry in tasks}
     matrix = read_json(docs(root) / "SCI_R3_ADVERSARIAL_MATRIX.json")
     scenarios = {row["id"] for row in matrix.get("scenarios", []) if row.get("status") == "PASS"}
     adaptations = backlog.get("adaptations", {})
+
+    evidence_path = docs(root) / "SCI_R3_EVIDENCE.jsonl"
+    executed: set[tuple] = set()
+    if evidence_path.exists():
+        tip = gate.head(root)
+        for line in evidence_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if record.get("result") != "PASS" or record.get("exit_code") not in (None, 0):
+                continue
+            if not record.get("command"):
+                continue
+            if not gate.is_ancestor(root, record.get("sha") or "", tip):
+                continue
+            paths = record.get("paths") or []
+            if any(path and not (root / path).exists() for path in paths):
+                continue
+            executed.add((record.get("task_id"), record.get("kind"),
+                          (record.get("command") or "").strip()))
+
     return {
         "verified": verified,
         "reopened": reopened,
+        "statuses": statuses,
         "scenarios": scenarios,
         "adaptations_classified": int(adaptations.get("classified") or 0),
         "adaptations_semantic": int(adaptations.get("semantic_verified") or 0),
@@ -319,6 +345,7 @@ def semantic_fingerprint(root: Path) -> dict:
         "defects_verified": len([entry for entry in tasks
                                  if entry.get("kind") == "defect"
                                  and entry.get("status") == "VERIFIED"]),
+        "evidence_signatures": executed,
     }
 
 
@@ -398,7 +425,13 @@ def consolidate(root: Path, live: dict, result: dict, batch: list[dict]) -> None
 
 
 def run_child(command: list[str], log_path: Path, timeout: float, stop: dict, root: Path,
-              env: dict | None = None) -> tuple[int, bool]:
+              env: dict | None = None) -> tuple[int, bool, bool]:
+    """Run the child and enforce the effective timeout.
+
+    Returns (exit_code, interrupted, timed_out). The timeout passed here is
+    already the smallest applicable limit (iteration timeout vs remaining
+    invocation budget).
+    """
     log_path.parent.mkdir(parents=True, exist_ok=True)
     with log_path.open("w", encoding="utf-8") as log:
         log.write(f"$ {' '.join(command)}\n\n")
@@ -409,13 +442,13 @@ def run_child(command: list[str], log_path: Path, timeout: float, stop: dict, ro
         while True:
             code = proc.poll()
             if code is not None:
-                return code, False
+                return code, False, False
             if stop.get("requested"):
                 terminate_group(proc)
-                return -signal.SIGINT, True
+                return -signal.SIGINT, True, False
             if timeout and time.monotonic() - started > timeout:
                 terminate_group(proc)
-                return -signal.SIGTERM, False
+                return -signal.SIGTERM, False, True
             time.sleep(1)
 
 
@@ -435,13 +468,28 @@ def terminate_group(proc: subprocess.Popen) -> None:
         pass
 
 
+ANSI = __import__("re").compile(r"\x1b\[[0-9;]*m")
+
+
 def log_permission_denied(log_path: Path) -> bool:
-    """True when the child hit an approval it could not answer."""
+    """True when the child hit an approval it could not answer.
+
+    Only lines that OpenCode itself emits count: a transcript that merely
+    quotes these strings (tests, source files) must not trigger a pause.
+    """
     try:
         text = log_path.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return False
-    return any(marker in text for marker in PERMISSION_MARKERS)
+    for line in text.splitlines():
+        clean = ANSI.sub("", line).strip()
+        if clean.startswith("! permission requested:") and "auto-rejecting" in clean:
+            return True
+        if clean.startswith("Error: This non-interactive run cannot ask the user for permission"):
+            return True
+        if clean.startswith('{"error":{"type":"permission.rejected"'):
+            return True
+    return False
 
 
 def child_env(extra: dict | None = None) -> dict:
@@ -489,6 +537,35 @@ def lock_is_held(root: Path) -> bool:
         os.close(fd)
 
 
+def git_capture(root: Path, *args: str) -> tuple[int, str]:
+    proc = subprocess.run(["git", *args], cwd=root, text=True, capture_output=True)
+    return proc.returncode, (proc.stdout + proc.stderr).strip()
+
+
+PROTECTED_BRANCHES = {"master", "main"}
+
+
+def publish_guard(root: Path, branch: str, remote: str, expect_repo: str) -> tuple[bool, str]:
+    """Publishing is restricted to a non-protected branch with a real upstream."""
+    if not branch:
+        return False, "no current branch"
+    if branch in PROTECTED_BRANCHES:
+        return False, f"protected branch {branch}"
+    code, url = git_capture(root, "remote", "get-url", remote)
+    if code != 0:
+        return False, f"remote {remote!r} not configured"
+    if expect_repo and expect_repo not in url:
+        return False, f"remote is not {expect_repo}"
+    code, _ = git_capture(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name",
+                          f"{remote}/{branch}")
+    if code != 0:
+        return False, "branch has no upstream on the remote"
+    code, _ = git_capture(root, "merge-base", "--is-ancestor", f"{remote}/{branch}", "HEAD")
+    if code != 0:
+        return False, "HEAD is not a descendant of the remote branch (would need force)"
+    return True, ""
+
+
 def ci_state(result: dict) -> tuple[str, str]:
     """Classify the remote CI situation from the gate's own check detail."""
     for item in result.get("checks", []):
@@ -522,6 +599,11 @@ def main() -> int:
     parser.add_argument("--opencode-bin", default="opencode")
     parser.add_argument("--approve-noninteractive", action="store_true",
                         help="add `--auto` to the child; approves everything not denied")
+    parser.add_argument("--allow-publish", action="store_true",
+                        help="authorize a normal `git push` of the current branch to its upstream")
+    parser.add_argument("--publish-remote", default="origin")
+    parser.add_argument("--expect-repo", default="",
+                        help="substring the remote URL must contain when publishing")
     parser.add_argument("--max-iterations", type=int, default=0,
                         help="iterations started by THIS invocation (0 = unlimited)")
     parser.add_argument("--max-hours", type=float, default=0.0)
@@ -611,14 +693,41 @@ def main() -> int:
 
             phase = result.get("phase")
             if phase == "READY_FOR_REMOTE_VERIFICATION" and not args.dry_run:
-                # A valid local candidate exists but no CI record does. Publishing
-                # is an owner decision: the supervisor never pushes.
-                live["last_result"] = ("PAUSED_EXTERNAL: local candidate ready without CI evidence; "
-                                       "publish the branch and record the run")
+                # A valid local candidate exists but no CI record does.
+                if not args.allow_publish:
+                    live["last_result"] = (
+                        "PAUSED_EXTERNAL: local candidate ready without CI evidence; "
+                        "publishing is not authorized for this invocation")
+                    write_json_atomic(live_state_path(root), live)
+                    consolidate(root, live, result, [])
+                    print("PAUSED_EXTERNAL: candidate not published")
+                    return 20
+                branch = gate.branch(root)
+                allowed, reason = publish_guard(root, branch, args.publish_remote,
+                                                args.expect_repo)
+                if not allowed:
+                    live["last_result"] = f"PAUSED_EXTERNAL: publish refused ({reason})"
+                    write_json_atomic(live_state_path(root), live)
+                    consolidate(root, live, result, [])
+                    print(f"PAUSED_EXTERNAL: {reason}")
+                    return 20
+                code, out = git_capture(root, "push", args.publish_remote, branch)
+                if code != 0:
+                    live["last_result"] = f"PAUSED_EXTERNAL: git push failed: {out[:200]}"
+                    write_json_atomic(live_state_path(root), live)
+                    consolidate(root, live, result, [])
+                    print("PAUSED_EXTERNAL: push failed")
+                    return 20
+                live["published_head"] = gate.head(root)
+                live["last_result"] = (f"PUBLISHED {branch} to {args.publish_remote}; "
+                                       f"waiting for CI")
                 write_json_atomic(live_state_path(root), live)
-                consolidate(root, live, result, [])
-                print("PAUSED_EXTERNAL: candidate not published")
-                return 20
+                write_iteration_meta(root, live.get("iteration") or 0, {
+                    "event": "publish", "branch": branch, "remote": args.publish_remote,
+                    "head": live["published_head"], "output": out[:400],
+                })
+                time.sleep(max(1, min(30, args.ci_retry_seconds)))
+                continue
 
             if phase == "REMOTE_CI_PENDING" and not args.dry_run:
                 state, detail = ci_state(gate.evaluate(root, verify_ci=True))
@@ -733,9 +842,33 @@ def main() -> int:
                 command.append("--auto")
             command.append(build_prompt(root, batch, strategy))
             started_child = time.monotonic()
-            code, interrupted = run_child(command, log_path, args.iteration_timeout, stop, root,
-                                          env=child_env(child_extra))
+            remaining = None
+            if args.max_hours:
+                remaining = args.max_hours * 3600 - (time.monotonic() - started)
+            effective_timeout = args.iteration_timeout
+            if remaining is not None:
+                effective_timeout = min(effective_timeout or remaining, remaining)
+            code, interrupted, timed_out = run_child(command, log_path, effective_timeout, stop,
+                                                     root, env=child_env(child_extra))
             elapsed = round(time.monotonic() - started_child, 1)
+            if timed_out:
+                # The smallest applicable limit fired: iteration timeout or the
+                # remaining invocation budget. Stop, keep the work, persist.
+                live["last_result"] = (
+                    f"PAUSED_BUDGET: child stopped after {elapsed}s "
+                    f"(iteration timeout {args.iteration_timeout}s, "
+                    f"remaining budget {None if remaining is None else round(remaining)}s); "
+                    f"previous={live.get('last_result', '')}")
+                write_json_atomic(live_state_path(root), live)
+                consolidate(root, live, gate.evaluate(root), batch)
+                write_iteration_meta(root, live["iteration"], {
+                    "iteration": live["iteration"], "batch": batch_ids, "agent": args.agent,
+                    "model": args.model, "exit_code": code, "seconds": elapsed,
+                    "outcome": "paused_budget", "permission_denied": False,
+                    "effective_timeout": round(effective_timeout or 0, 1),
+                })
+                print("PAUSED_BUDGET: child exceeded the effective budget")
+                return 10
             if interrupted:
                 live["last_result"] = "PAUSED: child interrupted"
                 write_json_atomic(live_state_path(root), live)

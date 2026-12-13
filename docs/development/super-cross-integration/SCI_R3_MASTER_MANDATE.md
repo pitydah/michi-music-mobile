@@ -123,6 +123,46 @@ present in this worktree; they are recorded as UNKNOWN and must not be invented.
 When the text is available they enter the backlog as ordinary defects, outside
 the frozen 170/120 denominators.
 
+## Operating profile for the next SCI-R3 run (2026-12-13, verified)
+
+- Executor: `--agent build` (the orchestrator delegates; the productive agent writes).
+- Model: `deepseek/deepseek-flash`, no fallback, no provider switch.
+- Toolchain: `JAVA_HOME=/home/cristian/.gradle/jdks/jetbrains_s_r_o_-21-amd64-linux.2`,
+  `ANDROID_HOME=/home/cristian/Android/Sdk` (injected into the child by the supervisor).
+- Approvals: `--approve-noninteractive` is required for an unattended writing run;
+  without it the child can only inspect, build and test.
+- Memory: OpenCode-Mem with explicit capture. The repository checkpoint is the
+  resume point; Engram is retired and must not be used.
+- Publication: off unless `--allow-publish --expect-repo pitydah/michi-music-mobile`
+  is passed; it only ever pushes the current non-protected branch to its upstream,
+  never `master`, never force. The `--expect-repo` guard verifies the remote URL.
+- Batch selection: the scheduler picks by contract, not by list emptiness.
+  Deferred criteria (TOUCH-38/44, VIS-06/08) are outside the 170 and must not
+  create an impossible closure loop.
+- No percentage quotas and no step-limit changes without measured evidence.
+- Delegation: implementation goes to a productive agent; reviewers and judges stay
+  read-only and are used only for concurrency, security, data-loss risk,
+  architectural change, hard regressions or terminal milestones. No review chains
+  for small changes: inspect → implement → test → report.
+- FB-01..FB-05 are recorded as P1 defects (verification obligations). They do not
+  alter the 170-criterion or 120-scenario denominators.
+
+Canonical command:
+
+```bash
+cd /home/cristian/michi-mobile-sci-r3
+python3 tools/sci_r3_supervisor.py \
+  --opencode-bin /home/cristian/.opencode/bin/opencode \
+  --model deepseek/deepseek-flash \
+  --agent build \
+  --approve-noninteractive \
+  --max-hours 6 \
+  --max-iterations 0
+```
+
+Add `--allow-publish --expect-repo pitydah/michi-music-mobile` only when the owner
+authorizes publication for that run.
+
 ## State authority
 
 `Git` and the productive files are the source of truth. `.sci-r3/state.json` is

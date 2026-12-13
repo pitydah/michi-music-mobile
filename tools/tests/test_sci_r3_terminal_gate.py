@@ -134,12 +134,41 @@ class GateTest(unittest.TestCase):
         self.assertFalse(result["computed_flags"]["SCI_INTEGRATION_COMPLETE"])
         self.assertFalse(result["computed_flags"]["RELEASE_GO"])
 
+    def _add_physical(self) -> None:
+        code_sha = fixture.run(self.root, "git", "rev-parse", "HEAD")
+        evidence_path = self.root / "docs/development/super-cross-integration/SCI_R3_EVIDENCE.jsonl"
+        records = [json.loads(line) for line in evidence_path.read_text().splitlines() if line]
+        records.append({
+            "id": "E-PHYS", "task_id": "INF-07", "kind": "physical_certification",
+            "sha": code_sha, "command": "fixture device run", "result": "PASS",
+            "device": "H20", "created_at": "2026-12-12T00:00:00+00:00",
+        })
+        fixture.write_evidence(self.root, records)
+        fixture.commit(self.root, "physical evidence")
+
+    def test_manual_physical_flag_is_not_certification(self) -> None:
+        self._make_complete()
+        state = fixture.read_state(self.root)
+        state["flags"]["PHYSICAL_CERTIFICATION"] = "PASS"
+        fixture.write_state(self.root, state)
+        fixture.commit(self.root, "flag only")
+        original = gate.verify_remote_ci
+        gate.verify_remote_ci = lambda root, record, tip: (True, "")
+        try:
+            result = evaluate(self.root, verify_ci=True)
+        finally:
+            gate.verify_remote_ci = original
+        self.assertFalse(result["computed_flags"]["SCI_INTEGRATION_COMPLETE"])
+        failed = [c["name"] for c in result["checks"] if not c["ok"]]
+        self.assertIn("physical_certification_evidence", failed)
+
     def test_physical_certification_unlocks_integration_flag(self) -> None:
         self._make_complete()
         state = fixture.read_state(self.root)
         state["flags"]["PHYSICAL_CERTIFICATION"] = "PASS"
         fixture.write_state(self.root, state)
         fixture.commit(self.root, "physical pass")
+        self._add_physical()
         original = gate.verify_remote_ci
         gate.verify_remote_ci = lambda root, record, tip: (True, "")
         try:
@@ -155,6 +184,7 @@ class GateTest(unittest.TestCase):
         state = fixture.read_state(self.root)
         state["flags"]["PHYSICAL_CERTIFICATION"] = "PASS"
         fixture.write_state(self.root, state)
+        self._add_physical()
         code_sha = fixture.run(self.root, "git", "rev-parse", "HEAD")
         evidence_path = self.root / "docs/development/super-cross-integration/SCI_R3_EVIDENCE.jsonl"
         records = [json.loads(line) for line in evidence_path.read_text().splitlines() if line]

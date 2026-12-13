@@ -26,12 +26,22 @@ FAKE = """#!/usr/bin/env python3
 import json, os, subprocess, sys, time
 from pathlib import Path
 
+REAL = Path(REAL_ROOT)
+sys.path.insert(0, str(REAL / 'tools'))
+import sci_r3_matrices as matrices
+
 mode = MODE
 root = Path(os.environ['SCI_R3_WORKDIR'])
 docs = root / 'docs/development/super-cross-integration'
 
 def head():
     return subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
+
+def rewrite(backlog):
+    (docs / 'SCI_R3_BACKLOG.json').write_text(
+        json.dumps(backlog, ensure_ascii=False, indent=2) + '\\n')
+    (docs / 'SCI_ORIGINAL_CRITERIA_TRACEABILITY.md').write_text(
+        matrices.render_traceability(backlog, root))
 
 if mode == 'progress':
     path = docs / 'SCI_R3_BACKLOG.json'
@@ -40,7 +50,7 @@ if mode == 'progress':
         if entry['id'] == 'INF-01':
             entry['status'] = 'VERIFIED'
             entry['implementation'] = ['README.md']
-    path.write_text(json.dumps(backlog, ensure_ascii=False, indent=2) + '\\n')
+    rewrite(backlog)
     with (docs / 'SCI_R3_EVIDENCE.jsonl').open('a') as handle:
         handle.write(json.dumps({'id': 'AUTO-1', 'task_id': 'INF-01', 'kind': 'test',
             'sha': head(), 'command': 'fake', 'result': 'PASS', 'exit_code': 0,
@@ -56,6 +66,30 @@ elif mode == 'denied':
     print('! permission requested: shell (ls); auto-rejecting')
     print('Error: This non-interactive run cannot ask the user for permission, '
           'so the request was rejected. Continue without this action.')
+elif mode == 'partial':
+    path = docs / 'SCI_R3_BACKLOG.json'
+    backlog = json.loads(path.read_text())
+    for entry in backlog['tasks']:
+        if entry['id'] == 'TOUCH-15':
+            entry['status'] = 'IMPLEMENTED'
+            entry['implementation'] = ['README.md']
+    rewrite(backlog)
+    with (docs / 'SCI_R3_EVIDENCE.jsonl').open('a') as handle:
+        handle.write(json.dumps({'id': 'AUTO-P', 'task_id': 'TOUCH-15', 'kind': 'test',
+            'sha': head(), 'command': 'fake partial check', 'result': 'PASS', 'exit_code': 0,
+            'paths': ['README.md']}) + '\\n')
+elif mode == 'duplicate':
+    path = docs / 'SCI_R3_EVIDENCE.jsonl'
+    count = len([l for l in path.read_text().splitlines() if l.strip()]) if path.exists() else 0
+    with path.open('a') as handle:
+        handle.write(json.dumps({'id': 'AUTO-D%d' % (count + 1), 'task_id': 'INF-01',
+            'kind': 'test', 'sha': head(), 'command': 'same command', 'result': 'PASS',
+            'exit_code': 0, 'paths': ['README.md']}) + '\\n')
+elif mode == 'fail_record':
+    with (docs / 'SCI_R3_EVIDENCE.jsonl').open('a') as handle:
+        handle.write(json.dumps({'id': 'AUTO-F', 'task_id': 'INF-01', 'kind': 'test',
+            'sha': head(), 'command': 'fake failing check', 'result': 'FAIL', 'exit_code': 1,
+            'paths': ['README.md']}) + '\\n')
 elif mode == 'sleep':
     time.sleep(4)
 sys.exit(0)
@@ -73,7 +107,7 @@ class SupervisorTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def write_fake(self, mode: str) -> None:
-        self.bin.write_text(FAKE.replace("MODE", repr(mode)), encoding="utf-8")
+        self.bin.write_text(FAKE.replace("MODE", repr(mode)).replace("REAL_ROOT", repr(str(fixture.REAL_ROOT))), encoding="utf-8")
         self.bin.chmod(0o755)
 
     def run_supervisor(self, *args: str, env: dict | None = None,
@@ -244,8 +278,15 @@ class SupervisorTest(unittest.TestCase):
 
     # --- progress --------------------------------------------------------
 
-    def test_evidence_only_change_is_not_progress(self) -> None:
+    def test_new_executed_evidence_counts_as_progress(self) -> None:
+        """E03: a new executed result is progress even before the task closes."""
         self.write_fake("evidence_only")
+        proc = self.run_supervisor("--max-iterations", "1", "--task-max-strikes", "2")
+        self.assertEqual(proc.returncode, 10, proc.stdout + proc.stderr)
+        self.assertIn("PROGRESS", self.live()["last_result"])
+
+    def test_failed_record_is_not_progress(self) -> None:
+        self.write_fake("fail_record")
         proc = self.run_supervisor("--max-iterations", "1", "--task-max-strikes", "2")
         self.assertEqual(proc.returncode, 10, proc.stdout + proc.stderr)
         self.assertIn("NO_PROGRESS", self.live()["last_result"])
@@ -269,6 +310,57 @@ class SupervisorTest(unittest.TestCase):
         strikes = self.live()["task_strikes"]
         self.assertTrue(strikes)
         self.assertNotIn(",", "".join(strikes))
+
+    def test_budget_stops_the_running_child(self) -> None:
+        """E01: --max-hours must bound the child already executing."""
+        self.write_fake("sleep")
+        started = time.monotonic()
+        proc = self.run_supervisor("--max-iterations", "1", "--max-hours", "0.0006",
+                                   "--iteration-timeout", "60")
+        elapsed = time.monotonic() - started
+        self.assertEqual(proc.returncode, 10, proc.stdout + proc.stderr)
+        self.assertIn("PAUSED_BUDGET", self.live()["last_result"])
+        self.assertLess(elapsed, 3.5, "the child was not stopped by the budget")
+        meta = json.loads((self.root / ".sci-r3" / "logs" / "iteration-0001.meta.json").read_text())
+        self.assertEqual(meta["outcome"], "paused_budget")
+
+    def test_publish_guard_rejects_protected_or_unknown_targets(self) -> None:
+        ok, reason = supervisor.publish_guard(self.root, "master", "origin", "")
+        self.assertFalse(ok)
+        self.assertIn("protected", reason)
+        ok, reason = supervisor.publish_guard(self.root, "feature", "nope", "")
+        self.assertFalse(ok)
+        ok, reason = supervisor.publish_guard(self.root, "feature", "origin", "other/repo")
+        self.assertFalse(ok)
+
+    def test_publish_is_off_unless_authorized(self) -> None:
+        original = supervisor.gate.evaluate
+        supervisor.gate.evaluate = lambda root, verify_ci=False: {
+            "verdict": "CONTINUE", "code": 10, "phase": "READY_FOR_REMOTE_VERIFICATION",
+            "head": "a" * 40, "branch": "fix/sci-r1-unified-playback-authority",
+            "counts": {}, "checks": [], "next_task": "INF-07", "computed_flags": {},
+        }
+        try:
+            code = self.run_main("--ci-retry-seconds", "1")
+        finally:
+            supervisor.gate.evaluate = original
+        self.assertEqual(code, 20)
+        self.assertIn("not authorized", self.live()["last_result"])
+
+    def test_partial_implementation_counts_as_progress(self) -> None:
+        """E03: real work in progress is not punished while a task stays open."""
+        self.write_fake("partial")
+        proc = self.run_supervisor("--max-iterations", "1")
+        self.assertEqual(proc.returncode, 10, proc.stdout + proc.stderr)
+        self.assertIn("PROGRESS", self.live()["last_result"])
+
+    def test_duplicate_evidence_signature_is_not_progress(self) -> None:
+        self.write_fake("duplicate")
+        # Iteration 1 appends a new executed result; iteration 2 appends the same
+        # task/kind/command/sha again, which must not count.
+        proc = self.run_supervisor("--max-iterations", "2", "--task-max-strikes", "3")
+        self.assertEqual(proc.returncode, 10, proc.stdout + proc.stderr)
+        self.assertIn("NO_PROGRESS", self.live()["last_result"])
 
     def test_iteration_metadata_is_written(self) -> None:
         self.run_supervisor("--max-iterations", "1")
