@@ -342,7 +342,6 @@ class PlayerController(
     private val manualStallRetryGate = ManualStallRetryGate().also(Wave2ManualStallUiHint::attach)
     private var manualStallRetryInProgress = false
     private val manualStallCancellationGeneration = AtomicLong(0L)
-    private val sensitiveRecoveryTransaction = AtomicLong(0L)
     internal val sensitiveRecoveryTransactions = SensitiveRecoveryTransactions()
 
     init {
@@ -2104,8 +2103,8 @@ class PlayerController(
                 // The synchronous sensitive-Play path performs its own full revalidation.
                 // Clear only this in-flight latch, never the underlying route/gesture gate.
                 usbResumeInProgress = false
-                onAuthorizedSensitivePlay(origin)
-                committed = player.playWhenReady && isUsbUiEntryCurrent(fresh)
+                val dispatched = onAuthorizedSensitivePlayResult(origin)
+                committed = dispatched == SensitivePlayOutcome.Dispatched && isUsbUiEntryCurrent(fresh)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 terminal = SensitiveRecoveryTerminal.Cancelled(transaction)
                 throw cancelled
@@ -2893,6 +2892,9 @@ class PlayerController(
     }
 
     private companion object {
+        /** Process-wide monotonic identity; a recreated service cannot reuse an old number. */
+        val sensitiveRecoveryTransaction = AtomicLong(0L)
+
         fun createNoopReplayGainDao(): ReplayGainDao {
             return object : ReplayGainDao {
                 override suspend fun getReplayGain(trackId: String) = null
