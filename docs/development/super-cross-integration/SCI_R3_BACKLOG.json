@@ -785,7 +785,8 @@
       "evidence": [
         "EV-TOUCH-15-24",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-TOUCH-15-24-B"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
@@ -809,7 +810,8 @@
       "evidence": [
         "EV-TOUCH-15-24",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-TOUCH-15-24-B"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
@@ -832,7 +834,8 @@
       "evidence": [
         "EV-TOUCH-15-24",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-TOUCH-15-24-B"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
@@ -856,7 +859,8 @@
       "evidence": [
         "EV-TOUCH-15-24",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-TOUCH-15-24-B"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
@@ -881,7 +885,8 @@
       "evidence": [
         "EV-TOUCH-15-24",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-TOUCH-15-24-B"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
@@ -905,7 +910,8 @@
       "evidence": [
         "EV-TOUCH-15-24",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-TOUCH-15-24-B"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
@@ -928,7 +934,8 @@
       "evidence": [
         "EV-TOUCH-15-24",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-TOUCH-15-24-B"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
@@ -951,7 +958,8 @@
       "evidence": [
         "EV-TOUCH-15-24",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-TOUCH-15-24-B"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
@@ -974,7 +982,8 @@
       "evidence": [
         "EV-TOUCH-15-24",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-TOUCH-15-24-B"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
@@ -998,7 +1007,8 @@
       "evidence": [
         "EV-TOUCH-15-24",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-TOUCH-15-24-B"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
