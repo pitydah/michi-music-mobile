@@ -1,9 +1,9 @@
 {
   "sprint": "SCI-R3",
   "iteration": 0,
-  "updated_at": "2026-12-13T16:25:46+00:00",
+  "updated_at": "2026-12-13T17:18:58+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "ecaab7a149ad509ac3607c823d633e3ce76082b5",
+  "head": "d1259fde84c2b6c169e62450970f9240a95839d2",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
@@ -24,7 +24,7 @@
   "gate": {
     "verdict": "ERROR",
     "code": 30,
-    "computed_at": "2026-12-13T16:25:46+00:00",
+    "computed_at": "2026-12-13T17:18:58+00:00",
     "counts": {
       "tasks": 187,
       "criteria": 170,
@@ -33,7 +33,7 @@
       "scenarios": 120,
       "scenarios_open": 20,
       "adaptations_classified": 119,
-      "evidence_records": 71
+      "evidence_records": 73
     }
   },
   "next_task": "INF-05"
