@@ -21,7 +21,7 @@ Partial blocks receive no full credit.
 | SCI-09 Persistence/SAF/history | 5% | AUDITED / TESTED | PlaybackStateStore identity tests; SAF restore path; full app suites PASS | Physical process-death/SAF run |
 | SCI-10 Control/AirCat/RTP/handoff | 7% | IN PROGRESS | `HANDOFF_PREPARATION` origin cannot consume a human lease and is authorized only while a transfer intent is pending; PSM prepare/transfer/consent split pending | PSM integration tests + lab/hardware |
 | SCI-11 Concurrency/performance | 5% | PARTIAL | queue generations, leases, command fences, scope isolation, post-admission revocation, handled-epoch, retired-client remove fence and ReceiverLite A/B tests; five-module suite and exact-HEAD CI PASS | Remaining A-B-A and race matrix rows |
-| SCI-12 Regressions/certification | 5% | PARTIAL | persistent gate (12 tests) and supervisor (7 tests) PASS; G1 targeted suites PASS; five-module suite running for the current HEAD; no CI claim yet | Five-module suite, lint, builds, exact-HEAD CI, independent audit |
+| SCI-12 Regressions/certification | 5% | PARTIAL | persistent gate (12 tests) and supervisor (8 tests) PASS; player suite, PSM handoff, multi-flavor lint and AndroidTest compile PASS; exact-HEAD CI `49047931490` 9/9 at `453569a9` | Full five-module local rerun, independent audit, physical certification |
 
 ## Product connection vs certification
 
