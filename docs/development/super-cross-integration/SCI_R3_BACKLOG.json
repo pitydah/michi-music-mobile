@@ -67,9 +67,7 @@
       "contract": "Persistir mandato, backlog, estado, evidencia y checkpoint reanudables.",
       "weight_block": "SCI-12",
       "implementation": [
-        "docs/development/super-cross-integration/SCI_R3_MASTER_MANDATE.md",
-        "docs/development/super-cross-integration/SCI_R3_BACKLOG.json",
-        "docs/development/super-cross-integration/SCI_R3_EVIDENCE.jsonl"
+        "docs/development/super-cross-integration/SCI_R3_MASTER_MANDATE.md"
       ],
       "evidence": [
         "EV-INF-01"

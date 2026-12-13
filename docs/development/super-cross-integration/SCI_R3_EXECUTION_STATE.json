@@ -1,9 +1,9 @@
 {
   "sprint": "SCI-R3",
   "iteration": 0,
-  "updated_at": "2026-12-13T00:31:32+00:00",
+  "updated_at": "2026-12-13T00:32:27+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "279278dab7d2c201c60df320152972d1a4115c74",
+  "head": "dd5283b8c5365685d42929c74c0c27622df0ca1a",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
@@ -24,17 +24,17 @@
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-13T00:31:32+00:00",
+    "computed_at": "2026-12-13T00:32:27+00:00",
     "counts": {
       "tasks": 187,
       "criteria": 170,
       "criteria_open": 170,
-      "open_p0": 31,
+      "open_p0": 27,
       "scenarios": 120,
       "scenarios_open": 120,
       "adaptations_classified": 0,
-      "evidence_records": 0
+      "evidence_records": 4
     }
   },
-  "next_task": "INF-01"
+  "next_task": "MW-UI9-11"
 }
