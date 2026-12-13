@@ -1559,11 +1559,16 @@ class PlaybackSessionManager(
                     finishHandoff(UI9HandoffKind.LOCAL_PREPARED, true, message)
                     val transactionId = resume.transactionId
                     val awaitedEpoch = _sessionEpoch.get()
+                    val awaitedQueue = _sessionState.value.queue.map { it.id }
+                    val awaitedIndex = _sessionState.value.queueIndex
                     if (transactionId != null) {
                         scope.launch {
                             val terminal = audioController?.awaitHandoffRecoveryTerminal(transactionId)
                                 ?: org.michimusic.player.HandoffRecoveryState.UNKNOWN
                             if (_sessionEpoch.get() != awaitedEpoch ||
+                                !_sessionState.value.activeEndpoint.isLocal ||
+                                _sessionState.value.queue.map { it.id } != awaitedQueue ||
+                                _sessionState.value.queueIndex != awaitedIndex ||
                                 terminal == org.michimusic.player.HandoffRecoveryState.UNKNOWN) return@launch
                             val suffix = when (terminal) {
                                 org.michimusic.player.HandoffRecoveryState.DISPATCHED ->
