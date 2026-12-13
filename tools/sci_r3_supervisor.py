@@ -268,6 +268,13 @@ def main() -> int:
             result = gate.evaluate(root)
             gate.record_state(result, root)
             if result["verdict"] == "ERROR":
+                # A stale state head is repairable: record_state just bound it to
+                # the current HEAD. Re-evaluate once before declaring corruption.
+                retry = gate.evaluate(root)
+                gate.record_state(retry, root)
+                if retry["verdict"] != "ERROR":
+                    result = retry
+            if result["verdict"] == "ERROR":
                 write_checkpoint(root, None, result, "ERROR: gate rejected the state")
                 return 30
             if result["verdict"] == "COMPLETE":

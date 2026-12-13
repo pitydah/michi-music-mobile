@@ -57,6 +57,15 @@ class SupervisorTest(unittest.TestCase):
         self.assertIn("next=INF-01", proc.stdout)
         self.assertIn("SCI_R3_MASTER_MANDATE", proc.stdout)
 
+    def test_stale_state_head_is_repaired_not_fatal(self) -> None:
+        state = fixture.read_state(self.root)
+        state["head"] = "1" * 40
+        fixture.write_state(self.root, state)
+        fixture.commit(self.root, "stale state head")
+        proc = self.run_supervisor("--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("next=INF-01", proc.stdout)
+
     def test_lock_blocks_second_instance(self) -> None:
         lock = self.root / "build" / "sci-r3-supervisor" / "sci_r3_supervisor.lock"
         lock.parent.mkdir(parents=True, exist_ok=True)
