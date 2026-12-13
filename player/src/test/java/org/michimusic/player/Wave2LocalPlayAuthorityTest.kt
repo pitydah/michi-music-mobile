@@ -33,6 +33,15 @@ class Wave2LocalPlayAuthorityTest {
         assertFalse(admitted(PlayCommandOrigin.HANDOFF_PREPARATION, sensitiveRoute = true))
     }
 
+    @Test fun handoffPreparationIsAuthorizedOnlyWhileATransferIsPending() {
+        assertTrue(admitted(PlayCommandOrigin.HANDOFF_PREPARATION,
+            ownerIsLocal = false, ownerEndpointId = "desktop", intentLocalAllowed = false,
+            intentPending = true))
+        assertFalse(admitted(PlayCommandOrigin.HANDOFF_PREPARATION,
+            ownerIsLocal = false, ownerEndpointId = "desktop", intentLocalAllowed = false,
+            intentPending = false))
+    }
+
     @Test fun sensitivePlayLeaseIsReservedForExplicitHumanOrigins() {
         assertTrue(originMayConsumeSensitivePlayLease(PlayCommandOrigin.IN_APP_UI_BUTTON))
         assertTrue(originMayConsumeSensitivePlayLease(PlayCommandOrigin.NOTIFICATION_MEDIA_BUTTON))

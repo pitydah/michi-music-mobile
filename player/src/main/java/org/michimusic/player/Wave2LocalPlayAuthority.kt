@@ -12,6 +12,10 @@ internal fun localQueueMutationAdmitted(
     intentPending: Boolean,
     sensitiveRoute: Boolean,
 ): Boolean {
+    // Handoff preparation is queue installation, not Play. It is authorized only
+    // inside an explicit, still-pending transfer intent; the acoustic Play remains
+    // gated by admitLocalPlay after the local endpoint is confirmed.
+    if (origin == PlayCommandOrigin.HANDOFF_PREPARATION) return intentPending
     if (!ownerIsLocal || ownerEndpointId != "local_phone" || !intentLocalAllowed || intentPending) return false
     if (!sensitiveRoute) return true
     return UsbHotplugMediaSessionPlayPolicy.authorizesSpeakerRecoveryAfterUsbDetach(
