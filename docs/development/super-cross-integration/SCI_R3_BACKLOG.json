@@ -174,7 +174,7 @@
       "id": "INF-06",
       "kind": "infrastructure",
       "priority": "P0",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
       "attempts": 1,
       "contract": "Conciliar 75 adaptaciones UI9 y 44 Mega Wave sin muestreo terminal.",
@@ -190,7 +190,8 @@
         "python3 tools/sci_r3_adaptations.py --write"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca el manifiesto o el script."
+      "next_action": "Revisar por archivo contrato, consumidor y aserción; no inferir por diff.",
+      "reopen_reason": "La clasificación estructural no acredita preservación semántica."
     },
     {
       "id": "INF-07",
@@ -1884,76 +1885,107 @@
       "id": "VIS-01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Marco fijo Cover Art — PREPARADO UI9-43",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/coverflow/CoverFlowGeometry.kt"
+      ],
+      "evidence": [
+        "EV-VIS-AERO"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.ui.motion.Aero*' --tests org.michimusic.mobile.ui.components.AeroArtworkDepthPolicyTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "VIS-02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Metadatos de altura estable — PREPARADO UI9-44",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/MichiCardDeckPolicy.kt"
+      ],
+      "evidence": [
+        "EV-VIS-AERO"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.ui.motion.Aero*' --tests org.michimusic.mobile.ui.components.AeroArtworkDepthPolicyTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "VIS-03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Trayectorias orgánicas — PREPARADO UI9-45",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/motion/AeroDynamicPalette.kt"
+      ],
+      "evidence": [
+        "EV-VIS-AERO"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.ui.motion.Aero*' --tests org.michimusic.mobile.ui.components.AeroArtworkDepthPolicyTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "VIS-04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Paleta local avanzada — PREPARADO UI9-45",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/motion/AeroDynamicPalette.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/motion/AeroArtworkPaletteLoader.kt"
+      ],
+      "evidence": [
+        "EV-VIS-AERO"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.ui.motion.Aero*' --tests org.michimusic.mobile.ui.components.AeroArtworkDepthPolicyTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "VIS-05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Transición unificada — PREPARADO UI9-45",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/motion/AeroSharedAlbumMotion.kt"
+      ],
+      "evidence": [
+        "EV-VIS-AERO"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.ui.motion.Aero*' --tests org.michimusic.mobile.ui.components.AeroArtworkDepthPolicyTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "VIS-07",
@@ -1989,16 +2021,22 @@
       "id": "VIS-10",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Contraste y profundidad — PREPARADO UI9-45",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/AeroArtworkDepthPolicy.kt"
+      ],
+      "evidence": [
+        "EV-VIS-AERO"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.ui.motion.Aero*' --tests org.michimusic.mobile.ui.components.AeroArtworkDepthPolicyTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "VIS-11",
@@ -3827,7 +3865,7 @@
     }
   ],
   "adaptations": {
-    "status": "COMPLETE",
+    "status": "PARTIAL",
     "ui9_total": 75,
     "mega_wave_total": 44,
     "shared_deduplicated": 18,
@@ -5525,7 +5563,9 @@
         "player/src/main/java/org/michimusic/player/PlayerDependencies.kt"
       ]
     },
-    "source": "docs/development/super-cross-integration/SCI_R3_ADAPTATION_MANIFEST.json"
+    "source": "docs/development/super-cross-integration/SCI_R3_ADAPTATION_MANIFEST.json",
+    "semantic_verified": 0,
+    "limitation": "119 membresías estructuralmente reconstruidas; la revisión semántica por consumidor/aserción no está completada."
   },
   "scenarios": {
     "minimum": 120,

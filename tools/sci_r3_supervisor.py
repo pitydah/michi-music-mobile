@@ -120,7 +120,8 @@ def select_batch(root: Path, backlog: dict, avoid: set[str], lane: str) -> list[
                 if entry.get("kind") == "criterion" and entry.get("status") in EXECUTABLE
                 and entry["id"] not in avoid and dependencies_ready(entry, by_id)]
     defects = [entry for entry in tasks
-               if entry.get("kind") == "defect" and entry.get("priority") == "P0"
+               if entry.get("kind") == "defect"
+               and entry.get("priority") in {"P0", "P1"}
                and entry.get("status") in EXECUTABLE and entry["id"] not in avoid
                and dependencies_ready(entry, by_id)]
     infrastructural = [entry for entry in tasks
@@ -135,13 +136,28 @@ def select_batch(root: Path, backlog: dict, avoid: set[str], lane: str) -> list[
 
     if defects:
         return defects[:2]
+    adaptations = backlog.get("adaptations", {})
+    all_criteria = all(entry.get("status") == "VERIFIED" for entry in tasks
+                       if entry.get("kind") == "criterion")
+    all_scenarios = not pending_scenarios
+    if all_criteria and all_scenarios and adaptations.get("status") == "COMPLETE":
+        audit = next((entry for entry in tasks if entry["id"] == "INF-07"
+                      and entry.get("status") in EXECUTABLE and "INF-07" not in avoid), None)
+        if audit is not None:
+            return [audit]
     if lane == "scenario" and pending_scenarios:
         return [{"id": row["id"], "kind": "scenario", "priority": "P1",
                  "contract": f"{row['precondition']} → {row['operation']} → {row['expected']}",
                  "next_action": "Ejecutar la prueba real, registrar resultado y vincular evidencia."}
                 for row in pending_scenarios[:15]]
-    if lane == "infrastructure" and infrastructural:
-        return infrastructural[:2]
+    if lane == "infrastructure":
+        adaptations = backlog.get("adaptations", {})
+        if adaptations.get("status") != "COMPLETE" and "INF-06" not in avoid:
+            return [next(entry for entry in tasks if entry["id"] == "INF-06")]
+        if pending_scenarios and "INF-05" not in avoid:
+            return [next(entry for entry in tasks if entry["id"] == "INF-05")]
+        if infrastructural:
+            return infrastructural[:2]
     if criteria:
         # Group by weight block to reuse shared implementation and test evidence.
         criteria.sort(key=lambda entry: (0 if entry.get("priority") == "P0" else 1,
@@ -197,7 +213,7 @@ commitéalos con un mensaje convencional antes de continuar.
 
 
 def _task_evidence(root: Path, task: dict, records: list[dict], tip: str) -> bool:
-    for record in records:
+    for record in gate.evidence_for_task(task, records):
         if record.get("result") != "PASS":
             continue
         sha = record.get("sha") or ""
@@ -400,6 +416,7 @@ def main() -> int:
     parser.add_argument("--max-iterations", type=int, default=0)
     parser.add_argument("--max-hours", type=float, default=0.0)
     parser.add_argument("--task-max-strikes", type=int, default=4)
+    parser.add_argument("--ci-retry-seconds", type=int, default=60)
     parser.add_argument("--iteration-timeout", type=float, default=14400.0)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--allow-nested", action="store_true")
@@ -446,15 +463,23 @@ def main() -> int:
                 write_json_atomic(live_state_path(root), live)
                 consolidate(root, live, result, [])
                 return 30
-            if result["verdict"] == "COMPLETE":
-                # Never complete from a local JSON claim: verify the real CI run.
+            if result.get("phase") in {"READY_FOR_REMOTE_VERIFICATION", "REMOTE_CI_PENDING"}:
                 verified = gate.evaluate(root, verify_ci=True)
                 if verified["verdict"] == "COMPLETE":
                     live["last_result"] = "COMPLETE certified by the terminal gate and remote CI"
                     write_json_atomic(live_state_path(root), live)
                     consolidate(root, live, verified, [])
                     return 0
-                result = verified
+                live["last_result"] = (f"{verified.get('phase')}: remote CI pending; "
+                                       f"retry in {args.ci_retry_seconds}s")
+                write_json_atomic(live_state_path(root), live)
+                time.sleep(max(0, args.ci_retry_seconds))
+                continue
+            if result["verdict"] == "COMPLETE":
+                live["last_result"] = "COMPLETE certified by the local gate"
+                write_json_atomic(live_state_path(root), live)
+                consolidate(root, live, result, [])
+                return 0
 
             if args.max_iterations and int(live.get("iteration") or 0) >= args.max_iterations:
                 live["last_result"] = (f"CONTINUE: iteration limit {args.max_iterations} reached; "

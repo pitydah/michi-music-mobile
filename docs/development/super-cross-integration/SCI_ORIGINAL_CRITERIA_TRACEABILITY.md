@@ -8,7 +8,7 @@ Active denominator: **170** criteria —
 TOUCH-38 and TOUCH-44 remain deferred and are listed separately; VIS-06 and
 VIS-08 are excluded because those alternatives were not selected.
 
-Status summary: PENDING: 51 · VERIFIED: 119.
+Status summary: PENDING: 45 · VERIFIED: 125.
 
 A criterion is `VERIFIED` only with a productive consumer, an executed test or
 audit recorded against an ancestor commit of HEAD, and no invalidating later
@@ -85,14 +85,14 @@ verification.
 | TOUCH-68 | TalkBack, Switch Access y teclado, acciones semánticas equivalentes. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/AeroSeekerTrack.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/UI9KeyboardSeekPolicy.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-69 | Feedback háptico configurable y estado pendiente/confirmado/rechazado. | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
 | TOUCH-70 | Diagnóstico local opt-in, acotado, sin URI/título/token completos. | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/UI9LocalDiagnostics.kt<br>app/src/main/java/org/michimusic/mobile/ui/screens/DiagnosticsRedactor.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
-| VIS-01 | Marco fijo Cover Art — PREPARADO UI9-43 | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
-| VIS-02 | Metadatos de altura estable — PREPARADO UI9-44 | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
-| VIS-03 | Trayectorias orgánicas — PREPARADO UI9-45 | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
-| VIS-04 | Paleta local avanzada — PREPARADO UI9-45 | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
-| VIS-05 | Transición unificada — PREPARADO UI9-45 | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
+| VIS-01 | Marco fijo Cover Art — PREPARADO UI9-43 | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/coverflow/CoverFlowGeometry.kt | POR VERIFICAR | POR VERIFICAR | EV-VIS-AERO | VERIFIED | NO EJECUTADO | — |
+| VIS-02 | Metadatos de altura estable — PREPARADO UI9-44 | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/MichiCardDeckPolicy.kt | POR VERIFICAR | POR VERIFICAR | EV-VIS-AERO | VERIFIED | NO EJECUTADO | — |
+| VIS-03 | Trayectorias orgánicas — PREPARADO UI9-45 | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/motion/AeroDynamicPalette.kt | POR VERIFICAR | POR VERIFICAR | EV-VIS-AERO | VERIFIED | NO EJECUTADO | — |
+| VIS-04 | Paleta local avanzada — PREPARADO UI9-45 | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/motion/AeroDynamicPalette.kt<br>app/src/main/java/org/michimusic/mobile/ui/motion/AeroArtworkPaletteLoader.kt | POR VERIFICAR | POR VERIFICAR | EV-VIS-AERO | VERIFIED | NO EJECUTADO | — |
+| VIS-05 | Transición unificada — PREPARADO UI9-45 | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/motion/AeroSharedAlbumMotion.kt | POR VERIFICAR | POR VERIFICAR | EV-VIS-AERO | VERIFIED | NO EJECUTADO | — |
 | VIS-07 | Energía y lifecycle — PREPARADO UI9-45 | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
 | VIS-09 | Canvas Android 12+ — PREPARADO UI9-45 | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
-| VIS-10 | Contraste y profundidad — PREPARADO UI9-45 | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
+| VIS-10 | Contraste y profundidad — PREPARADO UI9-45 | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/AeroArtworkDepthPolicy.kt | POR VERIFICAR | POR VERIFICAR | EV-VIS-AERO | VERIFIED | NO EJECUTADO | — |
 | VIS-11 | Paleta de carátula remota visible — PREPARADO UI9-46 | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
 | VIS-12 | Regresiones y protocolo de benchmark — PREPARADO UI9-45/46; ejecución Android pendiente | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
 | ST01 | Identidad de owner y ocurrencia de cola: PlayerDependencies, SignalTruthPlaybackOccurrence (R27.5/R27.10) | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/SignalTruthTracker.kt<br>app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt | POR VERIFICAR | POR VERIFICAR | EV-MW-ST | VERIFIED | NO EJECUTADO | — |

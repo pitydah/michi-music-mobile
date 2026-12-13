@@ -166,6 +166,36 @@ class GateTest(unittest.TestCase):
             gate.verify_remote_ci = original
         self.assertEqual(result["code"], 30)
 
+    def test_shared_evidence_requires_explicit_coverage(self) -> None:
+        task = {"id": "CRIT-A", "evidence": ["E-SHARED"]}
+        record = {"id": "E-SHARED", "task_id": "CRIT-Z", "covers": ["CRIT-A", "CRIT-B"]}
+        self.assertIn(record, gate.evidence_for_task(task, [record]))
+        record["covers"] = ["CRIT-B"]
+        self.assertNotIn(record, gate.evidence_for_task(task, [record]))
+
+    def test_terminal_phases_do_not_require_circular_complete(self) -> None:
+        self._make_complete()
+        evidence_path = self.root / "docs/development/super-cross-integration/SCI_R3_EVIDENCE.jsonl"
+        records = [json.loads(line) for line in evidence_path.read_text().splitlines() if line]
+        without_ci = [record for record in records if record["kind"] != "ci"]
+        fixture.write_evidence(self.root, without_ci)
+        state = fixture.read_state(self.root)
+        for name in ("G1_TERMINAL_CONTRACT_VERIFIED", "G2_SEMANTIC_CERTIFICATION_VERIFIED",
+                     "G3_TERMINAL_RELEASE_GATE_VERIFIED", "SCI_SOFTWARE_INTEGRATION_COMPLETE",
+                     "SCI_INTEGRATION_COMPLETE", "RELEASE_GO", "SCI_R3_COMPLETE"):
+            state["flags"][name] = False
+        fixture.write_state(self.root, state)
+        fixture.commit(self.root, "no ci evidence")
+        ready = evaluate(self.root)
+        self.assertEqual(ready["phase"], "READY_FOR_REMOTE_VERIFICATION")
+        self.assertNotEqual(ready["code"], 0)
+
+        fixture.write_evidence(self.root, records)
+        fixture.commit(self.root, "ci evidence without remote verification")
+        pending = evaluate(self.root)
+        self.assertEqual(pending["phase"], "REMOTE_CI_PENDING")
+        self.assertNotEqual(pending["code"], 0)
+
     def test_state_head_not_matching_git_is_rejected(self) -> None:
         state = fixture.read_state(self.root)
         state["head"] = "1" * 40

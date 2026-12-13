@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import sci_r3_fixture as fixture  # noqa: E402
+import sci_r3_supervisor as supervisor  # noqa: E402
 
 SUPERVISOR = fixture.REAL_ROOT / "tools" / "sci_r3_supervisor.py"
 
@@ -121,6 +122,35 @@ class SupervisorTest(unittest.TestCase):
         task = next(entry for entry in reopened["tasks"] if entry["id"] == "INF-01")
         self.assertEqual(task["status"], "REOPENED")
         self.assertIn("Evidencia invalidada", task.get("reopen_reason", ""))
+
+    def test_scheduler_keeps_terminal_meta_work_eligible(self) -> None:
+        backlog = fixture.read_backlog(self.root)
+        backlog["adaptations"]["status"] = "PENDING"
+        batch = supervisor.select_batch(self.root, backlog, set(), "infrastructure")
+        self.assertEqual([item["id"] for item in batch], ["INF-06"])
+
+        for entry in backlog["tasks"]:
+            if entry["kind"] == "criterion":
+                entry["status"] = "VERIFIED"
+        backlog["adaptations"]["status"] = "COMPLETE"
+        matrix_path = self.root / "docs/development/super-cross-integration/SCI_R3_ADVERSARIAL_MATRIX.json"
+        matrix = json.loads(matrix_path.read_text())
+        for row in matrix["scenarios"]:
+            row["status"] = "PASS"
+        matrix_path.write_text(json.dumps(matrix), encoding="utf-8")
+        batch = supervisor.select_batch(self.root, backlog, set(), "infrastructure")
+        self.assertEqual([item["id"] for item in batch], ["INF-07"])
+
+    def test_p1_defect_is_executable(self) -> None:
+        backlog = fixture.read_backlog(self.root)
+        for entry in backlog["tasks"]:
+            if entry["id"].startswith("MW-UI9-"):
+                entry["status"] = "PENDING"
+        defect = next(entry for entry in backlog["tasks"] if entry["id"] == "MW-UI9-11")
+        defect["priority"] = "P1"
+        defect["dependencies"] = []
+        batch = supervisor.select_batch(self.root, backlog, set(), "defect")
+        self.assertIn(defect["id"], [item["id"] for item in batch])
 
     def test_stale_state_head_is_repaired_not_fatal(self) -> None:
         state = fixture.read_state(self.root)

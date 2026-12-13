@@ -113,6 +113,23 @@ def load_evidence(path: Path) -> tuple[list[dict], list[str]]:
     return records, errors
 
 
+def evidence_for_task(task: dict, records: list[dict]) -> list[dict]:
+    """Canonical resolver for direct and explicitly shared evidence.
+
+    A shared record is valid for a task only when the task declares the
+    evidence id AND the record's `covers` list contains that task id. Merely
+    referencing a suite id is not semantic coverage.
+    """
+    declared = set(task.get("evidence") or [])
+    resolved = []
+    for record in records:
+        if record.get("task_id") == task["id"]:
+            resolved.append(record)
+        elif record.get("id") in declared and task["id"] in (record.get("covers") or []):
+            resolved.append(record)
+    return resolved
+
+
 def scenario_test_exists(root: Path, name: str) -> bool:
     symbol = name.split(".")[-1].strip()
     if not symbol:
@@ -245,11 +262,7 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
             continue
         passing = []
         reasons: list[str] = []
-        records = evidence_by_task.get(entry["id"], []) + [
-            evidence_by_id[eid] for eid in entry.get("evidence", [])
-            if eid in evidence_by_id and evidence_by_id[eid] not in evidence_by_task.get(entry["id"], [])
-        ]
-        for record in records:
+        for record in evidence_for_task(entry, evidence):
             if record.get("result") != "PASS":
                 reasons.append(f"{record.get('id')}: result {record.get('result')!r}")
                 continue
@@ -411,7 +424,7 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
              if entry.get("kind") == "defect" and entry["id"].startswith("MW-UI9-")
              and entry.get("priority") == "P0")
     g2 = not criteria_open and not adaptation_errors
-    g3 = not scenarios_open and not open_p0 and bool(ci_evidence) and not tracked_dirty
+    g3 = not scenarios_open and not open_p0 and not tracked_dirty
     open_tasks = [entry["id"] for entry in tasks if entry.get("status") != "VERIFIED"]
     release_evidence = [record for record in evidence
                         if record.get("kind") == "release_gate"
@@ -419,20 +432,28 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
                         and record.get("licenses") is True and record.get("sbom") is True
                         and record.get("signing") is True and record.get("distribution") is True
                         and is_ancestor(root, record.get("sha") or "", tip)]
-    software = (g1 and g2 and g3 and ci_remote_verified and not open_tasks
-                and not evidence_errors and not state_errors and not structural
-                and matrix_ok and not open_p1_defects)
-    integration = software and bool(audit_evidence)
-    release = integration and bool(release_evidence)
+    local_ready = (g1 and g2 and g3 and not open_tasks
+                   and not evidence_errors and not state_errors and not structural
+                   and matrix_ok and not open_p1_defects and bool(audit_evidence))
+    terminal = local_ready and ci_remote_verified
+    release = terminal and bool(release_evidence)
     computed = {
         "G1_TERMINAL_CONTRACT_VERIFIED": g1,
         "G2_SEMANTIC_CERTIFICATION_VERIFIED": g2,
         "G3_TERMINAL_RELEASE_GATE_VERIFIED": g3,
-        "SCI_SOFTWARE_INTEGRATION_COMPLETE": software,
-        "SCI_INTEGRATION_COMPLETE": integration,
+        "SCI_SOFTWARE_INTEGRATION_COMPLETE": terminal,
+        "SCI_INTEGRATION_COMPLETE": terminal,
         "RELEASE_GO": release,
-        "SCI_R3_COMPLETE": integration,
+        "SCI_R3_COMPLETE": terminal,
     }
+    if not local_ready:
+        phase = "LOCAL_WORK_PENDING"
+    elif not ci_evidence:
+        phase = "READY_FOR_REMOTE_VERIFICATION"
+    elif not ci_remote_verified:
+        phase = "REMOTE_CI_PENDING"
+    else:
+        phase = "COMPLETE"
     false_claims = [name for name in COMPLETION_FLAGS if flags.get(name) is True and not computed[name]]
     check("no_false_completion_claims", not false_claims, ", ".join(false_claims))
     check("state_matches_git", not state_errors, "; ".join(state_errors))
@@ -459,7 +480,7 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
 
     if false_claims or hard_failures:
         verdict, code = "ERROR", 30
-    elif integration and not false_claims:
+    elif terminal and not false_claims:
         verdict, code = "COMPLETE", 0
     elif next_task is None:
         verdict, code = "BLOCKED", 20
@@ -469,6 +490,7 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
     return {
         "verdict": verdict,
         "code": code,
+        "phase": phase,
         "head": tip,
         "branch": current_branch,
         "computed_flags": computed,
