@@ -827,11 +827,12 @@
       "precondition": "Handoff en preparación.",
       "operation": "Play local concurrente.",
       "expected": "No se trata como gestionado sin dueño.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "PlaybackSessionManagerTest.ui9HandoffReportsPendingSensitiveRecoveryWithoutClaimingPlayback",
+      "result": "PASS",
+      "sha": "14a5e1ef9e24ae602468f4a813fd940ee48eca98",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-HANDOFF2"
     },
     {
       "id": "SCN-065",
@@ -839,11 +840,12 @@
       "precondition": "Handled informado.",
       "operation": "El dueño falla después.",
       "expected": "El llamador recibe fallo, no éxito.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "PlaybackSessionManagerTest.handoffToLocal_whenRemotePauseFails_abortsWithoutStartingLocalAudio",
+      "result": "PASS",
+      "sha": "14a5e1ef9e24ae602468f4a813fd940ee48eca98",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-HANDOFF2"
     },
     {
       "id": "SCN-066",
@@ -1331,11 +1333,12 @@
       "precondition": "Presupuesto de grants.",
       "operation": "Añadir sin evicción.",
       "expected": "No se pierden permisos existentes.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "Wave2SafGrantBudgetPolicyJUnitTest.addingAGrantNeverEvictsExistingPermissions",
+      "result": "PASS",
+      "sha": "14a5e1ef9e24ae602468f4a813fd940ee48eca98",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-SAF2"
     },
     {
       "id": "SCN-104",

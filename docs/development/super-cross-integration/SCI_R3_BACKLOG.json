@@ -154,14 +154,14 @@
       "priority": "P0",
       "status": "IN_PROGRESS",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Matriz adversarial >=120 escenarios con evidencia por fila.",
       "weight_block": "SCI-12",
       "implementation": [],
       "evidence": [],
       "verification": [],
       "blocker": null,
-      "next_action": "Cerrar los 8 escenarios restantes (SCN-055/056/057/064/065/093/103/117) con prueba ejecutada; 112/120 ya PASS."
+      "next_action": "Cerrar los 5 escenarios restantes (SCN-055/056/057/093/117); 115/120 PASS."
     },
     {
       "id": "INF-06",
