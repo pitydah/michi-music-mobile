@@ -286,21 +286,22 @@
       "contract": "RecoveryPending end-to-end: identidad de transacción, ciclo terminal y propagación sin conversión prematura a Boolean.",
       "weight_block": "SCI-05",
       "implementation": [
-        "player/src/main/java/org/michimusic/player/UI9LocalQueueCommit.kt",
-        "player/src/main/java/org/michimusic/player/UI9InstallOutcome.kt",
-        "player/src/main/java/org/michimusic/player/UI9QueueInstallExecution.kt",
-        "player/src/main/java/org/michimusic/player/SensitiveRecoveryTransactions.kt"
+        "player/src/main/java/org/michimusic/player/UI9PreparedHandoff.kt",
+        "player/src/main/java/org/michimusic/player/UI9ResumeOutcome.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt"
       ],
       "evidence": [
         "EV-16-A",
-        "EV-16-B"
+        "EV-16-B",
+        "EV-16-C",
+        "EV-16-D"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalQueueCommitTest",
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest"
       ],
       "blocker": null,
-      "next_action": "Propagar el terminal de recuperación a PlaybackSessionManager y a la observación de handoff; luego revalidar en HEAD final."
+      "next_action": "Cubrir fallo/cancelación/revocación del terminal en el consumidor PSM y revalidar en HEAD final."
     },
     {
       "id": "MW-UI9-17",
@@ -352,7 +353,7 @@
       "id": "MW-UI9-19",
       "kind": "defect",
       "priority": "P0",
-      "status": "IN_PROGRESS",
+      "status": "VERIFYING",
       "dependencies": [
         "MW-UI9-16"
       ],
@@ -361,16 +362,19 @@
       "weight_block": "SCI-10",
       "implementation": [
         "player/src/main/java/org/michimusic/player/AudioController.kt",
-        "player/src/main/java/org/michimusic/player/UsbHotplugMediaSessionPlayPolicy.kt"
+        "player/src/main/java/org/michimusic/player/UsbHotplugMediaSessionPlayPolicy.kt",
+        "player/src/main/java/org/michimusic/player/Wave2LocalPlayAuthority.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt"
       ],
       "evidence": [
-        "EV-19-A"
+        "EV-19-A",
+        "EV-19-B"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest :app:compileNormalDebugKotlin"
       ],
       "blocker": null,
-      "next_action": "Separar en PlaybackSessionManager preparación, transferencia y consentimiento; probar Micro Server ↔ Mobile."
+      "next_action": "Añadir pruebas de integración Micro Server → Mobile y Mobile → Micro Server con cola pausada y autoridad cambiante."
     },
     {
       "id": "MW-UI9-20",
