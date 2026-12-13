@@ -11,11 +11,12 @@
       "precondition": "Cola no vacía; autoridad válida; índice 0.",
       "operation": "Submit con autoPlay y admisión Allowed.",
       "expected": "Cola exacta instalada, un solo Play, vector e índice exactos.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9QueueIndexSelectionTest.firstIndexInstallsTheExactQueueAndIssuesOnePlay",
+      "result": "PASS",
+      "sha": "7638b538b2f8fb065d52a8d56f94def783887383",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-INDEX"
     },
     {
       "id": "SCN-002",
@@ -23,11 +24,12 @@
       "precondition": "Cola de 3 pistas; índice 1.",
       "operation": "Submit con autoPlay y admisión Allowed.",
       "expected": "Instala índice 1 y emite exactamente un Play.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9QueueIndexSelectionTest.secondIndexOfThreeInstallsExactlyThatIndexAndIssuesOnePlay",
+      "result": "PASS",
+      "sha": "7638b538b2f8fb065d52a8d56f94def783887383",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-INDEX"
     },
     {
       "id": "SCN-003",
@@ -48,11 +50,12 @@
       "precondition": "Dos ocurrencias de la misma pista con entryId distinto.",
       "operation": "Reproducir la segunda ocurrencia.",
       "expected": "La ocurrencia activa es la solicitada, no firstOrNull.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9LocalQueueCommitTest.exactSecondOccurrenceIsInstalledBeforePlay",
+      "result": "PASS",
+      "sha": "7638b538b2f8fb065d52a8d56f94def783887383",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-QUEUE2"
     },
     {
       "id": "SCN-005",
@@ -203,11 +206,12 @@
       "precondition": "Lease activo.",
       "operation": "Reemplazar la cola.",
       "expected": "La lease anterior queda revocada.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9RemoteReadAuthorityTest.newIntentOrCommandFenceInvalidatesBothReadHalves",
+      "result": "PASS",
+      "sha": "7638b538b2f8fb065d52a8d56f94def783887383",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-AUTH2"
     },
     {
       "id": "SCN-017",
@@ -228,11 +232,12 @@
       "precondition": "Lease activo.",
       "operation": "Reconectar el controller.",
       "expected": "La lease anterior queda revocada.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9RemoteReadAuthorityTest.reconnectionWithEqualAddressDoesNotReviveRead",
+      "result": "PASS",
+      "sha": "7638b538b2f8fb065d52a8d56f94def783887383",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-AUTH2"
     },
     {
       "id": "SCN-019",
@@ -846,11 +851,12 @@
       "precondition": "Handled terminado.",
       "operation": "Nueva acción humana.",
       "expected": "Se permite una nueva transacción.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9LocalQueueCommitTest.handledSubmitConfirmsTheReplacementWithoutPermanentBlock",
+      "result": "PASS",
+      "sha": "7638b538b2f8fb065d52a8d56f94def783887383",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-QUEUE2"
     },
     {
       "id": "SCN-067",
@@ -897,11 +903,12 @@
       "precondition": "Submit en curso.",
       "operation": "Reconectar controller.",
       "expected": "Fallo cerrado.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9TransportLeaseTest.aNewClientCannotInheritUncertainOldTarget",
+      "result": "PASS",
+      "sha": "7638b538b2f8fb065d52a8d56f94def783887383",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-AUTH2"
     },
     {
       "id": "SCN-071",
@@ -948,11 +955,12 @@
       "precondition": "SSE reconnecting.",
       "operation": "Rotación de token.",
       "expected": "Reconexión con token vigente.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "EventClientTest.reconnectRereadsHomeBearerInsteadOfReusingAStaleOne",
+      "result": "PASS",
+      "sha": "7638b538b2f8fb065d52a8d56f94def783887383",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-TOKEN"
     },
     {
       "id": "SCN-075",
@@ -1168,11 +1176,12 @@
       "precondition": "Preparación completada.",
       "operation": "Endpoint tardío cambia.",
       "expected": "No se reproduce automáticamente.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "PlaybackSessionManagerTest.ui9QueuedRemoteSelectionCannotBecomeLocalPlaybackAfterOutputSwitch",
+      "result": "PASS",
+      "sha": "7638b538b2f8fb065d52a8d56f94def783887383",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-AUTH2"
     },
     {
       "id": "SCN-092",
@@ -1477,11 +1486,12 @@
       "precondition": "Audio focus perdido.",
       "operation": "Volver a ganar.",
       "expected": "No autoplay sin consentimiento.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9FeedbackAuthorityTest.focusLossAndReturnDoesNotRevivePendingTicket",
+      "result": "PASS",
+      "sha": "7638b538b2f8fb065d52a8d56f94def783887383",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-AUTH2"
     },
     {
       "id": "SCN-116",
@@ -1514,12 +1524,12 @@
       "precondition": "Renegociación de formato.",
       "operation": "Resume rechazado.",
       "expected": "Resultado de formato y transporte separados.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
+      "test": "PlaybackSessionManagerTest.dynamicFormatChange_renegotiationFailure_doesNotPlayWhenWasPlayingFalse",
+      "result": "PASS",
+      "sha": "7638b538b2f8fb065d52a8d56f94def783887383",
+      "status": "PASS",
       "limitation": "Reabierto: la prueba previa no demuestra el contrato exigido.",
-      "evidence_id": null
+      "evidence_id": "EV-SCN-AUTH2"
     },
     {
       "id": "SCN-119",

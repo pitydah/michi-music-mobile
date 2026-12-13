@@ -154,14 +154,14 @@
       "priority": "P0",
       "status": "IN_PROGRESS",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Matriz adversarial >=120 escenarios con evidencia por fila.",
       "weight_block": "SCI-12",
       "implementation": [],
       "evidence": [],
       "verification": [],
       "blocker": null,
-      "next_action": "Sembrar la matriz canónica y ejecutar los escenarios aplicables."
+      "next_action": "Cerrar los 8 escenarios restantes (SCN-055/056/057/064/065/093/103/117) con prueba ejecutada; 112/120 ya PASS."
     },
     {
       "id": "INF-06",
@@ -3978,11 +3978,11 @@
         "tools/sci_r3_terminal_gate.py"
       ],
       "evidence": [
-        "EV-LOOP-10"
+        "EV-LOOP-10B"
       ],
       "verification": [],
       "blocker": null,
-      "next_action": "Evidencia registrada en el HEAD vigente; reabrir si un cambio posterior toca estas rutas."
+      "next_action": "Reabrir solo si un cambio posterior toca tools/sci_r3_supervisor.py o su prueba."
     },
     {
       "id": "LOOP-11",
@@ -3997,11 +3997,11 @@
         "tools/sci_r3_supervisor.py"
       ],
       "evidence": [
-        "EV-LOOP-11"
+        "EV-LOOP-11B"
       ],
       "verification": [],
       "blocker": null,
-      "next_action": "Evidencia registrada en el HEAD vigente; reabrir si un cambio posterior toca estas rutas."
+      "next_action": "Reabrir solo si un cambio posterior toca tools/sci_r3_supervisor.py o su prueba."
     }
   ],
   "adaptations": {
