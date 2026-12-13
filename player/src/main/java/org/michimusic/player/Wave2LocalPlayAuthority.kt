@@ -31,5 +31,6 @@ internal fun originMayConsumeSensitivePlayLease(origin: PlayCommandOrigin): Bool
     PlayCommandOrigin.NOTIFICATION_MEDIA_BUTTON,
     PlayCommandOrigin.WIRED_OR_BT_HEADSET_KEY -> true
     PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK,
-    PlayCommandOrigin.UNKNOWN_EXTERNAL_CONTROLLER -> false
+    PlayCommandOrigin.UNKNOWN_EXTERNAL_CONTROLLER,
+    PlayCommandOrigin.HANDOFF_PREPARATION -> false
 }

@@ -63,7 +63,7 @@ internal class UI9SessionPlayer(
     }
 
     override fun handleMoveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int): ListenableFuture<*> {
-        if (!authority.admitExplicitPlay(engine))
+        if (!authority.admitMove(engine, fromIndex, toIndex, newIndex))
             return Futures.immediateFailedFuture<Any>(IllegalStateException("Queue move is unverified"))
         return super.handleMoveMediaItems(fromIndex, toIndex, newIndex)
     }
@@ -71,17 +71,23 @@ internal class UI9SessionPlayer(
     override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> {
         // An explicit full clear may always retire a pending replacement. A
         // partial removal must not edit the earlier queue while it is blocked.
-        if (fromIndex == 0 && toIndex == engine.mediaItemCount) authority.cancelPending()
-        else if (!authority.admitExplicitPlay(engine))
+        if (fromIndex == 0 && toIndex == engine.mediaItemCount) {
+            authority.cancelPending()
+            if (engine.mediaItemCount > 0) authority.noteTransportInterruption()
+        } else if (!authority.admitRemove(engine, fromIndex, toIndex)) {
             return Futures.immediateFailedFuture<Any>(IllegalStateException("Queue removal is unverified"))
+        }
         return super.handleRemoveMediaItems(fromIndex, toIndex)
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
         if (!playWhenReady) authority.cancelPending()
-        if (playWhenReady && !authority.admitExplicitPlay(engine)) {
-            UI9LocalDiagnostics.record(UI9DiagnosticEvent.EXTERNAL_REJECTED)
-            return Futures.immediateFailedFuture<Any>(IllegalStateException("Playback selection is not verified"))
+        if (playWhenReady) {
+            if (!authority.admitExplicitPlay(engine)) {
+                UI9LocalDiagnostics.record(UI9DiagnosticEvent.EXTERNAL_REJECTED)
+                return Futures.immediateFailedFuture<Any>(IllegalStateException("Playback selection is not verified"))
+            }
+            authority.noteTransportInterruption()
         }
         return super.handleSetPlayWhenReady(playWhenReady)
     }

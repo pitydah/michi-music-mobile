@@ -30,6 +30,7 @@ class Wave2LocalPlayAuthorityTest {
         assertTrue(admitted(PlayCommandOrigin.WIRED_OR_BT_HEADSET_KEY, sensitiveRoute = true))
         assertFalse(admitted(PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK, sensitiveRoute = true))
         assertFalse(admitted(PlayCommandOrigin.UNKNOWN_EXTERNAL_CONTROLLER, sensitiveRoute = true))
+        assertFalse(admitted(PlayCommandOrigin.HANDOFF_PREPARATION, sensitiveRoute = true))
     }
 
     @Test fun sensitivePlayLeaseIsReservedForExplicitHumanOrigins() {
@@ -38,5 +39,6 @@ class Wave2LocalPlayAuthorityTest {
         assertTrue(originMayConsumeSensitivePlayLease(PlayCommandOrigin.WIRED_OR_BT_HEADSET_KEY))
         assertFalse(originMayConsumeSensitivePlayLease(PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK))
         assertFalse(originMayConsumeSensitivePlayLease(PlayCommandOrigin.UNKNOWN_EXTERNAL_CONTROLLER))
+        assertFalse(originMayConsumeSensitivePlayLease(PlayCommandOrigin.HANDOFF_PREPARATION))
     }
 }

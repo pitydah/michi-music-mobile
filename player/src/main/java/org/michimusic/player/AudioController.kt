@@ -818,7 +818,7 @@ class AudioController(
         if (startIndex !in tracks.indices || positionMs < 0 || !authorityCurrent()) return@withContext false
         val ticket = beginSelection()
         submitSelection(tracks.toList(), startIndex, positionMs, false, ticket,
-            PlayCommandOrigin.IN_APP_UI_BUTTON, null, authorityCurrent = authorityCurrent)
+            PlayCommandOrigin.HANDOFF_PREPARATION, null, authorityCurrent = authorityCurrent)
     }
 
     /** Do not reacquire a replaced service or a newer selection after suspension. */

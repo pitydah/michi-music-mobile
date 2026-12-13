@@ -71,6 +71,47 @@ class UI9ExternalQueueAuthorityTest {
         assertEquals(0, interruptions)
     }
 
+    @Test fun removingTheActiveOccurrenceInvalidatesManualStall() {
+        var interruptions = 0
+        val authority = UI9ExternalQueueAuthority(UI9QueueRequestEpoch(), onInterruption = { interruptions++ })
+        val p = engine(a + b)
+        assertTrue(authority.admitRemove(p, 0, 1))
+        assertEquals(1, interruptions)
+    }
+
+    @Test fun removingAnInertOccurrenceAfterTheActiveOnePreservesContext() {
+        var interruptions = 0
+        val authority = UI9ExternalQueueAuthority(UI9QueueRequestEpoch(), onInterruption = { interruptions++ })
+        val p = engine(a + b)
+        assertTrue(authority.admitRemove(p, 1, 2))
+        assertEquals(0, interruptions)
+    }
+
+    @Test fun movingTheActiveOccurrenceInvalidatesManualStall() {
+        var interruptions = 0
+        val authority = UI9ExternalQueueAuthority(UI9QueueRequestEpoch(), onInterruption = { interruptions++ })
+        val p = engine(a + b + c)
+        assertTrue(authority.admitMove(p, 0, 1, 2))
+        assertEquals(1, interruptions)
+    }
+
+    @Test fun movingAnInertOccurrenceAfterTheActiveOnePreservesContext() {
+        var interruptions = 0
+        val authority = UI9ExternalQueueAuthority(UI9QueueRequestEpoch(), onInterruption = { interruptions++ })
+        val p = engine(a + b + c)
+        assertTrue(authority.admitMove(p, 1, 2, 2))
+        assertEquals(0, interruptions)
+    }
+
+    @Test fun admittedExternalPlayWhenReadyInvalidatesOnce() {
+        var interruptions = 0
+        val authority = UI9ExternalQueueAuthority(UI9QueueRequestEpoch(), onInterruption = { interruptions++ })
+        val p = engine(a)
+        assertTrue(authority.admitExplicitPlay(p))
+        authority.noteTransportInterruption()
+        assertEquals(1, interruptions)
+    }
+
     @Test fun rejectedReplacementCannotResumeOldQueue() {
         val authority = UI9ExternalQueueAuthority(UI9QueueRequestEpoch())
         val p = engine()

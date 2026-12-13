@@ -132,6 +132,42 @@ internal class UI9ExternalQueueAuthority(
 
     fun admitExplicitPlay(player: Player): Boolean = admitControl { mayPlay(player) }
 
+    /**
+     * External move. Only a move that removes, shifts or replaces the active
+     * occurrence invalidates the current recovery context; an inert move after
+     * the active item preserves it.
+     */
+    fun admitMove(player: Player, fromIndex: Int, toIndex: Int, newIndex: Int): Boolean {
+        val count = player.mediaItemCount
+        if (fromIndex !in 0..count || toIndex !in fromIndex..count || newIndex < 0 ||
+            newIndex > count - (toIndex - fromIndex)) return false
+        val active = player.currentMediaItemIndex
+        if (!admitControl { mayPlay(player) }) return false
+        val moved = toIndex - fromIndex
+        val activeMoved = moved > 0 && active in fromIndex until toIndex
+        val shiftsActive = activeMoved ||
+            (fromIndex > active && newIndex <= active) ||
+            (toIndex <= active && newIndex + moved > active)
+        if (shiftsActive) onInterruption()
+        return true
+    }
+
+    /**
+     * External removal. Removing the active occurrence is an interruption;
+     * removing an inert range after it is not.
+     */
+    fun admitRemove(player: Player, fromIndex: Int, toIndex: Int): Boolean {
+        val count = player.mediaItemCount
+        if (fromIndex !in 0..count || toIndex !in fromIndex..count) return false
+        val active = player.currentMediaItemIndex
+        if (!admitControl { mayPlay(player) }) return false
+        if (fromIndex < toIndex && active in fromIndex until toIndex) onInterruption()
+        return true
+    }
+
+    /** A verified external transport intention retires the previous recovery context. */
+    fun noteTransportInterruption() = onInterruption()
+
     fun admitSeek(player: Player, index: Int, position: Long): Boolean {
         val admitted = admitControl {
             index in 0 until player.mediaItemCount &&
