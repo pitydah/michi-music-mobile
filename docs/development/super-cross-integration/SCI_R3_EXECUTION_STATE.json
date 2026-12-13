@@ -1,9 +1,9 @@
 {
   "sprint": "SCI-R3",
   "iteration": 0,
-  "updated_at": "2026-12-13T02:09:03+00:00",
+  "updated_at": "2026-12-13T02:09:23+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "4f0897a8f15afe85eb75dd9bf7e08e837248468b",
+  "head": "c3aa1d857adf870499ab02c199e90d29fa2cdfdd",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
@@ -24,17 +24,17 @@
   "gate": {
     "verdict": "ERROR",
     "code": 30,
-    "computed_at": "2026-12-13T02:09:03+00:00",
+    "computed_at": "2026-12-13T02:09:23+00:00",
     "counts": {
       "tasks": 187,
       "criteria": 170,
       "criteria_open": 170,
-      "open_p0": 16,
+      "open_p0": 18,
       "scenarios": 120,
       "scenarios_open": 109,
       "adaptations_classified": 119,
       "evidence_records": 31
     }
   },
-  "next_task": "INF-05"
+  "next_task": "INF-03"
 }
