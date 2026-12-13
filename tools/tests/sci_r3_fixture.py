@@ -36,6 +36,7 @@ def make_repo(root: Path, scenarios: int = 120) -> Path:
     matrix["scenarios"] = matrix["scenarios"][:scenarios]
     for index, row in enumerate(matrix["scenarios"], 1):
         row["id"] = f"SCN-{index:03d}"
+        row.update(test=None, result="NOT_RUN", sha=None, status="PENDING")
     (docs / "SCI_R3_ADVERSARIAL_MATRIX.json").write_text(
         json.dumps(matrix, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (docs / "SCI_R3_EVIDENCE.jsonl").write_text("", encoding="utf-8")

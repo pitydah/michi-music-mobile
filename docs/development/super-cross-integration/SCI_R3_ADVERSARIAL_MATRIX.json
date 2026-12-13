@@ -71,11 +71,11 @@
       "precondition": "Admisión Rejected tras instalar.",
       "operation": "Submit con autoPlay.",
       "expected": "Installed=true, playDispatched=false, epoch reanudable, cero Play.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9LocalQueueCommitTest.rejectedAdmissionStillReportsInstalledWithoutClaimingPlay",
+      "result": "PASS",
+      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "status": "PASS",
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
     },
     {
       "id": "SCN-007",
@@ -83,11 +83,11 @@
       "precondition": "Admisión RecoveryPending(7).",
       "operation": "Submit con autoPlay.",
       "expected": "Installed=true, transactionId 7 conservado, cero Play.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9LocalQueueCommitTest.recoveryPendingOutcomePreservesTransactionIdentity",
+      "result": "PASS",
+      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "status": "PASS",
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
     },
     {
       "id": "SCN-008",
@@ -95,11 +95,11 @@
       "precondition": "Admisión PlaybackHandled.",
       "operation": "Submit con autoPlay.",
       "expected": "Installed=true, cero Play, sin confirmar la intención de otro dueño.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9LocalQueueCommitTest.playbackHandledOutcomeNeverClaimsAnIssuedPlay",
+      "result": "PASS",
+      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "status": "PASS",
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
     },
     {
       "id": "SCN-009",
@@ -491,11 +491,11 @@
       "precondition": "Contexto de stall activo.",
       "operation": "Reemplazo explícito.",
       "expected": "Invalida antes de resolver la nueva cola.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9LocalQueueCommitTest.directSeekInvalidatesManualStallContextBeforeDispatch",
+      "result": "PASS",
+      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "status": "PASS",
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
     },
     {
       "id": "SCN-042",
@@ -503,11 +503,11 @@
       "precondition": "Stall activo en pista 0.",
       "operation": "Insertar pista inerte después.",
       "expected": "Conserva el contexto.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9LocalQueueCommitTest.directPauseInvalidatesManualStallContextBeforeDispatch",
+      "result": "PASS",
+      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "status": "PASS",
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
     },
     {
       "id": "SCN-043",
@@ -515,11 +515,11 @@
       "precondition": "Stall activo en pista 1.",
       "operation": "Retirar pista anterior.",
       "expected": "Conserva la ocurrencia activa.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9LocalQueueCommitTest.explicitReplacementInvalidatesManualStallContextBeforeResolution",
+      "result": "PASS",
+      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "status": "PASS",
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
     },
     {
       "id": "SCN-044",
@@ -539,11 +539,11 @@
       "precondition": "Stall activo.",
       "operation": "Install externo MediaSession.",
       "expected": "Invalida mediante el callback del servicio.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9ExternalQueueAuthorityTest.inertInsertionAfterTheActiveOccurrencePreservesRecoveryContext",
+      "result": "PASS",
+      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "status": "PASS",
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
     },
     {
       "id": "SCN-046",
@@ -563,11 +563,11 @@
       "precondition": "RecoveryPending(tx) emitido.",
       "operation": "Recuperación termina con éxito.",
       "expected": "Resultado terminal único; cero segundo Play.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9ExternalQueueAuthorityTest.removingTheActiveOccurrenceInvalidatesManualStall",
+      "result": "PASS",
+      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "status": "PASS",
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
     },
     {
       "id": "SCN-048",
@@ -575,11 +575,11 @@
       "precondition": "RecoveryPending(tx) emitido.",
       "operation": "Recuperación falla.",
       "expected": "Fallo terminal informado; no se declara éxito.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "UI9ExternalQueueAuthorityTest.verifiedExternalInstallInvalidatesManualStallBeforeEngineMutation",
+      "result": "PASS",
+      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "status": "PASS",
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
     },
     {
       "id": "SCN-049",
@@ -599,11 +599,11 @@
       "precondition": "RecoveryPending(tx) emitido.",
       "operation": "Autorización revocada.",
       "expected": "Revocación terminal informada.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "PlayerControllerTest.in-flight usb resume without a pending boundary never reports handled",
+      "result": "PASS",
+      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "status": "PASS",
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
     },
     {
       "id": "SCN-051",
@@ -731,11 +731,11 @@
       "precondition": "Transición exclusiva sin tx adquirida.",
       "operation": "Solicitud local.",
       "expected": "Rechazada; no Handled.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "PlayerControllerTest.exclusive lab transition alone never reports the request as handled",
+      "result": "PASS",
+      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "status": "PASS",
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
     },
     {
       "id": "SCN-062",

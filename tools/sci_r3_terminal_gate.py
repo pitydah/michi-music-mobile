@@ -115,7 +115,7 @@ def load_evidence(path: Path) -> tuple[list[dict], list[str]]:
 
 def scenario_test_exists(root: Path, name: str) -> bool:
     symbol = name.split(".")[-1].strip()
-    if not symbol or " " in symbol:
+    if not symbol:
         return False
     for base in ("player/src/test", "player/src/androidTest", "app/src/test",
                  "app/src/androidTest", "data/src/test", "michi-link-client/src/test"):
