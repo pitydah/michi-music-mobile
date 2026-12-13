@@ -2576,7 +2576,8 @@
       "evidence": [
         "EV-MW-RTP",
         "EV-MW-PLAY-B",
-        "EV-MW-PLAY-C"
+        "EV-MW-PLAY-C",
+        "EV-MW-PLAY-E"
       ],
       "verification": [
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest --tests org.michimusic.player.PlayerDependenciesPcmTest :app:compileNormalDebugAndroidTestKotlin"
@@ -2601,7 +2602,8 @@
       "evidence": [
         "EV-MW-RTP",
         "EV-MW-PLAY-B",
-        "EV-MW-PLAY-C"
+        "EV-MW-PLAY-C",
+        "EV-MW-PLAY-E"
       ],
       "verification": [
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest --tests org.michimusic.player.PlayerDependenciesPcmTest :app:compileNormalDebugAndroidTestKotlin"
