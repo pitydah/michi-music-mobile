@@ -25,66 +25,99 @@ internal fun ui9SelectionItems(entries: List<QueueEntry>): List<MediaItem> = ent
 
 /** Verify against the service's resolved files, not the MediaController's masked timeline. */
 @OptIn(UnstableApi::class)
+internal fun ui9InstallQueueExecution(
+    player: Player, entries: List<QueueEntry>, resolved: List<MediaItem>,
+    index: Int, positionMs: Long, autoPlay: Boolean,
+    preflightMutation: () -> Boolean = { true },
+    admitPlay: () -> LocalPlayAdmission = { LocalPlayAdmission.Allowed },
+    current: () -> Boolean,
+): UI9QueueInstallExecution {
+    fun exact(): Boolean = current() && player.playerError == null &&
+        player.currentMediaItemIndex == index && player.mediaItemCount == entries.size &&
+        ui9EngineVector(player) == ui9CommitIdentities(resolved) &&
+        player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } ==
+        ui9CommitIdentities(resolved)?.getOrNull(index)
+
+    if (!current() || index !in entries.indices || positionMs < 0 || resolved.size != entries.size ||
+        entries.map { it.entryId }.toSet().size != entries.size ||
+        entries.indices.any { i -> !ui9EntryMatches(entries[i], resolved[i]) ||
+            savedTrackIdentity(resolved[i]) != ui9TrackIdentity(entries[i].track) ||
+            !ui9CatalogRevisionMatches(entries[i].track, resolved[i]) }) return UI9QueueInstallExecution.NotInstalled
+    val expectedVector = ui9CommitIdentities(resolved) ?: return UI9QueueInstallExecution.NotInstalled
+    // All checks above are non-mutating. Route/owner/intent authority is checked
+    // before the engine queue is replaced, and again before preparation mutates it.
+    if (!preflightMutation()) return UI9QueueInstallExecution.NotInstalled
+    if (!current()) return UI9QueueInstallExecution.NotInstalled
+    player.pause()
+    // Pause is observable. Route/USB/HAL authority may be revoked between the
+    // preflight and the queue replacement, so ask again before mutating items.
+    if (!preflightMutation() || !current()) return UI9QueueInstallExecution.NotInstalled
+    player.setMediaItems(resolved, index, positionMs)
+    if (!current() || player.mediaItemCount != entries.size || player.currentMediaItemIndex != index ||
+        ui9EngineVector(player) != expectedVector ||
+        player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } != expectedVector[index]) {
+        return UI9QueueInstallExecution.NotInstalled
+    }
+    if (!current() || !preflightMutation()) return UI9QueueInstallExecution.NotInstalled
+    player.prepare()
+    if (player.playerError != null || !current() || player.currentMediaItemIndex != index ||
+        player.mediaItemCount != entries.size || ui9EngineVector(player) != expectedVector ||
+        player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } != expectedVector[index]) {
+        return UI9QueueInstallExecution.NotInstalled
+    }
+    if (!current()) {
+        return UI9QueueInstallExecution.Installed(
+            LocalPlayAdmission.Rejected, playIssued = false, prepared = !autoPlay, queueCurrent = false)
+    }
+    if (autoPlay) {
+        // Mega Wave route/USB/manual-stall authority is a separate admission from
+        // UI9 queue identity. A prepared queue must not become audible by bypassing it.
+        val admission = admitPlay()
+        when (admission) {
+            LocalPlayAdmission.Allowed -> Unit
+            // The queue is installed even when another authority owns the Play or
+            // the acoustic lease was denied. Report the execution, never success.
+            LocalPlayAdmission.PlaybackHandled,
+            is LocalPlayAdmission.RecoveryPending,
+            LocalPlayAdmission.Rejected,
+            LocalPlayAdmission.Revoked -> return UI9QueueInstallExecution.Installed(
+                admission, playIssued = false, prepared = false, queueCurrent = exact())
+        }
+        // Admission may have executed a recovery, invalidated the generation or
+        // mutated the queue. Revalidate the exact installation immediately before
+        // the one Play this caller is allowed to issue.
+        if (!exact()) return UI9QueueInstallExecution.Installed(
+            admission, playIssued = false, prepared = false, queueCurrent = false)
+        player.play()
+        return UI9QueueInstallExecution.Installed(
+            admission, playIssued = true, prepared = false, queueCurrent = exact())
+    }
+    return UI9QueueInstallExecution.Installed(
+        LocalPlayAdmission.Allowed, playIssued = false, prepared = true, queueCurrent = exact())
+}
+
+/**
+ * Boolean compatibility view of [ui9InstallQueueExecution].
+ *
+ * `true` historically meant "installed and allowed to continue", never "audible".
+ * Rejected/revoked acoustic admission still reports false here; callers that need
+ * to distinguish an installed-but-denied queue must consume the execution result.
+ */
+@OptIn(UnstableApi::class)
 internal fun ui9InstallVerifiedQueue(
     player: Player, entries: List<QueueEntry>, resolved: List<MediaItem>,
     index: Int, positionMs: Long, autoPlay: Boolean,
     preflightMutation: () -> Boolean = { true },
     admitPlay: () -> LocalPlayAdmission = { LocalPlayAdmission.Allowed },
-    onInstalled: () -> Unit = {},
     current: () -> Boolean,
 ): Boolean {
-    if (!current() || index !in entries.indices || positionMs < 0 || resolved.size != entries.size ||
-        entries.map { it.entryId }.toSet().size != entries.size ||
-        entries.indices.any { i -> !ui9EntryMatches(entries[i], resolved[i]) ||
-            savedTrackIdentity(resolved[i]) != ui9TrackIdentity(entries[i].track) ||
-            !ui9CatalogRevisionMatches(entries[i].track, resolved[i]) }) return false
-    val expectedVector = ui9CommitIdentities(resolved) ?: return false
-    // All checks above are non-mutating. Route/owner/intent authority is checked
-    // before the engine queue is replaced, and again before preparation mutates it.
-    if (!preflightMutation()) return false
-    if (!current()) return false
-    player.pause()
-    // Pause is observable. Route/USB/HAL authority may be revoked between the
-    // preflight and the queue replacement, so ask again before mutating items.
-    if (!preflightMutation() || !current()) return false
-    player.setMediaItems(resolved, index, positionMs)
-    if (!current() || player.mediaItemCount != entries.size || player.currentMediaItemIndex != index ||
-        ui9EngineVector(player) != expectedVector ||
-        player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } != expectedVector[index]) return false
-    if (!current() || !preflightMutation()) return false
-    player.prepare()
-    if (player.playerError != null || !current() || player.currentMediaItemIndex != index ||
-        player.mediaItemCount != entries.size || ui9EngineVector(player) != expectedVector ||
-        player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } != expectedVector[index]) return false
-    onInstalled()
-    if (!current()) return false
-    if (autoPlay) {
-        // Mega Wave route/USB/manual-stall authority is a separate admission from
-        // UI9 queue identity. A prepared queue must not become audible by bypassing it.
-        // PlaybackHandled means another authority owns the final Play (manual-stall
-        // retry or sensitive recovery). The queue is installed, so return success:
-        // a false result would leave the UI9 replacement epoch blocked forever.
-        when (admitPlay()) {
-            LocalPlayAdmission.Allowed -> Unit
-            LocalPlayAdmission.PlaybackHandled,
-            is LocalPlayAdmission.RecoveryPending -> return current() && player.playerError == null &&
-                player.currentMediaItemIndex == index && ui9EngineVector(player) == expectedVector &&
-                player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } == expectedVector[index]
-            LocalPlayAdmission.Rejected, LocalPlayAdmission.Revoked -> return false
-        }
-        // Admission may have executed a recovery, invalidated the generation or
-        // mutated the queue. Revalidate the exact installation immediately before
-        // the one Play this caller is allowed to issue.
-        if (!current() || player.playerError != null || player.currentMediaItemIndex != index ||
-            player.mediaItemCount != entries.size || ui9EngineVector(player) != expectedVector ||
-            player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } !=
-            expectedVector[index]) return false
-        player.play()
+    val execution = ui9InstallQueueExecution(
+        player, entries, resolved, index, positionMs, autoPlay, preflightMutation, admitPlay, current)
+    if (execution !is UI9QueueInstallExecution.Installed || !execution.queueCurrent) return false
+    return when (execution.admission) {
+        LocalPlayAdmission.Rejected, LocalPlayAdmission.Revoked -> false
+        else -> true
     }
-    return current() && player.playerError == null && player.currentMediaItemIndex == index &&
-        ui9EngineVector(player) == expectedVector &&
-        player.currentMediaItem?.let { ui9CommitIdentities(listOf(it))?.singleOrNull() } == expectedVector[index]
-    // Installed/requested play, not evidence of audible playback.
 }
 
 /** Capture the actual committed vector; later observations must agree in full. */
@@ -393,21 +426,17 @@ internal class UI9LocalQueueCommit(
             provider.revalidateForCommit(resolved, index)
         } ?: return UI9InstallOutcome.NotInstalled
         currentCoroutineContext().ensureActive()
-        var admission: LocalPlayAdmission = LocalPlayAdmission.Allowed
-        var sawInstalled = false
+        var execution: UI9QueueInstallExecution = UI9QueueInstallExecution.NotInstalled
         var confirmed = false
         epoch.publishIfCurrent(generation) {
-            ui9InstallVerifiedQueue(player, entries, receipt.items, index, positionMs, autoPlay,
+            val observed = ui9InstallQueueExecution(player, entries, receipt.items, index, positionMs, autoPlay,
                 preflightMutation = { preflightMutation(origin) },
-                admitPlay = {
-                    admission = admitPlay(origin)
-                    admission
-                },
-                onInstalled = { sawInstalled = true },
+                admitPlay = { admitPlay(origin) },
                 current = {
                     ui9CommitStageAllowed(current, { epoch.isCurrent(generation) }, receipt::isCurrent)
                 })
-            if (!sawInstalled) return@publishIfCurrent
+            execution = observed
+            if (observed !is UI9QueueInstallExecution.Installed || !observed.queueCurrent) return@publishIfCurrent
             confirmed = if (autoPlay) {
                 epoch.confirmReplacement(generation) {
                     ui9CommitStageAllowed(current, { epoch.isCurrent(generation) }, receipt::isCurrent) &&
@@ -422,8 +451,8 @@ internal class UI9LocalQueueCommit(
                 installed
             }
         }
-        if (confirmed && current() && epoch.isCurrent(generation) && autoPlay && onProof != null &&
-            admission == LocalPlayAdmission.Allowed) {
+        val playIssued = (execution as? UI9QueueInstallExecution.Installed)?.playIssued == true
+        if (confirmed && current() && epoch.isCurrent(generation) && autoPlay && onProof != null && playIssued) {
             val vector = ui9CommitIdentities(receipt.items)
             // Observation is optional and cannot turn an installed queue into a failed command.
             if (vector != null) try {
@@ -431,7 +460,8 @@ internal class UI9LocalQueueCommit(
             } catch (_: Exception) { /* No effect without a valid proof. */ }
         }
         return if (confirmed && current() && epoch.isCurrent(generation)) {
-            UI9InstallOutcome.Installed(admission, autoPlay, !autoPlay)
+            val installed = execution as UI9QueueInstallExecution.Installed
+            UI9InstallOutcome.Installed(installed.admission, autoPlay, !autoPlay, installed.playIssued)
         } else UI9InstallOutcome.NotInstalled
     }
 
@@ -543,17 +573,32 @@ internal object UI9LocalQueueTransport {
         val target = endpoint ?: return false
         return target.resumeCurrent(entry, index, count, origin) { endpoint === target && current() }
     }
+    suspend fun submitOutcome(entries: List<QueueEntry>, index: Int, positionMs: Long, autoPlay: Boolean,
+                              reservation: Pair<UI9LocalQueueCommit, Long>, origin: PlayCommandOrigin,
+                              onProof: ((() -> Boolean) -> Unit)? = null,
+                              current: () -> Boolean): UI9InstallOutcome = withContext(Dispatchers.Main.immediate) {
+        val target = endpoint ?: return@withContext UI9InstallOutcome.NotInstalled
+        if (target !== reservation.first || target.selectionGeneration() != reservation.second) {
+            return@withContext UI9InstallOutcome.NotInstalled
+        }
+        val guardedProof: ((() -> Boolean) -> Unit)? = onProof?.let { receive ->
+            { proof -> receive { endpoint === target && proof() && endpoint === target } }
+        }
+        target.submitOutcome(entries, index, positionMs, autoPlay, reservation.second, origin, guardedProof) {
+            endpoint === target && current()
+        }
+    }
+
     suspend fun submit(entries: List<QueueEntry>, index: Int, positionMs: Long, autoPlay: Boolean,
                        reservation: Pair<UI9LocalQueueCommit, Long>, origin: PlayCommandOrigin,
                        onProof: ((() -> Boolean) -> Unit)? = null,
                        current: () -> Boolean): Boolean = withContext(Dispatchers.Main.immediate) {
-        val target = endpoint ?: return@withContext false
-        if (target !== reservation.first || target.selectionGeneration() != reservation.second) return@withContext false
-        val guardedProof: ((() -> Boolean) -> Unit)? = onProof?.let { receive ->
-            { proof -> receive { endpoint === target && proof() && endpoint === target } }
-        }
-        target.submit(entries, index, positionMs, autoPlay, reservation.second, origin, guardedProof) {
-            endpoint === target && current()
+        when (val outcome = submitOutcome(entries, index, positionMs, autoPlay, reservation, origin,
+            onProof, current)) {
+            is UI9InstallOutcome.Installed -> outcome.installed &&
+                outcome.admission != LocalPlayAdmission.Rejected &&
+                outcome.admission != LocalPlayAdmission.Revoked
+            UI9InstallOutcome.NotInstalled -> false
         }
     }
 }

@@ -266,6 +266,45 @@ class UI9LocalQueueCommitTest {
         verify(exactly = 0) { p.play() }
     }
 
+    @Test fun allowedOutcomeReportsTheActuallyIssuedPlay() = runBlocking {
+        val p = player()
+        val epoch = UI9QueueRequestEpoch()
+        val generation = epoch.reserveLocalReplacement()
+        val provider = mockk<LibraryProvider>(relaxed = true)
+        coEvery { provider.ensureLoaded() } returns Unit
+        coEvery { provider.resolveForPlayback(any()) } returns resolved
+        coEvery { provider.revalidateForCommit(resolved, 0) } returns UI9QueueCommitReceipt(resolved) { true }
+        val commit = UI9LocalQueueCommit(p, provider, epoch,
+            preflightMutation = { true },
+            admitPlay = { LocalPlayAdmission.Allowed },
+            onInterruption = {})
+        val outcome = commit.submitOutcome(entries, 0, 0L, true, generation, PlayCommandOrigin.IN_APP_UI_BUTTON) { true }
+        assertTrue(outcome is UI9InstallOutcome.Installed)
+        outcome as UI9InstallOutcome.Installed
+        assertTrue(outcome.playDispatched)
+        verify(exactly = 1) { p.play() }
+    }
+
+    @Test fun playbackHandledOutcomeNeverClaimsAnIssuedPlay() = runBlocking {
+        val p = player()
+        val epoch = UI9QueueRequestEpoch()
+        val generation = epoch.reserveLocalReplacement()
+        val provider = mockk<LibraryProvider>(relaxed = true)
+        coEvery { provider.ensureLoaded() } returns Unit
+        coEvery { provider.resolveForPlayback(any()) } returns resolved
+        coEvery { provider.revalidateForCommit(resolved, 0) } returns UI9QueueCommitReceipt(resolved) { true }
+        val commit = UI9LocalQueueCommit(p, provider, epoch,
+            preflightMutation = { true },
+            admitPlay = { LocalPlayAdmission.PlaybackHandled },
+            onInterruption = {})
+        val outcome = commit.submitOutcome(entries, 0, 0L, true, generation, PlayCommandOrigin.IN_APP_UI_BUTTON) { true }
+        assertTrue(outcome is UI9InstallOutcome.Installed)
+        outcome as UI9InstallOutcome.Installed
+        assertTrue(outcome.installed)
+        assertFalse(outcome.playDispatched)
+        verify(exactly = 0) { p.play() }
+    }
+
     @Test fun exactSecondOccurrenceIsInstalledBeforePlay() {
         val p = player()
         assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 2, 0L, true) { true })

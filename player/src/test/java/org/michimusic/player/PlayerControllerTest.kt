@@ -265,6 +265,56 @@ class PlayerControllerTest {
     }
 
     @Test
+    fun `exclusive lab transition alone never reports the request as handled`() {
+        val mockUsb = io.mockk.mockk<UsbDacManager>(relaxed = true)
+        io.mockk.every { mockUsb.getAudioRouteObserver() } returns DefaultAudioRouteObserver()
+        io.mockk.every { mockUsb.preferredDeviceFlow } returns
+            kotlinx.coroutines.flow.MutableStateFlow<android.media.AudioDeviceInfo?>(null)
+        io.mockk.every { mockUsb.isRecoveryRequired } returns false
+        io.mockk.every { mockUsb.manualStallRouteGeneration } returns 0L
+
+        val playerCtrl = PlayerController(context = context, usbDacManager = mockUsb)
+        try {
+            playerCtrl.playQueue(listOf(Track(id = "m17-lab", title = "MW-UI9-17 lab",
+                filepath = "http://fake.url/m17-lab.mp3", duration = 10_000L)), 0)
+            val field = playerCtrl.javaClass.getDeclaredField("exclusiveLabTransition")
+            field.isAccessible = true
+            field.setBoolean(playerCtrl, true)
+            assertEquals(
+                LocalPlayAdmission.Rejected,
+                playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON),
+            )
+        } finally {
+            playerCtrl.release()
+        }
+    }
+
+    @Test
+    fun `in-flight usb resume without a pending boundary never reports handled`() {
+        val mockUsb = io.mockk.mockk<UsbDacManager>(relaxed = true)
+        io.mockk.every { mockUsb.getAudioRouteObserver() } returns DefaultAudioRouteObserver()
+        io.mockk.every { mockUsb.preferredDeviceFlow } returns
+            kotlinx.coroutines.flow.MutableStateFlow<android.media.AudioDeviceInfo?>(null)
+        io.mockk.every { mockUsb.isRecoveryRequired } returns false
+        io.mockk.every { mockUsb.manualStallRouteGeneration } returns 0L
+
+        val playerCtrl = PlayerController(context = context, usbDacManager = mockUsb)
+        try {
+            playerCtrl.playQueue(listOf(Track(id = "m17-usb", title = "MW-UI9-17 usb",
+                filepath = "http://fake.url/m17-usb.mp3", duration = 10_000L)), 0)
+            val field = playerCtrl.javaClass.getDeclaredField("usbResumeInProgress")
+            field.isAccessible = true
+            field.setBoolean(playerCtrl, true)
+            assertEquals(
+                LocalPlayAdmission.Rejected,
+                playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON),
+            )
+        } finally {
+            playerCtrl.release()
+        }
+    }
+
+    @Test
     fun `sensitive recovery refusal is rejected instead of reported as handled`() {
         val mockUsb = io.mockk.mockk<UsbDacManager>(relaxed = true)
         io.mockk.every { mockUsb.getAudioRouteObserver() } returns DefaultAudioRouteObserver()

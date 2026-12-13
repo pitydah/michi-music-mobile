@@ -343,6 +343,7 @@ class PlayerController(
     private var manualStallRetryInProgress = false
     private val manualStallCancellationGeneration = AtomicLong(0L)
     private val sensitiveRecoveryTransaction = AtomicLong(0L)
+    internal val sensitiveRecoveryTransactions = SensitiveRecoveryTransactions()
 
     init {
         player.addListener(object : Player.Listener {
@@ -2022,6 +2023,14 @@ class PlayerController(
 
     internal fun isUsbResumePending(): Boolean = !controllerReleased && usbResumeInProgress
 
+    /** Terminal result for a pending sensitive recovery, or null when unknown/expired. */
+    internal fun sensitiveRecoveryTerminal(transactionId: Long): SensitiveRecoveryTerminal? =
+        sensitiveRecoveryTransactions.terminal(transactionId)
+
+    /** Await a recovery result only for the transaction this caller was given. */
+    internal fun awaitSensitiveRecoveryTerminal(transactionId: Long) =
+        sensitiveRecoveryTransactions.await(transactionId)
+
     /** Cancel before a normal MediaSession seek; the player still owns position.
      * Do not re-open or play from a discontinuity callback. */
     internal fun onUsbSeekCommand() {
@@ -2075,12 +2084,15 @@ class PlayerController(
         }
         val anchor = captureUsbReentryAnchor(previous) ?: return null
         val transaction = sensitiveRecoveryTransaction.incrementAndGet()
+        sensitiveRecoveryTransactions.open(transaction)
         usbResumeAfterPauseEntry = null // one-shot; no automatic retries or focus resume
         usbResumeAfterSeekTarget = null
         usbResumeInProgress = true
         controllerScope.launch(Dispatchers.Main.immediate) {
             var replacement: org.michimusic.player.wave2.Wave2UsbLabEntry? = null
             var committed = false
+            var terminal: SensitiveRecoveryTerminal? = null
+            var failure: Throwable? = null
             try {
                 replacement = Wave2UsbExclusiveUiControls.reprepareForAuthorizedPlay(this@PlayerController, previous, anchor, context)
                 val fresh = replacement ?: return@launch
@@ -2095,13 +2107,25 @@ class PlayerController(
                 onAuthorizedSensitivePlay(origin)
                 committed = player.playWhenReady && isUsbUiEntryCurrent(fresh)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                terminal = SensitiveRecoveryTerminal.Cancelled(transaction)
                 throw cancelled
             } catch (error: RuntimeException) {
+                failure = error
                 Log.w(TAG, "USB resume transaction rejected", error)
             } finally {
                 if (!committed && !controllerReleased) {
                     replacement?.let { cancelUsbFromUi(it) }
                 }
+                val outcome = terminal ?: when {
+                    committed -> SensitiveRecoveryTerminal.Dispatched(transaction)
+                    controllerReleased -> SensitiveRecoveryTerminal.Revoked(transaction)
+                    replacement == null -> SensitiveRecoveryTerminal.Rejected(
+                        transaction, SensitiveRecoveryTerminal.Reason.PREPARE_FAILED)
+                    failure != null -> SensitiveRecoveryTerminal.Failed(transaction, failure)
+                    else -> SensitiveRecoveryTerminal.Rejected(
+                        transaction, SensitiveRecoveryTerminal.Reason.AUTHORITY_LOST)
+                }
+                sensitiveRecoveryTransactions.resolve(transaction, outcome)
                 usbResumeInProgress = false
             }
         }
@@ -2126,7 +2150,18 @@ class PlayerController(
             invalidateManualStallTicket()
             return SensitivePlayOutcome.Rejected
         }
-        if (usbResumeInProgress || exclusiveLabTransition) return SensitivePlayOutcome.Handled
+        if (usbResumeInProgress) {
+            // An in-flight USB album continuation owns the Play only for the
+            // occurrence it is recovering. A different request is not handled by it.
+            val boundary = usbAlbumContinuation?.pendingBoundary()
+            val occurrence = captureStallOccurrence()
+            val sameOccurrence = boundary != null && occurrence != null &&
+                (boundary.from.remainsTheSame(occurrence) || boundary.target.remainsTheSame(occurrence))
+            return if (sameOccurrence) SensitivePlayOutcome.Handled else SensitivePlayOutcome.Rejected
+        }
+        // A lab transition by itself does not prove that this request belongs to
+        // an acquired recovery transaction. Never report it as handled.
+        if (exclusiveLabTransition) return SensitivePlayOutcome.Rejected
         val expectedUsbEntry = usbLabEntry
         if (exclusiveLabRevoked()) {
             if (expectedUsbEntry != null && tier2LabEntry == null && !manager.isRecoveryRequired &&
@@ -2825,6 +2860,7 @@ class PlayerController(
     }
 
     fun release() {
+        sensitiveRecoveryTransactions.cancelAll { SensitiveRecoveryTerminal.Revoked(it) }
         cancelUsbAlbumContinuation()
         cancelDecoderProbe()
         usbSeekResumeIntent = null

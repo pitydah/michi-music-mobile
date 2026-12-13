@@ -15,9 +15,9 @@ internal sealed interface UI9InstallOutcome {
         val admission: LocalPlayAdmission,
         val autoPlay: Boolean,
         val prepared: Boolean,
+        override val playDispatched: Boolean,
     ) : UI9InstallOutcome {
         override val installed: Boolean = true
-        override val playDispatched: Boolean = autoPlay && admission == LocalPlayAdmission.Allowed
     }
 
     data object NotInstalled : UI9InstallOutcome {
