@@ -159,6 +159,11 @@ class GateTest(unittest.TestCase):
                 "exit_code": 0, "paths": ["README.md"], "created_at": "2026-12-12T00:00:00+00:00",
             })
         evidence.append({
+            "id": "E-AUDIT", "task_id": "INF-07", "kind": "independent_audit", "sha": code_sha,
+            "command": "independent review", "result": "PASS",
+            "created_at": "2026-12-12T00:00:00+00:00",
+        })
+        evidence.append({
             "id": "E-CI", "task_id": "INF-03", "kind": "ci", "sha": code_sha,
             "command": "gh run watch", "result": "PASS", "jobs_total": 9, "jobs_passed": 9,
             "created_at": "2026-12-12T00:00:00+00:00",

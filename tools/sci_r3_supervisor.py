@@ -65,7 +65,8 @@ def process_alive(pid: int) -> bool:
 
 
 def acquire_lock(root: Path) -> Path:
-    lock = root / ".git" / LOCK_NAME
+    lock = root / "build" / "sci-r3-supervisor" / LOCK_NAME
+    lock.parent.mkdir(parents=True, exist_ok=True)
     if lock.exists():
         try:
             payload = json.loads(lock.read_text(encoding="utf-8"))

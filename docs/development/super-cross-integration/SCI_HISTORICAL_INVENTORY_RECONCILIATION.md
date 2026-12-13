@@ -1,6 +1,6 @@
 # SCI historical inventory reconciliation
 
-Status: **PARTIAL — Git facts verified; original UI9/Mega Wave criterion lists NOT_AVAILABLE**
+Status: **PARTIAL — Git counts verified; 170 criteria materialized; 75/44 per-file adaptation lists remain non-reproducible**
 
 ## Verified refs
 
@@ -67,18 +67,23 @@ The 17/19 difference is explained by the post-base UI9 import adding
 
 The prior SCI-R1 inventory recorded UI9 403 routes (328 identical, 75 adapted;
 68 TOUCH, 10 VIS) and Mega Wave 662 files (618 identical, 44 adapted; 92 criteria;
-D2-S 95.9917%, D3-S 91.0583%, D2 92.7250%, D3 89.3917%). Those labels originate
-from external historical documents and are not independently reconstructed from
-this repository. The Google Docs referenced by the mandate
-(`1rpWr3OcHl3vnRd2wvpPvWe1NUQ1260U6` and
-`1i_DUtLv24fFXttW2HC0L1i-774nX3bxC`) were **NOT_AVAILABLE** in this environment.
+D2-S 95.9917%, D3-S 91.0583%, D2 92.7250%, D3 89.3917%). The criterion IDs and
+descriptions ARE now available verbatim in `SCI_R3_CRITERIOS_ORIGINALES.md`
+(SHA-256 `d6c72264275d74fd4eaf82cba76b0c26e3b944f683e9b8022a5b50d7849e1dc2`);
+they were materialized into 170 active rows by `tools/sci_r3_matrices.py`.
+
+The per-file 75/44 adaptation lists are still not present. `git diff --name-status`
+does not reproduce them: UI9 repaired `35545412..0ccd8506` contains 280 additions
+and 123 modifications; Mega Wave `043a5178..50e046ac` contains 610 additions and
+52 modifications. The 75/44 labels are retained as historical metadata, not
+invented as file rows. A per-file classification requires the original label
+source; meanwhile the reconstructed 509/662/19/1152 universe is authoritative
+for structural preservation.
 
 ## 170-row traceability status
 
-`SCI_ORIGINAL_CRITERIA_TRACEABILITY.md` is **NOT COMPLETED**. The source lists
-that define the 78 UI9 deliverables and 92 Mega Wave criteria are not present in
-the repository, and inventing IDs or percentages would be false accreditation.
-The verified aggregate path counts above remain authoritative structural
-evidence. A future pass must import the original criterion tables from the owner
-and map every ID to file/consumer/test/evidence before claiming a weighted
-percentage.
+`SCI_ORIGINAL_CRITERIA_TRACEABILITY.md` is generated from the annex and the
+backlog: 170 active rows (68 TOUCH + 10 VIS + 92 Mega Wave) plus TOUCH-38/44
+deferred. Every row starts `UNVERIFIED`; a row moves to `VERIFIED` only with a
+productive consumer, executed evidence at an ancestor SHA and no invalidating
+later change. The matrix is not yet certified.

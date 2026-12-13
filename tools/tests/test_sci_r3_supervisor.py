@@ -58,7 +58,8 @@ class SupervisorTest(unittest.TestCase):
         self.assertIn("SCI_R3_MASTER_MANDATE", proc.stdout)
 
     def test_lock_blocks_second_instance(self) -> None:
-        lock = self.root / ".git" / "sci_r3_supervisor.lock"
+        lock = self.root / "build" / "sci-r3-supervisor" / "sci_r3_supervisor.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
         lock.write_text(json.dumps({"pid": os.getpid(), "started_at": "now"}), encoding="utf-8")
         proc = self.run_supervisor("--dry-run")
         self.assertEqual(proc.returncode, 3)
