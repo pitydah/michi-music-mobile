@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 1,
-  "updated_at": "2026-12-13T22:40:39+00:00",
+  "iteration": 2,
+  "updated_at": "2026-12-13T22:41:05+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "04c4f3777c68cdee9143b2668b05048c51d85bea",
+  "head": "8fde9ca6143390a37f87a675a1339f6117f990aa",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
   "active_task": null,
-  "last_result": "RECONCILED 2026-12-13: previous NO_PROGRESS came from non-interactive permission rejections, not from the tasks; strikes and avoid set cleared and now covered by PAUSED_PERMISSION.",
+  "last_result": "CLOSURE 2026-12-13: E01-E05 applied; two autonomous real iterations verified in a fixture; FB-01..05 recorded as P1 obligations.",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -22,9 +22,9 @@
   "blockers": [],
   "next_action": "Ejecutar el gate y continuar MW-UI9-16 con resultado de ejecución real.",
   "gate": {
-    "verdict": "ERROR",
-    "code": 30,
-    "computed_at": "2026-12-13T22:40:39+00:00",
+    "verdict": "CONTINUE",
+    "code": 10,
+    "computed_at": "2026-12-13T22:41:05+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -33,11 +33,11 @@
       "scenarios": 120,
       "scenarios_open": 5,
       "adaptations_classified": 119,
-      "evidence_records": 93
+      "evidence_records": 98
     }
   },
   "next_task": "INF-05",
-  "gate_head": "4b6e452c32f67d84e9dd431cdbe6ffd78de396dd",
+  "gate_head": "8fde9ca6143390a37f87a675a1339f6117f990aa",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {}
