@@ -245,7 +245,11 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
             continue
         passing = []
         reasons: list[str] = []
-        for record in evidence_by_task.get(entry["id"], []):
+        records = evidence_by_task.get(entry["id"], []) + [
+            evidence_by_id[eid] for eid in entry.get("evidence", [])
+            if eid in evidence_by_id and evidence_by_id[eid] not in evidence_by_task.get(entry["id"], [])
+        ]
+        for record in records:
             if record.get("result") != "PASS":
                 reasons.append(f"{record.get('id')}: result {record.get('result')!r}")
                 continue
