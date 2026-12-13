@@ -118,7 +118,8 @@
         "EV-INF-03",
         "EV-INF-03B",
         "EV-INF-03C",
-        "EV-INF-03D"
+        "EV-INF-03D",
+        "EV-INF-03E"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_terminal_gate.py tools/tests/test_sci_r3_supervisor.py"
@@ -144,7 +145,8 @@
         "EV-INF-04",
         "EV-INF-04B",
         "EV-INF-04C",
-        "EV-INF-04D"
+        "EV-INF-04D",
+        "EV-INF-04E"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_terminal_gate.py tools/tests/test_sci_r3_supervisor.py"
