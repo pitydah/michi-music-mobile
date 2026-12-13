@@ -125,6 +125,7 @@ def select_batch(root: Path, backlog: dict, avoid: set[str], lane: str) -> list[
                and dependencies_ready(entry, by_id)]
     infrastructural = [entry for entry in tasks
                        if entry.get("kind") == "infrastructure"
+                       and entry["id"] not in {"INF-05", "INF-06", "INF-07"}
                        and entry.get("status") in EXECUTABLE and entry["id"] not in avoid
                        and dependencies_ready(entry, by_id)]
     scenarios = read_json(docs(root) / "SCI_R3_ADVERSARIAL_MATRIX.json").get("scenarios", [])

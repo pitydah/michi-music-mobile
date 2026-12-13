@@ -40,3 +40,6 @@ REVIEW_ONLY_*.kt
 /aircat-transfer/build
 
 .sci-r3/
+
+/7c6b2ce7f40f47d14b078ffdd6adf41b/
+*.lock
