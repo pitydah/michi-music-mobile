@@ -61,61 +61,90 @@
       "id": "INF-01",
       "kind": "infrastructure",
       "priority": "P0",
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Persistir mandato, backlog, estado, evidencia y checkpoint reanudables.",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "docs/development/super-cross-integration/SCI_R3_MASTER_MANDATE.md",
+        "docs/development/super-cross-integration/SCI_R3_BACKLOG.json",
+        "docs/development/super-cross-integration/SCI_R3_EVIDENCE.jsonl"
+      ],
+      "evidence": [
+        "EV-INF-01"
+      ],
+      "verification": [
+        "persistent mandate, backlog, evidence and checkpoint created and inspected"
+      ],
       "blocker": null,
-      "next_action": "Crear los artefactos persistentes y validarlos con el gate."
+      "next_action": "Evidencia registrada; revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "INF-02",
       "kind": "infrastructure",
       "priority": "P0",
-      "status": "IN_PROGRESS",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Generar y mantener las 170 filas activas desde el anexo verificado.",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "tools/sci_r3_matrices.py",
+        "docs/development/super-cross-integration/SCI_R3_CRITERIOS_ORIGINALES.md"
+      ],
+      "evidence": [
+        "EV-INF-02"
+      ],
+      "verification": [
+        "python3 tools/sci_r3_matrices.py init && python3 tools/sci_r3_matrices.py check"
+      ],
       "blocker": null,
-      "next_action": "Ejecutar tools/sci_r3_matrices.py init y render."
+      "next_action": "Evidencia registrada; revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "INF-03",
       "kind": "infrastructure",
       "priority": "P0",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Gate terminal independiente con pruebas de cierre inválido.",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "tools/sci_r3_terminal_gate.py",
+        "tools/tests/test_sci_r3_terminal_gate.py"
+      ],
+      "evidence": [
+        "EV-INF-03"
+      ],
+      "verification": [
+        "python3 -m unittest tools/tests/test_sci_r3_terminal_gate.py"
+      ],
       "blocker": null,
-      "next_action": "Implementar tools/sci_r3_terminal_gate.py y sus pruebas."
+      "next_action": "Evidencia registrada; revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "INF-04",
       "kind": "infrastructure",
       "priority": "P0",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Supervisor externo reanudable con lock, backoff y detección de estancamiento.",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "tools/sci_r3_supervisor.py",
+        "tools/tests/test_sci_r3_supervisor.py"
+      ],
+      "evidence": [
+        "EV-INF-04"
+      ],
+      "verification": [
+        "python3 -m unittest tools/tests/test_sci_r3_supervisor.py"
+      ],
       "blocker": null,
-      "next_action": "Implementar tools/sci_r3_supervisor.py y probarlo con casos simulados."
+      "next_action": "Evidencia registrada; revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "INF-05",
