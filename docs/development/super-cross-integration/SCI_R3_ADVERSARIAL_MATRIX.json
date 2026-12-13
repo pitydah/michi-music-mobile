@@ -73,9 +73,10 @@
       "expected": "Installed=true, playDispatched=false, epoch reanudable, cero Play.",
       "test": "UI9LocalQueueCommitTest.rejectedAdmissionStillReportsInstalledWithoutClaimingPlay",
       "result": "PASS",
-      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "sha": "adb8097bf97be7b8cc9816f8d00aac379b408807",
       "status": "PASS",
-      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico.",
+      "evidence_id": "EV-16-A"
     },
     {
       "id": "SCN-007",
@@ -85,9 +86,10 @@
       "expected": "Installed=true, transactionId 7 conservado, cero Play.",
       "test": "UI9LocalQueueCommitTest.recoveryPendingOutcomePreservesTransactionIdentity",
       "result": "PASS",
-      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "sha": "adb8097bf97be7b8cc9816f8d00aac379b408807",
       "status": "PASS",
-      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico.",
+      "evidence_id": "EV-16-A"
     },
     {
       "id": "SCN-008",
@@ -97,9 +99,10 @@
       "expected": "Installed=true, cero Play, sin confirmar la intención de otro dueño.",
       "test": "UI9LocalQueueCommitTest.playbackHandledOutcomeNeverClaimsAnIssuedPlay",
       "result": "PASS",
-      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "sha": "adb8097bf97be7b8cc9816f8d00aac379b408807",
       "status": "PASS",
-      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico.",
+      "evidence_id": "EV-16-A"
     },
     {
       "id": "SCN-009",
@@ -493,9 +496,10 @@
       "expected": "Invalida antes de resolver la nueva cola.",
       "test": "UI9LocalQueueCommitTest.directSeekInvalidatesManualStallContextBeforeDispatch",
       "result": "PASS",
-      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "sha": "adb8097bf97be7b8cc9816f8d00aac379b408807",
       "status": "PASS",
-      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico.",
+      "evidence_id": "EV-16-A"
     },
     {
       "id": "SCN-042",
@@ -505,9 +509,10 @@
       "expected": "Conserva el contexto.",
       "test": "UI9LocalQueueCommitTest.directPauseInvalidatesManualStallContextBeforeDispatch",
       "result": "PASS",
-      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "sha": "adb8097bf97be7b8cc9816f8d00aac379b408807",
       "status": "PASS",
-      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico.",
+      "evidence_id": "EV-16-A"
     },
     {
       "id": "SCN-043",
@@ -517,9 +522,10 @@
       "expected": "Conserva la ocurrencia activa.",
       "test": "UI9LocalQueueCommitTest.explicitReplacementInvalidatesManualStallContextBeforeResolution",
       "result": "PASS",
-      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "sha": "adb8097bf97be7b8cc9816f8d00aac379b408807",
       "status": "PASS",
-      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico.",
+      "evidence_id": "EV-16-A"
     },
     {
       "id": "SCN-044",
@@ -541,9 +547,10 @@
       "expected": "Invalida mediante el callback del servicio.",
       "test": "UI9ExternalQueueAuthorityTest.inertInsertionAfterTheActiveOccurrencePreservesRecoveryContext",
       "result": "PASS",
-      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "sha": "adb8097bf97be7b8cc9816f8d00aac379b408807",
       "status": "PASS",
-      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico.",
+      "evidence_id": "EV-20-A"
     },
     {
       "id": "SCN-046",
@@ -565,9 +572,10 @@
       "expected": "Resultado terminal único; cero segundo Play.",
       "test": "UI9ExternalQueueAuthorityTest.removingTheActiveOccurrenceInvalidatesManualStall",
       "result": "PASS",
-      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "sha": "adb8097bf97be7b8cc9816f8d00aac379b408807",
       "status": "PASS",
-      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico.",
+      "evidence_id": "EV-20-A"
     },
     {
       "id": "SCN-048",
@@ -577,9 +585,10 @@
       "expected": "Fallo terminal informado; no se declara éxito.",
       "test": "UI9ExternalQueueAuthorityTest.verifiedExternalInstallInvalidatesManualStallBeforeEngineMutation",
       "result": "PASS",
-      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "sha": "adb8097bf97be7b8cc9816f8d00aac379b408807",
       "status": "PASS",
-      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico.",
+      "evidence_id": "EV-20-A"
     },
     {
       "id": "SCN-049",
@@ -601,9 +610,10 @@
       "expected": "Revocación terminal informada.",
       "test": "PlayerControllerTest.in-flight usb resume without a pending boundary never reports handled",
       "result": "PASS",
-      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "sha": "adb8097bf97be7b8cc9816f8d00aac379b408807",
       "status": "PASS",
-      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico.",
+      "evidence_id": "EV-17-A"
     },
     {
       "id": "SCN-051",
@@ -733,9 +743,10 @@
       "expected": "Rechazada; no Handled.",
       "test": "PlayerControllerTest.exclusive lab transition alone never reports the request as handled",
       "result": "PASS",
-      "sha": "74c8885d33f0a18ce26ce235d79c169b9f2d9ab3",
+      "sha": "adb8097bf97be7b8cc9816f8d00aac379b408807",
       "status": "PASS",
-      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico."
+      "limitation": "Unidad JVM/Robolectric en el SHA indicado; no acredita hardware físico.",
+      "evidence_id": "EV-17-A"
     },
     {
       "id": "SCN-062",

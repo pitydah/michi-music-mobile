@@ -521,6 +521,28 @@ def validate_backlog(backlog: dict) -> list[str]:
     counts = (len(criteria), len(touch), len(vis), len(mega))
     if counts != (170, 68, 10, 92):
         errors.append(f"active denominator is {counts}, expected (170, 68, 10, 92)")
+    graph = {entry["id"]: [dep for dep in entry.get("dependencies", []) if dep in known]
+             for entry in tasks}
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(node: str) -> bool:
+        if node in visiting:
+            return False
+        if node in visited:
+            return True
+        visiting.add(node)
+        for dependency in graph.get(node, []):
+            if not visit(dependency):
+                return False
+        visiting.remove(node)
+        visited.add(node)
+        return True
+
+    for node in graph:
+        if not visit(node):
+            errors.append(f"dependency cycle involving {node}")
+            break
     return errors
 
 

@@ -38,3 +38,5 @@ SOURCE_*.kt
 REVIEW_ONLY_*.kt
 
 /aircat-transfer/build
+
+.sci-r3/

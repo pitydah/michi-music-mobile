@@ -131,7 +131,40 @@ def scenario_test_exists(root: Path, name: str) -> bool:
     return False
 
 
-def evaluate(root: Path = ROOT) -> dict:
+def verify_remote_ci(root: Path, record: dict, tip: str) -> tuple[bool, str]:
+    """Verify a CI record against the real GitHub run, not its JSON claims."""
+    run_id = record.get("run_id")
+    if not run_id:
+        return False, "CI evidence has no run_id"
+    try:
+        proc = subprocess.run(
+            ["gh", "run", "view", str(run_id), "--json", "headSha,conclusion,jobs"],
+            cwd=root, text=True, capture_output=True, timeout=60,
+        )
+    except Exception as exc:  # noqa: BLE001
+        return False, f"gh failed: {exc}"
+    if proc.returncode != 0:
+        return False, f"gh run view failed: {proc.stderr.strip()[:120]}"
+    try:
+        payload = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        return False, "gh returned invalid JSON"
+    if payload.get("conclusion") != "success":
+        return False, f"run conclusion {payload.get('conclusion')!r}"
+    jobs = payload.get("jobs") or []
+    if len(jobs) != 9 or any(job.get("conclusion") != "success" for job in jobs):
+        return False, f"jobs not 9/9 ({len(jobs)})"
+    run_head = payload.get("headSha") or ""
+    evidence_sha = record.get("sha") or ""
+    if run_head == evidence_sha:
+        return True, ""
+    if is_ancestor(root, evidence_sha, run_head) and is_ancestor(root, run_head, tip) \
+            and docs_only_since(root, evidence_sha, run_head):
+        return True, ""
+    return False, "run head does not match the evidenced code tree"
+
+
+def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
     checks: list[dict] = []
 
     def check(name: str, ok: bool, detail: str = "") -> None:
@@ -155,6 +188,27 @@ def evaluate(root: Path = ROOT) -> dict:
             {"name": "backlog_loadable", "ok": False, "detail": str(exc)}]}
     structural = matrices.validate_backlog(backlog)
     check("backlog_schema", not structural, "; ".join(structural))
+    try:
+        annex = matrices.parse_annex(root)
+        expected_criteria = {row["id"] for row in
+                             annex["touch"] + annex["vis"] + annex["mega_wave"]}
+        actual_criteria = {entry["id"] for entry in backlog.get("tasks", [])
+                           if entry.get("kind") == "criterion"}
+        set_errors = []
+        missing_ids = sorted(expected_criteria - actual_criteria)
+        extra_ids = sorted(actual_criteria - expected_criteria)
+        if missing_ids:
+            set_errors.append(f"missing {missing_ids[:5]}")
+        if extra_ids:
+            set_errors.append(f"unexpected {extra_ids[:5]}")
+        expected_defects = {f"MW-UI9-{number}" for number in range(11, 21)}
+        actual_defects = {entry["id"] for entry in backlog.get("tasks", [])
+                          if entry.get("kind") == "defect" and entry["id"].startswith("MW-UI9-")}
+        if actual_defects != expected_defects:
+            set_errors.append(f"defect set mismatch: {sorted(actual_defects ^ expected_defects)}")
+        check("exact_criterion_and_defect_ids", not set_errors, "; ".join(set_errors))
+    except Exception as exc:  # noqa: BLE001
+        check("exact_criterion_and_defect_ids", False, str(exc))
 
     try:
         expected_matrix = matrices.render_traceability(backlog, root)
@@ -232,8 +286,12 @@ def evaluate(root: Path = ROOT) -> dict:
         minimum = scenario_payload.get("minimum")
         if minimum != 120 or len(scenarios) < 120:
             scenario_errors.append(f"scenario denominator {len(scenarios)}/minimum {minimum}")
-        if len({row.get("id") for row in scenarios}) != len(scenarios):
-            scenario_errors.append("duplicate scenario ids")
+        actual_scenario_ids = {row.get("id") for row in scenarios}
+        expected_scenario_ids = {f"SCN-{number:03d}" for number in range(1, 121)}
+        if actual_scenario_ids != expected_scenario_ids:
+            scenario_errors.append(
+                f"scenario identity mismatch: missing={sorted(expected_scenario_ids - actual_scenario_ids)[:5]} "
+                f"unexpected={sorted(actual_scenario_ids - expected_scenario_ids)[:5]}")
         for row in scenarios:
             for field in ("id", "family", "precondition", "operation", "expected", "status"):
                 if not row.get(field):
@@ -248,6 +306,17 @@ def evaluate(root: Path = ROOT) -> dict:
                     scenario_errors.append(f"{row['id']}: PASS without ancestor sha")
                 if row.get("result") != "PASS":
                     scenario_errors.append(f"{row['id']}: PASS status with result {row.get('result')!r}")
+                evidence_id = row.get("evidence_id")
+                bound = evidence_by_id.get(evidence_id) if evidence_id else None
+                if bound is None:
+                    scenario_errors.append(f"{row['id']}: PASS without bound evidence")
+                else:
+                    if bound.get("result") != "PASS":
+                        scenario_errors.append(f"{row['id']}: bound evidence is not PASS")
+                    if row.get("test") not in (bound.get("tests") or []):
+                        scenario_errors.append(f"{row['id']}: test not listed by bound evidence")
+                    if bound.get("sha") != row.get("sha"):
+                        scenario_errors.append(f"{row['id']}: test SHA differs from evidence SHA")
         scenarios_open = [row["id"] for row in scenarios if row.get("status") != "PASS"]
     except Exception as exc:  # noqa: BLE001
         scenario_errors.append(str(exc))
@@ -303,8 +372,16 @@ def evaluate(root: Path = ROOT) -> dict:
                    and record.get("result") == "PASS"
                    and is_ancestor(root, record.get("sha") or "", tip)
                    and docs_only_since(root, record.get("sha") or "", tip)]
+    ci_remote_verified = False
+    ci_remote_error = ""
+    if verify_ci and ci_evidence:
+        ci_remote_verified, ci_remote_error = verify_remote_ci(root, ci_evidence[-1], tip)
+    elif verify_ci:
+        ci_remote_error = "no CI evidence to verify"
     check("exact_head_ci_9_of_9", bool(ci_evidence),
           "" if ci_evidence else f"no 9/9 CI evidence for a code ancestor of {tip[:8]}")
+    check("remote_ci_matches_evidence", ci_remote_verified,
+          "" if ci_remote_verified else (ci_remote_error or "run with --verify-ci for terminal certification"))
 
     code, dirty = git(root, "status", "--porcelain")
     tracked_dirty = [line for line in dirty.splitlines() if line.strip() and not line.startswith("??")]
@@ -330,15 +407,25 @@ def evaluate(root: Path = ROOT) -> dict:
              and entry.get("priority") == "P0")
     g2 = not criteria_open and not adaptation_errors
     g3 = not scenarios_open and not open_p0 and bool(ci_evidence) and not tracked_dirty
-    integration = g1 and g2 and g3 and bool(audit_evidence) and not evidence_errors and not state_errors
-
+    open_tasks = [entry["id"] for entry in tasks if entry.get("status") != "VERIFIED"]
+    release_evidence = [record for record in evidence
+                        if record.get("kind") == "release_gate"
+                        and record.get("result") == "PASS"
+                        and record.get("licenses") is True and record.get("sbom") is True
+                        and record.get("signing") is True and record.get("distribution") is True
+                        and is_ancestor(root, record.get("sha") or "", tip)]
+    software = (g1 and g2 and g3 and ci_remote_verified and not open_tasks
+                and not evidence_errors and not state_errors and not structural
+                and matrix_ok and not open_p1_defects)
+    integration = software and bool(audit_evidence)
+    release = integration and bool(release_evidence)
     computed = {
         "G1_TERMINAL_CONTRACT_VERIFIED": g1,
         "G2_SEMANTIC_CERTIFICATION_VERIFIED": g2,
         "G3_TERMINAL_RELEASE_GATE_VERIFIED": g3,
-        "SCI_SOFTWARE_INTEGRATION_COMPLETE": integration,
+        "SCI_SOFTWARE_INTEGRATION_COMPLETE": software,
         "SCI_INTEGRATION_COMPLETE": integration,
-        "RELEASE_GO": integration,
+        "RELEASE_GO": release,
         "SCI_R3_COMPLETE": integration,
     }
     false_claims = [name for name in COMPLETION_FLAGS if flags.get(name) is True and not computed[name]]
@@ -348,7 +435,8 @@ def evaluate(root: Path = ROOT) -> dict:
     hard_failures = [item for item in checks if not item["ok"] and item["name"] in {
         "authorized_branch", "head_resolved", "backlog_schema", "traceability_matches_backlog",
         "evidence_file", "verified_tasks_have_valid_evidence", "adversarial_matrix_valid",
-        "no_false_completion_claims", "state_matches_git"}]
+        "no_false_completion_claims", "state_matches_git",
+        "exact_criterion_and_defect_ids"}]
 
     tasks_by_id = by_id
     def dependencies_ready(entry: dict) -> bool:
@@ -426,11 +514,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=str(ROOT))
     parser.add_argument("--json", action="store_true", help="print the full machine report")
+    parser.add_argument("--verify-ci", action="store_true",
+                        help="verify the CI run through gh before terminal certification")
     parser.add_argument("--record-state", action="store_true",
                         help="persist the computed verdict into SCI_R3_EXECUTION_STATE.json")
     args = parser.parse_args()
     root = Path(args.root).resolve()
-    result = evaluate(root)
+    result = evaluate(root, verify_ci=args.verify_ci)
     if args.record_state:
         record_state(result, root)
     if args.json:

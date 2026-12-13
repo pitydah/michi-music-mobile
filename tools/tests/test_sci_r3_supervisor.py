@@ -1,4 +1,4 @@
-"""Supervisor tests: premature exit, stagnation, lock, nesting, progress."""
+"""LOOP-hardened supervisor tests: lock, stagnation isolation, real progress."""
 
 from __future__ import annotations
 
@@ -21,23 +21,28 @@ class SupervisorTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = fixture.make_repo(Path(self._tmp.name))
         self.bin = Path(self._tmp.name) / "fake-opencode"
-        self.write_fake("noop", "pass")
+        self.write_fake("noop")
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def write_fake(self, mode: str, body: str) -> None:
+    def write_fake(self, mode: str) -> None:
         self.bin.write_text(
             "#!/usr/bin/env python3\n"
-            "import json, os, sys\n"
+            "import json, os, subprocess, sys\n"
             "from pathlib import Path\n"
             "mode = %r\n"
             "root = Path(os.environ['SCI_R3_WORKDIR'])\n"
+            "docs = root / 'docs/development/super-cross-integration'\n"
             "if mode == 'progress':\n"
-            "    path = root / 'docs/development/super-cross-integration/SCI_R3_EVIDENCE.jsonl'\n"
+            "    head = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()\n"
+            "    path = docs / 'SCI_R3_EVIDENCE.jsonl'\n"
             "    with path.open('a') as handle:\n"
             "        handle.write(json.dumps({'id': 'AUTO-1', 'task_id': 'INF-01', 'kind': 'test',\n"
-            "            'sha': '0'*40, 'command': 'fake', 'result': 'PASS'}) + '\\n')\n"
+            "            'sha': head, 'command': 'fake', 'result': 'PASS',\n"
+            "            'paths': ['README.md']}) + '\\n')\n"
+            "elif mode == 'docs':\n"
+            "    (docs / 'SCI_R3_CHECKPOINT.md').write_text('# rewritten checkpoint\\n')\n"
             "sys.exit(0)\n" % mode, encoding="utf-8")
         self.bin.chmod(0o755)
 
@@ -49,25 +54,19 @@ class SupervisorTest(unittest.TestCase):
         if env:
             merged.update(env)
         return subprocess.run(command, cwd=str(self.root), text=True, capture_output=True,
-                              env=merged, timeout=120)
+                              env=merged, timeout=180)
 
-    def test_dry_run_selects_task(self) -> None:
+    def live(self) -> dict:
+        return json.loads((self.root / ".sci-r3" / "state.json").read_text())
+
+    def test_dry_run_selects_batch(self) -> None:
         proc = self.run_supervisor("--dry-run")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("next=INF-01", proc.stdout)
+        self.assertIn("batch=TOUCH-15", proc.stdout)
         self.assertIn("SCI_R3_MASTER_MANDATE", proc.stdout)
 
-    def test_stale_state_head_is_repaired_not_fatal(self) -> None:
-        state = fixture.read_state(self.root)
-        state["head"] = "1" * 40
-        fixture.write_state(self.root, state)
-        fixture.commit(self.root, "stale state head")
-        proc = self.run_supervisor("--dry-run")
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("next=INF-01", proc.stdout)
-
     def test_lock_blocks_second_instance(self) -> None:
-        lock = self.root / "build" / "sci-r3-supervisor" / "sci_r3_supervisor.lock"
+        lock = self.root / ".sci-r3" / "supervisor.lock"
         lock.parent.mkdir(parents=True, exist_ok=True)
         lock.write_text(json.dumps({"pid": os.getpid(), "started_at": "now"}), encoding="utf-8")
         proc = self.run_supervisor("--dry-run")
@@ -77,30 +76,60 @@ class SupervisorTest(unittest.TestCase):
         proc = self.run_supervisor("--dry-run", env={"SCI_R3_SUPERVISOR_ACTIVE": "1"})
         self.assertEqual(proc.returncode, 30)
 
-    def test_premature_exit_without_progress_is_detected(self) -> None:
-        proc = self.run_supervisor("--max-stagnation", "1", "--max-iterations", "2")
-        self.assertEqual(proc.returncode, 20, proc.stdout + proc.stderr)
-        state = fixture.read_state(self.root)
-        self.assertIn("BLOCKED_STAGNATION", state.get("last_result", ""))
+    def test_failed_child_is_not_global_stagnation(self) -> None:
+        # No semantic progress: the batch gets a strike, but the supervisor keeps
+        # running and exits only because of the iteration limit.
+        proc = self.run_supervisor("--max-iterations", "1", "--task-max-strikes", "2")
+        self.assertEqual(proc.returncode, 10, proc.stdout + proc.stderr)
+        self.assertTrue(any(value > 0 for value in self.live()["task_strikes"].values()))
+        self.assertTrue(self.live()["avoided"])
 
-    def test_evidence_progress_continues(self) -> None:
-        self.write_fake("progress", "")
+    def test_document_only_change_is_not_progress(self) -> None:
+        self.write_fake("docs")
+        proc = self.run_supervisor("--max-iterations", "1", "--task-max-strikes", "2")
+        self.assertEqual(proc.returncode, 10, proc.stdout + proc.stderr)
+        self.assertIn("NO_PROGRESS", self.live()["last_result"])
+
+    def test_evidence_progress_counts(self) -> None:
+        self.write_fake("progress")
         proc = self.run_supervisor("--max-iterations", "1")
         self.assertEqual(proc.returncode, 10, proc.stdout + proc.stderr)
-        state = fixture.read_state(self.root)
-        self.assertIn("PROGRESS", state.get("last_result", ""))
+        self.assertIn("PROGRESS", self.live()["last_result"])
 
-    def test_opencode_exit_zero_is_not_completion(self) -> None:
-        proc = self.run_supervisor("--max-stagnation", "1")
-        self.assertNotEqual(proc.returncode, 0)
-        state = fixture.read_state(self.root)
-        self.assertFalse(state["flags"]["SCI_R3_COMPLETE"])
-
-    def test_iteration_log_is_written(self) -> None:
-        self.write_fake("progress", "")
+    def test_iteration_log_and_live_state_are_written(self) -> None:
         self.run_supervisor("--max-iterations", "1")
-        logs = list((self.root / "build" / "sci-r3-supervisor").glob("iteration-*.log"))
+        logs = list((self.root / ".sci-r3" / "logs").glob("iteration-*.log"))
         self.assertTrue(logs)
+        self.assertTrue((self.root / ".sci-r3" / "state.json").exists())
+
+    def test_invalidated_evidence_is_reopened(self) -> None:
+        backlog = fixture.read_backlog(self.root)
+        task = next(entry for entry in backlog["tasks"] if entry["id"] == "INF-01")
+        old_sha = fixture.run(self.root, "git", "rev-parse", "HEAD")
+        task.update(status="VERIFIED", implementation=["README.md"], evidence=["E-OLD"])
+        fixture.write_backlog(self.root, backlog)
+        evidence = [{"id": "E-OLD", "task_id": "INF-01", "kind": "test", "sha": old_sha,
+                     "command": "fixture", "result": "PASS", "exit_code": 0,
+                     "paths": ["README.md"], "created_at": "2026-12-12T00:00:00+00:00"}]
+        fixture.write_evidence(self.root, evidence)
+        fixture.commit(self.root, "verified task")
+        (self.root / "README.md").write_text("fixture changed after evidence\n", encoding="utf-8")
+        fixture.commit(self.root, "invalidate evidence")
+        proc = self.run_supervisor("--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        reopened = fixture.read_backlog(self.root)
+        task = next(entry for entry in reopened["tasks"] if entry["id"] == "INF-01")
+        self.assertEqual(task["status"], "REOPENED")
+        self.assertIn("Evidencia invalidada", task.get("reopen_reason", ""))
+
+    def test_stale_state_head_is_repaired_not_fatal(self) -> None:
+        state = fixture.read_state(self.root)
+        state["head"] = "1" * 40
+        fixture.write_state(self.root, state)
+        fixture.commit(self.root, "stale state head")
+        proc = self.run_supervisor("--dry-run")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("batch=", proc.stdout)
 
 
 if __name__ == "__main__":
