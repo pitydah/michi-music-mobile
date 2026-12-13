@@ -455,16 +455,23 @@
       "id": "TOUCH-01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Reordenar playlist usando la clave de ocurrencia que realmente usa LazyColumn; mover la pista exacta.",
       "weight_block": "SCI-06",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/MichiCardDeck.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9PageIdentity.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-01-14"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.components.UI9PageIdentityTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ModalListViewportComposeTest --tests org.michimusic.mobile.ui.components.UI9SeekGestureTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.components.UI9DeckGestureTest --tests org.michimusic.mobile.ui.components.MichiVinylCratePolicyTest --tests org.michimusic.mobile.ui.components.UI9DeckContactComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9TouchArbiterTest --tests org.michimusic.mobile.ui.components.UI9NativeTouchPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-02",
@@ -485,136 +492,199 @@
       "id": "TOUCH-03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Compensar scroll y descartar cabecera/pie; conservar origen fuera del viewport.",
       "weight_block": "SCI-06",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9ModalListViewport.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9ScrollCompose.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-01-14"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.components.UI9PageIdentityTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ModalListViewportComposeTest --tests org.michimusic.mobile.ui.components.UI9SeekGestureTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.components.UI9DeckGestureTest --tests org.michimusic.mobile.ui.components.MichiVinylCratePolicyTest --tests org.michimusic.mobile.ui.components.UI9DeckContactComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9TouchArbiterTest --tests org.michimusic.mobile.ui.components.UI9NativeTouchPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Unificar autoridad tap/drag del seeker; no duplicar callbacks.",
       "weight_block": "SCI-06",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9SeekGesture.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/AeroSeekerTrack.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-01-14"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.components.UI9PageIdentityTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ModalListViewportComposeTest --tests org.michimusic.mobile.ui.components.UI9SeekGestureTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.components.UI9DeckGestureTest --tests org.michimusic.mobile.ui.components.MichiVinylCratePolicyTest --tests org.michimusic.mobile.ui.components.UI9DeckContactComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9TouchArbiterTest --tests org.michimusic.mobile.ui.components.UI9NativeTouchPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Limitar seek intermedio, entregar siempre posición final vigente.",
       "weight_block": "SCI-06",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9SeekGesture.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/SeekPresentationPolicy.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-01-14"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.components.UI9PageIdentityTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ModalListViewportComposeTest --tests org.michimusic.mobile.ui.components.UI9SeekGestureTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.components.UI9DeckGestureTest --tests org.michimusic.mobile.ui.components.MichiVinylCratePolicyTest --tests org.michimusic.mobile.ui.components.UI9DeckContactComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9TouchArbiterTest --tests org.michimusic.mobile.ui.components.UI9NativeTouchPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-06",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Preview local del scrub independiente de confirmación del motor.",
       "weight_block": "SCI-06",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/AeroSeekerTrack.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/SeekPresentationPolicy.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-01-14"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.components.UI9PageIdentityTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ModalListViewportComposeTest --tests org.michimusic.mobile.ui.components.UI9SeekGestureTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.components.UI9DeckGestureTest --tests org.michimusic.mobile.ui.components.MichiVinylCratePolicyTest --tests org.michimusic.mobile.ui.components.UI9DeckContactComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9TouchArbiterTest --tests org.michimusic.mobile.ui.components.UI9NativeTouchPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-07",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Revisar sentido de swipe en deck según contrato actual, sin cambiarlo arbitrariamente.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/MichiCardDeck.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9DeckGesture.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-01-14"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.components.UI9PageIdentityTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ModalListViewportComposeTest --tests org.michimusic.mobile.ui.components.UI9SeekGestureTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.components.UI9DeckGestureTest --tests org.michimusic.mobile.ui.components.MichiVinylCratePolicyTest --tests org.michimusic.mobile.ui.components.UI9DeckContactComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9TouchArbiterTest --tests org.michimusic.mobile.ui.components.UI9NativeTouchPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-08",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Evaluar velocidad y umbrales de swipe con fling legítimo.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/MichiCardDeckPolicy.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9DeckGesture.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-01-14"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.components.UI9PageIdentityTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ModalListViewportComposeTest --tests org.michimusic.mobile.ui.components.UI9SeekGestureTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.components.UI9DeckGestureTest --tests org.michimusic.mobile.ui.components.MichiVinylCratePolicyTest --tests org.michimusic.mobile.ui.components.UI9DeckContactComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9TouchArbiterTest --tests org.michimusic.mobile.ui.components.UI9NativeTouchPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-09",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Validar diagonal real en deck, no pasar siempre delta Y=0.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9DeckGesture.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/MichiVinylCrate.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-01-14"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.components.UI9PageIdentityTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ModalListViewportComposeTest --tests org.michimusic.mobile.ui.components.UI9SeekGestureTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.components.UI9DeckGestureTest --tests org.michimusic.mobile.ui.components.MichiVinylCratePolicyTest --tests org.michimusic.mobile.ui.components.UI9DeckContactComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9TouchArbiterTest --tests org.michimusic.mobile.ui.components.UI9NativeTouchPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-10",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Verificar hitboxes de cartas traseras y consumo Initial.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9DeckContactGate.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesturePolicy.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-01-14"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.components.UI9PageIdentityTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ModalListViewportComposeTest --tests org.michimusic.mobile.ui.components.UI9SeekGestureTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.components.UI9DeckGestureTest --tests org.michimusic.mobile.ui.components.MichiVinylCratePolicyTest --tests org.michimusic.mobile.ui.components.UI9DeckContactComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9TouchArbiterTest --tests org.michimusic.mobile.ui.components.UI9NativeTouchPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-11",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Aislar drag de encuadre de playlist del scroll padre.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9DeckContactGate.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesture.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-01-14"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.components.UI9PageIdentityTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ModalListViewportComposeTest --tests org.michimusic.mobile.ui.components.UI9SeekGestureTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.components.UI9DeckGestureTest --tests org.michimusic.mobile.ui.components.MichiVinylCratePolicyTest --tests org.michimusic.mobile.ui.components.UI9DeckContactComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9TouchArbiterTest --tests org.michimusic.mobile.ui.components.UI9NativeTouchPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-12",
@@ -635,31 +705,45 @@
       "id": "TOUCH-13",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Evitar consumo de gestos durante settling de VinylCrate/CardDeck.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9DeckPointerInput.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9GestureLifetime.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-01-14"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.components.UI9PageIdentityTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ModalListViewportComposeTest --tests org.michimusic.mobile.ui.components.UI9SeekGestureTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.components.UI9DeckGestureTest --tests org.michimusic.mobile.ui.components.MichiVinylCratePolicyTest --tests org.michimusic.mobile.ui.components.UI9DeckContactComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9TouchArbiterTest --tests org.michimusic.mobile.ui.components.UI9NativeTouchPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-14",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Ampliar pruebas físicas simuladas y conteo de callbacks, no solo performClick.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9GestureLifetime.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9GestureAuthority.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-01-14"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.components.MichiCardDeckTest --tests org.michimusic.mobile.ui.components.UI9PageIdentityTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ModalListViewportComposeTest --tests org.michimusic.mobile.ui.components.UI9SeekGestureTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.components.UI9DeckGestureTest --tests org.michimusic.mobile.ui.components.MichiVinylCratePolicyTest --tests org.michimusic.mobile.ui.components.UI9DeckContactComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9TouchArbiterTest --tests org.michimusic.mobile.ui.components.UI9NativeTouchPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-15",
@@ -881,226 +965,326 @@
       "id": "TOUCH-25",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Arbitraje selección externa/gesto en CoverFlow.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/coverflow/UI9CoverFlowAuthority.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/coverflow/MichiCoverFlowHost.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-26",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Abrir álbum mediante identidad estable, no índice obsoleto.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/coverflow/MichiCoverFlowHost.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/coverflow/CoverFlowGeometry.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-27",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Captura actual de callbacks CoverFlow.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/coverflow/MichiCoverFlowHost.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-28",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Medir y reducir recomposición por desplazamiento del pager.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/coverflow/CoverFlowGeometry.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/coverflow/UI9CoverFlowFrame.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-29",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Preservar clave seleccionada en carrusel de Inicio.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/AeroHomeHeroCarousel.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-30",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Botones de Inicio ligados al ítem, no índice mutable.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/AeroHomeHeroCarousel.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-31",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Evaluar indicador de página navegable y accesible.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9PageNavigation.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9PageNavigationPolicy.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-32",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Alturas adaptables en opciones contextuales.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/MichiCardDeckPolicy.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-33",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Coordinar modal de metadatos y menú padre, foco y back.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9WindowContactAuthority.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9ModalHandoffPermit.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-34",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Confirmación asociada a identidad compuesta, no ID simple.",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9ModalGate.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-35",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Exclusión de reentrada sin bloqueo global.",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9ModalGate.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9DeckContactGate.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-36",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Editar campo PEQ sobre última banda vigente, no copia obsoleta.",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/HeadphoneStudioSection.kt",
+        "player/src/main/java/org/michimusic/player/UI9PeqEditLease.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-37",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Política de persistencia/cancelación del drag PEQ.",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/HeadphoneStudioSection.kt",
+        "player/src/main/java/org/michimusic/player/UI9PeqEditLease.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-25-37"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.coverflow.MichiCoverFlowHostTest --tests org.michimusic.mobile.ui.coverflow.CoverFlowGeometryTest --tests org.michimusic.mobile.ui.components.AeroHomeHeroCarouselTest --tests org.michimusic.mobile.ui.components.UI9PageNavigationTest --tests org.michimusic.mobile.ui.components.AeroResponsivePolicyTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalGateTest --tests org.michimusic.mobile.ui.components.UI9DeckContactGateTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest --tests org.michimusic.mobile.ui.components.AeroPremiumControlsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-39",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Evitar navegación duplicada sin romper back stack.",
       "weight_block": "SCI-06",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/navigation/MichiNavHost.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/BottomNavBar.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-40",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Coordinar reserva de espacio y salida de MiniPlayer.",
       "weight_block": "SCI-06",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/MiniPlayer.kt",
+        "app/src/main/java/org/michimusic/mobile/navigation/MichiNavHost.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-41",
@@ -1287,8 +1471,8 @@
       "contract": "Salto de cola verifica entrada exacta y revisión del host/Media3.",
       "weight_block": "SCI-06",
       "implementation": [
-        "player/src/main/java/org/michimusic/player/UI9EnginePositionReceipt.kt",
-        "player/src/main/java/org/michimusic/player/UI9QueueIdentity.kt"
+        "player/src/main/java/org/michimusic/player/UI9LocalQueueCommit.kt",
+        "player/src/main/java/org/michimusic/player/UI9QueueCommitReceipt.kt"
       ],
       "evidence": [
         "EV-TOUCH-41-50"
@@ -1303,46 +1487,65 @@
       "id": "TOUCH-51",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Capturar identidad exacta de fila desde down hasta up.",
       "weight_block": "SCI-06",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesture.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-52",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Invalidar gesto cuando fila cambia bajo el dedo.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesturePolicy.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9GestureLifetime.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-53",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Generación de intención más reciente vence; obsoletas no publican.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9PressLedger.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-54",
@@ -1363,121 +1566,170 @@
       "id": "TOUCH-55",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Scroll no reproduce accidentalmente.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesture.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-56",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Multitouch y acciones simultáneas con política explícita.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesturePolicy.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-57",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Auditar hitboxes, superposición y controles hijos.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesturePolicy.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-58",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Conservar ancla de scroll tras actualización.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9ScrollAnchor.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-59",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Restaurar posición al volver desde detalle sin alterar intención de tab raíz.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9ScrollAnchor.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-60",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Cancelar interacciones obsoletas al salir de pantalla.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9GestureLifetime.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-61",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Apertura de menú idempotente por gesto.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9MenuLease.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-62",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Seeker extremo, RTL, duración desconocida y cancelación.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9KeyboardSeekPolicy.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/SeekPresentationPolicy.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-63",
@@ -1513,16 +1765,22 @@
       "id": "TOUCH-65",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Adaptación 320dp/tablet/landscape, hitboxes >=48dp.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9AdaptiveTouchLayout.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-66",
@@ -1543,31 +1801,45 @@
       "id": "TOUCH-67",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Feedback visual coherente de press/release/cancel.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9PressFeedback.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9PressLedger.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-68",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "TalkBack, Switch Access y teclado, acciones semánticas equivalentes.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/AeroSeekerTrack.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9KeyboardSeekPolicy.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-69",
@@ -1588,16 +1860,23 @@
       "id": "TOUCH-70",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Diagnóstico local opt-in, acotado, sin URI/título/token completos.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/UI9LocalDiagnostics.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/screens/DiagnosticsRedactor.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-39-70"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.navigation.BottomNavRoutingTest --tests org.michimusic.mobile.ui.components.UI9RowGesturePolicyTest --tests org.michimusic.mobile.ui.components.UI9RowGestureComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.ui.components.UI9PressLedgerTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorTest --tests org.michimusic.mobile.ui.components.UI9ScrollAnchorComposeTest --tests org.michimusic.mobile.ui.components.UI9MenuLeaseTest --tests org.michimusic.mobile.ui.components.UI9KeyboardSeekPolicyTest --tests org.michimusic.mobile.ui.components.SeekPresentationPolicyTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveTouchLayoutTest --tests org.michimusic.mobile.ui.components.M60_2DockNavigationTest --tests org.michimusic.mobile.ui.components.UI9PressFeedbackComposeTest --tests org.michimusic.mobile.ui.components.AeroSeekerCompositionTest --tests org.michimusic.mobile.ui.screens.DiagnosticsRedactionTest :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalDiagnosticsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "VIS-01",
@@ -1753,256 +2032,373 @@
       "id": "ST01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Identidad de owner y ocurrencia de cola: PlayerDependencies, SignalTruthPlaybackOccurrence (R27.5/R27.10)",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/SignalTruthTracker.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt"
+      ],
+      "evidence": [
+        "EV-MW-ST"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests 'org.michimusic.player.SignalTruth*' :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.playback.SignalTruth*'"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "ST02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Identidad fuente/track y metadata: SignalTruthTrackCandidatePolicy, servicio (R27.5)",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/SignalTruthTracker.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt"
+      ],
+      "evidence": [
+        "EV-MW-ST"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests 'org.michimusic.player.SignalTruth*' :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.playback.SignalTruth*'"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "ST03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Recibo del decoder por época: formatReceipts de RTP tap, SignalTruthTracker (R27.5)",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/SignalTruthTracker.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt"
+      ],
+      "evidence": [
+        "EV-MW-ST"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests 'org.michimusic.player.SignalTruth*' :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.playback.SignalTruth*'"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "ST04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Ruta y generación AudioTrack: DefaultAudioRouteObserver asíncrono (R27.17), recibos del controller",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/SignalTruthTracker.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt"
+      ],
+      "evidence": [
+        "EV-MW-ST"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests 'org.michimusic.player.SignalTruth*' :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.playback.SignalTruth*'"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "ST05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Observador post-DSP y pico PCM: Wave2PostDspPcmObserver, servicio (R27.5/R27.26)",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/SignalTruthTracker.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt"
+      ],
+      "evidence": [
+        "EV-MW-ST"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests 'org.michimusic.player.SignalTruth*' :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.playback.SignalTruth*'"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "ST06",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Readback causal básico en los cuatro editores, limitado a su etapa (R27.10/R27.21/R27.22)",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/SignalTruthTracker.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt"
+      ],
+      "evidence": [
+        "EV-MW-ST"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests 'org.michimusic.player.SignalTruth*' :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.playback.SignalTruth*'"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "ST07",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Recibo fresco de cuantización final con consumidor en editor (R27.27)",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/SignalTruthTracker.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt"
+      ],
+      "evidence": [
+        "EV-MW-ST"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests 'org.michimusic.player.SignalTruth*' :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.playback.SignalTruth*'"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "ST08",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Diferenciación solicitado/observado/no medido: SignalTruthTracker y políticas de evidencia",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/SignalTruthTracker.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt"
+      ],
+      "evidence": [
+        "EV-MW-ST"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests 'org.michimusic.player.SignalTruth*' :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.playback.SignalTruth*'"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "ST09",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Exportación diagnóstica manual con lista cerrada, redacción y vista previa (R27.28)",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/SignalTruthTracker.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt"
+      ],
+      "evidence": [
+        "EV-MW-ST"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests 'org.michimusic.player.SignalTruth*' :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.playback.SignalTruth*'"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "ST10",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Grafo local con ocho filas por etapa y recibos independientes; modo efectivo en etapa RG/preamp; Android effects solo configurado (R27.32; no prueba hardware ni alineación simultánea)",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/SignalTruthTracker.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt"
+      ],
+      "evidence": [
+        "EV-MW-ST"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests 'org.michimusic.player.SignalTruth*' :app:testNormalDebugUnitTest --tests 'org.michimusic.mobile.playback.SignalTruth*'"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "PLAY01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Restauración de cola atómica y pausada: Wave2StartupRestoreFence (R17)",
       "weight_block": "SCI-03",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/PlaybackStateStore.kt"
+      ],
+      "evidence": [
+        "EV-MW-PLAY"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "PLAY02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Pausa y latch de recuperación al retirar DAC: UsbDacManager/PlayerController",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/PlayerController.kt",
+        "player/src/main/java/org/michimusic/player/UsbDacManager.kt"
+      ],
+      "evidence": [
+        "EV-MW-PLAY"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "PLAY03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Reinicio pausado con gesto autorizado: UsbHotplugRendererRecovery (R27.10)",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/PlayerController.kt",
+        "player/src/main/java/org/michimusic/player/UsbHotplugRendererRecovery.kt"
+      ],
+      "evidence": [
+        "EV-MW-PLAY"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "PLAY04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Vigilancia de stall y caducidad: ManualStallRetryGate (R27.10)",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/PlayerController.kt"
+      ],
+      "evidence": [
+        "EV-MW-PLAY"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "PLAY05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Toggle playWhenReady/buffering: AudioController/PlaybackSessionManager (R27.19)",
       "weight_block": "SCI-03",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt",
+        "player/src/main/java/org/michimusic/player/AudioController.kt"
+      ],
+      "evidence": [
+        "EV-MW-PLAY"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "PLAY06",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Auto-skip cercado por ocurrencia/autoridad: Wave2ErrorSkipFence (R17)",
       "weight_block": "SCI-03",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/Wave2ErrorSkipFence.kt",
+        "player/src/main/java/org/michimusic/player/MichiPlaybackService.kt"
+      ],
+      "evidence": [
+        "EV-MW-PLAY"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "PLAY07",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Autorización de tecla hardware API31–32 con controller nulo (F-BUG-04; R27.30 callback síncrono, sin lease transferible)",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/Wave2MediaSessionPlayGatePlayer.kt",
+        "player/src/main/java/org/michimusic/player/MichiMediaLibrarySessionCallback.kt"
+      ],
+      "evidence": [
+        "EV-MW-PLAY"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "PLAY08",
@@ -2023,14 +2419,22 @@
       "id": "RTP01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Autoridad local/remota y fence de handoff: PlayerDependencies/PlaybackSessionManager (historial R34/R50)",
       "weight_block": "SCI-10",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt",
+        "player/src/main/java/org/michimusic/player/PlayerDependencies.kt",
+        "player/src/main/java/org/michimusic/player/RtpPcmAudioTap.kt"
+      ],
+      "evidence": [
+        "EV-MW-RTP"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest --tests org.michimusic.player.PlayerDependenciesPcmTest :app:compileNormalDebugAndroidTestKotlin"
+      ],
       "blocker": null,
       "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
     },
@@ -2038,14 +2442,22 @@
       "id": "RTP02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Identidad de cola y sesión RTP: R50, Wave2RtpSessionLeaseCoordinator",
       "weight_block": "SCI-10",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt",
+        "player/src/main/java/org/michimusic/player/PlayerDependencies.kt",
+        "player/src/main/java/org/michimusic/player/RtpPcmAudioTap.kt"
+      ],
+      "evidence": [
+        "EV-MW-RTP"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest --tests org.michimusic.player.PlayerDependenciesPcmTest :app:compileNormalDebugAndroidTestKotlin"
+      ],
       "blocker": null,
       "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
     },
@@ -2113,241 +2525,363 @@
       "id": "DSP01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "ReplayGain cuatro encodings y rampa por frame (R27.21)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/ReplayGainAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/HeadphonePeqAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/Wave2PostDspPcmObserver.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "DSP02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Preamp y recibo causal de configuración (R27.21)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/ReplayGainAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/HeadphonePeqAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/Wave2PostDspPcmObserver.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "DSP03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "PEQ hasta 16 filtros tipados/shelf (R27.8/R27.9)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/ReplayGainAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/HeadphonePeqAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/Wave2PostDspPcmObserver.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "DSP04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Importación OPRA individual con crédito y preamp (R27.9)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/ReplayGainAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/HeadphonePeqAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/Wave2PostDspPcmObserver.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "DSP05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Reserva espectral por frecuencia real (R27.20; no cota de transitorios)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/ReplayGainAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/HeadphonePeqAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/Wave2PostDspPcmObserver.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "DSP06",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Bus local PEQ/Crossfeed 16/24→Float32 (R27.26)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/ReplayGainAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/HeadphonePeqAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/Wave2PostDspPcmObserver.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "DSP07",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Cuantización única local/opt-in TPDF (R27.26)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/ReplayGainAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/HeadphonePeqAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/Wave2PostDspPcmObserver.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "DSP08",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Bypass transparente y protección owner/ruta del bus local (R27.26)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/ReplayGainAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/HeadphonePeqAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/Wave2PostDspPcmObserver.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "DSP09",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Bus completo ReplayGain + SRC + filtros, sin recuantización upstream",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/ReplayGainAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/HeadphonePeqAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/Wave2PostDspPcmObserver.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "DSP10",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Protección de picos transitorios PEQ opt-in: cota de norma L1 de IIR con cola completa, intervalos dirigidos, protección en renderer; R27.31; no pico SRC/DAC ni certificación IEEE",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/ReplayGainAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/HeadphonePeqAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/Wave2PostDspPcmObserver.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "CF01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Kernel complementario mono-plano (R27.16)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedKernel.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "CF02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Procesador real Float32 y preservación de sobre-rango (R27.18)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedKernel.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "CF03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Gate de ruta local y revocación de evidencia (R27.18)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedKernel.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "CF04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Control e intensidad en perfil de auriculares (R27.26)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedKernel.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "CF05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Procesamiento en bus con cuantización única y partición invariante (R27.26)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedKernel.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "CF06",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Recibo causal independiente Crossfeed por revisión exacta de perfil e intensidad (R27.28)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedKernel.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "DIAG01",
@@ -2653,16 +3187,23 @@
       "id": "FMT01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Extractor AIFF conectado a factory (R27.3/R27.16)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/MichiAiffCleanRoomExtractor.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2AiffExtractorsFactory.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "FMT02",
@@ -2728,16 +3269,23 @@
       "id": "FMT06",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Corpus de referencia PCM consumido por el extractor AIFF de producción en runner JVM obligatorio del gate; 6 archivos y seek/PCM exactos; otros codecs solo referencia externa host (R27.33)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2AiffPcm.kt",
+        "player/src/main/java/org/michimusic/player/wave2/MichiAiffCleanRoomExtractor.kt"
+      ],
+      "evidence": [
+        "EV-MW-DSP"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.ReplayGainAudioProcessorTest --tests org.michimusic.player.ReplayGainAudioProcessorRampTest --tests org.michimusic.player.ReplayGainMultiFormatTest --tests org.michimusic.player.ReplayGainGainRampTest --tests org.michimusic.player.ReplayGainRenderEvidenceTest --tests org.michimusic.player.HeadphonePeqAudioProcessorTest --tests org.michimusic.player.HeadphonePeqReceiptIntegrationTest --tests org.michimusic.player.HeadphonePeqReceiptPolicyTest --tests org.michimusic.player.UI9PeqEditLeaseTest --tests org.michimusic.player.Wave2ExpandedPeqProfileTest --tests org.michimusic.player.Wave2PostDspPcmObserverTest --tests org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest --tests org.michimusic.player.wave2.Wave2R4CrossfeedStrengthTest --tests org.michimusic.player.wave2.Wave2AiffPcmTest --tests org.michimusic.player.wave2.Wave2Media3PcmContractTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "FMT07",
@@ -2803,254 +3351,372 @@
       "id": "LIB01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Identidad track/sourceId inequívoca y resolución de cola (R17/R27.5)",
       "weight_block": "SCI-06",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/LibraryProvider.kt",
+        "player/src/main/java/org/michimusic/player/UI9QueueIdentity.kt"
+      ],
+      "evidence": [
+        "EV-MW-LIB"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2CueSessionFactoryTest --tests org.michimusic.player.wave2.Wave2CuePersistencePolicyTest --tests org.michimusic.player.wave2.Wave2CueQueueMutationPolicyTest --tests org.michimusic.player.wave2.Wave2CueBatchPolicyTest --tests org.michimusic.player.wave2.Wave2CueExternalPickerTest --tests org.michimusic.player.wave2.Wave2CueImportPolicyTest --tests org.michimusic.player.wave2.Wave2CueProgramTest --tests org.michimusic.player.wave2.Wave2SafRestorePreflightPolicyTest --tests org.michimusic.player.wave2.Wave2SafGrantBudgetPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "LIB02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "CUE virtual separado de historial/persistencia (R7/R8)",
       "weight_block": "SCI-06",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CueSessionReceipt.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CuePersistencePolicy.kt"
+      ],
+      "evidence": [
+        "EV-MW-LIB"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2CueSessionFactoryTest --tests org.michimusic.player.wave2.Wave2CuePersistencePolicyTest --tests org.michimusic.player.wave2.Wave2CueQueueMutationPolicyTest --tests org.michimusic.player.wave2.Wave2CueBatchPolicyTest --tests org.michimusic.player.wave2.Wave2CueExternalPickerTest --tests org.michimusic.player.wave2.Wave2CueImportPolicyTest --tests org.michimusic.player.wave2.Wave2CueProgramTest --tests org.michimusic.player.wave2.Wave2SafRestorePreflightPolicyTest --tests org.michimusic.player.wave2.Wave2SafGrantBudgetPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "LIB03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "CUE multiarchivo desde cola existente (R10)",
       "weight_block": "SCI-06",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CueQueueMutationPolicy.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CueBatchPolicy.kt"
+      ],
+      "evidence": [
+        "EV-MW-LIB"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2CueSessionFactoryTest --tests org.michimusic.player.wave2.Wave2CuePersistencePolicyTest --tests org.michimusic.player.wave2.Wave2CueQueueMutationPolicyTest --tests org.michimusic.player.wave2.Wave2CueBatchPolicyTest --tests org.michimusic.player.wave2.Wave2CueExternalPickerTest --tests org.michimusic.player.wave2.Wave2CueImportPolicyTest --tests org.michimusic.player.wave2.Wave2CueProgramTest --tests org.michimusic.player.wave2.Wave2SafRestorePreflightPolicyTest --tests org.michimusic.player.wave2.Wave2SafGrantBudgetPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "LIB04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Preflight SAF lectura efectiva en restauración (R27.2-B)",
       "weight_block": "SCI-09",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2SafRestorePreflightPolicy.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2SafAndroidRestorePreflight.kt"
+      ],
+      "evidence": [
+        "EV-MW-LIB"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2CueSessionFactoryTest --tests org.michimusic.player.wave2.Wave2CuePersistencePolicyTest --tests org.michimusic.player.wave2.Wave2CueQueueMutationPolicyTest --tests org.michimusic.player.wave2.Wave2CueBatchPolicyTest --tests org.michimusic.player.wave2.Wave2CueExternalPickerTest --tests org.michimusic.player.wave2.Wave2CueImportPolicyTest --tests org.michimusic.player.wave2.Wave2CueProgramTest --tests org.michimusic.player.wave2.Wave2SafRestorePreflightPolicyTest --tests org.michimusic.player.wave2.Wave2SafGrantBudgetPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "LIB05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Presupuesto de grants sin evicción: preflight SAF (R27.2-A/B)",
       "weight_block": "SCI-09",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2SafGrantBudgetPolicy.kt"
+      ],
+      "evidence": [
+        "EV-MW-LIB"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2CueSessionFactoryTest --tests org.michimusic.player.wave2.Wave2CuePersistencePolicyTest --tests org.michimusic.player.wave2.Wave2CueQueueMutationPolicyTest --tests org.michimusic.player.wave2.Wave2CueBatchPolicyTest --tests org.michimusic.player.wave2.Wave2CueExternalPickerTest --tests org.michimusic.player.wave2.Wave2CueImportPolicyTest --tests org.michimusic.player.wave2.Wave2CueProgramTest --tests org.michimusic.player.wave2.Wave2SafRestorePreflightPolicyTest --tests org.michimusic.player.wave2.Wave2SafGrantBudgetPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "LIB06",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Preview CUE externo multiarchivo conectado a selección SAF y filas canónicas (R27.29)",
       "weight_block": "SCI-09",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CueImportPolicy.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CueProgram.kt"
+      ],
+      "evidence": [
+        "EV-MW-LIB"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2CueSessionFactoryTest --tests org.michimusic.player.wave2.Wave2CuePersistencePolicyTest --tests org.michimusic.player.wave2.Wave2CueQueueMutationPolicyTest --tests org.michimusic.player.wave2.Wave2CueBatchPolicyTest --tests org.michimusic.player.wave2.Wave2CueExternalPickerTest --tests org.michimusic.player.wave2.Wave2CueImportPolicyTest --tests org.michimusic.player.wave2.Wave2CueProgramTest --tests org.michimusic.player.wave2.Wave2SafRestorePreflightPolicyTest --tests org.michimusic.player.wave2.Wave2SafGrantBudgetPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "LIB07",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Picker múltiple SAF y transacción CUE externa conectados (R27.29; mismo árbol indexado, programa temporal)",
       "weight_block": "SCI-09",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2SavedCueProgram.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CueImportPolicy.kt"
+      ],
+      "evidence": [
+        "EV-MW-LIB"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2CueSessionFactoryTest --tests org.michimusic.player.wave2.Wave2CuePersistencePolicyTest --tests org.michimusic.player.wave2.Wave2CueQueueMutationPolicyTest --tests org.michimusic.player.wave2.Wave2CueBatchPolicyTest --tests org.michimusic.player.wave2.Wave2CueExternalPickerTest --tests org.michimusic.player.wave2.Wave2CueImportPolicyTest --tests org.michimusic.player.wave2.Wave2CueProgramTest --tests org.michimusic.player.wave2.Wave2SafRestorePreflightPolicyTest --tests org.michimusic.player.wave2.Wave2SafGrantBudgetPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "LIB08",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Programa CUE externo guardado explícitamente, referencias físicas SAF revalidadas antes de reimportar; no auto-resume ni cola virtual persistente (R27.32)",
       "weight_block": "SCI-09",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CuePersistencePolicy.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2SavedCueProgram.kt"
+      ],
+      "evidence": [
+        "EV-MW-LIB"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2CueSessionFactoryTest --tests org.michimusic.player.wave2.Wave2CuePersistencePolicyTest --tests org.michimusic.player.wave2.Wave2CueQueueMutationPolicyTest --tests org.michimusic.player.wave2.Wave2CueBatchPolicyTest --tests org.michimusic.player.wave2.Wave2CueExternalPickerTest --tests org.michimusic.player.wave2.Wave2CueImportPolicyTest --tests org.michimusic.player.wave2.Wave2CueProgramTest --tests org.michimusic.player.wave2.Wave2SafRestorePreflightPolicyTest --tests org.michimusic.player.wave2.Wave2SafGrantBudgetPolicyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "UI01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Editor PEQ/OPRA con recibo causal (R27.10)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/HeadphoneStudioSection.kt",
+        "player/src/main/java/org/michimusic/player/UI9PeqEditLease.kt"
+      ],
+      "evidence": [
+        "EV-MW-UI"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.wave2.Wave2R275PlayerPoliciesTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.SignalTruthHeadphoneCoordinatorTest --tests org.michimusic.mobile.playback.SignalTruthAudioModeCoordinatorTest --tests org.michimusic.mobile.ui.components.SignalTruthReplayGainControlsTest --tests org.michimusic.mobile.playback.UsbDacMixerControlPolicyTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "UI02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Editor ReplayGain/preamp (R27.21)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/SignalTruthReplayGainControls.kt",
+        "player/src/main/java/org/michimusic/player/ReplayGainConfig.kt"
+      ],
+      "evidence": [
+        "EV-MW-UI"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.wave2.Wave2R275PlayerPoliciesTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.SignalTruthHeadphoneCoordinatorTest --tests org.michimusic.mobile.playback.SignalTruthAudioModeCoordinatorTest --tests org.michimusic.mobile.ui.components.SignalTruthReplayGainControlsTest --tests org.michimusic.mobile.playback.UsbDacMixerControlPolicyTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "UI03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Editor modo AUTO/TRANSPARENT/DSP, recibo etapa RG (R27.22)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/playback/SignalTruthAudioModeCoordinator.kt",
+        "player/src/main/java/org/michimusic/player/AudioModeManager.kt"
+      ],
+      "evidence": [
+        "EV-MW-UI"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.wave2.Wave2R275PlayerPoliciesTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.SignalTruthHeadphoneCoordinatorTest --tests org.michimusic.mobile.playback.SignalTruthAudioModeCoordinatorTest --tests org.michimusic.mobile.ui.components.SignalTruthReplayGainControlsTest --tests org.michimusic.mobile.playback.UsbDacMixerControlPolicyTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "UI04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Editor mezclador USB DEFAULT (R27.22)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/UsbMixerPreferenceLease.kt",
+        "player/src/main/java/org/michimusic/player/UsbMixerReadbackFence.kt"
+      ],
+      "evidence": [
+        "EV-MW-UI"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.wave2.Wave2R275PlayerPoliciesTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.SignalTruthHeadphoneCoordinatorTest --tests org.michimusic.mobile.playback.SignalTruthAudioModeCoordinatorTest --tests org.michimusic.mobile.ui.components.SignalTruthReplayGainControlsTest --tests org.michimusic.mobile.playback.UsbDacMixerControlPolicyTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "UI05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Headphone Studio Crossfeed y TPDF (R27.26)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/HeadphoneStudioSection.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedAudioProcessor.kt"
+      ],
+      "evidence": [
+        "EV-MW-UI"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.wave2.Wave2R275PlayerPoliciesTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.SignalTruthHeadphoneCoordinatorTest --tests org.michimusic.mobile.playback.SignalTruthAudioModeCoordinatorTest --tests org.michimusic.mobile.ui.components.SignalTruthReplayGainControlsTest --tests org.michimusic.mobile.playback.UsbDacMixerControlPolicyTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "UI06",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Inspector USB UAC1/UAC2 y estados honestos (R27.25)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/UsbMixerReadbackFence.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/HeadphoneStudioSection.kt"
+      ],
+      "evidence": [
+        "EV-MW-UI"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.wave2.Wave2R275PlayerPoliciesTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.SignalTruthHeadphoneCoordinatorTest --tests org.michimusic.mobile.playback.SignalTruthAudioModeCoordinatorTest --tests org.michimusic.mobile.ui.components.SignalTruthReplayGainControlsTest --tests org.michimusic.mobile.playback.UsbDacMixerControlPolicyTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "UI07",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Catálogo OPRA navegable y completo con créditos",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/OpraCatalogImporter.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/HeadphoneOpraImportControl.kt"
+      ],
+      "evidence": [
+        "EV-MW-UI"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.wave2.Wave2R275PlayerPoliciesTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.SignalTruthHeadphoneCoordinatorTest --tests org.michimusic.mobile.playback.SignalTruthAudioModeCoordinatorTest --tests org.michimusic.mobile.ui.components.SignalTruthReplayGainControlsTest --tests org.michimusic.mobile.playback.UsbDacMixerControlPolicyTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "UI08",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Acción de usuario Tier2 segura con volumen/consentimiento",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/Wave2Tier2UiControls.kt",
+        "player/src/main/java/org/michimusic/player/Wave2Tier2ConsentTicket.kt"
+      ],
+      "evidence": [
+        "EV-MW-UI"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.wave2.Wave2R275PlayerPoliciesTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.SignalTruthHeadphoneCoordinatorTest --tests org.michimusic.mobile.playback.SignalTruthAudioModeCoordinatorTest --tests org.michimusic.mobile.ui.components.SignalTruthReplayGainControlsTest --tests org.michimusic.mobile.playback.UsbDacMixerControlPolicyTest --tests org.michimusic.mobile.ui.components.UI9PeqSliderComposeTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "QA01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Manifiesto de scope y gate estructural reproducible",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "scripts/verify_mega_wave_integration.py",
+        "scripts/mega_wave_audio_scope_manifest.txt"
+      ],
+      "evidence": [
+        "EV-QA-STATIC"
+      ],
+      "verification": [
+        "python3 scripts/verify_mega_wave_integration.py"
+      ],
       "blocker": null,
       "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
     },
@@ -3058,14 +3724,21 @@
       "id": "QA02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Runners JVM/C++ y verificador acumulativo",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "scripts/verify_mega_wave_integration.py",
+        "scripts/mega_wave_audio_scope_manifest.txt"
+      ],
+      "evidence": [
+        "EV-QA-STATIC"
+      ],
+      "verification": [
+        "python3 scripts/verify_mega_wave_integration.py"
+      ],
       "blocker": null,
       "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
     },
@@ -3073,14 +3746,21 @@
       "id": "QA03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Aviso y asset CC-BY-SA-4.0, gate estático (no certificación de distribución)",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "scripts/verify_mega_wave_integration.py",
+        "scripts/mega_wave_audio_scope_manifest.txt"
+      ],
+      "evidence": [
+        "EV-QA-STATIC"
+      ],
+      "verification": [
+        "python3 scripts/verify_mega_wave_integration.py"
+      ],
       "blocker": null,
       "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
     },
@@ -3088,16 +3768,23 @@
       "id": "QA04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Runner visual de 15 celdas y harness integrado al gate Android por opt-in, propagación de fallos y conservación de informes verificadas en host; AVD NOT_RUN (R27.33)",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/build.gradle.kts",
+        "scripts/verify_mega_wave_integration.py"
+      ],
+      "evidence": [
+        "EV-QA-STATIC"
+      ],
+      "verification": [
+        ":app:compileNormalDebugAndroidTestKotlin (run 0012)"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "AVD no ejecutado; conservar limitación instrumentada."
     },
     {
       "id": "QA05",
@@ -3118,14 +3805,21 @@
       "id": "QA06",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Build Normal/F-Droid, Lint, APK signing block y gate integral ejecutados",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/build.gradle.kts",
+        "player/build.gradle.kts"
+      ],
+      "evidence": [
+        "EV-CI-453569a9"
+      ],
+      "verification": [
+        "CI 49051110172 9/9"
+      ],
       "blocker": null,
       "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
     }
