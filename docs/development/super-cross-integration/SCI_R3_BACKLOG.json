@@ -116,7 +116,8 @@
       ],
       "evidence": [
         "EV-INF-03",
-        "EV-INF-03B"
+        "EV-INF-03B",
+        "EV-INF-03C"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_terminal_gate.py tools/tests/test_sci_r3_supervisor.py"
@@ -139,7 +140,8 @@
       ],
       "evidence": [
         "EV-INF-04",
-        "EV-INF-04B"
+        "EV-INF-04B",
+        "EV-INF-04C"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_terminal_gate.py tools/tests/test_sci_r3_supervisor.py"
@@ -166,16 +168,23 @@
       "id": "INF-06",
       "kind": "infrastructure",
       "priority": "P0",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Conciliar 75 adaptaciones UI9 y 44 Mega Wave sin muestreo terminal.",
       "weight_block": "SCI-02",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "tools/sci_r3_adaptations.py",
+        "docs/development/super-cross-integration/SCI_R3_ADAPTATION_MANIFEST.json"
+      ],
+      "evidence": [
+        "EV-INF-06"
+      ],
+      "verification": [
+        "python3 tools/sci_r3_adaptations.py --write"
+      ],
       "blocker": null,
-      "next_action": "Clasificar cada adaptación con blob original, integrado y actual."
+      "next_action": "Revalidar si una modificación posterior toca el manifiesto o el script."
     },
     {
       "id": "INF-07",
