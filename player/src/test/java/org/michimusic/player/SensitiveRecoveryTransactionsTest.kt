@@ -26,6 +26,15 @@ class SensitiveRecoveryTransactionsTest {
             8L, SensitiveRecoveryTerminal.Reason.AUTHORITY_LOST), runBlocking { registry.await(8L)!!.await() })
     }
 
+    @Test fun failedTerminalIsRetainedForTheSubscriber() {
+        val registry = SensitiveRecoveryTransactions()
+        registry.open(14L)
+        val waiter = registry.await(14L)
+        assertTrue(registry.resolve(14L, SensitiveRecoveryTerminal.Failed(14L)))
+        assertEquals(SensitiveRecoveryTerminal.Failed(14L), runBlocking { waiter!!.await() })
+        assertEquals(SensitiveRecoveryTerminal.Failed(14L), registry.terminal(14L))
+    }
+
     @Test fun duplicateResolutionIsRejected() {
         val registry = SensitiveRecoveryTransactions()
         registry.open(9L)
