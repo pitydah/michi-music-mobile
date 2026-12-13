@@ -917,20 +917,49 @@ class AudioController(
         observation.start()
     }
 
+    /**
+     * Typed result for a prepared handoff resume. The caller can distinguish a
+     * dispatched Play, an already-owned Play and an asynchronous recovery from a
+     * rejection without turning a pending transaction into a Boolean success.
+     */
+    data class HandoffResumeResult(
+        val resumed: Boolean,
+        val playDispatched: Boolean,
+        val recoveryPending: Boolean,
+        val transactionId: Long?,
+    )
+
     /** Main-thread only; a prepared transfer is not a general Play permission. */
-    fun resumePreparedHandoff(authorityCurrent: () -> Boolean): Boolean {
-        val token = preparedHandoffToken ?: return false
+    fun resumePreparedHandoffResult(authorityCurrent: () -> Boolean): HandoffResumeResult {
+        val token = preparedHandoffToken ?: return HandoffResumeResult(false, false, false, null)
         preparedHandoffToken = null
         val ticket = selectionEpoch.current()
         fun current() = selectionEpoch.isCurrent(ticket) && authorityCurrent() && selectionEpoch.isCurrent(ticket)
-        val resumed = pendingSelection == null && UI9LocalQueueTransport.resumePrepared(
+        val outcome = if (pendingSelection == null) UI9LocalQueueTransport.resumePreparedOutcome(
             token, PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK, ::current,
-        )
-        if (!current()) return false
-        if (resumed) resumeFence.complete(ticket)
-        else reportSelectionRejection()
-        return resumed
+        ) else UI9ResumeOutcome.NotResumed
+        if (!current()) return HandoffResumeResult(false, false, false, null)
+        return when (outcome) {
+            is UI9ResumeOutcome.Resumed -> {
+                if (outcome.playDispatched) resumeFence.complete(ticket)
+                val pending = outcome.admission as? LocalPlayAdmission.RecoveryPending
+                HandoffResumeResult(
+                    resumed = true,
+                    playDispatched = outcome.playDispatched,
+                    recoveryPending = pending != null,
+                    transactionId = pending?.transactionId,
+                )
+            }
+            UI9ResumeOutcome.NotResumed -> {
+                reportSelectionRejection()
+                HandoffResumeResult(false, false, false, null)
+            }
+        }
     }
+
+    /** Boolean compatibility view; pending recovery remains resumed (no second Play). */
+    fun resumePreparedHandoff(authorityCurrent: () -> Boolean): Boolean =
+        resumePreparedHandoffResult(authorityCurrent).resumed
 
     private fun reportSelectionRejection() {
         UI9LocalDiagnostics.record(UI9DiagnosticEvent.SELECTION_REJECTED)

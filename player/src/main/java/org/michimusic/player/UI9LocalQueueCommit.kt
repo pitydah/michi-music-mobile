@@ -357,21 +357,21 @@ internal class UI9LocalQueueCommit(
         }
     }
 
-    fun resumePrepared(token: String,
+    fun resumePreparedOutcome(token: String,
         origin: PlayCommandOrigin,
         current: () -> Boolean,
-    ): Boolean {
-        val candidate = prepared ?: return false
-        if (candidate.token != token) return false
+    ): UI9ResumeOutcome {
+        val candidate = prepared ?: return UI9ResumeOutcome.NotResumed
+        if (candidate.token != token) return UI9ResumeOutcome.NotResumed
         prepared = null // single use, including rejection
         val receipt = preparedReceipt
         preparedReceipt = null
-        if (receipt?.isCurrent() != true) return false
-        val expected = ui9CommitIdentities(receipt.items) ?: return false
-        if (ui9EngineVector(player) != expected) return false
-        var resumed = false
+        if (receipt?.isCurrent() != true) return UI9ResumeOutcome.NotResumed
+        val expected = ui9CommitIdentities(receipt.items) ?: return UI9ResumeOutcome.NotResumed
+        if (ui9EngineVector(player) != expected) return UI9ResumeOutcome.NotResumed
+        var outcome: UI9ResumeOutcome = UI9ResumeOutcome.NotResumed
         epoch.publishIfCurrent(candidate.generation) {
-            resumed = ui9ResumePreparedQueue(player, candidate,
+            outcome = ui9ResumePreparedExecution(player, candidate,
                 admitPlay = admitPlay,
                 origin = origin,
                 current = {
@@ -379,11 +379,22 @@ internal class UI9LocalQueueCommit(
                         ui9EngineVector(player) == expected
                 })
         }
-        if (!resumed || !epoch.confirmReplacement(candidate.generation) {
+        if (outcome !is UI9ResumeOutcome.Resumed ||
+            !epoch.confirmReplacement(candidate.generation) {
                 ui9CommitStageAllowed(current, { epoch.isCurrent(candidate.generation) }, receipt::isCurrent) &&
                     ui9EngineVector(player) == expected && player.playerError == null
-            }) return false
-        return true
+            }) return UI9ResumeOutcome.NotResumed
+        return outcome
+    }
+
+    fun resumePrepared(token: String,
+        origin: PlayCommandOrigin,
+        current: () -> Boolean,
+    ): Boolean = when (val outcome = resumePreparedOutcome(token, origin, current)) {
+        is UI9ResumeOutcome.Resumed -> outcome.playDispatched ||
+            outcome.admission == LocalPlayAdmission.PlaybackHandled ||
+            outcome.admission is LocalPlayAdmission.RecoveryPending
+        UI9ResumeOutcome.NotResumed -> false
     }
 
     fun resumeCurrent(entry: QueueEntry, index: Int, count: Int,
@@ -560,6 +571,13 @@ internal object UI9LocalQueueTransport {
     fun presentation(candidates: List<QueueEntry>): UI9EnginePresentation? = endpoint?.presentation(candidates)
     fun position(entry: QueueEntry, index: Int, count: Int): Long? = endpoint?.position(entry, index, count)
 
+    fun resumePreparedOutcome(token: String,
+        origin: PlayCommandOrigin,
+        current: () -> Boolean,
+    ): UI9ResumeOutcome {
+        val target = endpoint ?: return UI9ResumeOutcome.NotResumed
+        return target.resumePreparedOutcome(token, origin) { endpoint === target && current() }
+    }
     fun resumePrepared(token: String,
         origin: PlayCommandOrigin,
         current: () -> Boolean,

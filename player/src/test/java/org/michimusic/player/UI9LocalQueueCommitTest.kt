@@ -468,6 +468,34 @@ class UI9LocalQueueCommitTest {
         verify(exactly = 0) { p.play() }
     }
 
+    @Test fun preparedResumeExecutionPreservesPendingRecoveryIdentity() {
+        val p = player()
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, false) { true })
+        val prepared = UI9PreparedHandoff(1L, entries, 1, 0L)
+        val outcome = ui9ResumePreparedExecution(p, prepared,
+            admitPlay = { LocalPlayAdmission.RecoveryPending(4L) },
+            origin = PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK,
+            current = { true })
+        assertTrue(outcome is UI9ResumeOutcome.Resumed)
+        outcome as UI9ResumeOutcome.Resumed
+        assertFalse(outcome.playDispatched)
+        assertEquals(4L, (outcome.admission as LocalPlayAdmission.RecoveryPending).transactionId)
+        verify(exactly = 0) { p.play() }
+    }
+
+    @Test fun preparedResumeExecutionReportsTheActuallyIssuedPlay() {
+        val p = player()
+        assertTrue(ui9InstallVerifiedQueue(p, entries, resolved, 1, 0L, false) { true })
+        val prepared = UI9PreparedHandoff(1L, entries, 1, 0L)
+        val outcome = ui9ResumePreparedExecution(p, prepared,
+            admitPlay = { LocalPlayAdmission.Allowed },
+            origin = PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK,
+            current = { true })
+        assertTrue(outcome is UI9ResumeOutcome.Resumed)
+        assertTrue((outcome as UI9ResumeOutcome.Resumed).playDispatched)
+        verify(exactly = 1) { p.play() }
+    }
+
     @Test fun directSeekInvalidatesManualStallContextBeforeDispatch() {
         val p = player()
         every { p.isCurrentMediaItemSeekable } returns true

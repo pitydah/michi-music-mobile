@@ -1542,13 +1542,21 @@ class PlaybackSessionManager(
                     message = "Cola preparada en el teléfono",
                 )
                 val localEpoch = _sessionEpoch.get()
-                if (wasPlaying && q.isNotEmpty() && audioController?.resumePreparedHandoff {
+                val resume = if (wasPlaying && q.isNotEmpty()) audioController?.resumePreparedHandoffResult {
                         _sessionEpoch.get() == localEpoch && _sessionState.value.activeEndpoint.isLocal &&
                             !_sessionState.value.isRemoteActive
-                    } != true) {
+                    } else null
+                if (wasPlaying && q.isNotEmpty() && (resume == null || !resume.resumed)) {
                     val reason = "La cola preparada cambió; no se reanudó la reproducción"
                     _sessionState.value = _sessionState.value.copy(statusMessage = reason)
                     onResult(false, reason)
+                    return@launch
+                }
+                if (resume?.recoveryPending == true) {
+                    val message = "Cola preparada; recuperación sensible pendiente " +
+                        "(tx ${resume.transactionId}); reproducción no certificada"
+                    _sessionState.value = _sessionState.value.copy(statusMessage = message)
+                    finishHandoff(UI9HandoffKind.LOCAL_PREPARED, true, message)
                     return@launch
                 }
                 finishHandoff(UI9HandoffKind.LOCAL_PREPARED, true, "Cola preparada en el teléfono; reproducción no certificada")
