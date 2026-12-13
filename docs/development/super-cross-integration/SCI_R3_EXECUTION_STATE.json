@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 0,
-  "updated_at": "2026-12-13T22:05:48+00:00",
+  "iteration": 1,
+  "updated_at": "2026-12-13T22:06:05+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "efada07b5a1f078dee7e57b5ae56af073b14d0d5",
+  "head": "4b6e452c32f67d84e9dd431cdbe6ffd78de396dd",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "MW-UI9-16",
-  "last_result": "SCI-R3 reanudado desde estado persistente; infraestructura creada.",
+  "active_task": null,
+  "last_result": "RECONCILED 2026-12-13: previous NO_PROGRESS came from non-interactive permission rejections, not from the tasks; strikes and avoid set cleared and now covered by PAUSED_PERMISSION.",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -22,9 +22,9 @@
   "blockers": [],
   "next_action": "Ejecutar el gate y continuar MW-UI9-16 con resultado de ejecución real.",
   "gate": {
-    "verdict": "ERROR",
-    "code": 30,
-    "computed_at": "2026-12-13T22:05:48+00:00",
+    "verdict": "CONTINUE",
+    "code": 10,
+    "computed_at": "2026-12-13T22:06:05+00:00",
     "counts": {
       "tasks": 189,
       "criteria": 170,
@@ -36,5 +36,9 @@
       "evidence_records": 85
     }
   },
-  "next_task": "INF-05"
+  "next_task": "INF-05",
+  "gate_head": "4b6e452c32f67d84e9dd431cdbe6ffd78de396dd",
+  "stagnation": {},
+  "avoided_tasks": [],
+  "task_strikes": {}
 }
