@@ -1527,12 +1527,12 @@
       "precondition": "Handoff y recovery simultáneos.",
       "operation": "Resolver.",
       "expected": "Cero doble Play.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Reabierto: la prueba previa no demuestra el contrato exigido.",
-      "evidence_id": null
+      "test": "PlaybackSessionManagerTest.ui9HandoffConsumesTheRecoveryTerminalAndReportsDispatchTruthfully",
+      "result": "PASS",
+      "sha": "ecaab7a149ad509ac3607c823d633e3ce76082b5",
+      "status": "PASS",
+      "limitation": "JVM/Robolectric; sin doble Play directo, no acredita hardware.",
+      "evidence_id": "EV-SCN-RECOVERY-HANDOFF"
     },
     {
       "id": "SCN-120",
