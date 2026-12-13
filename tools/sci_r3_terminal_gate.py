@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+"""SCI-R3 independent terminal gate.
+
+Reads the canonical backlog, evidence, adversarial matrix and Git state.  It
+does not trust self-assigned task status: every VERIFIED task needs executed
+evidence bound to an ancestor commit, existing productive paths, and no later
+change to those paths.
+
+Exit codes: 0 COMPLETE, 10 CONTINUE, 20 BLOCKED, 30 ERROR.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sci_r3_matrices as matrices  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+BRANCH = "fix/sci-r1-unified-playback-authority"
+COMPLETION_FLAGS = (
+    "G1_TERMINAL_CONTRACT_VERIFIED",
+    "G2_SEMANTIC_CERTIFICATION_VERIFIED",
+    "G3_TERMINAL_RELEASE_GATE_VERIFIED",
+    "SCI_SOFTWARE_INTEGRATION_COMPLETE",
+    "SCI_INTEGRATION_COMPLETE",
+    "RELEASE_GO",
+    "SCI_R3_COMPLETE",
+)
+OPEN_STATUSES = {"PENDING", "IN_PROGRESS", "IMPLEMENTED", "VERIFYING", "REOPENED", "FAILED"}
+EXECUTABLE_STATUSES = {"PENDING", "IN_PROGRESS", "IMPLEMENTED", "VERIFYING", "REOPENED"}
+
+
+def now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def git(root: Path, *args: str) -> tuple[int, str]:
+    proc = subprocess.run(["git", *args], cwd=root, text=True, capture_output=True)
+    return proc.returncode, proc.stdout.strip()
+
+
+def head(root: Path) -> str:
+    code, out = git(root, "rev-parse", "HEAD")
+    return out if code == 0 else ""
+
+
+def branch(root: Path) -> str:
+    code, out = git(root, "rev-parse", "--abbrev-ref", "HEAD")
+    return out if code == 0 else ""
+
+
+def is_ancestor(root: Path, sha: str, tip: str) -> bool:
+    if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        return False
+    code, _ = git(root, "merge-base", "--is-ancestor", sha, tip)
+    return code == 0
+
+
+def later_changes(root: Path, sha: str, paths: list[str]) -> list[str]:
+    existing = [path for path in paths if path]
+    if not existing:
+        return ["<no paths bound>"]
+    code, out = git(root, "diff", "--name-only", f"{sha}..HEAD", "--", *existing)
+    if code != 0:
+        return ["<git diff failed>"]
+    return [line for line in out.splitlines() if line.strip()]
+
+
+def docs_only_since(root: Path, sha: str, tip: str) -> bool:
+    """True when every change after sha is evidence documentation.
+
+    CI runs on a code commit.  Committing the resulting evidence necessarily
+    creates a descendant commit whose tree differs only in docs; that must not
+    invalidate the CI evidence nor require an endless evidence-commit chain.
+    """
+    code, out = git(root, "diff", "--name-only", f"{sha}..{tip}")
+    if code != 0:
+        return False
+    changed = [line for line in out.splitlines() if line.strip()]
+    return all(path.startswith("docs/") for path in changed)
+
+
+def load_json(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_evidence(path: Path) -> tuple[list[dict], list[str]]:
+    records: list[dict] = []
+    errors: list[str] = []
+    if not path.exists():
+        return records, [f"missing {path.name}"]
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError as exc:
+            errors.append(f"evidence line {number}: {exc}")
+            continue
+        for field in ("id", "task_id", "kind", "sha", "command", "result"):
+            if field not in record:
+                errors.append(f"evidence line {number}: missing {field}")
+        records.append(record)
+    if len({record.get("id") for record in records}) != len(records):
+        errors.append("duplicate evidence ids")
+    return records, errors
+
+
+def scenario_test_exists(root: Path, name: str) -> bool:
+    symbol = name.split(".")[-1].strip()
+    if not symbol or " " in symbol:
+        return False
+    for base in ("player/src/test", "player/src/androidTest", "app/src/test",
+                 "app/src/androidTest", "data/src/test", "michi-link-client/src/test"):
+        directory = root / base
+        if not directory.exists():
+            continue
+        for path in directory.rglob("*.kt"):
+            try:
+                if symbol in path.read_text(encoding="utf-8", errors="ignore"):
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def evaluate(root: Path = ROOT) -> dict:
+    checks: list[dict] = []
+
+    def check(name: str, ok: bool, detail: str = "") -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    if not (root / ".git").exists():
+        return {"verdict": "ERROR", "code": 30, "checks": [
+            {"name": "git_repository", "ok": False, "detail": f"{root} is not a git repository"}]}
+
+    current_branch = branch(root)
+    tip = head(root)
+    check("authorized_branch", current_branch == BRANCH, f"branch={current_branch!r}")
+    check("head_resolved", bool(tip), tip)
+
+    docs = matrices.docs_dir(root)
+    backlog_path = docs / "SCI_R3_BACKLOG.json"
+    try:
+        backlog = matrices.load_backlog(root)
+    except Exception as exc:  # noqa: BLE001 - report any malformed state
+        return {"verdict": "ERROR", "code": 30, "checks": checks + [
+            {"name": "backlog_loadable", "ok": False, "detail": str(exc)}]}
+    structural = matrices.validate_backlog(backlog)
+    check("backlog_schema", not structural, "; ".join(structural))
+
+    try:
+        expected_matrix = matrices.render_traceability(backlog, root)
+        actual_matrix = (docs / "SCI_ORIGINAL_CRITERIA_TRACEABILITY.md").read_text(encoding="utf-8")
+        matrix_ok = expected_matrix.strip() == actual_matrix.strip()
+    except Exception as exc:  # noqa: BLE001
+        matrix_ok = False
+        structural.append(f"traceability render failed: {exc}")
+    check("traceability_matches_backlog", matrix_ok,
+          "re-run tools/sci_r3_matrices.py render" if not matrix_ok else "")
+
+    tasks = backlog.get("tasks", [])
+    by_id = {entry["id"]: entry for entry in tasks}
+    criteria = [entry for entry in tasks if entry.get("kind") == "criterion"]
+    p0 = [entry for entry in tasks if entry.get("priority") == "P0"]
+    open_p0 = [entry["id"] for entry in p0 if entry.get("status") != "VERIFIED"]
+    open_p1_defects = [entry["id"] for entry in tasks
+                       if entry.get("kind") == "defect" and entry.get("priority") == "P1"
+                       and entry.get("status") != "VERIFIED"]
+    check("no_open_p0", not open_p0, ", ".join(open_p0))
+    check("no_open_p1_defects", not open_p1_defects, ", ".join(open_p1_defects))
+
+    evidence, evidence_errors = load_evidence(docs / "SCI_R3_EVIDENCE.jsonl")
+    check("evidence_file", not evidence_errors, "; ".join(evidence_errors))
+    evidence_by_task: dict[str, list[dict]] = {}
+    evidence_by_id: dict[str, dict] = {}
+    for record in evidence:
+        evidence_by_task.setdefault(record.get("task_id", ""), []).append(record)
+        evidence_by_id[record.get("id", "")] = record
+
+    verified_failures: list[str] = []
+    for entry in tasks:
+        if entry.get("status") != "VERIFIED":
+            continue
+        records = evidence_by_task.get(entry["id"], [])
+        passing = []
+        for record in records:
+            if record.get("result") != "PASS":
+                continue
+            sha = record.get("sha") or ""
+            if not is_ancestor(root, sha, tip):
+                verified_failures.append(f"{entry['id']}: evidence {record.get('id')} sha not an ancestor")
+                continue
+            paths = list(record.get("paths") or []) + list(entry.get("implementation") or [])
+            missing = [path for path in paths if path and not (root / path).exists()]
+            if missing:
+                verified_failures.append(f"{entry['id']}: evidence paths missing {missing}")
+                continue
+            changed = later_changes(root, sha, paths)
+            if changed:
+                verified_failures.append(
+                    f"{entry['id']}: evidence superseded by later change {changed[:3]}")
+                continue
+            passing.append(record)
+        if not passing:
+            verified_failures.append(f"{entry['id']}: VERIFIED without valid executed evidence")
+            continue
+        if entry.get("priority") == "P0" and not any(
+                record.get("kind") in {"test", "audit", "ci"} for record in passing):
+            verified_failures.append(f"{entry['id']}: P0 needs test/audit/ci evidence")
+        if not entry.get("implementation"):
+            verified_failures.append(f"{entry['id']}: VERIFIED without productive implementation reference")
+    check("verified_tasks_have_valid_evidence", not verified_failures,
+          "; ".join(verified_failures[:8]))
+
+    criteria_open = [entry["id"] for entry in criteria if entry.get("status") != "VERIFIED"]
+    check("all_170_criteria_verified", not criteria_open,
+          f"{len(criteria_open)} open of {len(criteria)}")
+
+    scenario_path = docs / "SCI_R3_ADVERSARIAL_MATRIX.json"
+    scenario_errors: list[str] = []
+    try:
+        scenario_payload = load_json(scenario_path)
+        scenarios = scenario_payload.get("scenarios", [])
+        minimum = scenario_payload.get("minimum")
+        if minimum != 120 or len(scenarios) < 120:
+            scenario_errors.append(f"scenario denominator {len(scenarios)}/minimum {minimum}")
+        if len({row.get("id") for row in scenarios}) != len(scenarios):
+            scenario_errors.append("duplicate scenario ids")
+        for row in scenarios:
+            for field in ("id", "family", "precondition", "operation", "expected", "status"):
+                if not row.get(field):
+                    scenario_errors.append(f"{row.get('id')}: missing {field}")
+            if row.get("status") == "PASS":
+                test = row.get("test") or ""
+                if not test:
+                    scenario_errors.append(f"{row['id']}: PASS without test")
+                elif not test.startswith("AUDIT:") and not scenario_test_exists(root, test):
+                    scenario_errors.append(f"{row['id']}: test symbol not found: {test}")
+                if not row.get("sha") or not is_ancestor(root, row["sha"], tip):
+                    scenario_errors.append(f"{row['id']}: PASS without ancestor sha")
+                if row.get("result") != "PASS":
+                    scenario_errors.append(f"{row['id']}: PASS status with result {row.get('result')!r}")
+        scenarios_open = [row["id"] for row in scenarios if row.get("status") != "PASS"]
+    except Exception as exc:  # noqa: BLE001
+        scenario_errors.append(str(exc))
+        scenarios_open = ["<matrix unreadable>"]
+    check("adversarial_matrix_valid", not scenario_errors, "; ".join(scenario_errors[:8]))
+    check("adversarial_matrix_complete", not scenarios_open,
+          f"{len(scenarios_open)} pending")
+
+    adaptations = backlog.get("adaptations", {})
+    classified = adaptations.get("classified") or 0
+    records = adaptations.get("records") or []
+    denominators = backlog.get("denominators", {})
+    adaptation_errors = []
+    if classified != len(records):
+        adaptation_errors.append(f"classified={classified} but records={len(records)}")
+    if adaptations.get("status") != "COMPLETE":
+        adaptation_errors.append("classification status is not COMPLETE")
+    if adaptations.get("ui9_total") != denominators.get("adaptations_ui9"):
+        adaptation_errors.append("UI9 adaptation total is not frozen")
+    if adaptations.get("mega_wave_total") != denominators.get("adaptations_mega_wave"):
+        adaptation_errors.append("Mega Wave adaptation total is not frozen")
+    if not (denominators.get("adaptations_ui9", 0) <= classified
+            <= denominators.get("adaptations_ui9", 0) + denominators.get("adaptations_mega_wave", 0)):
+        adaptation_errors.append(f"classified={classified} outside the reconciled range")
+    allowed_verdicts = {"PRESERVED_IDENTICAL", "SEMANTICALLY_PRESERVED",
+                        "COMPATIBLE_EXTENSION", "INTENTIONAL_REPLACEMENT",
+                        "FUNCTIONAL_REGRESSION", "DISCONNECTED_IMPLEMENTATION",
+                        "UNVERIFIED"}
+    for record in records:
+        for field in ("path", "original_blob", "integrated_blob", "current_blob",
+                      "consumer", "contract", "change", "evidence", "verdict"):
+            if not record.get(field):
+                adaptation_errors.append(f"{record.get('path', '<unknown>')}: missing {field}")
+        if record.get("verdict") not in allowed_verdicts:
+            adaptation_errors.append(f"{record.get('path')}: invalid verdict")
+        if record.get("verdict") in {"UNVERIFIED", "FUNCTIONAL_REGRESSION",
+                                      "DISCONNECTED_IMPLEMENTATION"}:
+            adaptation_errors.append(f"{record.get('path')}: unresolved verdict {record.get('verdict')}")
+    check("historical_adaptations_reconciled", not adaptation_errors,
+          "; ".join(adaptation_errors[:6]))
+
+    audit_evidence = [record for record in evidence
+                      if record.get("kind") == "independent_audit"
+                      and record.get("result") == "PASS"
+                      and is_ancestor(root, record.get("sha") or "", tip)
+                      and docs_only_since(root, record.get("sha") or "", tip)]
+    check("independent_final_audit", bool(audit_evidence),
+          "" if audit_evidence else "no independent audit evidence at a code ancestor")
+
+    ci_evidence = [record for record in evidence
+                   if record.get("kind") == "ci"
+                   and record.get("jobs_total") == 9 and record.get("jobs_passed") == 9
+                   and record.get("result") == "PASS"
+                   and is_ancestor(root, record.get("sha") or "", tip)
+                   and docs_only_since(root, record.get("sha") or "", tip)]
+    check("exact_head_ci_9_of_9", bool(ci_evidence),
+          "" if ci_evidence else f"no 9/9 CI evidence for a code ancestor of {tip[:8]}")
+
+    code, dirty = git(root, "status", "--porcelain")
+    tracked_dirty = [line for line in dirty.splitlines() if line.strip() and not line.startswith("??")]
+    check("worktree_clean", not tracked_dirty, "; ".join(tracked_dirty[:5]))
+
+    state_path = docs / "SCI_R3_EXECUTION_STATE.json"
+    state_errors: list[str] = []
+    flags: dict = {}
+    try:
+        state = load_json(state_path)
+        flags = state.get("flags", {})
+        state_head = state.get("head") or ""
+        if state_head and state_head != tip:
+            if not (is_ancestor(root, state_head, tip) and docs_only_since(root, state_head, tip)):
+                state_errors.append("execution state head is not an evidence-only ancestor of HEAD")
+        if state.get("branch") and state.get("branch") != current_branch:
+            state_errors.append("execution state branch does not match git branch")
+    except Exception as exc:  # noqa: BLE001
+        state_errors.append(str(exc))
+
+    g1 = all(entry.get("status") == "VERIFIED" for entry in tasks
+             if entry.get("kind") == "defect" and entry["id"].startswith("MW-UI9-")
+             and entry.get("priority") == "P0")
+    g2 = not criteria_open and not adaptation_errors
+    g3 = not scenarios_open and not open_p0 and bool(ci_evidence) and not tracked_dirty
+    integration = g1 and g2 and g3 and bool(audit_evidence) and not evidence_errors and not state_errors
+
+    computed = {
+        "G1_TERMINAL_CONTRACT_VERIFIED": g1,
+        "G2_SEMANTIC_CERTIFICATION_VERIFIED": g2,
+        "G3_TERMINAL_RELEASE_GATE_VERIFIED": g3,
+        "SCI_SOFTWARE_INTEGRATION_COMPLETE": integration,
+        "SCI_INTEGRATION_COMPLETE": integration,
+        "RELEASE_GO": integration,
+        "SCI_R3_COMPLETE": integration,
+    }
+    false_claims = [name for name in COMPLETION_FLAGS if flags.get(name) is True and not computed[name]]
+    check("no_false_completion_claims", not false_claims, ", ".join(false_claims))
+    check("state_matches_git", not state_errors, "; ".join(state_errors))
+
+    hard_failures = [item for item in checks if not item["ok"] and item["name"] in {
+        "authorized_branch", "head_resolved", "backlog_schema", "traceability_matches_backlog",
+        "evidence_file", "verified_tasks_have_valid_evidence", "adversarial_matrix_valid",
+        "no_false_completion_claims", "state_matches_git"}]
+
+    tasks_by_id = by_id
+    def dependencies_ready(entry: dict) -> bool:
+        for dependency in entry.get("dependencies", []):
+            target = tasks_by_id.get(dependency)
+            if target is None or target.get("status") != "VERIFIED":
+                return False
+        return True
+
+    eligible = [entry for entry in tasks
+                if entry.get("status") in EXECUTABLE_STATUSES and dependencies_ready(entry)]
+    eligible.sort(key=lambda entry: (0 if entry.get("priority") == "P0" else 1,
+                                     0 if entry.get("kind") == "defect" else 1, entry["id"]))
+    next_task = eligible[0]["id"] if eligible else None
+
+    if false_claims or hard_failures:
+        verdict, code = "ERROR", 30
+    elif integration and not false_claims:
+        verdict, code = "COMPLETE", 0
+    elif next_task is None:
+        verdict, code = "BLOCKED", 20
+    else:
+        verdict, code = "CONTINUE", 10
+
+    return {
+        "verdict": verdict,
+        "code": code,
+        "head": tip,
+        "branch": current_branch,
+        "computed_flags": computed,
+        "counts": {
+            "tasks": len(tasks),
+            "criteria": len(criteria),
+            "criteria_open": len(criteria_open),
+            "open_p0": len(open_p0),
+            "scenarios": len(scenarios) if 'scenarios' in locals() else 0,
+            "scenarios_open": len(scenarios_open),
+            "adaptations_classified": classified,
+            "evidence_records": len(evidence),
+        },
+        "next_task": next_task,
+        "checks": checks,
+    }
+
+
+def record_state(result: dict, root: Path = ROOT) -> None:
+    docs = matrices.docs_dir(root)
+    state_path = docs / "SCI_R3_EXECUTION_STATE.json"
+    try:
+        state = load_json(state_path)
+    except Exception:  # noqa: BLE001
+        state = {}
+    state.setdefault("sprint", "SCI-R3")
+    state["iteration"] = int(state.get("iteration") or 0)
+    state["updated_at"] = now()
+    state["head"] = result.get("head")
+    state["branch"] = result.get("branch")
+    state["gate"] = {
+        "verdict": result["verdict"],
+        "code": result["code"],
+        "computed_at": now(),
+        "counts": result.get("counts", {}),
+    }
+    state.setdefault("flags", {})
+    for name, value in result.get("computed_flags", {}).items():
+        state["flags"][name] = value
+    state["flags"].setdefault("PHYSICAL_CERTIFICATION", "PENDING")
+    state["next_task"] = result.get("next_task")
+    temp = state_path.with_suffix(".tmp")
+    temp.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temp.replace(state_path)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--root", default=str(ROOT))
+    parser.add_argument("--json", action="store_true", help="print the full machine report")
+    parser.add_argument("--record-state", action="store_true",
+                        help="persist the computed verdict into SCI_R3_EXECUTION_STATE.json")
+    args = parser.parse_args()
+    root = Path(args.root).resolve()
+    result = evaluate(root)
+    if args.record_state:
+        record_state(result, root)
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        counts = result.get("counts", {})
+        print(f"SCI-R3 gate: {result['verdict']} ({result['code']}) head={result.get('head', '')[:8]}")
+        print(f"criteria open: {counts.get('criteria_open')}/{counts.get('criteria')} | "
+              f"open P0: {counts.get('open_p0')} | scenarios open: "
+              f"{counts.get('scenarios_open')}/{counts.get('scenarios')} | "
+              f"adaptations: {counts.get('adaptations_classified')}")
+        print(f"next task: {result.get('next_task')}")
+        for item in result["checks"]:
+            if not item["ok"]:
+                print(f"FAIL {item['name']}: {item['detail']}")
+    return result["code"]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

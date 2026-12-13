@@ -1,0 +1,40 @@
+{
+  "sprint": "SCI-R3",
+  "iteration": 0,
+  "updated_at": "2026-12-13T00:31:32+00:00",
+  "branch": "fix/sci-r1-unified-playback-authority",
+  "head": "279278dab7d2c201c60df320152972d1a4115c74",
+  "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
+  "master": "425a22074d4e5c550791470930269f0eca379ae5",
+  "pr": 37,
+  "active_task": "MW-UI9-16",
+  "last_result": "SCI-R3 reanudado desde estado persistente; infraestructura creada.",
+  "flags": {
+    "G1_TERMINAL_CONTRACT_VERIFIED": false,
+    "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
+    "G3_TERMINAL_RELEASE_GATE_VERIFIED": false,
+    "SCI_SOFTWARE_INTEGRATION_COMPLETE": false,
+    "SCI_INTEGRATION_COMPLETE": false,
+    "PHYSICAL_CERTIFICATION": "PENDING",
+    "RELEASE_GO": false,
+    "SCI_R3_COMPLETE": false
+  },
+  "blockers": [],
+  "next_action": "Ejecutar el gate y continuar MW-UI9-16 con resultado de ejecución real.",
+  "gate": {
+    "verdict": "CONTINUE",
+    "code": 10,
+    "computed_at": "2026-12-13T00:31:32+00:00",
+    "counts": {
+      "tasks": 187,
+      "criteria": 170,
+      "criteria_open": 170,
+      "open_p0": 31,
+      "scenarios": 120,
+      "scenarios_open": 120,
+      "adaptations_classified": 0,
+      "evidence_records": 0
+    }
+  },
+  "next_task": "INF-01"
+}

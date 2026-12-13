@@ -1,0 +1,201 @@
+"""Tests proving the SCI-R3 terminal gate rejects invalid closures."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sci_r3_fixture as fixture  # noqa: E402
+from sci_r3_terminal_gate import evaluate  # noqa: E402
+
+
+class GateTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = fixture.make_repo(Path(self._tmp.name))
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_fresh_state_continues(self) -> None:
+        result = evaluate(self.root)
+        self.assertEqual(result["code"], 10)
+        self.assertEqual(result["verdict"], "CONTINUE")
+        self.assertEqual(result["counts"]["criteria"], 170)
+        self.assertEqual(result["counts"]["scenarios"], 120)
+
+    def test_duplicate_task_ids_are_rejected(self) -> None:
+        backlog = fixture.read_backlog(self.root)
+        backlog["tasks"].append(dict(backlog["tasks"][0]))
+        fixture.write_backlog(self.root, backlog)
+        fixture.commit(self.root, "duplicate")
+        self.assertEqual(evaluate(self.root)["code"], 30)
+
+    def test_missing_criterion_row_is_rejected(self) -> None:
+        backlog = fixture.read_backlog(self.root)
+        backlog["tasks"] = [entry for entry in backlog["tasks"] if entry["id"] != "VIS-05"]
+        fixture.write_backlog(self.root, backlog)
+        fixture.commit(self.root, "missing")
+        self.assertEqual(evaluate(self.root)["code"], 30)
+
+    def test_open_p0_prevents_completion(self) -> None:
+        result = evaluate(self.root)
+        self.assertNotEqual(result["code"], 0)
+        self.assertGreater(result["counts"]["open_p0"], 0)
+
+    def test_verified_without_evidence_is_rejected(self) -> None:
+        backlog = fixture.read_backlog(self.root)
+        task = next(entry for entry in backlog["tasks"] if entry["id"] == "INF-01")
+        task["status"] = "VERIFIED"
+        task["implementation"] = ["README.md"]
+        fixture.write_backlog(self.root, backlog)
+        fixture.commit(self.root, "false verified")
+        self.assertEqual(evaluate(self.root)["code"], 30)
+
+    def test_pending_scenario_prevents_completion(self) -> None:
+        backlog = fixture.read_backlog(self.root)
+        for entry in backlog["tasks"]:
+            entry["status"] = "VERIFIED"
+            entry["implementation"] = ["README.md"]
+        backlog["adaptations"].update(_adaptations())
+        fixture.write_backlog(self.root, backlog)
+        matrix = json.loads((self.root / "docs/development/super-cross-integration/SCI_R3_ADVERSARIAL_MATRIX.json").read_text())
+        for index, row in enumerate(matrix["scenarios"]):
+            row.update(test="FixtureSymbols.fixtureScenario", result="PASS",
+                       sha=fixture.run(self.root, "git", "rev-parse", "HEAD"))
+            if index == 119:
+                row.update(status="PENDING", result="NOT_RUN", sha=None)
+            else:
+                row["status"] = "PASS"
+        (self.root / "docs/development/super-cross-integration/SCI_R3_ADVERSARIAL_MATRIX.json").write_text(
+            json.dumps(matrix, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        fixture.commit(self.root, "scenarios")
+        result = evaluate(self.root)
+        self.assertNotEqual(result["code"], 0)
+        self.assertGreater(result["counts"]["scenarios_open"], 0)
+
+    def test_ci_evidence_for_another_sha_is_not_completion(self) -> None:
+        self._make_complete()
+        evidence_path = self.root / "docs/development/super-cross-integration/SCI_R3_EVIDENCE.jsonl"
+        records = [json.loads(line) for line in evidence_path.read_text().splitlines() if line]
+        for record in records:
+            if record["kind"] == "ci":
+                record["sha"] = "0" * 40
+        evidence_path.write_text("\n".join(json.dumps(record) for record in records) + "\n")
+        fixture.commit(self.root, "wrong ci")
+        self.assertNotEqual(evaluate(self.root)["code"], 0)
+
+    def test_all_blocked_reports_blocked_not_complete(self) -> None:
+        backlog = fixture.read_backlog(self.root)
+        for entry in backlog["tasks"]:
+            entry["status"] = "BLOCKED_EXTERNAL"
+            entry["blocker"] = "EXTERNAL: fixture"
+        fixture.write_backlog(self.root, backlog)
+        fixture.commit(self.root, "blocked")
+        result = evaluate(self.root)
+        self.assertEqual(result["code"], 20)
+        self.assertEqual(result["verdict"], "BLOCKED")
+
+    def test_false_completion_flags_are_rejected(self) -> None:
+        state = fixture.read_state(self.root)
+        for name in ("G1_TERMINAL_CONTRACT_VERIFIED", "G2_SEMANTIC_CERTIFICATION_VERIFIED",
+                     "G3_TERMINAL_RELEASE_GATE_VERIFIED", "SCI_SOFTWARE_INTEGRATION_COMPLETE",
+                     "SCI_INTEGRATION_COMPLETE", "RELEASE_GO", "SCI_R3_COMPLETE"):
+            state["flags"][name] = True
+        fixture.write_state(self.root, state)
+        fixture.commit(self.root, "false 100 percent")
+        self.assertEqual(evaluate(self.root)["code"], 30)
+
+    def test_stale_traceability_is_rejected(self) -> None:
+        backlog = fixture.read_backlog(self.root)
+        criterion = next(entry for entry in backlog["tasks"] if entry["id"] == "TOUCH-01")
+        criterion["status"] = "IN_PROGRESS"
+        (self.root / "docs/development/super-cross-integration/SCI_R3_BACKLOG.json").write_text(
+            json.dumps(backlog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        fixture.commit(self.root, "stale matrix")
+        self.assertEqual(evaluate(self.root)["code"], 30)
+
+    def test_state_head_not_matching_git_is_rejected(self) -> None:
+        state = fixture.read_state(self.root)
+        state["head"] = "1" * 40
+        fixture.write_state(self.root, state)
+        fixture.commit(self.root, "bad head")
+        self.assertEqual(evaluate(self.root)["code"], 30)
+
+    def test_complete_state_is_accepted(self) -> None:
+        self._make_complete()
+        result = evaluate(self.root)
+        self.assertEqual(result["verdict"], "COMPLETE", json.dumps(result["checks"], indent=2))
+        self.assertEqual(result["code"], 0)
+
+    def _make_complete(self) -> None:
+        backlog = fixture.read_backlog(self.root)
+        for entry in backlog["tasks"]:
+            entry["status"] = "VERIFIED"
+            entry["implementation"] = ["README.md"]
+        backlog["adaptations"].update(_adaptations())
+        fixture.write_backlog(self.root, backlog)
+        matrix_path = self.root / "docs/development/super-cross-integration/SCI_R3_ADVERSARIAL_MATRIX.json"
+        matrix = json.loads(matrix_path.read_text())
+        for row in matrix["scenarios"]:
+            row.update(test="FixtureSymbols.fixtureScenario", result="PASS",
+                       sha=fixture.run(self.root, "git", "rev-parse", "HEAD"))
+            row["status"] = "PASS"
+        matrix_path.write_text(json.dumps(matrix, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        state = fixture.read_state(self.root)
+        state["head"] = fixture.run(self.root, "git", "rev-parse", "HEAD")
+        fixture.write_state(self.root, state)
+        code_sha = fixture.commit(self.root, "candidate code state")
+
+        evidence = []
+        for entry in backlog["tasks"]:
+            evidence.append({
+                "id": f"E-{entry['id']}", "task_id": entry["id"], "kind": "test",
+                "sha": code_sha, "command": f"fixture {entry['id']}", "result": "PASS",
+                "exit_code": 0, "paths": ["README.md"], "created_at": "2026-12-12T00:00:00+00:00",
+            })
+        evidence.append({
+            "id": "E-CI", "task_id": "INF-03", "kind": "ci", "sha": code_sha,
+            "command": "gh run watch", "result": "PASS", "jobs_total": 9, "jobs_passed": 9,
+            "created_at": "2026-12-12T00:00:00+00:00",
+        })
+        fixture.write_evidence(self.root, evidence)
+        state = fixture.read_state(self.root)
+        for name, value in {
+            "G1_TERMINAL_CONTRACT_VERIFIED": True,
+            "G2_SEMANTIC_CERTIFICATION_VERIFIED": True,
+            "G3_TERMINAL_RELEASE_GATE_VERIFIED": True,
+            "SCI_SOFTWARE_INTEGRATION_COMPLETE": True,
+            "SCI_INTEGRATION_COMPLETE": True,
+            "RELEASE_GO": True,
+            "SCI_R3_COMPLETE": True,
+        }.items():
+            state["flags"][name] = value
+        fixture.write_state(self.root, state)
+        fixture.commit(self.root, "evidence")
+
+
+def _adaptations() -> dict:
+    records = []
+    for index in range(119):
+        records.append({
+            "path": f"fixture/adapted/{index}.kt",
+            "original_blob": "a" * 40,
+            "integrated_blob": "b" * 40,
+            "current_blob": "c" * 40,
+            "consumer": "fixture",
+            "contract": "fixture contract",
+            "change": "fixture change",
+            "evidence": "fixture evidence",
+            "verdict": "SEMANTICALLY_PRESERVED",
+        })
+    return {"status": "COMPLETE", "ui9_total": 75, "mega_wave_total": 44,
+            "shared_deduplicated": 0, "classified": 119, "records": records}
+
+
+if __name__ == "__main__":
+    unittest.main()
