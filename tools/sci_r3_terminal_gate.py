@@ -243,28 +243,29 @@ def evaluate(root: Path = ROOT, verify_ci: bool = False) -> dict:
     for entry in tasks:
         if entry.get("status") != "VERIFIED":
             continue
-        records = evidence_by_task.get(entry["id"], [])
         passing = []
-        for record in records:
+        reasons: list[str] = []
+        for record in evidence_by_task.get(entry["id"], []):
             if record.get("result") != "PASS":
+                reasons.append(f"{record.get('id')}: result {record.get('result')!r}")
                 continue
             sha = record.get("sha") or ""
             if not is_ancestor(root, sha, tip):
-                verified_failures.append(f"{entry['id']}: evidence {record.get('id')} sha not an ancestor")
+                reasons.append(f"{record.get('id')}: sha not an ancestor")
                 continue
             paths = list(record.get("paths") or []) + list(entry.get("implementation") or [])
             missing = [path for path in paths if path and not (root / path).exists()]
             if missing:
-                verified_failures.append(f"{entry['id']}: evidence paths missing {missing}")
+                reasons.append(f"{record.get('id')}: missing paths {missing[:2]}")
                 continue
             changed = later_changes(root, sha, paths)
             if changed:
-                verified_failures.append(
-                    f"{entry['id']}: evidence superseded by later change {changed[:3]}")
+                reasons.append(f"{record.get('id')}: superseded by {changed[:2]}")
                 continue
             passing.append(record)
         if not passing:
-            verified_failures.append(f"{entry['id']}: VERIFIED without valid executed evidence")
+            verified_failures.append(
+                f"{entry['id']}: no valid executed evidence ({'; '.join(reasons[:2])})")
             continue
         if entry.get("priority") == "P0" and not any(
                 record.get("kind") in {"test", "audit", "ci"} for record in passing):

@@ -92,7 +92,8 @@
         "docs/development/super-cross-integration/SCI_R3_CRITERIOS_ORIGINALES.md"
       ],
       "evidence": [
-        "EV-INF-02"
+        "EV-INF-02",
+        "EV-INF-02B"
       ],
       "verification": [
         "python3 tools/sci_r3_matrices.py init && python3 tools/sci_r3_matrices.py check"
@@ -114,7 +115,8 @@
         "tools/tests/test_sci_r3_terminal_gate.py"
       ],
       "evidence": [
-        "EV-INF-03"
+        "EV-INF-03",
+        "EV-INF-03B"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_terminal_gate.py tools/tests/test_sci_r3_supervisor.py"
@@ -136,7 +138,8 @@
         "tools/tests/test_sci_r3_supervisor.py"
       ],
       "evidence": [
-        "EV-INF-04"
+        "EV-INF-04",
+        "EV-INF-04B"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_terminal_gate.py tools/tests/test_sci_r3_supervisor.py"
@@ -193,92 +196,128 @@
       "id": "MW-UI9-11",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFYING",
+      "status": "VERIFIED",
       "dependencies": [
         "INF-01"
       ],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "El rechazo de recuperación sensible no se reporta como éxito.",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/SensitivePlayOutcome.kt",
+        "player/src/main/java/org/michimusic/player/LocalPlayAdmission.kt",
+        "player/src/main/java/org/michimusic/player/PlayerController.kt"
+      ],
+      "evidence": [
+        "EV-G1-11"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
+      ],
       "blocker": null,
-      "next_action": "Revalidar SensitivePlayOutcome y LocalPlayAdmission en HEAD final."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "MW-UI9-12",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFYING",
+      "status": "VERIFIED",
       "dependencies": [
         "INF-01"
       ],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Revalidar autoridad tras Pause observable y antes de setMediaItems.",
       "weight_block": "SCI-03",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/UI9LocalQueueCommit.kt",
+        "player/src/main/java/org/michimusic/player/PlayerController.kt"
+      ],
+      "evidence": [
+        "EV-G1-12"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
+      ],
       "blocker": null,
-      "next_action": "Revalidar authorityLostAfterPauseNeverMutatesMediaItems en HEAD final."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "MW-UI9-13",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFYING",
+      "status": "VERIFIED",
       "dependencies": [
         "INF-01"
       ],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Origen explícito de submit a través de commit, transport y AudioController.",
       "weight_block": "SCI-03",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/UI9LocalQueueCommit.kt",
+        "player/src/main/java/org/michimusic/player/AudioController.kt"
+      ],
+      "evidence": [
+        "EV-G1-13"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
+      ],
       "blocker": null,
-      "next_action": "Revalidar la propagación de origen en HEAD final."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "MW-UI9-14",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFYING",
+      "status": "VERIFIED",
       "dependencies": [
         "INF-01"
       ],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Invalidación externa proporcional: solo reemplazo/retirada activos.",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/UI9ExternalQueueAuthority.kt",
+        "player/src/main/java/org/michimusic/player/UI9SessionPlayer.kt"
+      ],
+      "evidence": [
+        "EV-G1-14"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
+      ],
       "blocker": null,
-      "next_action": "Revalidar la matriz proporcional en HEAD final."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "MW-UI9-15",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFYING",
+      "status": "VERIFIED",
       "dependencies": [
         "INF-01"
       ],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Gate MediaSession compuesto falla cerrado sin bindings de autoridad.",
       "weight_block": "SCI-04",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/Wave2MediaSessionPlayGatePlayer.kt",
+        "player/src/test/java/org/michimusic/player/Wave2MediaSessionPlayGatePlayerTest.kt"
+      ],
+      "evidence": [
+        "EV-G1-15"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
+      ],
       "blocker": null,
-      "next_action": "Revalidar el gate compuesto en HEAD final."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "MW-UI9-16",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFYING",
+      "status": "VERIFIED",
       "dependencies": [
         "INF-01"
       ],
@@ -286,28 +325,27 @@
       "contract": "RecoveryPending end-to-end: identidad de transacción, ciclo terminal y propagación sin conversión prematura a Boolean.",
       "weight_block": "SCI-05",
       "implementation": [
-        "player/src/main/java/org/michimusic/player/UI9PreparedHandoff.kt",
+        "player/src/main/java/org/michimusic/player/UI9QueueInstallExecution.kt",
+        "player/src/main/java/org/michimusic/player/UI9InstallOutcome.kt",
         "player/src/main/java/org/michimusic/player/UI9ResumeOutcome.kt",
+        "player/src/main/java/org/michimusic/player/UI9PreparedHandoff.kt",
+        "player/src/main/java/org/michimusic/player/SensitiveRecoveryTransactions.kt",
         "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt"
       ],
       "evidence": [
-        "EV-16-A",
-        "EV-16-B",
-        "EV-16-C",
-        "EV-16-D"
+        "EV-G1-16"
       ],
       "verification": [
-        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalQueueCommitTest",
-        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest"
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Cubrir fallo/cancelación/revocación del terminal en el consumidor PSM y revalidar en HEAD final."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "MW-UI9-17",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFYING",
+      "status": "VERIFIED",
       "dependencies": [
         "MW-UI9-16"
       ],
@@ -318,19 +356,19 @@
         "player/src/main/java/org/michimusic/player/PlayerController.kt"
       ],
       "evidence": [
-        "EV-17-A"
+        "EV-G1-17"
       ],
       "verification": [
-        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest"
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Añadir prueba de correlación positiva con boundary propio y revalidar en HEAD final."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "MW-UI9-18",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFYING",
+      "status": "VERIFIED",
       "dependencies": [
         "MW-UI9-16"
       ],
@@ -341,19 +379,19 @@
         "player/src/main/java/org/michimusic/player/UI9LocalQueueCommit.kt"
       ],
       "evidence": [
-        "EV-18-A"
+        "EV-G1-18"
       ],
       "verification": [
-        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalQueueCommitTest"
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Cubrir recuperación revocada, nueva selección concurrente y conservación de pausa; revalidar."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "MW-UI9-19",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFYING",
+      "status": "VERIFIED",
       "dependencies": [
         "MW-UI9-16"
       ],
@@ -367,20 +405,20 @@
         "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt"
       ],
       "evidence": [
-        "EV-19-A",
-        "EV-19-B"
+        "EV-G1-19",
+        "EV-19-PSM"
       ],
       "verification": [
-        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest :app:compileNormalDebugKotlin"
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Añadir pruebas de integración Micro Server → Mobile y Mobile → Micro Server con cola pausada y autoridad cambiante."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "MW-UI9-20",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFYING",
+      "status": "VERIFIED",
       "dependencies": [
         "INF-01"
       ],
@@ -392,13 +430,13 @@
         "player/src/main/java/org/michimusic/player/UI9ExternalQueueAuthority.kt"
       ],
       "evidence": [
-        "EV-20-A"
+        "EV-G1-20"
       ],
       "verification": [
-        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest :app:compileNormalDebugKotlin"
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Completar matriz CUE local/externa y restauración de wasPlaying bajo autoridad sensible."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-01",
