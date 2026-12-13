@@ -37,6 +37,7 @@ enum class HandoffRecoveryState {
     DISPATCHED, REJECTED, REVOKED, CANCELLED, FAILED, UNKNOWN,
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class AudioController(
     private val context: Context,
     private val scope: CoroutineScope,
