@@ -227,7 +227,8 @@
         "player/src/main/java/org/michimusic/player/PlayerController.kt"
       ],
       "evidence": [
-        "EV-G1-11"
+        "EV-G1-11",
+        "EV-16-F"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
@@ -253,7 +254,8 @@
       "evidence": [
         "EV-G1-12",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-16-F"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
@@ -279,7 +281,8 @@
       "evidence": [
         "EV-G1-13",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-16-F"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
@@ -360,7 +363,8 @@
         "EV-G1-16",
         "EV-16-E",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-16-F"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
@@ -383,7 +387,8 @@
         "player/src/main/java/org/michimusic/player/PlayerController.kt"
       ],
       "evidence": [
-        "EV-G1-17"
+        "EV-G1-17",
+        "EV-16-F"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
@@ -408,7 +413,8 @@
       "evidence": [
         "EV-G1-18",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-16-F"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
@@ -437,7 +443,8 @@
         "EV-G1-19",
         "EV-19-PSM",
         "EV-AUTH-RECOVERY-B",
-        "EV-AUTH-RECOVERY-C"
+        "EV-AUTH-RECOVERY-C",
+        "EV-16-F"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
