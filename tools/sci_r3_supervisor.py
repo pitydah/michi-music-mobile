@@ -12,6 +12,7 @@ Exit codes: 0 COMPLETE, 10 CONTINUE/limit, 20 BLOCKED/stagnation, 30 ERROR,
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import signal
@@ -153,8 +154,9 @@ def fingerprint(root: Path) -> dict:
         "evidence": evidence_count,
         "scenarios_passed": passed,
         "adaptations": backlog.get("adaptations", {}).get("classified", 0),
-        "traceability": (docs(root) / "SCI_ORIGINAL_CRITERIA_TRACEABILITY.md").stat().st_mtime_ns
-        if (docs(root) / "SCI_ORIGINAL_CRITERIA_TRACEABILITY.md").exists() else 0,
+        "traceability": hashlib.sha256(
+            (docs(root) / "SCI_ORIGINAL_CRITERIA_TRACEABILITY.md").read_bytes()
+        ).hexdigest() if (docs(root) / "SCI_ORIGINAL_CRITERIA_TRACEABILITY.md").exists() else "",
     }
 
 
