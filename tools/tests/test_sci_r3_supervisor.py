@@ -177,11 +177,70 @@ class SupervisorTest(unittest.TestCase):
         self.assertEqual(self.live()["iteration"], 8)
         self.assertIn("invocation limit 1", self.live()["last_result"])
 
-    def test_budget_is_checked_before_waiting_for_ci(self) -> None:
-        # Force the CI phase by publishing a complete local state is expensive;
-        # instead assert the guard function exists and the option is honoured.
-        proc = self.run_supervisor("--dry-run", "--max-hours", "0")
-        self.assertEqual(proc.returncode, 0, proc.stderr)
+    def test_ci_state_classification(self) -> None:
+        cases = {
+            "no CI evidence to verify": "missing",
+            "run conclusion 'failure'": "failed",
+            "jobs not 9/9 (8)": "failed",
+            "run head does not match the evidenced code tree": "stale",
+            "gh run view failed: timeout": "unavailable",
+            "": "pending",
+        }
+        for detail, expected in cases.items():
+            result = {"checks": [{"name": "remote_ci_matches_evidence", "ok": False,
+                                  "detail": detail}]}
+            self.assertEqual(supervisor.ci_state(result)[0], expected, detail)
+
+    def run_main(self, *args: str) -> int:
+        """Run supervisor.main() in-process so gate stubs apply."""
+        previous = sys.argv
+        os.environ.pop("SCI_R3_SUPERVISOR_ACTIVE", None)
+        sys.argv = ["sci_r3_supervisor.py", "--root", str(self.root),
+                    "--opencode-bin", str(self.bin), *args]
+        try:
+            return supervisor.main()
+        finally:
+            sys.argv = previous
+
+    def test_ready_candidate_without_ci_pauses_without_waiting(self) -> None:
+        """LOOP-10: a valid local candidate must not enter a blind wait."""
+        original = supervisor.gate.evaluate
+        supervisor.gate.evaluate = lambda root, verify_ci=False: {
+            "verdict": "CONTINUE", "code": 10, "phase": "READY_FOR_REMOTE_VERIFICATION",
+            "head": "a" * 40, "branch": "fix/sci-r1-unified-playback-authority",
+            "counts": {}, "checks": [], "next_task": "INF-07", "computed_flags": {},
+        }
+        started = time.monotonic()
+        try:
+            code = self.run_main("--ci-retry-seconds", "30")
+        finally:
+            supervisor.gate.evaluate = original
+        elapsed = time.monotonic() - started
+        self.assertEqual(code, 20)
+        self.assertLess(elapsed, 20, "the supervisor waited instead of pausing")
+        self.assertIn("PAUSED_EXTERNAL", self.live()["last_result"])
+
+    def test_failed_ci_run_returns_to_development(self) -> None:
+        """LOOP-10: a failed run must not be retried forever."""
+        original = supervisor.gate.evaluate
+
+        def fake(root, verify_ci=False):
+            return {
+                "verdict": "CONTINUE", "code": 10, "phase": "REMOTE_CI_PENDING",
+                "head": "a" * 40, "branch": "fix/sci-r1-unified-playback-authority",
+                "counts": {}, "next_task": "INF-07", "computed_flags": {},
+                "checks": [{"name": "remote_ci_matches_evidence", "ok": False,
+                            "detail": "run conclusion 'failure'" if verify_ci else ""}],
+            }
+
+        supervisor.gate.evaluate = fake
+        try:
+            code = self.run_main("--ci-retry-attempts", "1", "--ci-retry-seconds", "1")
+        finally:
+            supervisor.gate.evaluate = original
+        self.assertEqual(code, 20)
+        self.assertIn("CI_FAILED", self.live()["last_result"])
+        self.assertEqual(self.live()["ci_failures"], 1)
 
     # --- progress --------------------------------------------------------
 
