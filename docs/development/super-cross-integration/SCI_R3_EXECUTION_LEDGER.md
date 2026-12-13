@@ -32,3 +32,25 @@ Status: **IN PROGRESS — local automated gates green; exact-HEAD CI 9/9 for `d8
 ## Outstanding
 
 Historical 75/44 adaptation classification, the 78/92/170 criterion matrix, the >=100 adversarial matrix, full external-CUE semantic matrix, API 31/32 instrumented execution, and physical H20/D5 certification are not complete. No completion or physical certification claim.
+
+## Resumed execution (2026-12-12)
+
+Infrastructure now persists the sprint without conversation history:
+
+- `SCI_R3_BACKLOG.json`: 186 tasks; 170 active criteria (68 TOUCH, 10 VIS, 92 Mega Wave) generated from the verified annex; TOUCH-38/44 deferred.
+- `SCI_ORIGINAL_CRITERIA_TRACEABILITY.md`: 170 generated rows plus the deferred rows, initially UNVERIFIED.
+- `SCI_R3_ADVERSARIAL_MATRIX.json`: 120 reconstructed scenarios; no historical result is claimed.
+- `tools/sci_r3_terminal_gate.py`: 12 tests proving invalid closures are rejected.
+- `tools/sci_r3_supervisor.py`: 7 tests covering lock, nesting refusal, premature exit, stagnation, progress and per-iteration logs.
+
+G1 progress in this wave:
+
+| ID | State | Executed evidence |
+|---|---|---|
+| MW-UI9-16 | VERIFYING | typed install execution with real `playIssued`; recovery terminal registry (`Dispatched/Rejected/Revoked/Cancelled/Failed`); PSM propagation still pending |
+| MW-UI9-17 | VERIFYING | exclusive lab transition and uncorrelated resume no longer report `Handled`; controller tests pass |
+| MW-UI9-18 | VERIFYING | installed queue + `Rejected` stays installed, no Play, epoch resumable |
+| MW-UI9-19 | IN_PROGRESS | `HANDOFF_PREPARATION` origin added; PSM prepare/transfer/consent split still pending |
+| MW-UI9-20 | VERIFYING | remove/move/setPlayWhenReady/clear cross proportional invalidation; active vs inert tested |
+
+No `VERIFIED`, no gate completion, no CI claim for the working HEAD yet.

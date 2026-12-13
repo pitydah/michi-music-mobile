@@ -1,25 +1,25 @@
 # SCI-R3 checkpoint
 
 - Updated: 2026-12-12
-- Repository: active worktree for `pitydah/michi-music-mobile`
 - Branch: `fix/sci-r1-unified-playback-authority`
-- HEAD: `279278da` before the infrastructure commit
-- PR: #37, open draft, unmerged
 - Gate: **CONTINUE** (10)
-- Active task: `MW-UI9-16`
+- Active task: `MW-UI9-16` (VERIFYING)
 - Criteria open: 170/170
-- Open P0: 31
+- Open P0: 27
 - Scenarios open: 120/120
 - Adaptations classified: 0/119
+- HEAD before the evidence commit: `adb8097b`
 
 ## Last result
 
-Persistent infrastructure created and tested: 170-row traceability generated
-from the verified annex, 120-scenario adversarial matrix seeded with no invented
-results, terminal gate with 12 invalid-closure tests, external supervisor with 7
-tests. No completion flag is claimed.
+G1 implementation advanced with executed tests: typed install execution and real
+dispatch truth, sensitive recovery terminal registry, removal of ambiguous
+`Handled`, proportional external mutation authority and a non-audible
+`HANDOFF_PREPARATION` origin. Full five-module suite is running.
 
 ## Next exact action
 
-Record infra evidence, commit, then complete MW-UI9-16 with a real dispatch
-result and propagate it to `AudioController` and `PlaybackSessionManager`.
+1. Confirm the broad suite result.
+2. Propagate the recovery terminal into `PlaybackSessionManager` handoff/format
+   renegotiation (MW-UI9-16/19).
+3. Run the gate; only evidence-backed statuses may move to VERIFIED.
