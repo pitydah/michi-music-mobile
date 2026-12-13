@@ -1291,14 +1291,51 @@ class PlaybackSessionManagerTest {
         verify(exactly = 0) { controller.play() }
         coVerify { controller.prepareQueueForHandoff(queue, 1, 12_345L, any()) }
         coEvery { controller.prepareQueueForHandoff(queue, 1, 12_345L, any()) } returns true
-        every { controller.resumePreparedHandoff(any()) } returns true
+        every { controller.resumePreparedHandoffResult(any()) } returns
+            AudioController.HandoffResumeResult(true, playDispatched = true, recoveryPending = false, transactionId = null)
         manager.handoffTo(PlaybackEndpoint.LocalPhone) { success, _ -> result = success }
         testDispatcher.scheduler.advanceUntilIdle()
         assertTrue(result)
         assertEquals(PlaybackEndpoint.LocalPhone, manager.sessionState.value.activeEndpoint)
         verify(exactly = 0) { controller.play() }
-        verify(exactly = 1) { controller.resumePreparedHandoff(any()) }
+        verify(exactly = 1) { controller.resumePreparedHandoffResult(any()) }
         verify(exactly = 0) { controller.seekTo(any()) }
+    }
+
+    @Test
+    fun ui9HandoffReportsPendingSensitiveRecoveryWithoutClaimingPlayback() {
+        val linkClient = mockk<LinkClient>(relaxed = true)
+        coEvery { linkClient.sendPlaybackCommand("pause") } returns Result.success("ok")
+        val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
+            override fun getClient(deviceId: String): LinkClient? = if (deviceId == "remote_pending") linkClient else null
+        }
+        connectionManager.updateState("remote_pending", SyncConnectionState.CONNECTED)
+        val controller = mockk<AudioController>(relaxed = true)
+        every { controller.state } returns MutableStateFlow(PlayerState())
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
+        every { discovery.peers } returns MutableStateFlow(emptyMap())
+        val registry = mockk<PairedDeviceRegistry>(relaxed = true)
+        every { registry.getAllDevices() } returns emptyList()
+        val manager = PlaybackSessionManager(controller, connectionManager, discovery, registry, scope = testScope)
+        val endpoint = PlaybackEndpoint("remote_pending", "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false)
+        manager.attachRemote(endpoint) { _, _ -> }
+        testDispatcher.scheduler.advanceUntilIdle()
+        val queue = listOf(Track(id = "a", title = "A", filepath = "content://ui9/a"))
+        val field = PlaybackSessionManager::class.java.getDeclaredField("_sessionState").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val state = field.get(manager) as MutableStateFlow<PlaybackSessionState>
+        state.value = state.value.copy(queue = queue, queueIndex = 0, position = 0L, isPlaying = true)
+        coEvery { controller.prepareQueueForHandoff(queue, 0, 0L, any()) } returns true
+        every { controller.resumePreparedHandoffResult(any()) } returns
+            AudioController.HandoffResumeResult(true, playDispatched = false, recoveryPending = true, transactionId = 7L)
+        var result = false
+        manager.handoffTo(PlaybackEndpoint.LocalPhone) { success, _ -> result = success }
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(result)
+        assertTrue(manager.sessionState.value.statusMessage?.contains("recuperación sensible pendiente") == true)
+        assertTrue(manager.sessionState.value.statusMessage?.contains("tx 7") == true)
+        verify(exactly = 0) { controller.play() }
+        verify(exactly = 1) { controller.resumePreparedHandoffResult(any()) }
     }
 
     @Test
