@@ -361,6 +361,8 @@ class MichiPlaybackService : MediaLibraryService() {
                 onInterruption = controller::invalidateManualStallTicket,
             )
             UI9LocalQueueTransport.attach(this, localCommit)
+            UI9LocalQueueTransport.attachRecoverySource(
+                this, controller::awaitSensitiveRecoveryTerminal)
             val history = UI9ServiceHistory(serviceScope)
             val startupEpoch = callback.queueRequestEpoch.current()
 

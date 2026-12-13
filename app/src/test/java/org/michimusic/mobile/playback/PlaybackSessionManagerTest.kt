@@ -1328,6 +1328,9 @@ class PlaybackSessionManagerTest {
         coEvery { controller.prepareQueueForHandoff(queue, 0, 0L, any()) } returns true
         every { controller.resumePreparedHandoffResult(any()) } returns
             AudioController.HandoffResumeResult(true, playDispatched = false, recoveryPending = true, transactionId = 7L)
+        coEvery { controller.awaitHandoffRecoveryTerminal(7L) } coAnswers {
+            kotlinx.coroutines.awaitCancellation()
+        }
         var result = false
         manager.handoffTo(PlaybackEndpoint.LocalPhone) { success, _ -> result = success }
         testDispatcher.scheduler.advanceUntilIdle()
@@ -1336,6 +1339,41 @@ class PlaybackSessionManagerTest {
         assertTrue(manager.sessionState.value.statusMessage?.contains("tx 7") == true)
         verify(exactly = 0) { controller.play() }
         verify(exactly = 1) { controller.resumePreparedHandoffResult(any()) }
+    }
+
+    @Test
+    fun ui9HandoffConsumesTheRecoveryTerminalAndReportsDispatchTruthfully() {
+        val linkClient = mockk<LinkClient>(relaxed = true)
+        coEvery { linkClient.sendPlaybackCommand("pause") } returns Result.success("ok")
+        val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
+            override fun getClient(deviceId: String): LinkClient? = if (deviceId == "remote_terminal") linkClient else null
+        }
+        connectionManager.updateState("remote_terminal", SyncConnectionState.CONNECTED)
+        val controller = mockk<AudioController>(relaxed = true)
+        every { controller.state } returns MutableStateFlow(PlayerState())
+        val discovery = mockk<LinkDiscovery>(relaxed = true)
+        every { discovery.peers } returns MutableStateFlow(emptyMap())
+        val registry = mockk<PairedDeviceRegistry>(relaxed = true)
+        every { registry.getAllDevices() } returns emptyList()
+        val manager = PlaybackSessionManager(controller, connectionManager, discovery, registry, scope = testScope)
+        val endpoint = PlaybackEndpoint("remote_terminal", "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false)
+        manager.attachRemote(endpoint) { _, _ -> }
+        testDispatcher.scheduler.advanceUntilIdle()
+        val queue = listOf(Track(id = "a", title = "A", filepath = "content://ui9/a"))
+        val field = PlaybackSessionManager::class.java.getDeclaredField("_sessionState").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val state = field.get(manager) as MutableStateFlow<PlaybackSessionState>
+        state.value = state.value.copy(queue = queue, queueIndex = 0, position = 0L, isPlaying = true)
+        coEvery { controller.prepareQueueForHandoff(queue, 0, 0L, any()) } returns true
+        every { controller.resumePreparedHandoffResult(any()) } returns
+            AudioController.HandoffResumeResult(true, playDispatched = false, recoveryPending = true, transactionId = 9L)
+        coEvery { controller.awaitHandoffRecoveryTerminal(9L) } returns
+            org.michimusic.player.HandoffRecoveryState.DISPATCHED
+        manager.handoffTo(PlaybackEndpoint.LocalPhone) { _, _ -> }
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(manager.sessionState.value.statusMessage?.contains("Play despachado") == true)
+        assertTrue(manager.sessionState.value.statusMessage?.contains("tx 9") == true)
+        verify(exactly = 0) { controller.play() }
     }
 
     @Test

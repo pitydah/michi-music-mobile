@@ -492,6 +492,8 @@ internal class UI9LocalQueueCommit(
 internal object UI9LocalQueueTransport {
     private var owner: Any? = null
     private var endpoint: UI9LocalQueueCommit? = null
+    private var recoveryOwner: Any? = null
+    private var recoveryAwait: ((Long) -> kotlinx.coroutines.Deferred<SensitiveRecoveryTerminal>?)? = null
 
     // attach/detach/submit all run on Main; service manifest has no separate process.
     fun attach(owner: Any, endpoint: UI9LocalQueueCommit) {
@@ -502,7 +504,22 @@ internal object UI9LocalQueueTransport {
         if (this.owner !== owner) return
         this.owner = null
         endpoint = null
+        if (recoveryOwner === owner) {
+            recoveryOwner = null
+            recoveryAwait = null
+        }
     }
+
+    /** Service-owned bridge to the controller's terminal recovery registry. */
+    fun attachRecoverySource(owner: Any,
+        await: (Long) -> kotlinx.coroutines.Deferred<SensitiveRecoveryTerminal>?) {
+        recoveryOwner = owner
+        recoveryAwait = await
+    }
+
+    fun awaitRecoveryTerminal(transactionId: Long):
+        kotlinx.coroutines.Deferred<SensitiveRecoveryTerminal>? =
+        recoveryAwait?.invoke(transactionId)
     fun mutate(entries: List<QueueEntry>, mutation: UI9QueueMutation, beforeDispatch: () -> Unit = {}): Boolean =
         endpoint?.mutate(entries, mutation, beforeDispatch) == true
     fun skipRelative(entries: List<QueueEntry>, index: Int, next: Boolean, current: () -> Boolean,

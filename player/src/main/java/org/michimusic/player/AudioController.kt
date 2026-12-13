@@ -33,6 +33,10 @@ import java.util.concurrent.atomic.AtomicLong
 private const val TAG = "MichiAudio"
 
 @OptIn(UnstableApi::class)
+enum class HandoffRecoveryState {
+    DISPATCHED, REJECTED, REVOKED, CANCELLED, FAILED, UNKNOWN,
+}
+
 class AudioController(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -928,6 +932,22 @@ class AudioController(
         val recoveryPending: Boolean,
         val transactionId: Long?,
     )
+
+    /**
+     * Await exactly one terminal for a recovery transaction that a handoff
+     * resume returned. No polling: the service registry completes the deferred.
+     */
+    suspend fun awaitHandoffRecoveryTerminal(transactionId: Long): HandoffRecoveryState {
+        val deferred = UI9LocalQueueTransport.awaitRecoveryTerminal(transactionId)
+            ?: return HandoffRecoveryState.UNKNOWN
+        return when (deferred.await()) {
+            is SensitiveRecoveryTerminal.Dispatched -> HandoffRecoveryState.DISPATCHED
+            is SensitiveRecoveryTerminal.Rejected -> HandoffRecoveryState.REJECTED
+            is SensitiveRecoveryTerminal.Revoked -> HandoffRecoveryState.REVOKED
+            is SensitiveRecoveryTerminal.Cancelled -> HandoffRecoveryState.CANCELLED
+            is SensitiveRecoveryTerminal.Failed -> HandoffRecoveryState.FAILED
+        }
+    }
 
     /** Main-thread only; a prepared transfer is not a general Play permission. */
     fun resumePreparedHandoffResult(authorityCurrent: () -> Boolean): HandoffResumeResult {

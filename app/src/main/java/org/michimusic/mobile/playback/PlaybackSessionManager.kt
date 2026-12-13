@@ -1557,6 +1557,31 @@ class PlaybackSessionManager(
                         "(tx ${resume.transactionId}); reproducción no certificada"
                     _sessionState.value = _sessionState.value.copy(statusMessage = message)
                     finishHandoff(UI9HandoffKind.LOCAL_PREPARED, true, message)
+                    val transactionId = resume.transactionId
+                    val awaitedEpoch = _sessionEpoch.get()
+                    if (transactionId != null) {
+                        scope.launch {
+                            val terminal = audioController?.awaitHandoffRecoveryTerminal(transactionId)
+                                ?: org.michimusic.player.HandoffRecoveryState.UNKNOWN
+                            if (_sessionEpoch.get() != awaitedEpoch ||
+                                terminal == org.michimusic.player.HandoffRecoveryState.UNKNOWN) return@launch
+                            val suffix = when (terminal) {
+                                org.michimusic.player.HandoffRecoveryState.DISPATCHED ->
+                                    "Play despachado por la transacción autorizada; reproducción no certificada"
+                                org.michimusic.player.HandoffRecoveryState.CANCELLED ->
+                                    "Recuperación sensible cancelada; no se reprodujo"
+                                org.michimusic.player.HandoffRecoveryState.REVOKED ->
+                                    "Recuperación sensible revocada; no se reprodujo"
+                                org.michimusic.player.HandoffRecoveryState.FAILED ->
+                                    "Recuperación sensible fallida; no se reprodujo"
+                                org.michimusic.player.HandoffRecoveryState.REJECTED ->
+                                    "Recuperación sensible rechazada; no se reprodujo"
+                                org.michimusic.player.HandoffRecoveryState.UNKNOWN -> return@launch
+                            }
+                            _sessionState.value = _sessionState.value.copy(
+                                statusMessage = "tx $transactionId · $suffix")
+                        }
+                    }
                     return@launch
                 }
                 finishHandoff(UI9HandoffKind.LOCAL_PREPARED, true, "Cola preparada en el teléfono; reproducción no certificada")
