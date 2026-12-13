@@ -1451,12 +1451,12 @@
       "precondition": "Aero con reduced motion.",
       "operation": "Pausar lifecycle.",
       "expected": "Fase detenida sin cargas nuevas.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Reabierto: la prueba previa no demuestra el contrato exigido.",
-      "evidence_id": null
+      "test": "AeroMotionComposeTest.dynamicMeshMovesOnlyDuringActiveForegroundPlayback",
+      "result": "PASS",
+      "sha": "d1259fde84c2b6c169e62450970f9240a95839d2",
+      "status": "PASS",
+      "limitation": "Instrumentado API36 vía CI; no benchmark físico.",
+      "evidence_id": "EV-SCN-AERO-LIFECYCLE"
     },
     {
       "id": "SCN-114",
