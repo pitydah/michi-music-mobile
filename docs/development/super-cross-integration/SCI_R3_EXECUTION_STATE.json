@@ -1,9 +1,9 @@
 {
   "sprint": "SCI-R3",
   "iteration": 13,
-  "updated_at": "2026-12-14T17:47:41+00:00",
+  "updated_at": "2026-12-14T22:19:59+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "7c92cb53e8c3684d8849d6391e1af9e5f1c8c230",
+  "head": "31b4c6f760e4bb23b4f26e2838fc5dc41e18822c",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
@@ -22,9 +22,9 @@
   "blockers": [],
   "next_action": "Quedan TOUCH-64 (sin banda medible de una mano en UI9-46), RTP05 (contrato de ACK receptor), RTP06 (dos dispositivos reales), QA05 (esquemas CycloneDX oficiales y revision humana) e INF-07 (auditoria terminal P0). El siguiente lote software realizable es RTP05; no declarar cierre.",
   "gate": {
-    "verdict": "ERROR",
-    "code": 30,
-    "computed_at": "2026-12-14T17:47:41+00:00",
+    "verdict": "CONTINUE",
+    "code": 10,
+    "computed_at": "2026-12-14T22:19:59+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -33,7 +33,7 @@
       "scenarios": 120,
       "scenarios_open": 0,
       "adaptations_classified": 119,
-      "evidence_records": 223
+      "evidence_records": 226
     }
   },
   "next_task": "INF-07",

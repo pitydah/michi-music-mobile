@@ -2895,7 +2895,7 @@
       "id": "RTP05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "IMPLEMENTED",
+      "status": "BLOCKED_EXTERNAL",
       "dependencies": [],
       "attempts": 1,
       "contract": "Política de red y ACK: Wave2RtpNetworkAndAckPolicy (sin cierre receptor runtime)",
@@ -2905,9 +2905,11 @@
         "app/src/main/java/org/michimusic/mobile/playback/Wave2RtpSessionLeaseCoordinator.kt",
         "app/src/test/java/org/michimusic/mobile/playback/Wave2R275AppPoliciesTest.kt"
       ],
-      "evidence": [],
+      "evidence": [
+        "EV-RTP05-DELIM"
+      ],
       "verification": [],
-      "blocker": "La politica de admision y el lease existen y estan probados, pero no hay transporte/contrato de ACK del receptor en michi-link (ni packet counts ni ACK UDP) ni consumidor productivo de evaluateIncomingAck; la decision de alcance sigue abierta.",
+      "blocker": "Michi Link no define contrato ACK de receptor; evaluateIncomingAck sin consumidor productivo. No se inventa ACK.",
       "next_action": "Definir el contrato de ACK del receptor en michi-link o autorizar un limite productivo distinto antes de cablear.",
       "reopen_reason": null
     },
@@ -2915,15 +2917,17 @@
       "id": "RTP06",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "BLOCKED_EXTERNAL",
       "dependencies": [],
       "attempts": 0,
       "contract": "Sesión remota completa con Wi-Fi/ACK y playout confirmado",
       "weight_block": "SCI-10",
       "implementation": [],
-      "evidence": [],
+      "evidence": [
+        "EV-RTP06-DELIM"
+      ],
       "verification": [],
-      "blocker": "Requiere dos dispositivos con Wi-Fi/ACK reales y playout confirmado; no ejecutable en este host sin hardware.",
+      "blocker": "Requiere receptor fisico y ACK legitimo en dos nodos; no acreditable por emulador/mocks.",
       "next_action": "Coordinar la ejecucion fisica de dos nodos cuando haya dispositivos disponibles."
     },
     {
@@ -4438,12 +4442,13 @@
         "scripts/verify_wave2_fdroid_inventory.py"
       ],
       "evidence": [
-        "EV-QA05-R1"
+        "EV-QA05-R1",
+        "EV-QA05-R2"
       ],
       "verification": [
         "wave2FdroidResolvedInventory + verify_wave2_fdroid_inventory --draft-review en 952e663b"
       ],
-      "blocker": "SBOM resuelto (284 componentes, 278 externos, 176 artefactos, 1454 aristas) y grafo validado, pero la verificacion exige el bundle oficial CycloneDX 1.5 con lock SHA-256 independiente y aprobacion humana independiente de las 278 licencias/artefactos; el ledger generado es UNREVIEWED.",
+      "blocker": "Aprobacion humana independiente de las 278 licencias/artefactos (ledger producto UNREVIEWED); validacion tecnica CycloneDX 1.5 completada.",
       "next_action": "Entrada externa requerida: esquemas CycloneDX oficiales + revision humana de licencias; no auto-aprobar."
     },
     {
