@@ -57,12 +57,19 @@ class Wave2R276SanitizedSafetyTest {
         val backwards=c.onUrbReaped(UsbIsoUrbReapReport(0,8,0,0,512,1100))
         assertEquals(UsbIsoReapAction.FATAL_DETACH_CLOSE_AND_SAFE_PAUSE,backwards.action)
     }
-    @Test fun usbSyncDoesNotAdvertiseUnimplementedNativeCadence() {
+    @Test fun usbSyncAdvertisesOnlyTheNativeRationalPacer() {
         val a=Wave2UsbSyncModePolicy.classify(UsbIsoEndpointDescriptorInfo(0x01,0x09,0)) // ISO adaptive
         assertEquals(UsbIsoSyncMode.ADAPTIVE_HOST_PACED,a.mode)
-        assertFalse(a.supportedByCurrentNativeRing)
+        assertTrue(a.supportedByCurrentNativeRing)
+        assertFalse(a.requiresExplicitFeedbackUrb)
         val s=Wave2UsbSyncModePolicy.classify(UsbIsoEndpointDescriptorInfo(0x01,0x0D,0)) // ISO sync
-        assertFalse(s.supportedByCurrentNativeRing)
+        assertEquals(UsbIsoSyncMode.SYNCHRONOUS_SOF_PACED,s.mode)
+        assertTrue(s.supportedByCurrentNativeRing)
+        // A non-isochronous or IN playback endpoint is never host-paced by this ring.
+        assertFalse(Wave2UsbSyncModePolicy.classify(
+            UsbIsoEndpointDescriptorInfo(0x01,0x0D,0).copy(bmAttributes=0x0D and 0xFC)).supportedByCurrentNativeRing)
+        assertFalse(Wave2UsbSyncModePolicy.classify(
+            UsbIsoEndpointDescriptorInfo(0x81,0x09,0)).supportedByCurrentNativeRing)
     }
     @Test fun usbCadence44100HasNoDriftIn8000Microframes() {
         val a=Wave2UsbNominalCadenceAccumulator(44_100,8000)

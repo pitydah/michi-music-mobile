@@ -17,6 +17,7 @@ for MODE in linux compat; do
   "$TEMP/test_$MODE" alt0-failure
   "$TEMP/test_$MODE" clean-detach
   "$TEMP/test_$MODE" multi
+  "$TEMP/test_$MODE" host-paced
   "$TEMP/test_$MODE" implicit
   "$TEMP/test_$MODE" lifecycle
   "$TEMP/test_$MODE" sealed-feedback
@@ -27,6 +28,7 @@ clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-
     -I"$ROOT/player/src/main/cpp" "$ROOT/player/src/main/cpp/wave2_usbfs_ring.cpp" \
     "$ROOT/scripts/mega-wave-usbfs-native/test_usbfs_ring.cpp" -o "$TEMP/test_sanitized"
 "$TEMP/test_sanitized" multi
+"$TEMP/test_sanitized" host-paced
 "$TEMP/test_sanitized" implicit
 "$TEMP/test_sanitized" lifecycle
 "$TEMP/test_sanitized" sealed-feedback

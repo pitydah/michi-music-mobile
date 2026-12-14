@@ -429,6 +429,7 @@ internal class FakeUsbIso(
     var implicitConfigured = 0
     var implicitPreview: IntArray? = null
     var implicitSealed = 0
+    var fixedConfigured = 0
     var lastCount = -1
     var lastBytes: ByteArray? = null
     override val nativeIsoAvailable: Boolean get() = available
@@ -436,7 +437,7 @@ internal class FakeUsbIso(
                                                endpointAddress: Int, intervalExponent: Int) = interval
     override val supportsExplicitFeedback: Boolean get() = explicitSupported
     override val supportsFixedRateScheduling: Boolean get() = fixedSupported
-    override fun configureFixedRateScheduling() = fixedSupported
+    override fun configureFixedRateScheduling() = fixedSupported.also { if (it) fixedConfigured++ }
     override fun begin(deviceKey: String, endpointAddress: Int, maxPayload: Int,
                        intervalMicros: Int, sampleRateHz: Int, channels: Int, subslotBytes: Int): Boolean {
         begun = true

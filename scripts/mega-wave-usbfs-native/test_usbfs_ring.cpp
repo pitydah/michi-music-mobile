@@ -379,6 +379,37 @@ int main(int argc, char** argv) {
         r.stop(); expect(UsbIsoRing::cleanupConfirmed(),"mismatch releases");
         std::cout << "MEGA_WAVE_USBFS_MULTI=" << checked << "/" << checked << " PASS\n"; return 0;
     }
+    if (argc > 1 && std::string(argv[1]) == "host-paced") {
+        // USB10: SYNC/ADAPTIVE host pacing is validated by the native ring's own
+        // integer phase, not by a JVM floating-rate approximation.
+        std::vector<uint8_t> pcm(8*3072,0x42);
+        { FakeUsbFs fs; UsbIsoRing r(fs);
+          expect(r.open(41,1,3072,2) && r.configureFixedRate(48000,125,4),"host-paced 48k arm");
+          unsigned rounded[2]{20,24}; // 44 bytes: a rounded 48k interval, not the exact 48-byte step
+          expect(!r.submitBatch(pcm.data(),44,rounded,2) && !r.active() && r.fault()[1]==-EINVAL,
+              "rounded JVM cadence rejected by native phase");
+          r.stop(); expect(UsbIsoRing::cleanupConfirmed(),"rejected pacing releases ownership"); }
+        { FakeUsbFs fs; UsbIsoRing r(fs);
+          expect(r.open(41,1,3072,2) && r.configureFixedRate(48000,125,4),"exact host-paced arm");
+          unsigned lengths[8]{};
+          uint64_t frames=0, intervals=0;
+          auto plan=[&](){ for(unsigned j=0;j<8;++j){
+              const uint64_t a=(intervals+j)*48000/8000, b=(intervals+j+1)*48000/8000;
+              lengths[j]=static_cast<unsigned>((b-a)*4); } return 8u*6u*4u; };
+          for(unsigned i=0;i<16;++i){ unsigned total=plan();
+              expect(r.submitBatch(pcm.data(),total,lengths,8),"exact interval batch");
+              intervals+=8; frames+=total/4; }
+          expect(frames==768 && r.pending()==16,"host-paced 16 URBs");
+          fs.complete=true;
+          expect(r.harvest() && r.completedPcmBytes()==frames*4,"host-paced exact completion");
+          while(intervals<8000){unsigned total=plan();
+              expect(r.submitBatch(pcm.data(),total,lengths,8),"exact one-second batch");
+              intervals+=8; frames+=total/4;}
+          expect(frames==48000 && r.harvest() && r.completedPcmBytes()==frames*4,
+              "zero drift 48000 frames over 8000 host intervals");
+          r.stop(); expect(UsbIsoRing::cleanupConfirmed(),"host-paced cleanup"); }
+        std::cout << "MEGA_WAVE_USBFS_HOST_PACED=" << checked << "/" << checked << " PASS\n"; return 0;
+    }
     if (argc > 1 && std::string(argv[1]) == "clean-detach") {
         FakeUsbFs detached; UsbIsoRing first(detached), second(detached);
         expect(first.open(41,1,256,2),"open before clean detach");

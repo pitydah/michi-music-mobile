@@ -98,17 +98,17 @@ object Wave2UsbSyncModePolicy {
             }
             SYNC_ADAPTIVE -> UsbSyncModeClassification(
                 mode = UsbIsoSyncMode.ADAPTIVE_HOST_PACED,
-                supportedByCurrentNativeRing = false,
+                supportedByCurrentNativeRing = true,
                 requiresExplicitFeedbackUrb = false,
                 requiresCaptureIsoRing = false,
-                reason = "Endpoint adaptativo: cadencia racional entera gobernada por el host.",
+                reason = "Endpoint adaptativo: anillo nativo con cadencia racional entera e independiente validada por fase.",
             )
             SYNC_SYNCHRONOUS -> UsbSyncModeClassification(
                 mode = UsbIsoSyncMode.SYNCHRONOUS_SOF_PACED,
-                supportedByCurrentNativeRing = false,
+                supportedByCurrentNativeRing = true,
                 requiresExplicitFeedbackUrb = false,
                 requiresCaptureIsoRing = false,
-                reason = "Endpoint sincrono SOF: cadencia racional entera gobernada por el host.",
+                reason = "Endpoint sincrono SOF: anillo nativo con cadencia racional entera e independiente validada por fase.",
             )
             else -> UsbSyncModeClassification(
                 mode = UsbIsoSyncMode.UNSUPPORTED_OR_AMBIGUOUS,
