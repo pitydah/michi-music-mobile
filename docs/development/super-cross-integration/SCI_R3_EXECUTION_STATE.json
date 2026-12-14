@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 5,
-  "updated_at": "2026-12-14T00:39:35+00:00",
+  "iteration": 3,
+  "updated_at": "2026-12-14T00:39:54+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "0be46e1861984e000a6ab492e231bce1b516fa1b",
+  "head": "c9cf59bf309551c3d6992c2490a2df94516904f8",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "FB-02 (rediseno tras revision)",
-  "last_result": "Revision adversarial independiente: DEFECT en el primer FB-02. Redisenado en a4c32917/0be46e18: identidad de seleccion, sin foto de cola, autoridad local sincrona y UNKNOWN resuelto. Reproduccion pre-fix de la autoridad en 0dbcf705; 112 tests player + 6 FB-02 + suites TOUCH/PLAY/RTP verdes.",
+  "active_task": "FB-01",
+  "last_result": "PROGRESS: FB-01,FB-02; opencode_exit=0",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -24,7 +24,7 @@
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T00:39:35+00:00",
+    "computed_at": "2026-12-14T00:39:54+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -36,9 +36,12 @@
       "evidence_records": 117
     }
   },
-  "next_task": "FB-03",
-  "gate_head": "0be46e1861984e000a6ab492e231bce1b516fa1b",
+  "next_task": "INF-05",
+  "gate_head": "c9cf59bf309551c3d6992c2490a2df94516904f8",
   "stagnation": {},
   "avoided_tasks": [],
-  "task_strikes": {}
+  "task_strikes": {
+    "FB-01": 0,
+    "FB-02": 0
+  }
 }
