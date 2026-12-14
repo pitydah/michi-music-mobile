@@ -510,9 +510,12 @@ internal object UI9LocalQueueTransport {
         }
     }
 
-    /** Service-owned bridge to the controller's terminal recovery registry. */
+    /** Service-owned bridge to the controller's terminal recovery registry.
+     * Only the transport's current service owner may publish or keep this bridge;
+     * a replaced service cannot hijack a live recovery source on a late call. */
     fun attachRecoverySource(owner: Any,
         await: (Long) -> kotlinx.coroutines.Deferred<SensitiveRecoveryTerminal>?) {
+        if (this.owner !== owner) return
         recoveryOwner = owner
         recoveryAwait = await
     }
