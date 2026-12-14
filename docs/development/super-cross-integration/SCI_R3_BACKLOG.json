@@ -2242,7 +2242,8 @@
         "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroMotionComposeTest.kt"
       ],
       "evidence": [
-        "EV-VIS07-R1"
+        "EV-VIS07-R1",
+        "EV-VIS07-R2"
       ],
       "verification": [
         "./gradlew :app:connectedNormalDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMotionComposeTest,org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest -Pandroid.testInstrumentationRunnerArguments.notClass=org.michimusic.mobile.ui.motion.AeroMeshBenchmarkProbeTest --rerun-tasks"
@@ -2266,7 +2267,8 @@
       ],
       "evidence": [
         "EV-VIS09-API31",
-        "EV-VIS09-API36"
+        "EV-VIS09-API36",
+        "EV-VIS07-R2"
       ],
       "verification": [
         "./gradlew :app:connectedNormalDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest --rerun-tasks",
@@ -2335,7 +2337,8 @@
       ],
       "evidence": [
         "EV-VIS12-BENCH-ON",
-        "EV-VIS12-BENCH-OFF"
+        "EV-VIS12-BENCH-OFF",
+        "EV-VIS07-R2"
       ],
       "verification": [
         "./gradlew :app:connectedNormalDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMeshBenchmarkProbeTest -Pandroid.testInstrumentationRunnerArguments.michiAeroBench=true -Pandroid.testInstrumentationRunnerArguments.michiAeroBenchTag=mesh_on -Pandroid.testInstrumentationRunnerArguments.michiAeroBenchSeconds=8 -Pmichi.dynamicMeshEnabled=true --rerun-tasks",
