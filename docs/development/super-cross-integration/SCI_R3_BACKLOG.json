@@ -1,6 +1,6 @@
 {
   "sprint": "SCI-R3",
-  "revision": 8,
+  "revision": 9,
   "branch": "fix/sci-r1-unified-playback-authority",
   "pr": 37,
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
@@ -3816,16 +3816,23 @@
       "id": "FMT05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Gapless stitcher con contrato de recorte (R17)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2GaplessPcmStitcher.kt",
+        "player/src/test/java/org/michimusic/player/wave2/Wave2Fmt05GaplessStitcherTest.kt"
+      ],
+      "evidence": [
+        "EV-FMT05-R1"
+      ],
+      "verification": [
+        "Wave2Fmt05GaplessStitcherTest (9 pruebas) en 997efc84"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 997efc84; reabrir si cambia el stitcher, su contrato de recorte o el test."
     },
     {
       "id": "FMT06",
@@ -3853,31 +3860,53 @@
       "id": "FMT07",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Decodificador ALAC nativo integrado",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/cpp/wave2_lossless_jni.cpp",
+        "player/src/main/cpp/wave2_lossless_pcm.h",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2NativeLosslessExtractor.kt",
+        "player/src/test/java/org/michimusic/player/wave2/Wave2Fmt07AlacNativeDecoderTest.kt",
+        "player/src/test/java/org/michimusic/player/wave2/Wave2NativeLosslessHost.kt",
+        "scripts/mega-wave-lossless-native-host/prepare.sh"
+      ],
+      "evidence": [
+        "EV-FMT07-R1"
+      ],
+      "verification": [
+        "Wave2Fmt07AlacNativeDecoderTest (3 pruebas) en 997efc84"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 997efc84; reabrir si cambia el JNI, el contrato ALAC o el factory."
     },
     {
       "id": "FMT08",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Decodificador FLAC32 nativo y flush integrado",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/cpp/wave2_lossless_jni.cpp",
+        "player/src/main/cpp/wave2_lossless_pcm.h",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2NativeLosslessExtractor.kt",
+        "player/src/test/java/org/michimusic/player/wave2/Wave2Fmt08Flac32NativeDecoderTest.kt",
+        "player/src/test/java/org/michimusic/player/wave2/Wave2NativeLosslessHost.kt",
+        "scripts/mega-wave-lossless-native-host/prepare.sh"
+      ],
+      "evidence": [
+        "EV-FMT08-R1"
+      ],
+      "verification": [
+        "Wave2Fmt08Flac32NativeDecoderTest (4 pruebas) en 997efc84"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 997efc84; reabrir si cambia el JNI, el flush FLAC32 o el factory."
     },
     {
       "id": "FMT09",
