@@ -3701,46 +3701,67 @@
       "id": "FMT02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "SRC sinc Kaiser y recuento EOS consumido por el bus local en PCM16/24; R27.31",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2SincPcmResampler.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2OptionalPcmSrcAudioProcessor.kt"
+      ],
+      "evidence": [
+        "EV-FMT02-R1"
+      ],
+      "verification": [
+        "Wave2Fmt02SincEosCountTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 17cf926b; reabrir si cambia el kernel o el adaptador SRC."
     },
     {
       "id": "FMT03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Adaptador SRC cuatro formatos instalado en bus; PCM32 con historial y coeficientes Double, Float32 directo (R27.32)",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2OptionalPcmSrcAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2SincPcmResampler.kt"
+      ],
+      "evidence": [
+        "EV-FMT03-R1"
+      ],
+      "verification": [
+        "Wave2Fmt03SrcAdapterFormatsTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 17cf926b; reabrir si cambia el adaptador o el historial Double."
     },
     {
       "id": "FMT04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Reutilización scratch y coeficientes, límite de expansión; adaptador instalado dentro del bus local R27.31",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2OptionalPcmSrcAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2LocalFloatDspAudioProcessor.kt"
+      ],
+      "evidence": [
+        "EV-FMT04-R1"
+      ],
+      "verification": [
+        "Wave2Fmt04SrcScratchAndBusTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 17cf926b; reabrir si cambia el presupuesto, el bus o la autoridad SRC."
     },
     {
       "id": "FMT05",

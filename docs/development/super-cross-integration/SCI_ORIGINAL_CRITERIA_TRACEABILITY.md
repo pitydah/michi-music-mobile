@@ -8,7 +8,7 @@ Active denominator: **170** criteria —
 TOUCH-38 and TOUCH-44 remain deferred and are listed separately; VIS-06 and
 VIS-08 are excluded because those alternatives were not selected.
 
-Status summary: IMPLEMENTED: 1 · PENDING: 19 · VERIFIED: 150.
+Status summary: IMPLEMENTED: 1 · PENDING: 16 · VERIFIED: 153.
 
 A criterion is `VERIFIED` only with a productive consumer, an executed test or
 audit recorded against an ancestor commit of HEAD, and no invalidating later
@@ -156,9 +156,9 @@ verification.
 | USB11 | Feedback implícito mediante ISO IN y asociación inequívoca | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2Uac2Topology.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2UsbExclusiveEngine.kt | POR VERIFICAR | POR VERIFICAR | EV-USB11-R1 | VERIFIED | NO EJECUTADO | — |
 | USB12 | Fuente independiente playout y activación controlada del transporte real | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2UsbMedia3OutputProvider.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2UsbLabProviderFactory.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2UsbProductionAdmission.kt | POR VERIFICAR | POR VERIFICAR | EV-USB12-R1 | VERIFIED | NO EJECUTADO | — |
 | FMT01 | Extractor AIFF conectado a factory (R27.3/R27.16) | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/MichiAiffCleanRoomExtractor.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2AiffExtractorsFactory.kt | POR VERIFICAR | POR VERIFICAR | EV-MW-DSP | VERIFIED | NO EJECUTADO | — |
-| FMT02 | SRC sinc Kaiser y recuento EOS consumido por el bus local en PCM16/24; R27.31 | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
-| FMT03 | Adaptador SRC cuatro formatos instalado en bus; PCM32 con historial y coeficientes Double, Float32 directo (R27.32) | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
-| FMT04 | Reutilización scratch y coeficientes, límite de expansión; adaptador instalado dentro del bus local R27.31 | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
+| FMT02 | SRC sinc Kaiser y recuento EOS consumido por el bus local en PCM16/24; R27.31 | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2SincPcmResampler.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2OptionalPcmSrcAudioProcessor.kt | POR VERIFICAR | POR VERIFICAR | EV-FMT02-R1 | VERIFIED | NO EJECUTADO | — |
+| FMT03 | Adaptador SRC cuatro formatos instalado en bus; PCM32 con historial y coeficientes Double, Float32 directo (R27.32) | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2OptionalPcmSrcAudioProcessor.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2SincPcmResampler.kt | POR VERIFICAR | POR VERIFICAR | EV-FMT03-R1 | VERIFIED | NO EJECUTADO | — |
+| FMT04 | Reutilización scratch y coeficientes, límite de expansión; adaptador instalado dentro del bus local R27.31 | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2OptionalPcmSrcAudioProcessor.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2LocalFloatDspAudioProcessor.kt | POR VERIFICAR | POR VERIFICAR | EV-FMT04-R1 | VERIFIED | NO EJECUTADO | — |
 | FMT05 | Gapless stitcher con contrato de recorte (R17) | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
 | FMT06 | Corpus de referencia PCM consumido por el extractor AIFF de producción en runner JVM obligatorio del gate; 6 archivos y seek/PCM exactos; otros codecs solo referencia externa host (R27.33) | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2AiffPcm.kt<br>player/src/main/java/org/michimusic/player/wave2/MichiAiffCleanRoomExtractor.kt | POR VERIFICAR | POR VERIFICAR | EV-MW-DSP | VERIFIED | NO EJECUTADO | — |
 | FMT07 | Decodificador ALAC nativo integrado | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
