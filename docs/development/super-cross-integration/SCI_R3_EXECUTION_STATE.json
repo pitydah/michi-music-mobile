@@ -20,7 +20,7 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "10 criterios P1 abiertos. Siguientes lotes ejecutables: TOUCH-64, VIS-07/09, RTP05, FMT05/07/08; INF-07 sigue siendo el terminal. Hallazgo adyacente persistente: autoscrollJob sobrevive a un cambio de visibleIds a mitad de arrastre.",
+  "next_action": "10 criterios P1 abiertos, ninguno ejecutable sin trabajo nuevo: TOUCH-64 no define banda de alcance (implementacion localizada: BottomNavBar en Scaffold.bottomBar y UI9ReachActions en NowPlaying; falta la aceptacion UI9-45 o una banda explicita); RTP05 requiere cablear el ACK admitido a un limite productivo; FMT05 requiere stitcher con consumidor y pruebas; FMT07/08 dependen de androidTest instrumentado; VIS-07/09/12 dependen de la preparacion/ejecucion UI9-45/46; QA05 requiere el SBOM de F-Droid. INF-07 sigue siendo el terminal. Hallazgo adyacente persistente: autoscrollJob sobrevive a un cambio de visibleIds a mitad de arrastre.",
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
