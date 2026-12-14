@@ -713,11 +713,12 @@
       "precondition": "usbResumeInProgress activo.",
       "operation": "Éxito terminal.",
       "expected": "La bandera se limpia.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "SensitiveRecoveryLifecycleTest.aCleanupFailureCannotHideTheTerminalOrLeakTheLatch",
+      "result": "PASS",
+      "sha": "42ff70964cce05f437d8a28534491dd5b29c23a4",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-055"
     },
     {
       "id": "SCN-056",
@@ -725,11 +726,12 @@
       "precondition": "usbResumeInProgress activo.",
       "operation": "Fallo terminal.",
       "expected": "La bandera se limpia.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "SensitiveRecoveryLifecycleTest.aPreparationFailureIsReportedWithoutALatchLeak",
+      "result": "PASS",
+      "sha": "42ff70964cce05f437d8a28534491dd5b29c23a4",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-056"
     },
     {
       "id": "SCN-057",
@@ -737,11 +739,12 @@
       "precondition": "usbResumeInProgress activo.",
       "operation": "Cancelación.",
       "expected": "La bandera se limpia.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "SensitiveRecoveryLatchCancellationTest.aCancelledSettlementPublishesTheTerminalAndClearsTheInFlightLatch",
+      "result": "PASS",
+      "sha": "8697562727e8f39a38a8283776d04085f1d6b3e1",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-057"
     },
     {
       "id": "SCN-058",
@@ -1204,11 +1207,12 @@
       "precondition": "Consentimiento expirado.",
       "operation": "Resume de handoff.",
       "expected": "Rechazado.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "RemoteQueueAuthorizationTest.requestQueuePlayback_whenTicketExpired_rejectsWithCancelled",
+      "result": "PASS",
+      "sha": "8697562727e8f39a38a8283776d04085f1d6b3e1",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio.",
+      "evidence_id": "EV-SCN-093"
     },
     {
       "id": "SCN-094",

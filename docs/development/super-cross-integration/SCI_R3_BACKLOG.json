@@ -163,11 +163,19 @@
       "attempts": 2,
       "contract": "Matriz adversarial >=120 escenarios con evidencia por fila.",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
+      "implementation": [
+        "docs/development/super-cross-integration/SCI_R3_ADVERSARIAL_MATRIX.json",
+        "tools/sci_r3_seed_scenarios.py"
+      ],
+      "evidence": [
+        "EV-SCN-055",
+        "EV-SCN-056",
+        "EV-SCN-057",
+        "EV-SCN-093"
+      ],
       "verification": [],
       "blocker": null,
-      "next_action": "Cerrar los 5 escenarios restantes (SCN-055/056/057/093/117); 115/120 PASS."
+      "next_action": "Cerrar SCN-117 (biblioteca grande + scroll: sin escaneo extra ni recomposicion patologica); 119/120 PASS."
     },
     {
       "id": "INF-06",
