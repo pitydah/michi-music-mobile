@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 10,
-  "updated_at": "2026-12-14T01:11:17+00:00",
+  "iteration": 5,
+  "updated_at": "2026-12-14T01:11:29+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "c2aac4c8989f59437ff1bb1c3c73d91343af3533",
+  "head": "7f1601487942d176882418e7a14c9431e25b18cf",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "RTP02/03/04",
-  "last_result": "BATCH_VERIFIED: RTP02/03/04 verificados; 45/170 criterios abiertos",
+  "active_task": "MW-UI9-11",
+  "last_result": "PROGRESS: MW-UI9-11,MW-UI9-12; opencode_exit=0",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -24,7 +24,7 @@
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T01:11:17+00:00",
+    "computed_at": "2026-12-14T01:11:29+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -37,11 +37,13 @@
     }
   },
   "next_task": "INF-05",
-  "gate_head": "c2aac4c8989f59437ff1bb1c3c73d91343af3533",
+  "gate_head": "7f1601487942d176882418e7a14c9431e25b18cf",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
     "FB-01": 0,
-    "FB-02": 0
+    "FB-02": 0,
+    "MW-UI9-11": 0,
+    "MW-UI9-12": 0
   }
 }
