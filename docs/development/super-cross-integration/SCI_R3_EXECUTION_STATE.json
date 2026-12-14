@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 9,
-  "updated_at": "2026-12-14T03:44:42+00:00",
+  "iteration": 10,
+  "updated_at": "2026-12-14T03:58:20+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "77922e50e878a008a635a1480bd1247e83e8f594",
+  "head": "dce492871b04c81aca16452ebc2e77cefae936d0",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "DIAG02",
-  "last_result": "PROGRESS: DIAG02,DIAG03,DIAG04,DIAG05,DIAG07,DIAG08,USB01,USB02,USB03,USB04,USB05,USB06; opencode_exit=0",
+  "active_task": null,
+  "last_result": "PROGRESS: USB07,USB10,USB12 verified; DIAG06 re-verified after shared-test change; opencode_exit=0",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -20,24 +20,24 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "23 criterios P1 abiertos. Continuar con el siguiente lote ejecutable; INF-07 sigue siendo el siguiente terminal.",
+  "next_action": "20 criterios P1 abiertos. Continuar con el siguiente lote ejecutable; INF-07 sigue siendo el siguiente terminal.",
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T03:44:42+00:00",
+    "computed_at": "2026-12-14T03:58:20+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
-      "criteria_open": 23,
+      "criteria_open": 20,
       "open_p0": 1,
       "scenarios": 120,
       "scenarios_open": 0,
       "adaptations_classified": 119,
-      "evidence_records": 197
+      "evidence_records": 202
     }
   },
   "next_task": "INF-07",
-  "gate_head": "77922e50e878a008a635a1480bd1247e83e8f594",
+  "gate_head": "dce492871b04c81aca16452ebc2e77cefae936d0",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
@@ -59,6 +59,10 @@
     "USB03": 0,
     "USB04": 0,
     "USB05": 0,
-    "USB06": 0
+    "USB06": 0,
+    "USB07": 0,
+    "USB10": 0,
+    "USB12": 0,
+    "DIAG06": 0
   }
 }

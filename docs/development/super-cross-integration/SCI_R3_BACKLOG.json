@@ -3336,7 +3336,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Política Bluetooth A2DP/LE honesta: coordinador consumido por panel técnico existente, owner y ruta observada, sin fuente de códec pública ni permiso solicitado (R27.33)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3348,14 +3348,14 @@
         "player/src/test/java/org/michimusic/player/wave2/Wave2Bloque15SanitizedPlayerTest.kt"
       ],
       "evidence": [
-        "EV-DIAG06-R2"
+        "EV-DIAG06-R3"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.wave2.Wave2R2711DiagnosticsTest --tests org.michimusic.player.wave2.Wave2R276SanitizedSafetyTest --tests org.michimusic.player.wave2.Wave2Bloque15SanitizedPlayerTest --rerun-tasks --console=plain --no-scan"
       ],
       "blocker": null,
-      "next_action": "Re-auditado en HEAD; conservar evidencia ante cualquier cambio del coordinador o de sus pruebas.",
-      "reopen_reason": null
+      "next_action": "Verificado por evidencia ejecutada en dce49287; reabrir si cambia el coordinador o una prueba compartida.",
+      "reopen_reason": "Evidencia previa invalidada por el cambio en Wave2R276SanitizedSafetyTest.kt durante USB10; re-verificado en dce49287."
     },
     {
       "id": "DIAG07",
@@ -3541,16 +3541,24 @@
       "id": "USB07",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Frontera Media3: reloj acotado y revocación (R27.17)",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UsbMedia3AudioOutput.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UsbDecodedPcmBridge.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UsbPlayoutClockFence.kt"
+      ],
+      "evidence": [
+        "EV-USB07-R1"
+      ],
+      "verification": [
+        "Wave2Usb07Media3ClockBoundaryTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en dce49287; reabrir si cambia la frontera Media3."
     },
     {
       "id": "USB08",
@@ -3601,16 +3609,26 @@
       "id": "USB10",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Pacing SYNC/ADAPTIVE en anillo nativo comprobado (no solo motor JVM)",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UsbExclusiveEngine.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UsbSyncModePolicy.kt",
+        "player/src/main/cpp/wave2_usbfs_ring.cpp"
+      ],
+      "evidence": [
+        "EV-USB10-R1",
+        "EV-USB10-R2"
+      ],
+      "verification": [
+        "Wave2Usb10SyncAdaptiveNativePacingTest",
+        "Wave2R276SanitizedSafetyTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado en motor y anillo nativo en dce49287; reabrir si cambia la cadencia o la politica."
     },
     {
       "id": "USB11",
@@ -3638,16 +3656,24 @@
       "id": "USB12",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Fuente independiente playout y activación controlada del transporte real",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UsbMedia3OutputProvider.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UsbLabProviderFactory.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UsbProductionAdmission.kt"
+      ],
+      "evidence": [
+        "EV-USB12-R1"
+      ],
+      "verification": [
+        "Wave2Usb12IndependentPlayoutActivationTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en dce49287; reabrir si cambia la activacion o el reloj independiente."
     },
     {
       "id": "FMT01",
