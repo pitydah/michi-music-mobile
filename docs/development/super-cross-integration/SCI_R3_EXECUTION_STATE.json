@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 13,
-  "updated_at": "2026-12-14T04:56:02+00:00",
+  "iteration": 12,
+  "updated_at": "2026-12-14T04:56:23+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "3ec20b7d0b2cf4a1c772a608e64ea90f182e2cc9",
+  "head": "cf857d6efb597b2e5733158720d0b1cff43c9536",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "QA05-resolved-blocked",
-  "last_result": "QA05 inventory resolved and validated; draft license review UNREVIEWED; gate CONTINUE",
+  "active_task": "FMT05",
+  "last_result": "PROGRESS: FMT05,FMT07,FMT08; opencode_exit=0",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -22,9 +22,9 @@
   "blockers": [],
   "next_action": "Sin lote software adicional ejecutable: TOUCH-64 y VIS-07/09/12 requieren la aceptacion/protocolo UI9-45/46 (Google Doc fuera del worktree); RTP05 requiere un contrato de ACK del receptor o una decision de limite productivo; RTP06 requiere dos dispositivos reales; QA05 requiere esquemas CycloneDX oficiales con lock y revision humana independiente. INF-07 (P0) es la auditoria terminal y solo puede ejecutarse tras cerrar esos criterios.",
   "gate": {
-    "verdict": "ERROR",
-    "code": 30,
-    "computed_at": "2026-12-14T04:55:56+00:00",
+    "verdict": "CONTINUE",
+    "code": 10,
+    "computed_at": "2026-12-14T04:56:23+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -37,7 +37,7 @@
     }
   },
   "next_task": "INF-07",
-  "gate_head": "d1d678d99811a51b7bfd81272034832f7b38f7af",
+  "gate_head": "cf857d6efb597b2e5733158720d0b1cff43c9536",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
@@ -63,6 +63,9 @@
     "USB07": 0,
     "USB10": 0,
     "USB12": 0,
-    "TOUCH-02": 0
+    "TOUCH-02": 0,
+    "FMT05": 0,
+    "FMT07": 0,
+    "FMT08": 0
   }
 }
