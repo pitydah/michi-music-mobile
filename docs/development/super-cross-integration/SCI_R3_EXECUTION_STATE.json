@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 7,
-  "updated_at": "2026-12-14T02:16:48+00:00",
+  "iteration": 8,
+  "updated_at": "2026-12-14T02:37:39+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "369dd1cbd9be22403c97bee6501839d55646eb91",
+  "head": "7a86b9ffa9d5145d6ac13a79f032b251db39935c",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "INF-06",
-  "last_result": "PROGRESS: INF-06; opencode_exit=0",
+  "active_task": "PLAY08",
+  "last_result": "VERIFIED: PLAY08 (foco y ruta sin autoplay) + INF-06 re-auditado (7874 PASS)",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -20,24 +20,24 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "41 criterios P1 abiertos; siguientes aserciones directas pendientes: PLAY08, RTP05, DIAG06.",
+  "next_action": "40 criterios P1 abiertos; bloque PLAY cerrado. Siguientes aserciones directas pendientes: RTP05, DIAG06, DIAG01.",
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T02:16:48+00:00",
+    "computed_at": "2026-12-14T02:37:39+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
-      "criteria_open": 41,
+      "criteria_open": 40,
       "open_p0": 1,
       "scenarios": 120,
       "scenarios_open": 0,
       "adaptations_classified": 119,
-      "evidence_records": 163
+      "evidence_records": 165
     }
   },
-  "next_task": "INF-07",
-  "gate_head": "369dd1cbd9be22403c97bee6501839d55646eb91",
+  "next_task": "RTP05",
+  "gate_head": "7a86b9ffa9d5145d6ac13a79f032b251db39935c",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
