@@ -555,16 +555,25 @@
       "id": "TOUCH-02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Recalcular destino durante autoscroll con dedo estacionario.",
       "weight_block": "SCI-06",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/screens/PlaylistDetailScreen.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-02-R1"
+      ],
+      "verification": [
+        "UI9PlaylistStationaryAutoscrollTest",
+        "UI9PlaylistPinnedDragComposeTest",
+        "UI9PlaylistSemanticReorderComposeTest",
+        "PlaylistDetailScreenTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en d918647; reabrir si cambia el gesto de arrastre de playlist."
     },
     {
       "id": "TOUCH-03",

@@ -8,7 +8,7 @@ Active denominator: **170** criteria —
 TOUCH-38 and TOUCH-44 remain deferred and are listed separately; VIS-06 and
 VIS-08 are excluded because those alternatives were not selected.
 
-Status summary: IMPLEMENTED: 1 · PENDING: 11 · VERIFIED: 158.
+Status summary: IMPLEMENTED: 1 · PENDING: 10 · VERIFIED: 159.
 
 A criterion is `VERIFIED` only with a productive consumer, an executed test or
 audit recorded against an ancestor commit of HEAD, and no invalidating later
@@ -18,7 +18,7 @@ verification.
 | ID | Descripción original | Alcance original | Blob/referencia | Archivo productivo vigente | Consumidor alcanzable | Contrato cruzado | Pruebas/resultados (SHA) | Estado software | Estado instrumentado/físico | Limitación |
 |---|---|---|---|---|---|---|---|---|---|---|
 | TOUCH-01 | Reordenar playlist usando la clave de ocurrencia que realmente usa LazyColumn; mover la pista exacta. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/MichiCardDeck.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/UI9PageIdentity.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-01-14 | VERIFIED | NO EJECUTADO | — |
-| TOUCH-02 | Recalcular destino durante autoscroll con dedo estacionario. | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
+| TOUCH-02 | Recalcular destino durante autoscroll con dedo estacionario. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/screens/PlaylistDetailScreen.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-02-R1 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-03 | Compensar scroll y descartar cabecera/pie; conservar origen fuera del viewport. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9ModalListViewport.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/UI9ScrollCompose.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-01-14 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-04 | Unificar autoridad tap/drag del seeker; no duplicar callbacks. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9SeekGesture.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/AeroSeekerTrack.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-01-14 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-05 | Limitar seek intermedio, entregar siempre posición final vigente. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9SeekGesture.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/SeekPresentationPolicy.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-01-14 | VERIFIED | NO EJECUTADO | — |
