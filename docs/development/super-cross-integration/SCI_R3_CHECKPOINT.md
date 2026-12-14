@@ -1,16 +1,15 @@
 # SCI-R3 checkpoint
 
-- Updated: 2026-12-14T06:05:00+00:00
-- HEAD (code/evidence snapshot): `c7698c6cf398d6fcf5337baded7865027cdfeb9e`
+- Updated: 2026-12-14T06:50:35+00:00
+- HEAD (gate snapshot): `7f35a8c6eb73bddc83518c1c2ebeeaded42470d4`
 - Branch: `fix/sci-r1-unified-playback-authority`
-- Gate: **CONTINUE** (10)
-- Active batch: VIS-07, VIS-09, VIS-12 verified; TOUCH-64 blocked by missing measurable one-hand band
-- Criteria open: 4/170 (TOUCH-64, RTP05, RTP06, QA05)
-- Open P0: 1 (INF-07)
+- Gate: **ERROR** (30)
+- Active batch: TOUCH-64, VIS-07, VIS-09, VIS-12
+- Criteria open: 4/170
+- Open P0: 1
 - Scenarios open: 0/120
 - Adaptations classified: 119
-- Last result: VIS-07 (API36 lifecycle + battery saver), VIS-09 (API31/API36 Canvas), VIS-12 (A/B benchmark probe) PASS
-- Physical certification: PENDING (90/120 Hz and energy not inferred from AVD)
+- Last result: PAUSED_BUDGET: child stopped after 6844.8s (iteration timeout 14400.0s, remaining budget 6844s); previous=RUNNING: TOUCH-64,VIS-07,VIS-09,VIS-12 (ejecución directa y prueba dirigida)
 
 Derived projection of the backlog and the gate, not a second plan.
 Resume with the mandate and the terminal gate.

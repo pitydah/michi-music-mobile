@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
   "iteration": 13,
-  "updated_at": "2026-12-14T06:05:00+00:00",
+  "updated_at": "2026-12-14T06:50:35+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "c7698c6cf398d6fcf5337baded7865027cdfeb9e",
+  "head": "7f35a8c6eb73bddc83518c1c2ebeeaded42470d4",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "VIS-07,VIS-09,VIS-12",
-  "last_result": "PROGRESS: VIS-07, VIS-09, VIS-12 VERIFIED with Android API31/API36 evidence; TOUCH-64 blocker precisado; 4 criteria open",
+  "active_task": "TOUCH-64",
+  "last_result": "PAUSED_BUDGET: child stopped after 6844.8s (iteration timeout 14400.0s, remaining budget 6844s); previous=RUNNING: TOUCH-64,VIS-07,VIS-09,VIS-12 (ejecución directa y prueba dirigida)",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -22,9 +22,9 @@
   "blockers": [],
   "next_action": "Quedan TOUCH-64 (sin banda medible de una mano en UI9-46), RTP05 (contrato de ACK receptor), RTP06 (dos dispositivos reales), QA05 (esquemas CycloneDX oficiales y revision humana) e INF-07 (auditoria terminal P0). El siguiente lote software realizable es RTP05; no declarar cierre.",
   "gate": {
-    "verdict": "CONTINUE",
-    "code": 10,
-    "computed_at": "2026-12-14T06:05:00+00:00",
+    "verdict": "ERROR",
+    "code": 30,
+    "computed_at": "2026-12-14T06:50:35+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -36,8 +36,8 @@
       "evidence_records": 221
     }
   },
-  "next_task": "RTP05",
-  "gate_head": "c7698c6cf398d6fcf5337baded7865027cdfeb9e",
+  "next_task": "INF-07",
+  "gate_head": "7f35a8c6eb73bddc83518c1c2ebeeaded42470d4",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
