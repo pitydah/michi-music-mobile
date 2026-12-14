@@ -245,9 +245,15 @@ class AeroMotionComposeTest {
         var contentSet = false
         try {
             // Force the real PowerManager state instead of stubbing isPowerSaveMode.
+            // On API 36 `settings put global low_power` alone races the power
+            // service propagation; `cmd power set-mode 1` drives the same
+            // BatterySaverController path as the system and is verified below.
             shell("dumpsys battery unplug")
-            shell("settings put global low_power 1")
-            waitUntil(5_000) { powerManager.isPowerSaveMode }
+            shell("cmd power set-mode 1")
+            if (!powerManager.isPowerSaveMode) {
+                shell("settings put global low_power 1")
+            }
+            waitUntil(10_000) { powerManager.isPowerSaveMode }
 
             rule.mainClock.autoAdvance = false
             rule.setContent {
@@ -277,6 +283,7 @@ class AeroMotionComposeTest {
                 rule.mainClock.advanceTimeByFrame()
             }
             rule.mainClock.autoAdvance = true
+            shell("cmd power set-mode 0")
             shell("settings put global low_power 0")
             shell("dumpsys battery reset")
         }
