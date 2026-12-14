@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 10,
-  "updated_at": "2026-12-14T03:12:49+00:00",
+  "iteration": 8,
+  "updated_at": "2026-12-14T03:13:46+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "b9de01edf1f3d41272882d38ea83c9b5a3ad139a",
+  "head": "41f7540e2c1e368027d6aceb57bac7a43747ad9c",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "DIAG01",
-  "last_result": "VERIFIED: DIAG01 (inspector UAC1/UAC2 read-only) + INF-06 re-auditado (7874 PASS)",
+  "active_task": "PLAY08",
+  "last_result": "PROGRESS: PLAY08; opencode_exit=0",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -24,7 +24,7 @@
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T03:12:49+00:00",
+    "computed_at": "2026-12-14T03:13:46+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -36,8 +36,8 @@
       "evidence_records": 169
     }
   },
-  "next_task": "FMT02",
-  "gate_head": "b9de01edf1f3d41272882d38ea83c9b5a3ad139a",
+  "next_task": "INF-07",
+  "gate_head": "41f7540e2c1e368027d6aceb57bac7a43747ad9c",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
@@ -46,6 +46,7 @@
     "MW-UI9-11": 0,
     "MW-UI9-12": 0,
     "SCN-117": 0,
-    "INF-06": 0
+    "INF-06": 0,
+    "PLAY08": 0
   }
 }
