@@ -8,7 +8,7 @@ Active denominator: **170** criteria —
 TOUCH-38 and TOUCH-44 remain deferred and are listed separately; VIS-06 and
 VIS-08 are excluded because those alternatives were not selected.
 
-Status summary: IMPLEMENTED: 1 · PENDING: 38 · VERIFIED: 131.
+Status summary: IMPLEMENTED: 1 · PENDING: 37 · VERIFIED: 132.
 
 A criterion is `VERIFIED` only with a productive consumer, an executed test or
 audit recorded against an ancestor commit of HEAD, and no invalidating later
@@ -135,7 +135,7 @@ verification.
 | CF04 | Control e intensidad en perfil de auriculares (R27.26) | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedAudioProcessor.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedKernel.kt | POR VERIFICAR | POR VERIFICAR | EV-MW-DSP | VERIFIED | NO EJECUTADO | — |
 | CF05 | Procesamiento en bus con cuantización única y partición invariante (R27.26) | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedAudioProcessor.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedKernel.kt | POR VERIFICAR | POR VERIFICAR | EV-MW-DSP | VERIFIED | NO EJECUTADO | — |
 | CF06 | Recibo causal independiente Crossfeed por revisión exacta de perfil e intensidad (R27.28) | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedAudioProcessor.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2CrossfeedKernel.kt | POR VERIFICAR | POR VERIFICAR | EV-MW-DSP | VERIFIED | NO EJECUTADO | — |
-| DIAG01 | Inspector de descriptores UAC1/UAC2 sin reclamar (R27.25) | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
+| DIAG01 | Inspector de descriptores UAC1/UAC2 sin reclamar (R27.25) | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2UsbHostSurvey.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2UsbHostClassifier.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2UsbDescriptorProbe.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/wave2/Wave2SignalTruthBackendSection.kt<br>player/src/test/java/org/michimusic/player/wave2/Wave2R4UsbHostClassifierTest.kt<br>player/src/test/java/org/michimusic/player/wave2/Wave2R1ContractsTest.kt | POR VERIFICAR | POR VERIFICAR | EV-DIAG01 | VERIFIED | NO EJECUTADO | — |
 | DIAG02 | Mezclador DEFAULT y readback HAL / nueva generación AudioTrack (R27.22) | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
 | DIAG03 | Lease DEFAULT y limpieza propia (R27.23) | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
 | DIAG04 | Adaptador Android Tier2 y arbitraje de laboratorio (R27.23) | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |

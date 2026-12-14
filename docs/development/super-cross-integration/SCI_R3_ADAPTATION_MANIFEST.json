@@ -21392,41 +21392,41 @@
         {
           "root": "app/build/test-results/testNormalDebugUnitTest",
           "tests": 567,
-          "oldest_xml_epoch": 1797216906,
+          "oldest_xml_epoch": 1797217903,
           "newest_source_epoch": 1797211028,
-          "xml_digest": "8b330e6d2db822a1fdc62f5cb41a235a48f902dbc02938a11f12966a2c75fe04",
+          "xml_digest": "286e8ecdb0cb01b272eea83459abfe10e9fc429a78b838968a0008e4df6e89e2",
           "fresh": true
         },
         {
           "root": "core/build/test-results/testDebugUnitTest",
           "tests": 132,
-          "oldest_xml_epoch": 1797216038,
+          "oldest_xml_epoch": 1797217082,
           "newest_source_epoch": 1797123115,
-          "xml_digest": "154a260598b0d84812268e195705b0e036101b27b3d880fe68890f7d0b096e6a",
+          "xml_digest": "8c9fec10381170527e70a37be2dc0c504cf4b2f72fefd49fa66bfac5989249df",
           "fresh": true
         },
         {
           "root": "data/build/test-results/testDebugUnitTest",
           "tests": 172,
-          "oldest_xml_epoch": 1797216108,
+          "oldest_xml_epoch": 1797217146,
           "newest_source_epoch": 1797123115,
-          "xml_digest": "c96e6d191ab2742d9bdd6df9ea5caebc11ce93a01a3beb3b1a068ada6fd89094",
+          "xml_digest": "2e7b1a5d706d52e3284fcac97f7395f8da1621b31d96b8221dd129c6fb3e0b9f",
           "fresh": true
         },
         {
           "root": "michi-link-client/build/test-results/testDebugUnitTest",
           "tests": 57,
-          "oldest_xml_epoch": 1797216080,
+          "oldest_xml_epoch": 1797217121,
           "newest_source_epoch": 1797123115,
-          "xml_digest": "cedd3f4165f6bdf60ec9aa4de84fe319b089fdf9215c21ac95c1f037281f1fe8",
+          "xml_digest": "559b3f652b929451c435456966b1acc4b0a13f4de2b9d3a772a6e751e21ad509",
           "fresh": true
         },
         {
           "root": "player/build/test-results/testDebugUnitTest",
           "tests": 134,
-          "oldest_xml_epoch": 1797216131,
-          "newest_source_epoch": 1797216013,
-          "xml_digest": "932494b8441f85ed2071d2b6e5c5252810f09377086cc3526b9a534e78bd1077",
+          "oldest_xml_epoch": 1797217167,
+          "newest_source_epoch": 1797217065,
+          "xml_digest": "8679b45fb4c106e8b38ee44ac4aa3718d0d69ec559c6cf726b30319328e5d4d3",
           "fresh": true
         }
       ],
@@ -21439,7 +21439,7 @@
       "player/src/main/java/org/michimusic/player/MichiPlaybackService.kt"
     ],
     "unresolved": [],
-    "head": "449178d04ad9a4d04f8893a446f663dcd2d5db40",
+    "head": "d953b96a2a2795576c33b07cb0ee02b63ff6c8d6",
     "replacements": {
       "app/src/main/java/org/michimusic/mobile/playback/SignalTruthRtpSessionLedger.kt": "El ledger RTP del Mega Wave duplica el contrato de remitente que ya implementa y consume SignalTruthRtpSenderReceipt (sesión, generación, ssrc, paquetes y TTL de 3 s), usado por SignalTruthMobileSheet y por el proyector. Su rama de ACK autenticado del receptor no tiene productor y no se acredita como ejercitada: el código quedó sin consumidor y una limpieza futura puede retirarlo. Se registra como reemplazo intencional documentado, no como comportamiento preservado en ejecución.",
       "app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistEditDialog.kt": "El diálogo UI9 monolítico fue reemplazado por RenamePlaylistDialog, DeletePlaylistDialog y RemoveTrackFromPlaylistDialog (las tres mutaciones que cubría), consumidos por PlaylistDetailScreen y asertados por la suite de diálogos; el composable original solo lo referencia su propio test, por lo que no se acredita como UI ejercitada."
