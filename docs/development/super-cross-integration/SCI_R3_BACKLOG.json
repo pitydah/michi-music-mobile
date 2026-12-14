@@ -2710,9 +2710,9 @@
       "id": "RTP02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "REOPENED",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Identidad de cola y sesión RTP: R50, Wave2RtpSessionLeaseCoordinator",
       "weight_block": "SCI-10",
       "implementation": [
@@ -2726,44 +2726,57 @@
         "EV-MW-PLAY-C",
         "EV-MW-PLAY-E",
         "EV-REC-RTP-01",
-        "EV-REC-RTP-02"
+        "EV-REC-RTP-02",
+        "EV-REC-RTP-04"
       ],
       "verification": [
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest --tests org.michimusic.player.PlayerDependenciesPcmTest :app:compileNormalDebugAndroidTestKotlin"
       ],
       "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
-      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "RTP03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Sender acotado y discontinuidad: BoundedPcmSender/RtpPcmAudioTap (base + candidato)",
       "weight_block": "SCI-10",
-      "implementation": [],
-      "evidence": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/BoundedPcmSender.kt",
+        "player/src/main/java/org/michimusic/player/RtpPcmAudioTap.kt"
+      ],
+      "evidence": [
+        "EV-REC-RTP-05"
+      ],
       "verification": [],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "RTP04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Renegociación PCM por token y formato: PlayerDependencies/RtpPcmAudioTap (historial R24/R50)",
       "weight_block": "SCI-10",
-      "implementation": [],
-      "evidence": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/PlayerDependencies.kt",
+        "player/src/main/java/org/michimusic/player/RtpPcmAudioTap.kt"
+      ],
+      "evidence": [
+        "EV-REC-RTP-06"
+      ],
       "verification": [],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "RTP05",
