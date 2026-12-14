@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 8,
-  "updated_at": "2026-12-14T03:13:46+00:00",
+  "iteration": 9,
+  "updated_at": "2026-12-14T03:37:21+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "41f7540e2c1e368027d6aceb57bac7a43747ad9c",
+  "head": "1861dbc3fe6f47b49032c961e6be8f9896c31893",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "PLAY08",
-  "last_result": "PROGRESS: PLAY08; opencode_exit=0",
+  "active_task": "USB/DIAG batch (DIAG02-08, USB01-06)",
+  "last_result": "PROGRESS: 12 criterios verificados (DIAG02-05/07/08, USB01-06) + DIAG06 re-auditado; 26 abiertos",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -20,33 +20,25 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "38 criterios P1 abiertos. RTP05 sigue IMPLEMENTED sin consumidor. Siguientes aserciones directas: FMT02, DIAG02, USB01.",
+  "next_action": "26 criterios P1 abiertos. Continuar con el siguiente lote ejecutable; INF-07 sigue siendo el siguiente terminal.",
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T03:13:46+00:00",
+    "computed_at": "2026-12-14T03:37:21+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
-      "criteria_open": 38,
+      "criteria_open": 26,
       "open_p0": 1,
       "scenarios": 120,
       "scenarios_open": 0,
       "adaptations_classified": 119,
-      "evidence_records": 169
+      "evidence_records": 182
     }
   },
   "next_task": "INF-07",
-  "gate_head": "41f7540e2c1e368027d6aceb57bac7a43747ad9c",
+  "gate_head": "1861dbc3fe6f47b49032c961e6be8f9896c31893",
   "stagnation": {},
   "avoided_tasks": [],
-  "task_strikes": {
-    "FB-01": 0,
-    "FB-02": 0,
-    "MW-UI9-11": 0,
-    "MW-UI9-12": 0,
-    "SCN-117": 0,
-    "INF-06": 0,
-    "PLAY08": 0
-  }
+  "task_strikes": {}
 }
