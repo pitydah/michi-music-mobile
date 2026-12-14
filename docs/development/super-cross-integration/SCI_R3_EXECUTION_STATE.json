@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 12,
-  "updated_at": "2026-12-14T04:39:04+00:00",
+  "iteration": 11,
+  "updated_at": "2026-12-14T04:40:38+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "95d281b99fef841a14147b8c5a1507f735ab12c9",
+  "head": "d1d678d99811a51b7bfd81272034832f7b38f7af",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "TOUCH-12",
-  "last_result": "PROGRESS: TOUCH-12 VERIFIED (EV-TOUCH-12-R1); 10 criterios abiertos",
+  "active_task": "TOUCH-02",
+  "last_result": "PROGRESS: TOUCH-02; opencode_exit=0",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -24,7 +24,7 @@
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T04:39:04+00:00",
+    "computed_at": "2026-12-14T04:40:38+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -37,7 +37,7 @@
     }
   },
   "next_task": "INF-07",
-  "gate_head": "95d281b99fef841a14147b8c5a1507f735ab12c9",
+  "gate_head": "d1d678d99811a51b7bfd81272034832f7b38f7af",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
@@ -62,6 +62,7 @@
     "USB06": 0,
     "USB07": 0,
     "USB10": 0,
-    "USB12": 0
+    "USB12": 0,
+    "TOUCH-02": 0
   }
 }
