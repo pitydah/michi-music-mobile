@@ -1,7 +1,7 @@
 # SCI-R3 checkpoint
 
-- Updated: 2026-12-14T01:24:00+00:00
-- HEAD (gate snapshot): `2bb1540811c9933a6505d8ef2ce668b289f98f7a`
+- Updated: 2026-12-14T01:27:00+00:00
+- HEAD (gate snapshot): `686b85cb41d527b530e8bb0e21626f1de8c76c69`
 - Branch: `fix/sci-r1-unified-playback-authority`
 - Gate: **CONTINUE** (10)
 - Active batch: SCN-117, TOUCH-66, INF-05, TOUCH-63
