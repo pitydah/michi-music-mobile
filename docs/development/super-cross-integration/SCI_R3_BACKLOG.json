@@ -4140,9 +4140,9 @@
       "id": "FB-01",
       "kind": "defect",
       "priority": "P1",
-      "status": "REOPENED",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 3,
+      "attempts": 4,
       "contract": "Ratificar que la recreacion de PlayerController no permite confundir una transaccion antigua con una nueva; conservar el contador global del proceso y verificar el servicio propietario.",
       "weight_block": "SCI-12",
       "implementation": [
@@ -4153,22 +4153,23 @@
       "evidence": [
         "EV-FB-01",
         "EV-FB-01-R",
-        "EV-FB-01-B"
+        "EV-FB-01-B",
+        "EV-FB-01-R2"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest --tests org.michimusic.player.SensitiveRecoveryRecreationTest"
       ],
       "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
-      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "FB-02",
       "kind": "defect",
       "priority": "P1",
-      "status": "REOPENED",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 3,
+      "attempts": 4,
       "contract": "Proteger el consumo terminal frente a A->B->A, nueva seleccion, ocurrencia, generacion de ruta y cambio de autoridad.",
       "weight_block": "SCI-12",
       "implementation": [
@@ -4180,64 +4181,84 @@
         "EV-FB-02",
         "EV-FB-02-R",
         "EV-FB-02-B",
-        "EV-FB-02-C"
+        "EV-FB-02-C",
+        "EV-FB-02-R2"
       ],
       "verification": [
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9HandoffRecoveryConsumptionTest"
       ],
       "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
-      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "FB-03",
       "kind": "defect",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Conservar SensitivePlayOutcome.Dispatched y verificar resolucion exactamente una vez ante cancelacion, fallo de preparacion y excepcion de limpieza.",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/SensitiveRecoveryLifecycle.kt",
+        "player/src/main/java/org/michimusic/player/PlayerController.kt"
+      ],
+      "evidence": [
+        "EV-FB-03-R2"
+      ],
       "verification": [],
       "blocker": null,
-      "next_action": "Ejecutar la comprobacion real en HEAD, registrar evidencia con SHA ancestro y consumidor alcanzable, y corregir solo si el defecto se reproduce."
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "FB-04",
       "kind": "defect",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Resolver UNKNOWN, lifecycle, ausencia de terminal, cancelacion, ResumeFence y mensajes pendientes indefinidos.",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt",
+        "player/src/main/java/org/michimusic/player/AudioController.kt"
+      ],
+      "evidence": [
+        "EV-FB-04-R2"
+      ],
       "verification": [],
       "blocker": null,
-      "next_action": "Ejecutar la comprobacion real en HEAD, registrar evidencia con SHA ancestro y consumidor alcanzable, y corregir solo si el defecto se reproduce."
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "FB-05",
       "kind": "defect",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [
         "FB-01",
         "FB-02",
         "FB-03",
         "FB-04"
       ],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Comprobar el circuito real PlayerController -> PlaybackSessionManager: fallo, revocacion, cancelacion, servicio recreado, resultado tardio y ausencia de doble Play.",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/PlayerController.kt",
+        "player/src/main/java/org/michimusic/player/AudioController.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt"
+      ],
+      "evidence": [
+        "EV-FB-05-R2"
+      ],
       "verification": [],
       "blocker": null,
-      "next_action": "Ejecutar la comprobacion real en HEAD, registrar evidencia con SHA ancestro y consumidor alcanzable, y corregir solo si el defecto se reproduce."
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     }
   ],
   "adaptations": {
