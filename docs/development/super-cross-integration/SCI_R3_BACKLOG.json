@@ -1973,16 +1973,18 @@
       "id": "TOUCH-64",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "BLOCKED_EXTERNAL",
       "dependencies": [],
       "attempts": 0,
       "contract": "Operación con una mano sin rediseño de Aero.",
       "weight_block": "SCI-08",
-      "implementation": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9AdaptiveTouchLayout.kt"
+      ],
       "evidence": [],
       "verification": [],
-      "blocker": "Falta el texto de aceptacion UI9-45/46 que define la banda de alcance de una mano; el anexo solo trae el titulo y el plan UI9-45/46 no esta en el worktree.",
-      "next_action": "Obtener la banda/aceptacion UI9-45 aplicable antes de medir; sin criterio medible no se acredita."
+      "blocker": "El plan UI9-46 recuperado (SCI_R3_UI9_46_ACCEPTANCE_EXTRACT.md) declara expresamente que no certifica alcance físico del pulgar y no define una banda numérica de operación con una mano. Sin criterio medible aceptado no se acredita.",
+      "next_action": "Solicitar al owner una banda medible de una mano (región de alcance, targets y exclusión de rediseño Aero) o aceptar el límite; no inventar una banda."
     },
     {
       "id": "TOUCH-65",
@@ -2230,31 +2232,48 @@
       "id": "VIS-07",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Energía y lifecycle — PREPARADO UI9-45",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
-      "blocker": "Requiere la preparacion UI9-45 (energia/lifecycle) y ejecucion en Android real; el plan UI9-45/46 vive en un Google Doc fuera del worktree.",
-      "next_action": "Obtener el protocolo UI9-45 y ejecutarlo en dispositivo; no inferir desde JVM."
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/motion/AeroDynamicMeshBackground.kt",
+        "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroMotionComposeTest.kt"
+      ],
+      "evidence": [
+        "EV-VIS07-R1"
+      ],
+      "verification": [
+        "./gradlew :app:connectedNormalDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMotionComposeTest,org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest -Pandroid.testInstrumentationRunnerArguments.notClass=org.michimusic.mobile.ui.motion.AeroMeshBenchmarkProbeTest --rerun-tasks"
+      ],
+      "blocker": null,
+      "next_action": "Revalidar si una modificación posterior toca AeroDynamicMeshBackground o AeroMotionComposeTest. No extrapolar a energía física."
     },
     {
       "id": "VIS-09",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Canvas Android 12+ — PREPARADO UI9-45",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
-      "blocker": "Requiere el protocolo UI9-45 de Canvas Android 12+ y ejecucion en dispositivo; no hay aceptacion en el worktree.",
-      "next_action": "Obtener el protocolo UI9-45 de Canvas y ejecutarlo en Android 12+."
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/motion/AeroDynamicMeshBackground.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/motion/AeroDynamicPalette.kt",
+        "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroCanvasAndroid12ComposeTest.kt"
+      ],
+      "evidence": [
+        "EV-VIS09-API31",
+        "EV-VIS09-API36"
+      ],
+      "verification": [
+        "./gradlew :app:connectedNormalDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest --rerun-tasks",
+        "./gradlew :app:connectedNormalDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMotionComposeTest,org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest -Pandroid.testInstrumentationRunnerArguments.notClass=org.michimusic.mobile.ui.motion.AeroMeshBenchmarkProbeTest --rerun-tasks"
+      ],
+      "blocker": null,
+      "next_action": "Revalidar si cambia el Canvas o la política Aero. La matriz 90/120 Hz sigue siendo trabajo de hardware real."
     },
     {
       "id": "VIS-10",
@@ -2304,16 +2323,26 @@
       "id": "VIS-12",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Regresiones y protocolo de benchmark — PREPARADO UI9-45/46; ejecución Android pendiente",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
-      "blocker": "Requiere el protocolo de benchmark UI9-45/46 y ejecucion en dispositivo Android; el plan no esta en el worktree.",
-      "next_action": "Obtener el protocolo de benchmark y ejecutarlo en hardware; no sustituirlo por JVM."
+      "implementation": [
+        "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroMeshBenchmarkProbeTest.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/motion/AeroDynamicMeshBackground.kt",
+        "docs/development/super-cross-integration/SCI_R3_VIS12_BENCHMARK_PROTOCOL.md"
+      ],
+      "evidence": [
+        "EV-VIS12-BENCH-ON",
+        "EV-VIS12-BENCH-OFF"
+      ],
+      "verification": [
+        "./gradlew :app:connectedNormalDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMeshBenchmarkProbeTest -Pandroid.testInstrumentationRunnerArguments.michiAeroBench=true -Pandroid.testInstrumentationRunnerArguments.michiAeroBenchTag=mesh_on -Pandroid.testInstrumentationRunnerArguments.michiAeroBenchSeconds=8 -Pmichi.dynamicMeshEnabled=true --rerun-tasks",
+        "./gradlew :app:connectedNormalDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMeshBenchmarkProbeTest -Pandroid.testInstrumentationRunnerArguments.michiAeroBench=true -Pandroid.testInstrumentationRunnerArguments.michiAeroBenchTag=mesh_off -Pandroid.testInstrumentationRunnerArguments.michiAeroBenchSeconds=8 -Pmichi.dynamicMeshEnabled=false --rerun-tasks"
+      ],
+      "blocker": null,
+      "next_action": "Revalidar si cambia el probe o el protocolo. La certificación física de 90/120 Hz y energía no se infiere del AVD."
     },
     {
       "id": "ST01",
