@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 10,
-  "updated_at": "2026-12-14T03:44:24+00:00",
+  "iteration": 9,
+  "updated_at": "2026-12-14T03:44:42+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "5395595f09b96c2ae2c3da51331e59e4ae6ae52c",
+  "head": "77922e50e878a008a635a1480bd1247e83e8f594",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "USB08/09/11 batch",
-  "last_result": "PROGRESS: USB08, USB09 y USB11 verificados; 12 criterios previos re-ejecutados en el nuevo SHA; 23 abiertos",
+  "active_task": "DIAG02",
+  "last_result": "PROGRESS: DIAG02,DIAG03,DIAG04,DIAG05,DIAG07,DIAG08,USB01,USB02,USB03,USB04,USB05,USB06; opencode_exit=0",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -24,7 +24,7 @@
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T03:44:24+00:00",
+    "computed_at": "2026-12-14T03:44:42+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -37,8 +37,28 @@
     }
   },
   "next_task": "INF-07",
-  "gate_head": "5395595f09b96c2ae2c3da51331e59e4ae6ae52c",
+  "gate_head": "77922e50e878a008a635a1480bd1247e83e8f594",
   "stagnation": {},
   "avoided_tasks": [],
-  "task_strikes": {}
+  "task_strikes": {
+    "FB-01": 0,
+    "FB-02": 0,
+    "MW-UI9-11": 0,
+    "MW-UI9-12": 0,
+    "SCN-117": 0,
+    "INF-06": 0,
+    "PLAY08": 0,
+    "DIAG02": 0,
+    "DIAG03": 0,
+    "DIAG04": 0,
+    "DIAG05": 0,
+    "DIAG07": 0,
+    "DIAG08": 0,
+    "USB01": 0,
+    "USB02": 0,
+    "USB03": 0,
+    "USB04": 0,
+    "USB05": 0,
+    "USB06": 0
+  }
 }
