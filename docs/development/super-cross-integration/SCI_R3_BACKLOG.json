@@ -1,6 +1,6 @@
 {
   "sprint": "SCI-R3",
-  "revision": 9,
+  "revision": 10,
   "branch": "fix/sci-r1-unified-playback-authority",
   "pr": 37,
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
@@ -1981,8 +1981,8 @@
       "implementation": [],
       "evidence": [],
       "verification": [],
-      "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "blocker": "Falta el texto de aceptacion UI9-45/46 que define la banda de alcance de una mano; el anexo solo trae el titulo y el plan UI9-45/46 no esta en el worktree.",
+      "next_action": "Obtener la banda/aceptacion UI9-45 aplicable antes de medir; sin criterio medible no se acredita."
     },
     {
       "id": "TOUCH-65",
@@ -2238,8 +2238,8 @@
       "implementation": [],
       "evidence": [],
       "verification": [],
-      "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "blocker": "Requiere la preparacion UI9-45 (energia/lifecycle) y ejecucion en Android real; el plan UI9-45/46 vive en un Google Doc fuera del worktree.",
+      "next_action": "Obtener el protocolo UI9-45 y ejecutarlo en dispositivo; no inferir desde JVM."
     },
     {
       "id": "VIS-09",
@@ -2253,8 +2253,8 @@
       "implementation": [],
       "evidence": [],
       "verification": [],
-      "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "blocker": "Requiere el protocolo UI9-45 de Canvas Android 12+ y ejecucion en dispositivo; no hay aceptacion en el worktree.",
+      "next_action": "Obtener el protocolo UI9-45 de Canvas y ejecutarlo en Android 12+."
     },
     {
       "id": "VIS-10",
@@ -2312,8 +2312,8 @@
       "implementation": [],
       "evidence": [],
       "verification": [],
-      "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "blocker": "Requiere el protocolo de benchmark UI9-45/46 y ejecucion en dispositivo Android; el plan no esta en el worktree.",
+      "next_action": "Obtener el protocolo de benchmark y ejecutarlo en hardware; no sustituirlo por JVM."
     },
     {
       "id": "ST01",
@@ -2875,8 +2875,8 @@
       ],
       "evidence": [],
       "verification": [],
-      "blocker": null,
-      "next_action": "La política de admisión de ACK y el lease Wi-Fi existen y están probados, pero evaluateIncomingAck no tiene consumidor productivo: SignalTruthRtpSessionLedger tampoco se instancia. El criterio excluye cerrar el runtime receptor, así que falta cablear el ACK admitido en un límite productivo antes de acreditar.",
+      "blocker": "La politica de admision y el lease existen y estan probados, pero no hay transporte/contrato de ACK del receptor en michi-link (ni packet counts ni ACK UDP) ni consumidor productivo de evaluateIncomingAck; la decision de alcance sigue abierta.",
+      "next_action": "Definir el contrato de ACK del receptor en michi-link o autorizar un limite productivo distinto antes de cablear.",
       "reopen_reason": null
     },
     {
@@ -2891,8 +2891,8 @@
       "implementation": [],
       "evidence": [],
       "verification": [],
-      "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "blocker": "Requiere dos dispositivos con Wi-Fi/ACK reales y playout confirmado; no ejecutable en este host sin hardware.",
+      "next_action": "Coordinar la ejecucion fisica de dos nodos cuando haya dispositivos disponibles."
     },
     {
       "id": "DSP01",
@@ -4396,16 +4396,23 @@
       "id": "QA05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "BLOCKED_EXTERNAL",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "SBOM resuelto y verificado de F-Droid",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
-      "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "implementation": [
+        "scripts/wave2_fdroid_resolved_inventory.init.gradle",
+        "scripts/verify_wave2_fdroid_inventory.py"
+      ],
+      "evidence": [
+        "EV-QA05-R1"
+      ],
+      "verification": [
+        "wave2FdroidResolvedInventory + verify_wave2_fdroid_inventory --draft-review en 952e663b"
+      ],
+      "blocker": "SBOM resuelto (284 componentes, 278 externos, 176 artefactos, 1454 aristas) y grafo validado, pero la verificacion exige el bundle oficial CycloneDX 1.5 con lock SHA-256 independiente y aprobacion humana independiente de las 278 licencias/artefactos; el ledger generado es UNREVIEWED.",
+      "next_action": "Entrada externa requerida: esquemas CycloneDX oficiales + revision humana de licencias; no auto-aprobar."
     },
     {
       "id": "QA06",
