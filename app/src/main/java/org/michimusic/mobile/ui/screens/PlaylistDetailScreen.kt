@@ -771,7 +771,10 @@ private fun PlaylistTracksListLegacy(
                             updateDragTarget()
                         },
                         onDragEnd = {
-                            updateDragTarget()
+                            // Recalculate with the ticks already observed, but never
+                            // start a new autoscroll on release: the committed target
+                            // must be the one the drop highlight last showed.
+                            recomputeDragTarget()
                             val origin = fromIndex
                             val destination = targetIndex
                             val id = activeId
