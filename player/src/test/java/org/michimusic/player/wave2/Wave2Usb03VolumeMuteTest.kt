@@ -2,6 +2,7 @@ package org.michimusic.player.wave2
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -109,5 +110,45 @@ class Wave2Usb03VolumeMuteTest {
         assertEquals("volume authority unavailable",
             (result as Wave2Uac2MasterVolumeControl.Result.Rejected).reason)
         assertEquals(Wave2UsbExclusivePhase.PREPARED, engine.state.phase)
+    }
+
+    @Test fun activeUiGestureIsConfirmedByPerChannelReadback() {
+        val port = FakeUsbControl(volumeRaw = -4608)
+        val command = Wave2UacActiveVolume.Command(Wave2UacActiveVolume.Action.LOWER, -4608, 1L)
+        val receipt = Wave2UacActiveVolume.apply(port, target, command, -6.0) { true }
+        assertEquals(Wave2UacActiveVolume.Receipt(-5376, "Volumen UAC confirmado"), receipt)
+        assertEquals(-5376, port.volumeRaw)
+    }
+
+    @Test fun activeUiGestureRejectsAStaleObservationWithoutWriting() {
+        val port = FakeUsbControl(volumeRaw = -4608)
+        val command = Wave2UacActiveVolume.Command(Wave2UacActiveVolume.Action.LOWER, -4609, 1L)
+        val receipt = Wave2UacActiveVolume.apply(port, target, command, -6.0) { true }
+        assertEquals(Wave2UacActiveVolume.Receipt(-4608, "Registro cambió; repite el gesto"), receipt)
+        assertTrue(port.writes.isEmpty())
+    }
+
+    @Test fun activeUiGestureIsTerminalWhenTheWriteIsNotObserved() {
+        val port = FakeUsbControl(volumeRaw = -4608, volumeHonorsWrite = false)
+        val command = Wave2UacActiveVolume.Command(Wave2UacActiveVolume.Action.LOWER, -4608, 1L)
+        assertNull(Wave2UacActiveVolume.apply(port, target, command, -6.0) { true })
+    }
+
+    @Test fun activeUiMuteIsConfirmedOnlyByReadback() {
+        val port = FakeUsbControl(volumeRaw = -4608, muted = false)
+        val command = Wave2UacActiveVolume.Command(Wave2UacActiveVolume.Action.MUTE, -4608, 1L)
+        val receipt = Wave2UacActiveVolume.apply(port, target, command, -6.0) { true }
+        assertEquals(Wave2UacActiveVolume.Receipt(-4608, "Mute UAC confirmado"), receipt)
+        assertTrue(port.muted)
+    }
+
+    @Test fun activeUiUnmuteCannotReviveDigitalSilence() {
+        val port = FakeUsbControl(volumeRaw = Wave2UacVolumeCodec.SILENCE_RAW_Q88, muted = true)
+        val command = Wave2UacActiveVolume.Command(Wave2UacActiveVolume.Action.UNMUTE,
+            Wave2UacVolumeCodec.SILENCE_RAW_Q88, 1L)
+        val receipt = Wave2UacActiveVolume.apply(port, target, command, -6.0) { true }
+        assertEquals(Wave2UacActiveVolume.Receipt(Wave2UacVolumeCodec.SILENCE_RAW_Q88,
+            "Silencio UAC conservado"), receipt)
+        assertTrue(port.muted)
     }
 }
