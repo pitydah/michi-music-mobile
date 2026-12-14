@@ -1366,7 +1366,9 @@ class PlaybackSessionManagerTest {
         state.value = state.value.copy(queue = queue, queueIndex = 0, position = 0L, isPlaying = true)
         coEvery { controller.prepareQueueForHandoff(queue, 0, 0L, any()) } returns true
         every { controller.resumePreparedHandoffResult(any()) } returns
-            AudioController.HandoffResumeResult(true, playDispatched = false, recoveryPending = true, transactionId = 9L)
+            AudioController.HandoffResumeResult(true, playDispatched = false, recoveryPending = true,
+                transactionId = 9L, selectionGeneration = 9L)
+        every { controller.isSelectionCurrent(9L) } returns true
         coEvery { controller.awaitHandoffRecoveryTerminal(9L) } returns
             org.michimusic.player.HandoffRecoveryState.DISPATCHED
         manager.handoffTo(PlaybackEndpoint.LocalPhone) { _, _ -> }
