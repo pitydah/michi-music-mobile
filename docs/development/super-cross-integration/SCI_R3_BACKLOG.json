@@ -2459,9 +2459,9 @@
       "id": "PLAY01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "REOPENED",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Restauración de cola atómica y pausada: Wave2StartupRestoreFence (R17)",
       "weight_block": "SCI-03",
       "implementation": [
@@ -2474,22 +2474,23 @@
         "EV-MW-PLAY-D",
         "EV-MW-PLAY-E",
         "EV-REC-PLAY-01",
-        "EV-REC-PLAY-02"
+        "EV-REC-PLAY-02",
+        "EV-REC-PLAY-03"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
-      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "PLAY02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "REOPENED",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Pausa y latch de recuperación al retirar DAC: UsbDacManager/PlayerController",
       "weight_block": "SCI-05",
       "implementation": [
@@ -2503,22 +2504,23 @@
         "EV-MW-PLAY-D",
         "EV-MW-PLAY-E",
         "EV-REC-PLAY-01",
-        "EV-REC-PLAY-02"
+        "EV-REC-PLAY-02",
+        "EV-REC-PLAY-04"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
-      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "PLAY03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "REOPENED",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Reinicio pausado con gesto autorizado: UsbHotplugRendererRecovery (R27.10)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -2532,22 +2534,23 @@
         "EV-MW-PLAY-D",
         "EV-MW-PLAY-E",
         "EV-REC-PLAY-01",
-        "EV-REC-PLAY-02"
+        "EV-REC-PLAY-02",
+        "EV-REC-PLAY-05"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
-      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "PLAY04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "REOPENED",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Vigilancia de stall y caducidad: ManualStallRetryGate (R27.10)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -2560,14 +2563,15 @@
         "EV-MW-PLAY-D",
         "EV-MW-PLAY-E",
         "EV-REC-PLAY-01",
-        "EV-REC-PLAY-02"
+        "EV-REC-PLAY-02",
+        "EV-REC-PLAY-06"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
-      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "PLAY05",
@@ -2594,8 +2598,8 @@
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
-      "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "blocker": "GAP_TEST: sin asercion directa del contrato PLAY05.",
+      "next_action": "Falta una prueba directa del toggle playWhenReady/buffering en AudioController/PlaybackSessionManager; la suite actual no lo afirma.",
       "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
@@ -2623,17 +2627,17 @@
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
-      "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "blocker": "GAP_TEST: sin asercion directa del contrato PLAY06.",
+      "next_action": "Falta una prueba directa de Wave2ErrorSkipFence; UsbHotplugResumePolicy solo clasifica codigos de error, no acredita la supresion del auto-skip.",
       "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "PLAY07",
       "kind": "criterion",
       "priority": "P1",
-      "status": "REOPENED",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Autorización de tecla hardware API31–32 con controller nulo (F-BUG-04; R27.30 callback síncrono, sin lease transferible)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -2647,14 +2651,15 @@
         "EV-MW-PLAY-D",
         "EV-MW-PLAY-E",
         "EV-REC-PLAY-01",
-        "EV-REC-PLAY-02"
+        "EV-REC-PLAY-02",
+        "EV-REC-PLAY-08"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
-      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "PLAY08",
@@ -2675,9 +2680,9 @@
       "id": "RTP01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "REOPENED",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Autoridad local/remota y fence de handoff: PlayerDependencies/PlaybackSessionManager (historial R34/R50)",
       "weight_block": "SCI-10",
       "implementation": [
@@ -2691,14 +2696,15 @@
         "EV-MW-PLAY-C",
         "EV-MW-PLAY-E",
         "EV-REC-RTP-01",
-        "EV-REC-RTP-02"
+        "EV-REC-RTP-02",
+        "EV-REC-RTP-03"
       ],
       "verification": [
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest --tests org.michimusic.player.PlayerDependenciesPcmTest :app:compileNormalDebugAndroidTestKotlin"
       ],
       "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
-      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "RTP02",

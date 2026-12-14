@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 7,
-  "updated_at": "2026-12-14T01:06:10+00:00",
+  "iteration": 8,
+  "updated_at": "2026-12-14T01:08:57+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "8697562727e8f39a38a8283776d04085f1d6b3e1",
+  "head": "51a2efe6f213a3a61fc563c37e1aff37b7f60e60",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "INF-05 adversarial scenarios 055/056/057/093",
-  "last_result": "SCENARIOS_VERIFIED: SCN-055/056/057/093 PASS en HEAD; 119/120 escenarios",
+  "active_task": "PLAY01..04/07, RTP01 re-evidencia",
+  "last_result": "BATCH_VERIFIED: PLAY01/02/03/04/07 y RTP01 re-ejecutados en HEAD; 48/170 abiertos",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -20,24 +20,24 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "Cerrar SCN-117 (biblioteca grande + scroll) con prueba real; luego INF-06 e INF-07.",
+  "next_action": "PLAY05/PLAY06 requieren prueba directa; SCN-117/TOUCH-66 pendientes; INF-06/INF-07 pendientes.",
   "gate": {
-    "verdict": "ERROR",
-    "code": 30,
-    "computed_at": "2026-12-14T01:06:10+00:00",
+    "verdict": "CONTINUE",
+    "code": 10,
+    "computed_at": "2026-12-14T01:08:57+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
-      "criteria_open": 54,
+      "criteria_open": 48,
       "open_p0": 3,
       "scenarios": 120,
       "scenarios_open": 1,
       "adaptations_classified": 119,
-      "evidence_records": 139
+      "evidence_records": 145
     }
   },
   "next_task": "INF-05",
-  "gate_head": "8697562727e8f39a38a8283776d04085f1d6b3e1",
+  "gate_head": "51a2efe6f213a3a61fc563c37e1aff37b7f60e60",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
