@@ -201,7 +201,7 @@
       "evidence": [
         "EV-INF-06-R2",
         "EV-INF-06-R3",
-        "EV-INF-06-R4"
+        "EV-INF-06-R5"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_adaptation_semantics.py",
@@ -2634,30 +2634,25 @@
       "id": "PLAY06",
       "kind": "criterion",
       "priority": "P1",
-      "status": "REOPENED",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Auto-skip cercado por ocurrencia/autoridad: Wave2ErrorSkipFence (R17)",
       "weight_block": "SCI-03",
       "implementation": [
         "player/src/main/java/org/michimusic/player/Wave2ErrorSkipFence.kt",
-        "player/src/main/java/org/michimusic/player/MichiPlaybackService.kt"
+        "player/src/main/java/org/michimusic/player/MichiPlaybackService.kt",
+        "player/src/test/java/org/michimusic/player/Wave2ErrorSkipFenceTest.kt"
       ],
       "evidence": [
-        "EV-MW-PLAY",
-        "EV-MW-PLAY-B",
-        "EV-MW-PLAY-C",
-        "EV-MW-PLAY-D",
-        "EV-MW-PLAY-E",
-        "EV-REC-PLAY-01",
-        "EV-REC-PLAY-02"
+        "EV-PLAY06"
       ],
       "verification": [
-        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2ErrorSkipFenceTest --rerun-tasks --console=plain --no-scan"
       ],
-      "blocker": "GAP_TEST: sin asercion directa del contrato PLAY06.",
-      "next_action": "Falta una prueba directa de Wave2ErrorSkipFence; UsbHotplugResumePolicy solo clasifica codigos de error, no acredita la supresion del auto-skip.",
-      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
+      "blocker": null,
+      "next_action": "Aserción directa (10 métodos) del cercado de auto-skip; reabrir si un cambio toca el fence o su prueba.",
+      "reopen_reason": null
     },
     {
       "id": "PLAY07",
@@ -16067,21 +16062,21 @@
         "consumer": "player build (clase de test resuelta por la suite del módulo)",
         "consumer_kind": "MODULE_SUITE",
         "contract": "configuración Gradle del módulo player",
-        "assertion": "player unit tests: 1196 PASS",
+        "assertion": "player unit tests: 1206 PASS",
         "assertion_execution": "EXECUTED",
         "change": "solo adiciones posteriores (+103/-0)",
-        "evidence": "EV-INF-06: MODULE_SUITE + aserción [player unit tests: 1196 PASS]",
+        "evidence": "EV-INF-06: MODULE_SUITE + aserción [player unit tests: 1206 PASS]",
         "limitation": "",
         "consumer_detail": {
           "module": "player",
           "executed_tasks": [
             "player:testDebugUnitTest"
           ],
-          "executed_tests": 1196
+          "executed_tests": 1206
         },
         "assertion_detail": {
           "kind": "MODULE_SUITE",
-          "executed_tests": 1196,
+          "executed_tests": 1206,
           "tasks": [
             "player:testDebugUnitTest"
           ]
@@ -25592,7 +25587,7 @@
             "errors": 0
           },
           "player:testDebugUnitTest": {
-            "tests": 1196,
+            "tests": 1206,
             "failures": 0,
             "errors": 0
           },
@@ -25602,7 +25597,7 @@
             "errors": 0
           }
         },
-        "tests_passed": 7851,
+        "tests_passed": 7861,
         "tests_failed": 0,
         "skipped": 16,
         "assertion_modes": {
@@ -25647,10 +25642,10 @@
           },
           {
             "root": "player/build/test-results/testDebugUnitTest",
-            "tests": 130,
-            "oldest_xml_epoch": 1797212370,
-            "newest_source_epoch": 1797212118,
-            "xml_digest": "f9c979f5fc60bfde495b17872e67b8743287cfad79f05dfe3e972c5c4324cdd5",
+            "tests": 131,
+            "oldest_xml_epoch": 1797214295,
+            "newest_source_epoch": 1797214211,
+            "xml_digest": "47740b2d2a4c163677d1770bcf1122bec9399680d4a7f6a4170ecd9549e804d1",
             "fresh": true
           }
         ],
@@ -25663,7 +25658,7 @@
         "player/src/main/java/org/michimusic/player/MichiPlaybackService.kt"
       ],
       "unresolved": [],
-      "head": "18639a27caa613f7b3960c6a0020526e82156578",
+      "head": "89bfd8b3d0f8dad618916efe60694fe01d0c96e2",
       "replacements": {
         "app/src/main/java/org/michimusic/mobile/playback/SignalTruthRtpSessionLedger.kt": "El ledger RTP del Mega Wave duplica el contrato de remitente que ya implementa y consume SignalTruthRtpSenderReceipt (sesión, generación, ssrc, paquetes y TTL de 3 s), usado por SignalTruthMobileSheet y por el proyector. Su rama de ACK autenticado del receptor no tiene productor y no se acredita como ejercitada: el código quedó sin consumidor y una limpieza futura puede retirarlo. Se registra como reemplazo intencional documentado, no como comportamiento preservado en ejecución.",
         "app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistEditDialog.kt": "El diálogo UI9 monolítico fue reemplazado por RenamePlaylistDialog, DeletePlaylistDialog y RemoveTrackFromPlaylistDialog (las tres mutaciones que cubría), consumidos por PlaylistDetailScreen y asertados por la suite de diálogos; el composable original solo lo referencia su propio test, por lo que no se acredita como UI ejercitada."
