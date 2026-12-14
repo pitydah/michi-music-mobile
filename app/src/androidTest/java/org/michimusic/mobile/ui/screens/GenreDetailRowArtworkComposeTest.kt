@@ -160,8 +160,30 @@ class GenreDetailRowArtworkComposeTest {
         rule.waitUntil(30_000) {
             rule.onAllNodesWithTag("genre_detail").fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onNodeWithTag("genre_detail").performScrollToNode(hasTestTag(rowTag))
+        scrollDetailTo(rowTag)
         rule.waitForIdle()
+    }
+
+    /**
+     * Compose's lazy scroll can race an in-flight measure when the detail list is
+     * still settling after a real catalog load. Retry the same semantic action a
+     * bounded number of times after draining the frame; the assertion that follows
+     * still requires the exact lazy row to be composed and displayed.
+     */
+    private fun scrollDetailTo(rowTag: String) {
+        var last: RuntimeException? = null
+        repeat(3) {
+            try {
+                rule.onNodeWithTag("genre_detail").performScrollToNode(hasTestTag(rowTag))
+                return
+            } catch (failure: RuntimeException) {
+                last = failure
+                rule.waitForIdle()
+                rule.mainClock.advanceTimeByFrame()
+                rule.waitForIdle()
+            }
+        }
+        throw requireNotNull(last)
     }
 
     private fun rowTrack(id: String, title: String, coverId: String, filepath: String) = Track(
@@ -268,8 +290,7 @@ class GenreDetailRowArtworkComposeTest {
         assertTrue("Only visible rows decode artwork, composed=$composedBefore",
             composedBefore in 1..40)
 
-        rule.onNodeWithTag("genre_detail")
-            .performScrollToNode(hasTestTag("genre_track_long-119"))
+        scrollDetailTo("genre_track_long-119")
         rule.waitForIdle()
         rule.onNodeWithTag("genre_track_art_long-119", useUnmergedTree = true)
             .assertIsDisplayed()
