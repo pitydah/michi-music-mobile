@@ -1,6 +1,6 @@
 {
   "sprint": "SCI-R3",
-  "revision": 7,
+  "revision": 8,
   "branch": "fix/sci-r1-unified-playback-authority",
   "pr": 37,
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
@@ -165,7 +165,8 @@
       "weight_block": "SCI-12",
       "implementation": [
         "docs/development/super-cross-integration/SCI_R3_ADVERSARIAL_MATRIX.json",
-        "tools/sci_r3_seed_scenarios.py"
+        "tools/sci_r3_seed_scenarios.py",
+        "tools/sci_r3_scenario_audit.py"
       ],
       "evidence": [
         "EV-SCN-055",
