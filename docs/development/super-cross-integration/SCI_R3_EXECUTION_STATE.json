@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 3,
-  "updated_at": "2026-12-14T00:39:54+00:00",
+  "iteration": 4,
+  "updated_at": "2026-12-14T00:50:17+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "c9cf59bf309551c3d6992c2490a2df94516904f8",
+  "head": "23b45c2e62a1320ae037fafc97122cfd6b4d2d43",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "FB-01",
-  "last_result": "PROGRESS: FB-01,FB-02; opencode_exit=0",
+  "active_task": "FB-03",
+  "last_result": "PAUSED: child interrupted",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -22,9 +22,9 @@
   "blockers": [],
   "next_action": "Continuar con FB-03/FB-04 segun el contrato; no cerrar el sprint.",
   "gate": {
-    "verdict": "CONTINUE",
-    "code": 10,
-    "computed_at": "2026-12-14T00:39:54+00:00",
+    "verdict": "ERROR",
+    "code": 30,
+    "computed_at": "2026-12-14T00:50:17+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -37,7 +37,7 @@
     }
   },
   "next_task": "INF-05",
-  "gate_head": "c9cf59bf309551c3d6992c2490a2df94516904f8",
+  "gate_head": "23b45c2e62a1320ae037fafc97122cfd6b4d2d43",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
