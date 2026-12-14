@@ -3853,16 +3853,24 @@
       "id": "FMT09",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "SRC opt-in negociado en AudioSink dentro del bus local PCM16/24, recibo causal y revocación; R27.31, experimental; Android real pendiente",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2LocalFloatDspAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2OptionalPcmSrcAudioProcessor.kt",
+        "player/src/main/java/org/michimusic/player/MichiPlaybackService.kt"
+      ],
+      "evidence": [
+        "EV-FMT09-R1"
+      ],
+      "verification": [
+        "Wave2Fmt09SrcAudioSinkTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 6a8cd427; reabrir si cambia la negociacion SRC del sink o su autoridad."
     },
     {
       "id": "FMT10",

@@ -8,7 +8,7 @@ Active denominator: **170** criteria —
 TOUCH-38 and TOUCH-44 remain deferred and are listed separately; VIS-06 and
 VIS-08 are excluded because those alternatives were not selected.
 
-Status summary: IMPLEMENTED: 1 · PENDING: 13 · VERIFIED: 156.
+Status summary: IMPLEMENTED: 1 · PENDING: 12 · VERIFIED: 157.
 
 A criterion is `VERIFIED` only with a productive consumer, an executed test or
 audit recorded against an ancestor commit of HEAD, and no invalidating later
@@ -163,7 +163,7 @@ verification.
 | FMT06 | Corpus de referencia PCM consumido por el extractor AIFF de producción en runner JVM obligatorio del gate; 6 archivos y seek/PCM exactos; otros codecs solo referencia externa host (R27.33) | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2AiffPcm.kt<br>player/src/main/java/org/michimusic/player/wave2/MichiAiffCleanRoomExtractor.kt | POR VERIFICAR | POR VERIFICAR | EV-MW-DSP | VERIFIED | NO EJECUTADO | — |
 | FMT07 | Decodificador ALAC nativo integrado | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
 | FMT08 | Decodificador FLAC32 nativo y flush integrado | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
-| FMT09 | SRC opt-in negociado en AudioSink dentro del bus local PCM16/24, recibo causal y revocación; R27.31, experimental; Android real pendiente | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
+| FMT09 | SRC opt-in negociado en AudioSink dentro del bus local PCM16/24, recibo causal y revocación; R27.31, experimental; Android real pendiente | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2LocalFloatDspAudioProcessor.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2OptionalPcmSrcAudioProcessor.kt<br>player/src/main/java/org/michimusic/player/MichiPlaybackService.kt | POR VERIFICAR | POR VERIFICAR | EV-FMT09-R1 | VERIFIED | NO EJECUTADO | — |
 | FMT10 | Gapless de decoder conectado con trim único y transición real | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2NativeGaplessTrimmer.java<br>player/precision-sink/GenerateWave2PrecisionSink.java | POR VERIFICAR | POR VERIFICAR | EV-FMT10-R1 | VERIFIED | NO EJECUTADO | — |
 | LIB01 | Identidad track/sourceId inequívoca y resolución de cola (R17/R27.5) | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/LibraryProvider.kt<br>player/src/main/java/org/michimusic/player/UI9QueueIdentity.kt | POR VERIFICAR | POR VERIFICAR | EV-MW-LIB | VERIFIED | NO EJECUTADO | — |
 | LIB02 | CUE virtual separado de historial/persistencia (R7/R8) | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/wave2/Wave2CueSessionReceipt.kt<br>player/src/main/java/org/michimusic/player/wave2/Wave2CuePersistencePolicy.kt | POR VERIFICAR | POR VERIFICAR | EV-MW-LIB | VERIFIED | NO EJECUTADO | — |
