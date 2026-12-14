@@ -777,16 +777,25 @@
       "id": "TOUCH-12",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Evitar cancelación injustificada al cambiar escala; respetar modo de ajuste.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/screens/PlaylistVisualEditor.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistFramePointerInput.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistFrameGesture.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH-12-R1"
+      ],
+      "verification": [
+        "UI9PlaylistFrameComposeTest",
+        "UI9PlaylistFrameGestureTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 8ad83c1; reabrir si cambia la identidad del gesto de encuadre o el modo Ajustar."
     },
     {
       "id": "TOUCH-13",

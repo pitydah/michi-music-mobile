@@ -8,7 +8,7 @@ Active denominator: **170** criteria —
 TOUCH-38 and TOUCH-44 remain deferred and are listed separately; VIS-06 and
 VIS-08 are excluded because those alternatives were not selected.
 
-Status summary: IMPLEMENTED: 1 · PENDING: 10 · VERIFIED: 159.
+Status summary: IMPLEMENTED: 1 · PENDING: 9 · VERIFIED: 160.
 
 A criterion is `VERIFIED` only with a productive consumer, an executed test or
 audit recorded against an ancestor commit of HEAD, and no invalidating later
@@ -28,7 +28,7 @@ verification.
 | TOUCH-09 | Validar diagonal real en deck, no pasar siempre delta Y=0. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9DeckGesture.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/MichiVinylCrate.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-01-14 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-10 | Verificar hitboxes de cartas traseras y consumo Initial. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9DeckContactGate.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesturePolicy.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-01-14 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-11 | Aislar drag de encuadre de playlist del scroll padre. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9DeckContactGate.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesture.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-01-14 | VERIFIED | NO EJECUTADO | — |
-| TOUCH-12 | Evitar cancelación injustificada al cambiar escala; respetar modo de ajuste. | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
+| TOUCH-12 | Evitar cancelación injustificada al cambiar escala; respetar modo de ajuste. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/screens/PlaylistVisualEditor.kt<br>app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistFramePointerInput.kt<br>app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistFrameGesture.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-12-R1 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-13 | Evitar consumo de gestos durante settling de VinylCrate/CardDeck. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9DeckPointerInput.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/UI9GestureLifetime.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-01-14 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-14 | Ampliar pruebas físicas simuladas y conteo de callbacks, no solo performClick. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9GestureLifetime.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/UI9GestureAuthority.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-01-14 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-15 | Play/Pause rápido: intención ordenada y estado confirmado. | POR AUDITAR | ANEXO SCI-R3 | player/src/main/java/org/michimusic/player/UI9LocalControlPolicy.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-15-24<br>EV-AUTH-RECOVERY-B<br>EV-AUTH-RECOVERY-C<br>EV-TOUCH-15-24-B<br>EV-AUTH-RECOVERY-D<br>EV-REC-TOUCH-15-24-01<br>EV-REC-TOUCH-15-24-02<br>EV-REC-TOUCH-15-03 | VERIFIED | NO EJECUTADO | — |
