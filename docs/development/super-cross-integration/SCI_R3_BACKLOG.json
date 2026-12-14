@@ -1736,16 +1736,28 @@
       "id": "TOUCH-54",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Comprobar correspondencia audio/metadatos/caratula e historial.",
       "weight_block": "SCI-11",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "core/src/main/java/org/michimusic/core/metadata/MetadataArtworkReplacementPreview.kt",
+        "core/src/main/java/org/michimusic/core/metadata/MetadataArtworkEvidence.kt",
+        "core/src/main/java/org/michimusic/core/metadata/MetadataDraftHistory.kt",
+        "core/src/main/java/org/michimusic/core/metadata/MetadataVerifiedReceiptGate.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH54-R1"
+      ],
+      "verification": [
+        "MetadataArtworkReplacementPreviewTest",
+        "MetadataArtworkEvidenceTest",
+        "MetadataDraftHistoryTest",
+        "MetadataVerifiedReceiptGateTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 8de99890; reabrir si cambia la correspondencia artwork/audio o el historial."
     },
     {
       "id": "TOUCH-55",

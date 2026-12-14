@@ -8,7 +8,7 @@ Active denominator: **170** criteria —
 TOUCH-38 and TOUCH-44 remain deferred and are listed separately; VIS-06 and
 VIS-08 are excluded because those alternatives were not selected.
 
-Status summary: IMPLEMENTED: 1 · PENDING: 12 · VERIFIED: 157.
+Status summary: IMPLEMENTED: 1 · PENDING: 11 · VERIFIED: 158.
 
 A criterion is `VERIFIED` only with a productive consumer, an executed test or
 audit recorded against an ancestor commit of HEAD, and no invalidating later
@@ -68,7 +68,7 @@ verification.
 | TOUCH-51 | Capturar identidad exacta de fila desde down hasta up. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesture.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-52 | Invalidar gesto cuando fila cambia bajo el dedo. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesturePolicy.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/UI9GestureLifetime.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-53 | Generación de intención más reciente vence; obsoletas no publican. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9PressLedger.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
-| TOUCH-54 | Comprobar correspondencia audio/metadatos/caratula e historial. | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
+| TOUCH-54 | Comprobar correspondencia audio/metadatos/caratula e historial. | POR AUDITAR | ANEXO SCI-R3 | core/src/main/java/org/michimusic/core/metadata/MetadataArtworkReplacementPreview.kt<br>core/src/main/java/org/michimusic/core/metadata/MetadataArtworkEvidence.kt<br>core/src/main/java/org/michimusic/core/metadata/MetadataDraftHistory.kt<br>core/src/main/java/org/michimusic/core/metadata/MetadataVerifiedReceiptGate.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH54-R1 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-55 | Scroll no reproduce accidentalmente. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesture.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-56 | Multitouch y acciones simultáneas con política explícita. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesturePolicy.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-57 | Auditar hitboxes, superposición y controles hijos. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9RowGesturePolicy.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
