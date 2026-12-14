@@ -1,6 +1,6 @@
 {
   "sprint": "SCI-R3",
-  "revision": 2,
+  "revision": 3,
   "branch": "fix/sci-r1-unified-playback-authority",
   "pr": 37,
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
@@ -61,24 +61,29 @@
       "id": "INF-01",
       "kind": "infrastructure",
       "priority": "P0",
-      "status": "REOPENED",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 3,
+      "attempts": 4,
       "contract": "Persistir mandato, backlog, estado, evidencia y checkpoint reanudables.",
       "weight_block": "SCI-12",
       "implementation": [
-        "docs/development/super-cross-integration/SCI_R3_MASTER_MANDATE.md"
+        "docs/development/super-cross-integration/SCI_R3_MASTER_MANDATE.md",
+        "tools/sci_r3_state_check.py",
+        "tools/tests/test_sci_r3_state_check.py"
       ],
       "evidence": [
+        "EV-INF-01-F",
+        "EV-INF-01-E",
         "EV-INF-01",
         "EV-INF-01-C"
       ],
       "verification": [
-        "persistent mandate, backlog, evidence and checkpoint created and inspected"
+        "python3 tools/sci_r3_state_check.py",
+        "python3 -m unittest tools/tests/test_sci_r3_state_check.py"
       ],
       "blocker": null,
-      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
-      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
+      "next_action": "Reanudacion verificada en 6668aec1; reabrir solo si otra modificacion toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "INF-02",

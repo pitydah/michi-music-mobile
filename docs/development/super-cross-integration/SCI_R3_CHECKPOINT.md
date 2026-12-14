@@ -1,17 +1,17 @@
 # SCI-R3 checkpoint
 
-- Updated: 2026-12-14T00:29:31+00:00
-- HEAD (gate snapshot): `b53a7aa16595a0fdc7812c63752e15394608db3a`
+- Updated: 2026-12-14T00:30:40+00:00
+- HEAD (gate snapshot): `6668aec1a810d0d133c1e00cf6b2caf2ba448e64`
 - Branch: `fix/sci-r1-unified-playback-authority`
 - Gate: **CONTINUE** (10)
-- Active batch: FB-01 / FB-02 (closed)
+- Active batch: INF-01 (closed)
 - Criteria open: 45/170
-- Open P0: 4 (INF-01, INF-05, INF-06, INF-07)
+- Open P0: 3 (INF-05, INF-06, INF-07)
 - Scenarios open: 5/120
 - Adaptations classified: 119
-- Evidence records: 107
-- Last result: FB-01 y FB-02 cerrados en `b53a7aa1` con reproduccion pre-fix (FAIL) y PASS post-fix; 33 tareas re-evidenciadas.
-- Next: INF-01 (prueba real de persistencia), luego FB-03.
+- Evidence records: 109
+- Last result: FB-01/FB-02 cerrados en `b53a7aa1`; INF-01 re-verificado en `6668aec1` con `tools/sci_r3_state_check.py` y 7 tests.
+- Next: FB-03 (SensitivePlayOutcome.Dispatched y resolucion unica).
 
 Derived projection of the backlog and the gate, not a second plan.
 Resume with the mandate and the terminal gate.

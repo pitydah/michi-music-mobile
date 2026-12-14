@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 3,
-  "updated_at": "2026-12-14T00:29:31+00:00",
+  "iteration": 4,
+  "updated_at": "2026-12-14T00:30:40+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "b53a7aa16595a0fdc7812c63752e15394608db3a",
+  "head": "6668aec1a810d0d133c1e00cf6b2caf2ba448e64",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "FB-01/FB-02",
-  "last_result": "FB-01 y FB-02 cerrados en b53a7aa1 con reproduccion pre-fix (FAIL) y PASS post-fix; 33 tareas re-evidenciadas tras el cambio de rutas; gate CONTINUE.",
+  "active_task": "INF-01",
+  "last_result": "INF-01 re-verificado en 6668aec1 con prueba real de reanudacion (tools/sci_r3_state_check.py + 7 tests); FB-01/FB-02 cerrados en b53a7aa1 con reproduccion y PASS; 33 tareas re-evidenciadas.",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -20,24 +20,24 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "Re-registrar la prueba real de persistencia de INF-01 en el HEAD vigente y continuar con FB-03; sin reiniciar el plan ni abrir otro sprint.",
+  "next_action": "Continuar con FB-03 (SensitivePlayOutcome.Dispatched y resolucion exactamente una vez).",
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T00:29:31+00:00",
+    "computed_at": "2026-12-14T00:30:40+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
       "criteria_open": 45,
-      "open_p0": 4,
+      "open_p0": 3,
       "scenarios": 120,
       "scenarios_open": 5,
       "adaptations_classified": 119,
-      "evidence_records": 107
+      "evidence_records": 109
     }
   },
-  "next_task": "INF-01",
-  "gate_head": "b53a7aa16595a0fdc7812c63752e15394608db3a",
+  "next_task": "FB-03",
+  "gate_head": "6668aec1a810d0d133c1e00cf6b2caf2ba448e64",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {}
