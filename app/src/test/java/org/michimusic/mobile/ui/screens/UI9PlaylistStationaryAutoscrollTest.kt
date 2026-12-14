@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -58,7 +60,12 @@ class UI9PlaylistStationaryAutoscrollTest {
      * Long-presses row 0, moves once to [yFraction] and then holds without any
      * further pointer event for [holdMs] of test time.
      */
-    private fun dragAndHold(yFraction: Float, holdMs: Long, cancel: Boolean = false): Triple<String, Int, Int>? {
+    private fun dragAndHold(
+        yFraction: Float,
+        holdMs: Long,
+        cancel: Boolean = false,
+        beforeRelease: () -> Unit = {},
+    ): Triple<String, Int, Int>? {
         val before = moves.size
         val list = compose.onNodeWithTag("playlist_detail_track_list")
         list.performTouchInput {
@@ -68,6 +75,7 @@ class UI9PlaylistStationaryAutoscrollTest {
         compose.mainClock.advanceTimeBy(750L)
         list.performTouchInput { moveTo(Offset(width * .35f, height * yFraction)) }
         compose.mainClock.advanceTimeBy(holdMs)
+        beforeRelease()
         list.performTouchInput { if (cancel) cancel() else up() }
         compose.mainClock.advanceTimeBy(250L)
         return if (moves.size == before + 1) moves.last() else null
@@ -132,6 +140,67 @@ class UI9PlaylistStationaryAutoscrollTest {
             assertEquals("stationary-0", hold?.first)
             assertEquals(0, hold?.second)
             assertEquals(tracks.lastIndex, hold?.third)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun releaseDoesNotAdvanceAnExtraAutoscrollTick() {
+        setUpList()
+        compose.mainClock.autoAdvance = false
+        try {
+            // The hold only projects one row per 12 ticks (~192 ms). With the
+            // productive 16 ms cadence, 160 ms and 176 ms straddle that boundary.
+            val justBeforeBoundary = dragAndHold(yFraction = 0.99f, holdMs = 160L)
+            val justAfterBoundary = dragAndHold(yFraction = 0.99f, holdMs = 176L)
+            val releaseOnly = dragAndHold(yFraction = 0.99f, holdMs = 0L)
+
+            assertEquals(releaseOnly?.third, justBeforeBoundary?.third)
+            assertEquals(
+                "release must commit the target the hold already reached, not one tick later",
+                requireNotNull(justBeforeBoundary?.third) + 1,
+                justAfterBoundary?.third,
+            )
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun theRowAReleaseWillCommitIsShownWhenTheHoldOutrunsTheViewport() {
+        setUpList()
+        compose.mainClock.autoAdvance = false
+        try {
+            var shown = ""
+            val committed = dragAndHold(yFraction = 0.99f, holdMs = 1_800L, beforeRelease = {
+                val nodes = compose.onAllNodesWithTag("playlist_detail_drop_destination")
+                    .fetchSemanticsNodes()
+                assertEquals(1, nodes.size)
+                shown = nodes.single().config[SemanticsProperties.Text].joinToString("")
+            })
+
+            assertTrue("unexpected label: $shown", shown.startsWith("Soltar en: Track "))
+            val shownIndex = shown.removePrefix("Soltar en: Track ").toInt()
+            assertEquals(shownIndex, committed?.third)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun aComposedDestinationDoesNotShowThePinnedLabel() {
+        setUpList()
+        compose.mainClock.autoAdvance = false
+        try {
+            var labels = -1
+            val committed = dragAndHold(yFraction = 0.99f, holdMs = 0L, beforeRelease = {
+                labels = compose.onAllNodesWithTag("playlist_detail_drop_destination")
+                    .fetchSemanticsNodes().size
+            })
+
+            assertEquals(0, labels)
+            assertTrue(requireNotNull(committed).third in tracks.indices)
         } finally {
             compose.mainClock.autoAdvance = true
         }

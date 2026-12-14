@@ -732,89 +732,114 @@ private fun PlaylistTracksListLegacy(
         startAutoscrollIfNeeded()
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxSize().testTag("playlist_detail_track_list"),
-        verticalArrangement = Arrangement.spacedBy(playlistTrackLayout(density).gapDp.dp),
-    ) {
-        if (headerContent != null) {
-            item(key = "playlist_detail_chrome") {
-                headerContent()
-            }
-        }
-        itemsIndexed(tracks, key = { index, _ -> rowKeys[index] }) { index, track ->
-            val rowKey = rowKeys[index]
-            val draggingThis = activeId == track.id
-            val dragModifier = if (moveEnabled && tracks.size > 1 && uniqueVisibleIds) {
-                Modifier.pointerInput(track.id, visibleIds) {
-                    detectDragGesturesAfterLongPress(
-                        onDragStart = {
-                            if (activeId == null) {
-                                activeId = track.id
-                                fromIndex = index
-                                targetIndex = index
-                                verticalShift = 0f
-                                val info = listState.layoutInfo.visibleItemsInfo
-                                    .firstOrNull { it.key == rowKey }
-                                dragStartCenter = info?.let { it.offset + it.size / 2f } ?: 0f
-                                dragViewportY = dragStartCenter
-                            }
-                        },
-                        onDrag = { change, amount ->
-                            if (activeId != track.id) return@detectDragGesturesAfterLongPress
-                            change.consume()
-                            verticalShift += amount.y
-                            val rowInfo = listState.layoutInfo.visibleItemsInfo
-                                .firstOrNull { it.key == rowKey }
-                            dragViewportY = rowInfo?.let { it.offset + change.position.y }
-                                ?: (dragViewportY + amount.y)
-                            updateDragTarget()
-                        },
-                        onDragEnd = {
-                            // Recalculate with the ticks already observed, but never
-                            // start a new autoscroll on release: the committed target
-                            // must be the one the drop highlight last showed.
-                            recomputeDragTarget()
-                            val origin = fromIndex
-                            val destination = targetIndex
-                            val id = activeId
-                            resetDrag()
-                            if (id == track.id && origin in tracks.indices &&
-                                destination in tracks.indices && origin != destination
-                            ) onReorder(id, origin, destination, visibleIds)
-                        },
-                        onDragCancel = { resetDrag() },
-                    )
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize().testTag("playlist_detail_track_list"),
+            verticalArrangement = Arrangement.spacedBy(playlistTrackLayout(density).gapDp.dp),
+        ) {
+            if (headerContent != null) {
+                item(key = "playlist_detail_chrome") {
+                    headerContent()
                 }
-            } else Modifier
-            PlaylistTrackRow(
-                track,
-                density = density,
-                isObservedActive = track.id == activeTrackId,
-                isObservedPlaying = track.id == activeTrackId && activeTrackPlaying,
-                removeEnabled = removeEnabled,
-                moveEnabled = moveEnabled,
-                canMoveUp = index > 0,
-                canMoveDown = index < tracks.lastIndex,
-                onRemoveClick = { onRemoveClick(track) },
-                onClick = { if (activeId == null) onTrackClick(track) },
-                onMoveUp = { onMoveUp(track) },
-                onMoveDown = { onMoveDown(track) },
-                semanticScrollMemory = semanticScrollMemory,
-                semanticOrder = visibleIds,
-                dragModifier = dragModifier
-                    .graphicsLayer {
-                        scaleX = if (draggingThis) 1.018f else 1f
-                        scaleY = if (draggingThis) 1.018f else 1f
-                        alpha = if (draggingThis) 0.97f else 1f
-                        shadowElevation = if (draggingThis) 12.dp.toPx() else 0f
-                        shape = RoundedCornerShape(16.dp)
+            }
+            itemsIndexed(tracks, key = { index, _ -> rowKeys[index] }) { index, track ->
+                val rowKey = rowKeys[index]
+                val draggingThis = activeId == track.id
+                val dragModifier = if (moveEnabled && tracks.size > 1 && uniqueVisibleIds) {
+                    Modifier.pointerInput(track.id, visibleIds) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = {
+                                if (activeId == null) {
+                                    activeId = track.id
+                                    fromIndex = index
+                                    targetIndex = index
+                                    verticalShift = 0f
+                                    val info = listState.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { it.key == rowKey }
+                                    dragStartCenter = info?.let { it.offset + it.size / 2f } ?: 0f
+                                    dragViewportY = dragStartCenter
+                                }
+                            },
+                            onDrag = { change, amount ->
+                                if (activeId != track.id) return@detectDragGesturesAfterLongPress
+                                change.consume()
+                                verticalShift += amount.y
+                                val rowInfo = listState.layoutInfo.visibleItemsInfo
+                                    .firstOrNull { it.key == rowKey }
+                                dragViewportY = rowInfo?.let { it.offset + change.position.y }
+                                    ?: (dragViewportY + amount.y)
+                                updateDragTarget()
+                            },
+                            onDragEnd = {
+                                updateDragTarget()
+                                val origin = fromIndex
+                                val destination = targetIndex
+                                val id = activeId
+                                resetDrag()
+                                if (id == track.id && origin in tracks.indices &&
+                                    destination in tracks.indices && origin != destination
+                                ) onReorder(id, origin, destination, visibleIds)
+                            },
+                            onDragCancel = { resetDrag() },
+                        )
                     }
-                    .zIndex(if (draggingThis) 2f else 0f),
-                dropTarget = activeId != null && targetIndex == index && !draggingThis,
+                } else Modifier
+                PlaylistTrackRow(
+                    track,
+                    density = density,
+                    isObservedActive = track.id == activeTrackId,
+                    isObservedPlaying = track.id == activeTrackId && activeTrackPlaying,
+                    removeEnabled = removeEnabled,
+                    moveEnabled = moveEnabled,
+                    canMoveUp = index > 0,
+                    canMoveDown = index < tracks.lastIndex,
+                    onRemoveClick = { onRemoveClick(track) },
+                    onClick = { if (activeId == null) onTrackClick(track) },
+                    onMoveUp = { onMoveUp(track) },
+                    onMoveDown = { onMoveDown(track) },
+                    semanticScrollMemory = semanticScrollMemory,
+                    semanticOrder = visibleIds,
+                    dragModifier = dragModifier
+                        .graphicsLayer {
+                            scaleX = if (draggingThis) 1.018f else 1f
+                            scaleY = if (draggingThis) 1.018f else 1f
+                            alpha = if (draggingThis) 0.97f else 1f
+                            shadowElevation = if (draggingThis) 12.dp.toPx() else 0f
+                            shape = RoundedCornerShape(16.dp)
+                        }
+                        .zIndex(if (draggingThis) 2f else 0f),
+                    dropTarget = activeId != null && targetIndex == index && !draggingThis,
+                )
+            }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+
+        val composedTrackIndices = listState.layoutInfo.visibleItemsInfo
+            .filter { it.key != "playlist_detail_chrome" }
+            .map { it.index - headerItemCount }
+            .toSet()
+        val shownDestination = targetIndex.takeIf {
+            activeId != null && it in tracks.indices && it !in composedTrackIndices
+        }
+        if (shownDestination != null) {
+            // The projected hold can outrun the composed rows: show the row a
+            // release will actually commit instead of an invisible target.
+            Text(
+                text = "Soltar en: ${tracks[shownDestination].title}",
+                color = PureWhite,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 8.dp)
+                    .background(AeroGraphite, RoundedCornerShape(12.dp))
+                    .border(0.65.dp, GlassBorderLow, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("playlist_detail_drop_destination"),
             )
         }
-        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 

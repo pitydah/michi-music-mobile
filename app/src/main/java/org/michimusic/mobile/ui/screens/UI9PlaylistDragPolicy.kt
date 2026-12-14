@@ -3,6 +3,15 @@ package org.michimusic.mobile.ui.screens
 import org.michimusic.core.models.Track
 import kotlin.math.abs
 
+/**
+ * Historical UI9 drag helpers.
+ *
+ * UNREFERENCED by production: PlaylistDetailScreen#PlaylistTracksListLegacy
+ * computes its drag geometry inline for the productive reorder path. Nothing
+ * under app/src/main calls these functions, so UI9PlaylistDragPolicyTest is not
+ * evidence for the productive drag and must not be cited as TOUCH-02 proof.
+ */
+
 internal data class UI9PlaylistRowIdentity(val key: String, val id: String, val sourceId: String,
     val origin: String, val uri: String, val size: Long = 0L, val digest: String = "",
     val revision: Long? = null)
