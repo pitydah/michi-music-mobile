@@ -1333,12 +1333,16 @@ class PlaybackSessionManagerTest {
         }
         var result = false
         manager.handoffTo(PlaybackEndpoint.LocalPhone) { success, _ -> result = success }
-        testDispatcher.scheduler.advanceUntilIdle()
+        // Before the terminal arrives the message must state the real pending
+        // transaction; after the bounded wait it must resolve, never stay pending.
+        testDispatcher.scheduler.runCurrent()
         assertTrue(result)
         assertTrue(manager.sessionState.value.statusMessage?.contains("recuperación sensible pendiente") == true)
         assertTrue(manager.sessionState.value.statusMessage?.contains("tx 7") == true)
         verify(exactly = 0) { controller.play() }
         verify(exactly = 1) { controller.resumePreparedHandoffResult(any()) }
+        testDispatcher.scheduler.advanceUntilIdle()
+        assertTrue(manager.sessionState.value.statusMessage?.contains("sin resultado verificable") == true)
     }
 
     @Test

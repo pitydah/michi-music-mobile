@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.michimusic.core.models.DiscoveredPeer
 import org.michimusic.core.models.SyncConnectionState
 import org.michimusic.core.models.Track
@@ -199,6 +200,15 @@ class PlaybackSessionManager(
 
     private companion object {
         const val REMOTE_SEEK_COALESCE_MS = 120L
+
+        /**
+         * An awaited sensitive-recovery terminal must never leave an indefinite
+         * "pendiente" message. The bound is generous on purpose: a recovery that
+         * legitimately takes longer is reported as unverifiable rather than being
+         * turned into a false claim, and a lost registry entry or a recreated
+         * service still resolves immediately as UNKNOWN.
+         */
+        const val HANDOFF_RECOVERY_TERMINAL_TIMEOUT_MS = 60_000L
     }
 
     fun nextSessionEpoch(): Long {
@@ -1571,9 +1581,18 @@ class PlaybackSessionManager(
                         }
                     }
                     if (transactionId != null) {
+                        val generation = resume.selectionGeneration
                         scope.launch {
-                            val terminal = audioController?.awaitHandoffRecoveryTerminal(transactionId)
-                                ?: org.michimusic.player.HandoffRecoveryState.UNKNOWN
+                            // A lost, expired or interrupted await must retire the pending
+                            // message; silence is not a terminal and not a certification.
+                            val terminal = try {
+                                withTimeoutOrNull(HANDOFF_RECOVERY_TERMINAL_TIMEOUT_MS) {
+                                    audioController?.awaitHandoffRecoveryTerminal(transactionId)
+                                } ?: org.michimusic.player.HandoffRecoveryState.UNKNOWN
+                            } catch (cancelled: CancellationException) {
+                                retireIfOwned("Recuperación sensible interrumpida; reproducción no certificada")
+                                throw cancelled
+                            }
                             if (terminal == org.michimusic.player.HandoffRecoveryState.UNKNOWN) {
                                 // No verifiable terminal (registry expired or the service was
                                 // recreated). Resolve the pending message instead of claiming.
@@ -1586,6 +1605,13 @@ class PlaybackSessionManager(
                                     audioController?.isSelectionCurrent(awaited.selectionGeneration ?: -1L) == true)) {
                                 retireIfOwned("Selección sustituida; recuperación sensible no certificada")
                                 return@launch
+                            }
+                            // Only the owning selection may be opened, and only by a
+                            // Play the transaction really dispatched: a rejected,
+                            // revoked, cancelled or failed recovery is not a resume.
+                            if (generation != null &&
+                                terminal == org.michimusic.player.HandoffRecoveryState.DISPATCHED) {
+                                audioController?.onHandoffRecoveryDispatched(generation)
                             }
                             val suffix = when (terminal) {
                                 org.michimusic.player.HandoffRecoveryState.DISPATCHED ->
@@ -1600,8 +1626,9 @@ class PlaybackSessionManager(
                                     "Recuperación sensible rechazada; no se reprodujo"
                                 org.michimusic.player.HandoffRecoveryState.UNKNOWN -> return@launch
                             }
-                            _sessionState.value = _sessionState.value.copy(
-                                statusMessage = "tx $transactionId · $suffix")
+                            // Owned write: never clobber a newer status that no longer
+                            // belongs to this pending transaction.
+                            retireIfOwned("tx $transactionId · $suffix")
                         }
                     }
                     return@launch

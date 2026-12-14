@@ -343,6 +343,7 @@ class PlayerController(
     private var manualStallRetryInProgress = false
     private val manualStallCancellationGeneration = AtomicLong(0L)
     internal val sensitiveRecoveryTransactions = SensitiveRecoveryTransactions()
+    private val sensitiveRecoveryLifecycle = SensitiveRecoveryLifecycle(sensitiveRecoveryTransactions)
 
     init {
         player.addListener(object : Player.Listener {
@@ -2092,6 +2093,7 @@ class PlayerController(
         controllerScope.launch(Dispatchers.Main.immediate) {
             var replacement: org.michimusic.player.wave2.Wave2UsbLabEntry? = null
             var committed = false
+            var dispatchedPlay = false
             var terminal: SensitiveRecoveryTerminal? = null
             var failure: Throwable? = null
             try {
@@ -2106,7 +2108,8 @@ class PlayerController(
                 // Clear only this in-flight latch, never the underlying route/gesture gate.
                 usbResumeInProgress = false
                 val dispatched = onAuthorizedSensitivePlayResult(origin)
-                committed = dispatched == SensitivePlayOutcome.Dispatched && isUsbUiEntryCurrent(fresh)
+                dispatchedPlay = dispatched == SensitivePlayOutcome.Dispatched
+                committed = dispatchedPlay && isUsbUiEntryCurrent(fresh)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 terminal = SensitiveRecoveryTerminal.Cancelled(transaction)
                 throw cancelled
@@ -2114,20 +2117,20 @@ class PlayerController(
                 failure = error
                 Log.w(TAG, "USB resume transaction rejected", error)
             } finally {
-                if (!committed && !controllerReleased) {
-                    replacement?.let { cancelUsbFromUi(it) }
-                }
-                val outcome = terminal ?: when {
-                    committed -> SensitiveRecoveryTerminal.Dispatched(transaction)
-                    controllerReleased -> SensitiveRecoveryTerminal.Revoked(transaction)
-                    replacement == null -> SensitiveRecoveryTerminal.Rejected(
-                        transaction, SensitiveRecoveryTerminal.Reason.PREPARE_FAILED)
-                    failure != null -> SensitiveRecoveryTerminal.Failed(transaction, failure)
-                    else -> SensitiveRecoveryTerminal.Rejected(
-                        transaction, SensitiveRecoveryTerminal.Reason.AUTHORITY_LOST)
-                }
-                sensitiveRecoveryTransactions.resolve(transaction, outcome)
-                usbResumeInProgress = false
+                sensitiveRecoveryLifecycle.settle(
+                    transactionId = transaction,
+                    explicit = terminal,
+                    inputs = SensitiveRecoveryLifecycle.Inputs(
+                        dispatched = dispatchedPlay,
+                        released = controllerReleased,
+                        prepared = replacement != null,
+                        failure = failure,
+                    ),
+                    onSettled = { usbResumeInProgress = false },
+                    cleanup = {
+                        if (!committed && !controllerReleased) replacement?.let { cancelUsbFromUi(it) }
+                    },
+                )
             }
         }
         return transaction

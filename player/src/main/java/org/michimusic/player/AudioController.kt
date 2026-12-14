@@ -955,6 +955,17 @@ class AudioController(
         }
     }
 
+    /**
+     * A handoff recovery that really dispatched its Play completes the fence of
+     * the exact selection that owns it, so later local Play/resume calls are not
+     * blocked by a fence whose transaction already succeeded. Only this explicit
+     * call opens it: a rejected, revoked, cancelled or failed recovery is not
+     * permission to resume, and [UI9ResumeFence.complete] ignores stale tickets.
+     */
+    fun onHandoffRecoveryDispatched(generation: Long) {
+        resumeFence.complete(generation)
+    }
+
     /** Main-thread only; a prepared transfer is not a general Play permission. */
     fun resumePreparedHandoffResult(authorityCurrent: () -> Boolean): HandoffResumeResult {
         val token = preparedHandoffToken ?: return HandoffResumeResult(false, false, false, null)
