@@ -8,7 +8,7 @@ Active denominator: **170** criteria —
 TOUCH-38 and TOUCH-44 remain deferred and are listed separately; VIS-06 and
 VIS-08 are excluded because those alternatives were not selected.
 
-Status summary: PENDING: 42 · REOPENED: 2 · VERIFIED: 126.
+Status summary: PENDING: 41 · REOPENED: 2 · VERIFIED: 127.
 
 A criterion is `VERIFIED` only with a productive consumer, an executed test or
 audit recorded against an ancestor commit of HEAD, and no invalidating later
@@ -77,7 +77,7 @@ verification.
 | TOUCH-60 | Cancelar interacciones obsoletas al salir de pantalla. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9GestureLifetime.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-61 | Apertura de menú idempotente por gesto. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9MenuLease.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-62 | Seeker extremo, RTL, duración desconocida y cancelación. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9KeyboardSeekPolicy.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/SeekPresentationPolicy.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
-| TOUCH-63 | Compatibilidad con back predictivo y gestos de sistema. | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
+| TOUCH-63 | Compatibilidad con back predictivo y gestos de sistema. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/navigation/UI9NavigationAuthority.kt<br>app/src/main/java/org/michimusic/mobile/navigation/UI9NavigationGuard.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/UI9GestureLifetime.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-63 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-64 | Operación con una mano sin rediseño de Aero. | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
 | TOUCH-65 | Adaptación 320dp/tablet/landscape, hitboxes >=48dp. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9AdaptiveTouchLayout.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-66 | Rendimiento con biblioteca grande, sin escaneo extra. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/screens/AlbumsScreen.kt<br>app/src/main/java/org/michimusic/mobile/screens/AlbumsViewModel.kt<br>data/src/main/java/org/michimusic/data/repository/LocalMediaRepository.kt | POR VERIFICAR | POR VERIFICAR | EV-SCN-117 | VERIFIED | NO EJECUTADO | — |
