@@ -8,7 +8,7 @@ Active denominator: **170** criteria —
 TOUCH-38 and TOUCH-44 remain deferred and are listed separately; VIS-06 and
 VIS-08 are excluded because those alternatives were not selected.
 
-Status summary: PENDING: 43 · REOPENED: 2 · VERIFIED: 125.
+Status summary: PENDING: 42 · REOPENED: 2 · VERIFIED: 126.
 
 A criterion is `VERIFIED` only with a productive consumer, an executed test or
 audit recorded against an ancestor commit of HEAD, and no invalidating later
@@ -80,7 +80,7 @@ verification.
 | TOUCH-63 | Compatibilidad con back predictivo y gestos de sistema. | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
 | TOUCH-64 | Operación con una mano sin rediseño de Aero. | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
 | TOUCH-65 | Adaptación 320dp/tablet/landscape, hitboxes >=48dp. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9AdaptiveTouchLayout.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
-| TOUCH-66 | Rendimiento con biblioteca grande, sin escaneo extra. | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
+| TOUCH-66 | Rendimiento con biblioteca grande, sin escaneo extra. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/screens/AlbumsScreen.kt<br>app/src/main/java/org/michimusic/mobile/screens/AlbumsViewModel.kt<br>data/src/main/java/org/michimusic/data/repository/LocalMediaRepository.kt | POR VERIFICAR | POR VERIFICAR | EV-SCN-117 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-67 | Feedback visual coherente de press/release/cancel. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/UI9PressFeedback.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/UI9PressLedger.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-68 | TalkBack, Switch Access y teclado, acciones semánticas equivalentes. | POR AUDITAR | ANEXO SCI-R3 | app/src/main/java/org/michimusic/mobile/ui/components/AeroSeekerTrack.kt<br>app/src/main/java/org/michimusic/mobile/ui/components/UI9KeyboardSeekPolicy.kt | POR VERIFICAR | POR VERIFICAR | EV-TOUCH-39-70 | VERIFIED | NO EJECUTADO | — |
 | TOUCH-69 | Feedback háptico configurable y estado pendiente/confirmado/rechazado. | POR AUDITAR | ANEXO SCI-R3 | POR LOCALIZAR | POR VERIFICAR | POR VERIFICAR | — | UNVERIFIED | NO EJECUTADO | — |
