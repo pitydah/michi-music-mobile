@@ -244,18 +244,19 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          # Run the motion-canvas test first, on a fresh device. It collects
-          # software-rendered frames while the Compose clock is frozen; after a
-          # long suite the emulator graphics process can die and UTP records an
-          # empty failure. Both invocations must pass: the class is excluded from
-          # the second run so every other test still executes exactly once.
+          # Run the motion-canvas tests first, on a fresh device. They collect
+          # software-rendered frames/pixels while the Compose clock is frozen;
+          # after a long suite the emulator graphics process can die and UTP
+          # records a device-offline failure. Both invocations must pass: the
+          # classes are excluded from the second run so every other test still
+          # executes exactly once.
           # The emulator runner writes this script line by line; shell line
           # continuations are not preserved, so each Gradle invocation must be
           # a single physical line.
           script: |
             python3 -c "import shutil; [shutil.rmtree(p, ignore_errors=True) for p in ('app/build/reports/androidTests/connected','app/build/outputs/androidTest-results/connected')]"
-            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMotionComposeTest ; status=$?; mkdir -p app/build/reports/androidTests/connected-aero app/build/outputs/androidTest-results/connected-aero ; cp -a app/build/reports/androidTests/connected/. app/build/reports/androidTests/connected-aero/ 2>/dev/null || true ; cp -a app/build/outputs/androidTest-results/connected/. app/build/outputs/androidTest-results/connected-aero/ 2>/dev/null || true ; python3 -c "import shutil; [shutil.rmtree(p, ignore_errors=True) for p in ('app/build/reports/androidTests/connected','app/build/outputs/androidTest-results/connected')]" ; test $status -eq 0 || exit $status
-            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.notClass=org.michimusic.mobile.ui.motion.AeroMotionComposeTest
+            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMotionComposeTest,org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest ; status=$?; mkdir -p app/build/reports/androidTests/connected-aero app/build/outputs/androidTest-results/connected-aero ; cp -a app/build/reports/androidTests/connected/. app/build/reports/androidTests/connected-aero/ 2>/dev/null || true ; cp -a app/build/outputs/androidTest-results/connected/. app/build/outputs/androidTest-results/connected-aero/ 2>/dev/null || true ; python3 -c "import shutil; [shutil.rmtree(p, ignore_errors=True) for p in ('app/build/reports/androidTests/connected','app/build/outputs/androidTest-results/connected')]" ; test $status -eq 0 || exit $status
+            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.notClass=org.michimusic.mobile.ui.motion.AeroMotionComposeTest,org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest
       - name: Upload instrumented test reports
         if: always()
         uses: actions/upload-artifact@v4
