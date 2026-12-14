@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 8,
-  "updated_at": "2026-12-14T02:13:08+00:00",
+  "iteration": 9,
+  "updated_at": "2026-12-14T02:16:21+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "21b5bfd1f6034a5b6a8d2015c81992ddd2f36589",
+  "head": "26f2644ba95102edce28f37cb3ddc8f9a8f50f35",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "PLAY06",
-  "last_result": "VERIFIED: PLAY06 (10 aserciones directas del fence R17) + INF-06 re-auditado (7861 PASS)",
+  "active_task": "PLAY05",
+  "last_result": "VERIFIED: PLAY05 (toggle playWhenReady/buffering) + INF-06 re-auditado (7869 PASS)",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -20,7 +20,7 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "42 criterios P1 abiertos; INF-07 solo tras cerrarlos. PLAY05 (toggle playWhenReady) es el siguiente con GAP_TEST.",
+  "next_action": "41 criterios P1 abiertos; siguientes aserciones directas pendientes: PLAY08, RTP05, DIAG06.",
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
@@ -36,8 +36,8 @@
       "evidence_records": 161
     }
   },
-  "next_task": "INF-07",
-  "gate_head": "977d026eb751637d8f15fd9872cee32af74489f9",
+  "next_task": "PLAY08",
+  "gate_head": "26f2644ba95102edce28f37cb3ddc8f9a8f50f35",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
