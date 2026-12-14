@@ -11763,21 +11763,21 @@
       "consumer": "player build (clase de test resuelta por la suite del módulo)",
       "consumer_kind": "MODULE_SUITE",
       "contract": "configuración Gradle del módulo player",
-      "assertion": "player unit tests: 1214 PASS",
+      "assertion": "player unit tests: 1219 PASS",
       "assertion_execution": "EXECUTED",
       "change": "solo adiciones posteriores (+103/-0)",
-      "evidence": "EV-INF-06: MODULE_SUITE + aserción [player unit tests: 1214 PASS]",
+      "evidence": "EV-INF-06: MODULE_SUITE + aserción [player unit tests: 1219 PASS]",
       "limitation": "",
       "consumer_detail": {
         "module": "player",
         "executed_tasks": [
           "player:testDebugUnitTest"
         ],
-        "executed_tests": 1214
+        "executed_tests": 1219
       },
       "assertion_detail": {
         "kind": "MODULE_SUITE",
-        "executed_tests": 1214,
+        "executed_tests": 1219,
         "tasks": [
           "player:testDebugUnitTest"
         ]
@@ -21368,7 +21368,7 @@
           "errors": 0
         },
         "player:testDebugUnitTest": {
-          "tests": 1214,
+          "tests": 1219,
           "failures": 0,
           "errors": 0
         },
@@ -21378,7 +21378,7 @@
           "errors": 0
         }
       },
-      "tests_passed": 7869,
+      "tests_passed": 7874,
       "tests_failed": 0,
       "skipped": 16,
       "assertion_modes": {
@@ -21392,41 +21392,41 @@
         {
           "root": "app/build/test-results/testNormalDebugUnitTest",
           "tests": 567,
-          "oldest_xml_epoch": 1797213387,
+          "oldest_xml_epoch": 1797215683,
           "newest_source_epoch": 1797211028,
-          "xml_digest": "6e4768d031f5bb33e564af17cc1b7bce942bcde97369b3312bd5e21d16b8fca2",
+          "xml_digest": "5f3a8a04b2893418f48a58949b56c17233845942efd71e5e584411217264bc27",
           "fresh": true
         },
         {
           "root": "core/build/test-results/testDebugUnitTest",
           "tests": 132,
-          "oldest_xml_epoch": 1797212229,
+          "oldest_xml_epoch": 1797214863,
           "newest_source_epoch": 1797123115,
-          "xml_digest": "8ac580cf4ca78193daa41fd3c94f29db47535e6fbacdf10d914661507b847897",
+          "xml_digest": "9e56f62996f8f58817acda1590f49e956093340df66380aabbdf47b17b22728d",
           "fresh": true
         },
         {
           "root": "data/build/test-results/testDebugUnitTest",
           "tests": 172,
-          "oldest_xml_epoch": 1797212341,
+          "oldest_xml_epoch": 1797214927,
           "newest_source_epoch": 1797123115,
-          "xml_digest": "b1ca9cc962e77233f6c5769b3e5126ee13e131ef4304eeb858d73dcd9d25a5ee",
+          "xml_digest": "cdbd58ac0b752b98f8243e52ea48286113afba69682ecbfa6af5dbe5f7d8ff3b",
           "fresh": true
         },
         {
           "root": "michi-link-client/build/test-results/testDebugUnitTest",
           "tests": 57,
-          "oldest_xml_epoch": 1797212308,
+          "oldest_xml_epoch": 1797214902,
           "newest_source_epoch": 1797123115,
-          "xml_digest": "27f2872d8092c75aa193993adb4341005f84e52b1c782fd51f4b08512776d0ff",
+          "xml_digest": "86c4c25593ca1c9e73de258e63621fac2dbfcbdc4b1e252961f904a584a4af98",
           "fresh": true
         },
         {
           "root": "player/build/test-results/testDebugUnitTest",
-          "tests": 133,
-          "oldest_xml_epoch": 1797214505,
-          "newest_source_epoch": 1797214432,
-          "xml_digest": "caebe3e685de765f5e943c7e2a43430d17a640b3f204f18b863a4cde68f430b4",
+          "tests": 134,
+          "oldest_xml_epoch": 1797214947,
+          "newest_source_epoch": 1797214818,
+          "xml_digest": "704646bffe6b59a285ee6b5dd9beeadddc75a422d1e57dbb843b2b95d35fe1df",
           "fresh": true
         }
       ],
@@ -21439,7 +21439,7 @@
       "player/src/main/java/org/michimusic/player/MichiPlaybackService.kt"
     ],
     "unresolved": [],
-    "head": "82b55ddd30194d5de634a2f27dff2dca14fc29e2",
+    "head": "9bc1a5a1f1fc235112a1c10caa830ebca93704c6",
     "replacements": {
       "app/src/main/java/org/michimusic/mobile/playback/SignalTruthRtpSessionLedger.kt": "El ledger RTP del Mega Wave duplica el contrato de remitente que ya implementa y consume SignalTruthRtpSenderReceipt (sesión, generación, ssrc, paquetes y TTL de 3 s), usado por SignalTruthMobileSheet y por el proyector. Su rama de ACK autenticado del receptor no tiene productor y no se acredita como ejercitada: el código quedó sin consumidor y una limpieza futura puede retirarlo. Se registra como reemplazo intencional documentado, no como comportamiento preservado en ejecución.",
       "app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistEditDialog.kt": "El diálogo UI9 monolítico fue reemplazado por RenamePlaylistDialog, DeletePlaylistDialog y RemoveTrackFromPlaylistDialog (las tres mutaciones que cubría), consumidos por PlaylistDetailScreen y asertados por la suite de diálogos; el composable original solo lo referencia su propio test, por lo que no se acredita como UI ejercitada."
