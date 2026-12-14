@@ -16,6 +16,8 @@ def validate_bom(bom, directory, lock):
     from jsonschema.exceptions import SchemaError, ValidationError
     from referencing import Registry, Resource
     from referencing.jsonschema import DRAFT7
+    if not isinstance(bom, dict) or bom.get('bomFormat') != 'CycloneDX' or bom.get('specVersion') != '1.5':
+        raise ValueError('BOM must declare bomFormat CycloneDX and specVersion 1.5')
     if set(lock) != set(NAMES) or any(not isinstance(v, str) or not SHA.fullmatch(v) for v in lock.values()):
         raise ValueError('schema lock must pin all three CycloneDX 1.5 schemas')
     schemas, hashes = {}, {}

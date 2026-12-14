@@ -25,27 +25,39 @@ class SchemaFixtures(unittest.TestCase):
         (self.dir / name).write_bytes(raw)
         self.lock[name] = hashlib.sha256(raw).hexdigest()
 
+    def valid_bom(self):
+        return {'bomFormat': 'CycloneDX', 'specVersion': '1.5'}
+
     def test_local_ref(self):
-        self.assertEqual(validate_bom({'bomFormat': 'CycloneDX'}, self.dir, self.lock), self.lock)
+        self.assertEqual(validate_bom(self.valid_bom(), self.dir, self.lock), self.lock)
 
     def test_bad_bom(self):
-        with self.assertRaises(ValueError): validate_bom({'bomFormat': 'invalid'}, self.dir, self.lock)
+        with self.assertRaises(ValueError): validate_bom({'bomFormat': 'invalid', 'specVersion': '1.5'}, self.dir, self.lock)
+
+    def test_wrong_spec_version(self):
+        for version in ('1.4', '1.6', '', None):
+            bom = self.valid_bom()
+            bom['specVersion'] = version
+            with self.assertRaises(ValueError): validate_bom(bom, self.dir, self.lock)
+
+    def test_missing_bom_format(self):
+        with self.assertRaises(ValueError): validate_bom({'specVersion': '1.5'}, self.dir, self.lock)
 
     def test_bad_hash(self):
         self.lock[NAMES[1]] = '0'*64
-        with self.assertRaises(ValueError): validate_bom({'bomFormat': 'CycloneDX'}, self.dir, self.lock)
+        with self.assertRaises(ValueError): validate_bom(self.valid_bom(), self.dir, self.lock)
 
     def test_missing_schema(self):
         del self.lock[NAMES[2]]
-        with self.assertRaises(ValueError): validate_bom({'bomFormat': 'CycloneDX'}, self.dir, self.lock)
+        with self.assertRaises(ValueError): validate_bom(self.valid_bom(), self.dir, self.lock)
 
     def test_remote_reference_blocked(self):
         self.write(NAMES[0], {'$id': BASE + NAMES[0], '$ref': 'https://example.invalid/schema.json'})
-        with self.assertRaises(ValueError): validate_bom({}, self.dir, self.lock)
+        with self.assertRaises(ValueError): validate_bom(self.valid_bom(), self.dir, self.lock)
 
     def test_wrong_identity(self):
         self.write(NAMES[0], {'$id': 'https://example.invalid/not-cdx', 'type': 'object'})
-        with self.assertRaises(ValueError): validate_bom({}, self.dir, self.lock)
+        with self.assertRaises(ValueError): validate_bom(self.valid_bom(), self.dir, self.lock)
 
 
 if __name__ == '__main__':
