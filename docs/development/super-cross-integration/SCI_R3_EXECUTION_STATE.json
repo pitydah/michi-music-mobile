@@ -1,16 +1,16 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 5,
-  "updated_at": "2026-12-14T00:54:19+00:00",
+  "iteration": 6,
+  "updated_at": "2026-12-14T01:02:40+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "13867b3227f6e1db731a4dbf3f287fc0040885f7",
+  "head": "42ff70964cce05f437d8a28534491dd5b29c23a4",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "MW-UI9-11, MW-UI9-12",
-  "last_result": "BATCH_VERIFIED: MW-UI9-11 + MW-UI9-12 re-ejecutados en HEAD (122 tests, 0 fallos)",
+  "active_task": "MW-UI9-13/16/17/18/19, TOUCH-15/16/17/18/19/20/21/22/23/24",
+  "last_result": "BATCH_VERIFIED: 5 defectos MW-UI9 y 10 criterios TOUCH re-ejecutados en HEAD (122 player + 152 app tests, 0 fallos)",
   "flags": {
-    "G1_TERMINAL_CONTRACT_VERIFIED": false,
+    "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
     "G3_TERMINAL_RELEASE_GATE_VERIFIED": false,
     "SCI_SOFTWARE_INTEGRATION_COMPLETE": false,
@@ -20,24 +20,24 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "Continuar con el siguiente lote reabierto por invalidacion (MW-UI9-13 y siguientes); no cerrar el sprint.",
+  "next_action": "Continuar con INF-05 (5 escenarios) e INF-06; no cerrar el sprint.",
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T00:54:19+00:00",
+    "computed_at": "2026-12-14T01:02:40+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
-      "criteria_open": 64,
-      "open_p0": 13,
+      "criteria_open": 54,
+      "open_p0": 3,
       "scenarios": 120,
       "scenarios_open": 5,
       "adaptations_classified": 119,
-      "evidence_records": 119
+      "evidence_records": 135
     }
   },
-  "next_task": "MW-UI9-13",
-  "gate_head": "13867b3227f6e1db731a4dbf3f287fc0040885f7",
+  "next_task": "INF-05",
+  "gate_head": "42ff70964cce05f437d8a28534491dd5b29c23a4",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
