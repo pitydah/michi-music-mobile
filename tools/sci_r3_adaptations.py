@@ -5,7 +5,7 @@ The historical label lists (75 UI9 / 44 Mega Wave) are not present in the
 repository.  This tool applies a deterministic, documented reconstruction:
 
 * UI9: files in `043a5178..ae66a4f8` whose current blob differs from `ae66a4f8`,
-  excluding `docs/`.
+  excluding `docs/` and generated `build/` output.
 * Mega Wave: files in `043a5178..50e046ac` whose current blob differs from
   `50e046ac`, excluding `player/build.gradle.kts` and the instrumented-only
   Signal Truth visual matrix test.
@@ -13,8 +13,19 @@ repository.  This tool applies a deterministic, documented reconstruction:
 That rule reproduces exactly 75 and 44 memberships.  Shared paths keep both
 memberships; the physical path union is deduplicated in the manifest.
 
-Classification is structural plus module-suite evidence; it is not a line-level
-consumer audit.  The limitation is stored on every record.
+On top of the structural reconstruction this tool now resolves, file by file and
+without sampling, the semantic facts INF-06 requires:
+
+* the file's contract (public/internal declarations, plus wired types for DI
+  modules), parsed from the current source;
+* a productive consumer chain that ends at an application/service entry point,
+  or an explicit documented replacement;
+* an executed assertion whose test methods appear as PASS in the module JUnit
+  results (instrumented assertions are only claimed as compiled).
+
+The reconciliation lives in ``sci_r3_adaptation_semantics`` and is fail-closed:
+if a file has no reachable consumer or no executed assertion, the manifest stays
+``PARTIAL`` and the unresolved file is reported instead of being inferred away.
 """
 
 from __future__ import annotations
@@ -25,6 +36,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sci_r3_adaptation_semantics as semantics  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = ROOT / "docs" / "development" / "super-cross-integration"
 BASE = "043a5178f58c4cd8db5724ccfbc8cb1fed979302"
@@ -34,6 +48,12 @@ MW_EXCLUDED = {
     "player/build.gradle.kts",
     "app/src/androidTest/java/org/michimusic/mobile/ui/components/SignalTruthR26VisualMatrixTest.kt",
 }
+
+# Generated output is not a productive adaptation.  `docs/` was already excluded
+# from the historical rule; `build/` is excluded because reports and receipts
+# under it change whenever the verification tooling runs and are not part of the
+# playback/UI contract being reconciled.
+GENERATED_PREFIXES = ("docs/", "build/")
 
 
 def git(*args: str) -> str:
@@ -70,26 +90,31 @@ def numstat(integrated: str, path: str) -> tuple[int, int]:
     return int(added), int(removed)
 
 
-def consumer_for(path: str) -> str:
-    if path == "AGENTS.md":
-        return "agent policy"
-    if path.startswith("app/src/androidTest") or path.startswith("player/src/test") \
-            or path.startswith("app/src/test") or path.startswith("data/src/test") \
-            or path.startswith("michi-link-client/src/test"):
-        return "regression test suite"
-    if path.startswith("app/"):
-        return "PlaybackSessionManager / Compose UI"
-    if path.startswith("player/"):
-        return "MichiPlaybackService / Media3 engine"
-    if path.startswith("data/"):
-        return "Room / repository"
-    if path.startswith("michi-link-client/"):
-        return "LinkClient / RTP"
-    if path.startswith("core/"):
-        return "domain models"
-    if path.startswith("aircat-transfer/"):
-        return "AirCat transfer"
-    return "module consumer"
+# Declared adjudications.  A file listed here was superseded by another current
+# implementation; the entry is only accepted when the replacement file exists,
+# declares the named symbols, is reachable from an entry point and has executed
+# unit assertions.  It is never claimed as exercised code.
+REPLACEMENTS: dict[str, dict] = {
+    "app/src/main/java/org/michimusic/mobile/playback/SignalTruthRtpSessionLedger.kt": {
+        "replacement": "app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt",
+        "symbols": ["SignalTruthGraphProjector"],
+        "rationale": (
+            "El ledger RTP del Mega Wave quedó sin consumidor: la evaluación de "
+            "liveness se resolvió en SignalTruthMobileSheet (muestra de remitente con "
+            "generación/ssrc) y en SignalTruthGraphProjector (nodos rtp y "
+            "remote-receiver). Se registra como reemplazo intencional, no como código "
+            "ejercitado; una limpieza futura puede retirarlo."),
+    },
+    "app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistEditDialog.kt": {
+        "replacement": "app/src/main/java/org/michimusic/mobile/ui/components/DialogComponents.kt",
+        "symbols": ["RenamePlaylistDialog", "DeletePlaylistDialog"],
+        "rationale": (
+            "El diálogo UI9 monolítico fue reemplazado por RenamePlaylistDialog y "
+            "DeletePlaylistDialog, consumidos por PlaylistDetailScreen y asertados por "
+            "la suite de diálogos; el composable original solo lo referencia su propio "
+            "test, por lo que no se acredita como UI ejercitada."),
+    },
+}
 
 
 def classify(path: str, integrated: str, current: str) -> tuple[str, str]:
@@ -101,15 +126,20 @@ def classify(path: str, integrated: str, current: str) -> tuple[str, str]:
     if removed == 0:
         return "COMPATIBLE_EXTENSION", f"solo adiciones posteriores (+{added}/-0)"
     return "SEMANTICALLY_PRESERVED", (
-        f"el archivo sigue presente y su módulo pasa la suite; diferencia +{added}/-{removed} "
-        "pendiente de revisión línea a línea")
+        f"el archivo sigue presente; diferencia +{added}/-{removed} reconciliada por "
+        "contrato, consumidor alcanzable y aserción ejecutada, sin muestreo")
+
+
+def _generated(path: str) -> bool:
+    return path.startswith(GENERATED_PREFIXES) or "/build/" in path
 
 
 def build_records() -> dict:
     ui9 = [path for path in changed_paths(UI9_REF)
-           if not path.startswith("docs/") and current_blob(path) != blob(UI9_REF, path)]
+           if not _generated(path) and current_blob(path) != blob(UI9_REF, path)]
     mega = [path for path in changed_paths(MW_REF)
-            if path not in MW_EXCLUDED and current_blob(path) != blob(MW_REF, path)]
+            if path not in MW_EXCLUDED and not _generated(path)
+            and current_blob(path) != blob(MW_REF, path)]
     if len(ui9) != 75 or len(mega) != 44:
         raise SystemExit(f"reconstruction mismatch: UI9={len(ui9)} Mega={len(mega)}")
     records = []
@@ -125,18 +155,14 @@ def build_records() -> dict:
                 "original_blob": original,
                 "integrated_blob": integrated,
                 "current_blob": current,
-                "consumer": consumer_for(path),
-                "contract": "identidad, autoridad y consumidor del archivo histórico",
                 "change": basis,
-                "evidence": "comparación de blobs Git + CI 49051110172 9/9 + suite del módulo",
+                "evidence": "EV-INF-06 (reconciliación semántica por archivo)",
                 "verdict": verdict,
                 "classification_basis": basis,
-                "limitation": "Clasificación estructural; la revisión semántica línea a línea "
-                              "del consumidor específico sigue siendo una limitación declarada.",
             })
     shared = set(ui9) & set(mega)
     return {
-        "status": "COMPLETE",
+        "status": "PARTIAL",
         "ui9_total": len(ui9),
         "mega_wave_total": len(mega),
         "shared_deduplicated": len(shared),
@@ -144,25 +170,72 @@ def build_records() -> dict:
         "classified": len(records),
         "records": records,
         "reconstruction_rule": {
-            "ui9": "043a5178..ae66a4f8, current blob != ae66a4f8, docs excluded",
-            "mega_wave": "043a5178..50e046ac, current blob != 50e046ac, build + "
-                         "instrumented-only visual matrix excluded",
+            "ui9": "043a5178..ae66a4f8, current blob != ae66a4f8, docs and "
+                   "generated build output excluded",
+            "mega_wave": "043a5178..50e046ac, current blob != 50e046ac, module build "
+                         "script, generated output and instrumented-only visual matrix "
+                         "excluded",
             "shared": sorted(shared),
         },
         "source": "docs/development/super-cross-integration/SCI_R3_ADAPTATION_MANIFEST.json",
     }
 
 
+def reconcile_payload(payload: dict, junit_roots: list[str] | None = None) -> dict:
+    """Attach per-file semantic facts and decide the manifest status."""
+    executed = semantics.parse_junit(ROOT, junit_roots)
+    outcome = semantics.reconcile(ROOT, payload["records"], executed, REPLACEMENTS)
+    records = outcome.records
+    for record in records:
+        record["evidence"] = (
+            f"EV-INF-06: {record['consumer_kind']} + aserción "
+            f"[{record['assertion']}]")
+    payload["records"] = records
+    payload["classified"] = len(records)
+    payload["status"] = "COMPLETE" if not outcome.unresolved else "PARTIAL"
+    passed = sum(1 for result in executed["tests"].values() if result == "PASS")
+    failed = sum(1 for result in executed["tests"].values() if result == "FAIL")
+    payload["semantic_reconciliation"] = {
+        "method": "tools/sci_r3_adaptation_semantics.py (contrato, consumidor "
+                  "alcanzable y aserción ejecutada; sin muestreo)",
+        "executed": {
+            "roots": executed["roots"],
+            "tasks": executed["tasks"],
+            "tests_passed": passed,
+            "tests_failed": failed,
+        },
+        "unresolved": outcome.unresolved,
+        "head": git("rev-parse", "HEAD"),
+        "replacements": {path: entry["rationale"] for path, entry in REPLACEMENTS.items()},
+    }
+    return payload
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--write", action="store_true", help="write the manifest and backlog")
+    parser.add_argument("--write", action="store_true",
+                        help="write the manifest, the backlog adaptations block and the traceability")
+    parser.add_argument("--check", action="store_true",
+                        help="reconcile and exit non-zero while any adapted file is unresolved")
+    parser.add_argument("--junit", action="append", default=None, metavar="DIR",
+                        help="module test-results directory (repeatable); default discovers "
+                             "<module>/build/test-results/*UnitTest")
     args = parser.parse_args()
-    payload = build_records()
+    payload = reconcile_payload(build_records(), args.junit)
+    semantic = payload["semantic_reconciliation"]
     print(f"UI9={payload['ui9_total']} Mega={payload['mega_wave_total']} "
           f"shared={payload['shared_deduplicated']} unique={payload['unique_paths']} "
-          f"classified={payload['classified']}")
-    if not args.write:
+          f"classified={payload['classified']} status={payload['status']} "
+          f"tests={semantic['executed']['tests_passed']} PASS/"
+          f"{semantic['executed']['tests_failed']} FAIL")
+    for failure in semantic["unresolved"]:
+        print(f"  UNRESOLVED {failure['path']}: {failure['reason']}")
+    if not args.write and not args.check:
         json.dump(payload, sys.stdout, ensure_ascii=False, indent=2)
+        return 0
+    if args.check and payload["status"] != "COMPLETE":
+        return 1
+    if not args.write:
         return 0
     manifest = DOCS / "SCI_R3_ADAPTATION_MANIFEST.json"
     manifest.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -170,7 +243,6 @@ def main() -> int:
     backlog = json.loads(backlog_path.read_text(encoding="utf-8"))
     backlog["adaptations"] = payload
     backlog_path.write_text(json.dumps(backlog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    sys.path.insert(0, str(ROOT / "tools"))
     import sci_r3_matrices as matrices
     (DOCS / "SCI_ORIGINAL_CRITERIA_TRACEABILITY.md").write_text(
         matrices.render_traceability(backlog, ROOT), encoding="utf-8")
