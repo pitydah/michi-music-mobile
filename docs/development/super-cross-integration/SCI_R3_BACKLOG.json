@@ -1,6 +1,6 @@
 {
   "sprint": "SCI-R3",
-  "revision": 1,
+  "revision": 2,
   "branch": "fix/sci-r1-unified-playback-authority",
   "pr": 37,
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
@@ -61,9 +61,9 @@
       "id": "INF-01",
       "kind": "infrastructure",
       "priority": "P0",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Persistir mandato, backlog, estado, evidencia y checkpoint reanudables.",
       "weight_block": "SCI-12",
       "implementation": [
@@ -77,7 +77,8 @@
         "persistent mandate, backlog, evidence and checkpoint created and inspected"
       ],
       "blocker": null,
-      "next_action": "Evidencia registrada en el HEAD vigente; reabrir si un cambio posterior toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "INF-02",
@@ -247,13 +248,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-16-F",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-QUEUE-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "MW-UI9-13",
@@ -275,13 +277,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-16-F",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-QUEUE-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "MW-UI9-14",
@@ -358,13 +361,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-16-F",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-QUEUE-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "MW-UI9-17",
@@ -409,13 +413,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-16-F",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-QUEUE-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "MW-UI9-19",
@@ -440,13 +445,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-16-F",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-QUEUE-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "MW-UI9-20",
@@ -783,13 +789,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-TOUCH-15-24-B",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-TOUCH-15-24-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-16",
@@ -809,13 +816,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-TOUCH-15-24-B",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-TOUCH-15-24-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-17",
@@ -834,13 +842,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-TOUCH-15-24-B",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-TOUCH-15-24-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-18",
@@ -860,13 +869,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-TOUCH-15-24-B",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-TOUCH-15-24-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-19",
@@ -887,13 +897,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-TOUCH-15-24-B",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-TOUCH-15-24-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-20",
@@ -913,13 +924,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-TOUCH-15-24-B",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-TOUCH-15-24-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-21",
@@ -938,13 +950,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-TOUCH-15-24-B",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-TOUCH-15-24-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-22",
@@ -963,13 +976,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-TOUCH-15-24-B",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-TOUCH-15-24-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-23",
@@ -988,13 +1002,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-TOUCH-15-24-B",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-TOUCH-15-24-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-24",
@@ -1014,13 +1029,14 @@
         "EV-AUTH-RECOVERY-B",
         "EV-AUTH-RECOVERY-C",
         "EV-TOUCH-15-24-B",
-        "EV-AUTH-RECOVERY-D"
+        "EV-AUTH-RECOVERY-D",
+        "EV-REC-TOUCH-15-24-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-25",
@@ -1362,13 +1378,14 @@
       ],
       "evidence": [
         "EV-TOUCH-41-50",
-        "EV-TOUCH-41-50-B"
+        "EV-TOUCH-41-50-B",
+        "EV-REC-TOUCH-41-50-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9SavedQueueResolutionTest --tests org.michimusic.player.UI9EnginePositionReceiptTest --tests org.michimusic.player.QueueEntryDisambiguationTest --tests org.michimusic.player.SignalTruthQueueResolutionPolicyTest --tests org.michimusic.player.SignalTruthTrackCandidatePolicyTest --tests org.michimusic.player.UI9DeferredTrackEvidenceTest --tests org.michimusic.player.MichiIntelligencePlaybackBridgeQueueTest --tests org.michimusic.player.MichiMediaLibrarySessionCallbackTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9ActionIdentityTest --tests org.michimusic.mobile.playback.UI9RemoteConfirmationEvidenceTest --tests org.michimusic.mobile.remote.RemoteViewModelTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-42",
@@ -1385,13 +1402,14 @@
       ],
       "evidence": [
         "EV-TOUCH-41-50",
-        "EV-TOUCH-41-50-B"
+        "EV-TOUCH-41-50-B",
+        "EV-REC-TOUCH-41-50-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9SavedQueueResolutionTest --tests org.michimusic.player.UI9EnginePositionReceiptTest --tests org.michimusic.player.QueueEntryDisambiguationTest --tests org.michimusic.player.SignalTruthQueueResolutionPolicyTest --tests org.michimusic.player.SignalTruthTrackCandidatePolicyTest --tests org.michimusic.player.UI9DeferredTrackEvidenceTest --tests org.michimusic.player.MichiIntelligencePlaybackBridgeQueueTest --tests org.michimusic.player.MichiMediaLibrarySessionCallbackTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9ActionIdentityTest --tests org.michimusic.mobile.playback.UI9RemoteConfirmationEvidenceTest --tests org.michimusic.mobile.remote.RemoteViewModelTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-43",
@@ -1408,13 +1426,14 @@
       ],
       "evidence": [
         "EV-TOUCH-41-50",
-        "EV-TOUCH-41-50-B"
+        "EV-TOUCH-41-50-B",
+        "EV-REC-TOUCH-41-50-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9SavedQueueResolutionTest --tests org.michimusic.player.UI9EnginePositionReceiptTest --tests org.michimusic.player.QueueEntryDisambiguationTest --tests org.michimusic.player.SignalTruthQueueResolutionPolicyTest --tests org.michimusic.player.SignalTruthTrackCandidatePolicyTest --tests org.michimusic.player.UI9DeferredTrackEvidenceTest --tests org.michimusic.player.MichiIntelligencePlaybackBridgeQueueTest --tests org.michimusic.player.MichiMediaLibrarySessionCallbackTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9ActionIdentityTest --tests org.michimusic.mobile.playback.UI9RemoteConfirmationEvidenceTest --tests org.michimusic.mobile.remote.RemoteViewModelTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-45",
@@ -1430,13 +1449,14 @@
       ],
       "evidence": [
         "EV-TOUCH-41-50",
-        "EV-TOUCH-41-50-B"
+        "EV-TOUCH-41-50-B",
+        "EV-REC-TOUCH-41-50-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9SavedQueueResolutionTest --tests org.michimusic.player.UI9EnginePositionReceiptTest --tests org.michimusic.player.QueueEntryDisambiguationTest --tests org.michimusic.player.SignalTruthQueueResolutionPolicyTest --tests org.michimusic.player.SignalTruthTrackCandidatePolicyTest --tests org.michimusic.player.UI9DeferredTrackEvidenceTest --tests org.michimusic.player.MichiIntelligencePlaybackBridgeQueueTest --tests org.michimusic.player.MichiMediaLibrarySessionCallbackTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9ActionIdentityTest --tests org.michimusic.mobile.playback.UI9RemoteConfirmationEvidenceTest --tests org.michimusic.mobile.remote.RemoteViewModelTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-46",
@@ -1453,13 +1473,14 @@
       ],
       "evidence": [
         "EV-TOUCH-41-50",
-        "EV-TOUCH-41-50-B"
+        "EV-TOUCH-41-50-B",
+        "EV-REC-TOUCH-41-50-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9SavedQueueResolutionTest --tests org.michimusic.player.UI9EnginePositionReceiptTest --tests org.michimusic.player.QueueEntryDisambiguationTest --tests org.michimusic.player.SignalTruthQueueResolutionPolicyTest --tests org.michimusic.player.SignalTruthTrackCandidatePolicyTest --tests org.michimusic.player.UI9DeferredTrackEvidenceTest --tests org.michimusic.player.MichiIntelligencePlaybackBridgeQueueTest --tests org.michimusic.player.MichiMediaLibrarySessionCallbackTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9ActionIdentityTest --tests org.michimusic.mobile.playback.UI9RemoteConfirmationEvidenceTest --tests org.michimusic.mobile.remote.RemoteViewModelTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-47",
@@ -1476,13 +1497,14 @@
       ],
       "evidence": [
         "EV-TOUCH-41-50",
-        "EV-TOUCH-41-50-B"
+        "EV-TOUCH-41-50-B",
+        "EV-REC-TOUCH-41-50-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9SavedQueueResolutionTest --tests org.michimusic.player.UI9EnginePositionReceiptTest --tests org.michimusic.player.QueueEntryDisambiguationTest --tests org.michimusic.player.SignalTruthQueueResolutionPolicyTest --tests org.michimusic.player.SignalTruthTrackCandidatePolicyTest --tests org.michimusic.player.UI9DeferredTrackEvidenceTest --tests org.michimusic.player.MichiIntelligencePlaybackBridgeQueueTest --tests org.michimusic.player.MichiMediaLibrarySessionCallbackTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9ActionIdentityTest --tests org.michimusic.mobile.playback.UI9RemoteConfirmationEvidenceTest --tests org.michimusic.mobile.remote.RemoteViewModelTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-48",
@@ -1499,13 +1521,14 @@
       ],
       "evidence": [
         "EV-TOUCH-41-50",
-        "EV-TOUCH-41-50-B"
+        "EV-TOUCH-41-50-B",
+        "EV-REC-TOUCH-41-50-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9SavedQueueResolutionTest --tests org.michimusic.player.UI9EnginePositionReceiptTest --tests org.michimusic.player.QueueEntryDisambiguationTest --tests org.michimusic.player.SignalTruthQueueResolutionPolicyTest --tests org.michimusic.player.SignalTruthTrackCandidatePolicyTest --tests org.michimusic.player.UI9DeferredTrackEvidenceTest --tests org.michimusic.player.MichiIntelligencePlaybackBridgeQueueTest --tests org.michimusic.player.MichiMediaLibrarySessionCallbackTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9ActionIdentityTest --tests org.michimusic.mobile.playback.UI9RemoteConfirmationEvidenceTest --tests org.michimusic.mobile.remote.RemoteViewModelTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-49",
@@ -1522,13 +1545,14 @@
       ],
       "evidence": [
         "EV-TOUCH-41-50",
-        "EV-TOUCH-41-50-B"
+        "EV-TOUCH-41-50-B",
+        "EV-REC-TOUCH-41-50-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9SavedQueueResolutionTest --tests org.michimusic.player.UI9EnginePositionReceiptTest --tests org.michimusic.player.QueueEntryDisambiguationTest --tests org.michimusic.player.SignalTruthQueueResolutionPolicyTest --tests org.michimusic.player.SignalTruthTrackCandidatePolicyTest --tests org.michimusic.player.UI9DeferredTrackEvidenceTest --tests org.michimusic.player.MichiIntelligencePlaybackBridgeQueueTest --tests org.michimusic.player.MichiMediaLibrarySessionCallbackTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9ActionIdentityTest --tests org.michimusic.mobile.playback.UI9RemoteConfirmationEvidenceTest --tests org.michimusic.mobile.remote.RemoteViewModelTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-50",
@@ -1545,13 +1569,14 @@
       ],
       "evidence": [
         "EV-TOUCH-41-50",
-        "EV-TOUCH-41-50-B"
+        "EV-TOUCH-41-50-B",
+        "EV-REC-TOUCH-41-50-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9SavedQueueResolutionTest --tests org.michimusic.player.UI9EnginePositionReceiptTest --tests org.michimusic.player.QueueEntryDisambiguationTest --tests org.michimusic.player.SignalTruthQueueResolutionPolicyTest --tests org.michimusic.player.SignalTruthTrackCandidatePolicyTest --tests org.michimusic.player.UI9DeferredTrackEvidenceTest --tests org.michimusic.player.MichiIntelligencePlaybackBridgeQueueTest --tests org.michimusic.player.MichiMediaLibrarySessionCallbackTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9ActionIdentityTest --tests org.michimusic.mobile.playback.UI9RemoteConfirmationEvidenceTest --tests org.michimusic.mobile.remote.RemoteViewModelTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "TOUCH-51",
@@ -2372,13 +2397,14 @@
         "EV-MW-PLAY-B",
         "EV-MW-PLAY-C",
         "EV-MW-PLAY-D",
-        "EV-MW-PLAY-E"
+        "EV-MW-PLAY-E",
+        "EV-REC-PLAY-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "PLAY02",
@@ -2398,13 +2424,14 @@
         "EV-MW-PLAY-B",
         "EV-MW-PLAY-C",
         "EV-MW-PLAY-D",
-        "EV-MW-PLAY-E"
+        "EV-MW-PLAY-E",
+        "EV-REC-PLAY-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "PLAY03",
@@ -2424,13 +2451,14 @@
         "EV-MW-PLAY-B",
         "EV-MW-PLAY-C",
         "EV-MW-PLAY-D",
-        "EV-MW-PLAY-E"
+        "EV-MW-PLAY-E",
+        "EV-REC-PLAY-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "PLAY04",
@@ -2449,13 +2477,14 @@
         "EV-MW-PLAY-B",
         "EV-MW-PLAY-C",
         "EV-MW-PLAY-D",
-        "EV-MW-PLAY-E"
+        "EV-MW-PLAY-E",
+        "EV-REC-PLAY-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "PLAY05",
@@ -2475,13 +2504,14 @@
         "EV-MW-PLAY-B",
         "EV-MW-PLAY-C",
         "EV-MW-PLAY-D",
-        "EV-MW-PLAY-E"
+        "EV-MW-PLAY-E",
+        "EV-REC-PLAY-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "PLAY06",
@@ -2501,13 +2531,14 @@
         "EV-MW-PLAY-B",
         "EV-MW-PLAY-C",
         "EV-MW-PLAY-D",
-        "EV-MW-PLAY-E"
+        "EV-MW-PLAY-E",
+        "EV-REC-PLAY-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "PLAY07",
@@ -2527,13 +2558,14 @@
         "EV-MW-PLAY-B",
         "EV-MW-PLAY-C",
         "EV-MW-PLAY-D",
-        "EV-MW-PLAY-E"
+        "EV-MW-PLAY-E",
+        "EV-REC-PLAY-01"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Revalidar si una modificación posterior toca estas rutas."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "PLAY08",
@@ -2568,13 +2600,14 @@
         "EV-MW-RTP",
         "EV-MW-PLAY-B",
         "EV-MW-PLAY-C",
-        "EV-MW-PLAY-E"
+        "EV-MW-PLAY-E",
+        "EV-REC-RTP-01"
       ],
       "verification": [
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest --tests org.michimusic.player.PlayerDependenciesPcmTest :app:compileNormalDebugAndroidTestKotlin"
       ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "RTP02",
@@ -2594,13 +2627,14 @@
         "EV-MW-RTP",
         "EV-MW-PLAY-B",
         "EV-MW-PLAY-C",
-        "EV-MW-PLAY-E"
+        "EV-MW-PLAY-E",
+        "EV-REC-RTP-01"
       ],
       "verification": [
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest --tests org.michimusic.player.PlayerDependenciesPcmTest :app:compileNormalDebugAndroidTestKotlin"
       ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Evidencia re-registrada en b53a7aa1; reabrir solo si otra modificacion toca estas rutas."
     },
     {
       "id": "RTP03",
@@ -4007,31 +4041,48 @@
       "id": "FB-01",
       "kind": "defect",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Ratificar que la recreacion de PlayerController no permite confundir una transaccion antigua con una nueva; conservar el contador global del proceso y verificar el servicio propietario.",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/UI9LocalQueueCommit.kt",
+        "player/src/main/java/org/michimusic/player/MichiPlaybackService.kt",
+        "player/src/main/java/org/michimusic/player/AudioController.kt"
+      ],
+      "evidence": [
+        "EV-FB-01",
+        "EV-FB-01-R"
+      ],
+      "verification": [
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest --tests org.michimusic.player.SensitiveRecoveryRecreationTest"
+      ],
       "blocker": null,
-      "next_action": "Ejecutar la comprobacion real en HEAD, registrar evidencia con SHA ancestro y consumidor alcanzable, y corregir solo si el defecto se reproduce."
+      "next_action": "Ratificado; reabrir solo si una modificacion posterior toca estas rutas."
     },
     {
       "id": "FB-02",
       "kind": "defect",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Proteger el consumo terminal frente a A->B->A, nueva seleccion, ocurrencia, generacion de ruta y cambio de autoridad.",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/UI9RecoveryConsumption.kt"
+      ],
+      "evidence": [
+        "EV-FB-02",
+        "EV-FB-02-R"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9HandoffRecoveryConsumptionTest"
+      ],
       "blocker": null,
-      "next_action": "Ejecutar la comprobacion real en HEAD, registrar evidencia con SHA ancestro y consumidor alcanzable, y corregir solo si el defecto se reproduce."
+      "next_action": "Corregido y verificado; reabrir solo si una modificacion posterior toca estas rutas."
     },
     {
       "id": "FB-03",
