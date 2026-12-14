@@ -171,3 +171,12 @@ snapshot; `SCI_R3_CHECKPOINT.md` is a derived projection. `gate_head` records th
 tree the gate evaluated; any later documentation commit descends from it and
 must be documentation-only. Never reconstruct a plan from the checkpoint and
 never reset counters to make a limit disappear.
+
+## 2026-12-13 resurrection mandate
+
+The active goal is productive SCI-R3 closure, not more OpenCode infrastructure.
+The supervisor is the continuity mechanism: `build` agent, DeepSeek Flash,
+6-hour authorized budget, publication allowed only to the existing branch and
+PR #37. FB-01..FB-05, UI9 pending, Mega Wave pending, the five adversarial
+scenarios, INF-05/06/07 and semantic historical reconciliation are executable.
+Physical certification and RELEASE_GO remain separate.
