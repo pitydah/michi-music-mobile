@@ -2046,16 +2046,27 @@
       "id": "TOUCH-69",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Feedback háptico configurable y estado pendiente/confirmado/rechazado.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/playback/UI9FeedbackAuthority.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9OutcomeFeedback.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/theme/VisualPreferencesRepository.kt"
+      ],
+      "evidence": [
+        "EV-TOUCH69-R1"
+      ],
+      "verification": [
+        "UI9FeedbackAuthorityTest",
+        "UI9SpecializedFeedbackTest",
+        "VisualPreferencesPropagationTest",
+        "VisualPreferencesRepositoryTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 8cfe061f; reabrir si cambia la autoridad o la preferencia haptics."
     },
     {
       "id": "TOUCH-70",
@@ -2240,16 +2251,24 @@
       "id": "VIS-11",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Paleta de carátula remota visible — PREPARADO UI9-46",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/motion/AeroArtworkPaletteLoader.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/motion/AeroPaletteCachePolicy.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/motion/AeroDynamicPalette.kt"
+      ],
+      "evidence": [
+        "EV-VIS11-R1"
+      ],
+      "verification": [
+        "AeroVisibleRemotePaletteTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 8cfe061f; reabrir si cambia la ruta de paleta o su politica."
     },
     {
       "id": "VIS-12",
@@ -3849,16 +3868,23 @@
       "id": "FMT10",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Gapless de decoder conectado con trim único y transición real",
       "weight_block": "SCI-07",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2NativeGaplessTrimmer.java",
+        "player/precision-sink/GenerateWave2PrecisionSink.java"
+      ],
+      "evidence": [
+        "EV-FMT10-R1"
+      ],
+      "verification": [
+        "Wave2Fmt10GaplessTrimmerTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 8cfe061f; reabrir si cambia el trimmer o su senal de frontera."
     },
     {
       "id": "LIB01",
