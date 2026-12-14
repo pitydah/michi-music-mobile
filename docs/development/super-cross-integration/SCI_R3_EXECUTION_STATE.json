@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 6,
-  "updated_at": "2026-12-14T01:22:52+00:00",
+  "iteration": 7,
+  "updated_at": "2026-12-14T02:09:24+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "5c7f1dc59f13d02be3f815079ac88426883264f7",
+  "head": "6b64ffc749e9ba69902e06ec16fa860e03863b58",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "SCN-117",
-  "last_result": "PROGRESS: SCN-117; opencode_exit=0",
+  "active_task": "INF-06",
+  "last_result": "VERIFIED: INF-06 (119/119 adaptaciones resueltas; 7851 PASS)",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -20,7 +20,7 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "INF-06 (119 revisiones semanticas), INF-07 (auditoria independiente), 43 criterios P1, PLAY05/PLAY06 con GAP_TEST.",
+  "next_action": "INF-07 (auditoría independiente final); 43 criterios P1 abiertos; PLAY05/PLAY06 con GAP_TEST.",
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
@@ -36,8 +36,8 @@
       "evidence_records": 156
     }
   },
-  "next_task": "INF-06",
-  "gate_head": "5c7f1dc59f13d02be3f815079ac88426883264f7",
+  "next_task": "INF-07",
+  "gate_head": "6b64ffc749e9ba69902e06ec16fa860e03863b58",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
