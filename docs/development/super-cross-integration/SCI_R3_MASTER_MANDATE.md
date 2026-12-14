@@ -180,3 +180,33 @@ The supervisor is the continuity mechanism: `build` agent, DeepSeek Flash,
 PR #37. FB-01..FB-05, UI9 pending, Mega Wave pending, the five adversarial
 scenarios, INF-05/06/07 and semantic historical reconciliation are executable.
 Physical certification and RELEASE_GO remain separate.
+
+## 2026-12-14 final convergence mandate
+
+Continue from certified code candidate `7c92cb53` and documentary HEAD
+`31b4c6f7`, preserving all later legitimate work. The historical supervisor
+stopped with `PAUSED_BUDGET`; no new infrastructure, no SCI-R4, no master
+edits, no merge/release/force-push, and no changes outside
+`/home/cristian/michi-mobile-sci-r3` and branch
+`fix/sci-r1-unified-playback-authority` (PR #37).
+
+Close the remaining realizable software work without inventing evidence or
+protocol:
+
+- QA05: validate the CycloneDX 1.5 schema/BOM generator against the pinned
+  official bundle, fix real verifier defects, and prepare the unreviewed
+  license table for owner approval; QA05 remains human-review pending.
+- TOUCH-64: verify the software ergonomic preparation (>=48dp targets, compact
+  widths, text scales, lower transport/dock/MiniPlayer/close actions); physical
+  thumb-reach acceptance remains pending and is not invented.
+- RTP05/RTP06: verify fail-closed policy and software session paths; do not
+  invent receiver ACKs or confirmed playout; keep external contract and
+  two-device physical obligations explicit.
+- Ratify recent Resurrection accreditations and run one independent read-only
+  terminal KILLCRITIC audit (INF-07) after stabilization; fix only confirmed
+  software defects and revalidate affected scope.
+- Keep the 170/120/119 denominators and gate conditions unchanged. Do not
+  declare `SCI_R3_COMPLETE`, `SCI_SOFTWARE_INTEGRATION_COMPLETE`,
+  physical certification, or `RELEASE_GO` unless the gate's actual conditions
+  are met. Publish only to the authorized branch/PR and verify CI 9/9 for the
+  real code candidate (docs-only descendants are allowed by the gate).

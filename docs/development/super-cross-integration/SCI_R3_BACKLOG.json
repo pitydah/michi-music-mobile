@@ -1979,12 +1979,24 @@
       "contract": "Operación con una mano sin rediseño de Aero.",
       "weight_block": "SCI-08",
       "implementation": [
-        "app/src/main/java/org/michimusic/mobile/ui/components/UI9AdaptiveTouchLayout.kt"
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9AdaptiveTouchLayout.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/premium/MichiPlaybackControls.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/MiniPlayer.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9MiniPlayerSlots.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/BottomNavBar.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9DockGeometry.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/components/UI9ReachActions.kt",
+        "app/src/main/java/org/michimusic/mobile/ui/screens/NowPlayingScreen.kt",
+        "docs/development/super-cross-integration/SCI_R3_TOUCH64_SOFTWARE_PREP.md"
       ],
-      "evidence": [],
-      "verification": [],
-      "blocker": "El plan UI9-46 recuperado (SCI_R3_UI9_46_ACCEPTANCE_EXTRACT.md) declara expresamente que no certifica alcance físico del pulgar y no define una banda numérica de operación con una mano. Sin criterio medible aceptado no se acredita.",
-      "next_action": "Solicitar al owner una banda medible de una mano (región de alcance, targets y exclusión de rediseño Aero) o aceptar el límite; no inventar una banda."
+      "evidence": [
+        "EV-TOUCH64-PREP"
+      ],
+      "verification": [
+        "gradle-run targeted: 13 UI9/TOUCH layout/compose/navigation classes PASS en eec2cb6f"
+      ],
+      "blocker": "Preparación software verificada (SCI_R3_TOUCH64_SOFTWARE_PREP.md): targets >=48dp, transporte, MiniPlayer, dock y cierre inferior; el plan UI9-46 excluye alcance físico del pulgar y no define banda numérica. Aceptación ergonómica del propietario pendiente.",
+      "next_action": "Solicitar al owner aceptar el alcance software preparado o aportar banda ergonómica medible; no inventar banda ni declarar VERIFIED."
     },
     {
       "id": "TOUCH-65",
@@ -2903,14 +2915,19 @@
       "implementation": [
         "app/src/main/java/org/michimusic/mobile/playback/Wave2RtpNetworkAndAckPolicy.kt",
         "app/src/main/java/org/michimusic/mobile/playback/Wave2RtpSessionLeaseCoordinator.kt",
-        "app/src/test/java/org/michimusic/mobile/playback/Wave2R275AppPoliciesTest.kt"
+        "app/src/test/java/org/michimusic/mobile/playback/Wave2R275AppPoliciesTest.kt",
+        "app/src/main/java/org/michimusic/mobile/playback/Wave2AndroidRtpWifiLease.kt",
+        "docs/development/super-cross-integration/SCI_R3_RTP05_RTP06_SCOPE.md"
       ],
       "evidence": [
-        "EV-RTP05-DELIM"
+        "EV-RTP05-DELIM",
+        "EV-RTP05-R3"
       ],
-      "verification": [],
-      "blocker": "Michi Link no define contrato ACK de receptor; evaluateIncomingAck sin consumidor productivo. No se inventa ACK.",
-      "next_action": "Definir el contrato de ACK del receptor en michi-link o autorizar un limite productivo distinto antes de cablear.",
+      "verification": [
+        "gradle-run targeted RTP policy/lease/receiver tests: 55 tests PASS en eec2cb6f"
+      ],
+      "blocker": "Política red/lease/ACK fail-closed verificada; michi-link no define ACK autenticado de receptor (occurrence/generation/SSRC/HMAC) y evaluateIncomingAck no tiene consumidor productivo. Alcance original de confirmaciones de receptor diferido; no se inventa protocolo.",
+      "next_action": "Definir en michi-link el contrato ACK/confirmación de receptor o aceptar el límite original diferido; no cablear con REST status ni éxito UDP.",
       "reopen_reason": null
     },
     {
@@ -2922,13 +2939,21 @@
       "attempts": 0,
       "contract": "Sesión remota completa con Wi-Fi/ACK y playout confirmado",
       "weight_block": "SCI-10",
-      "implementation": [],
-      "evidence": [
-        "EV-RTP06-DELIM"
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt",
+        "michi-link-client/src/main/java/org/michimusic/link/LinkClient.kt",
+        "docs/development/super-cross-integration/SCI_PHYSICAL_VALIDATION_PROTOCOL.md",
+        "docs/development/super-cross-integration/SCI_R3_RTP05_RTP06_SCOPE.md"
       ],
-      "verification": [],
-      "blocker": "Requiere receptor fisico y ACK legitimo en dos nodos; no acreditable por emulador/mocks.",
-      "next_action": "Coordinar la ejecucion fisica de dos nodos cuando haya dispositivos disponibles."
+      "evidence": [
+        "EV-RTP06-DELIM",
+        "EV-RTP06-R3"
+      ],
+      "verification": [
+        "gradle-run targeted receiver lifecycle/renegotiation/handoff tests: 55 tests PASS en eec2cb6f"
+      ],
+      "blocker": "Sesión remota software verificada; falta prueba física con dos nodos y ACK legítimo/playout confirmado. No acreditable por emulador/mocks.",
+      "next_action": "Ejecutar SCI_PHYSICAL_VALIDATION_PROTOCOL.md sección RTP05/RTP06 con dos dispositivos reales cuando existan; conservar RTP06 en PHYSICAL_PENDING."
     },
     {
       "id": "DSP01",
@@ -4439,17 +4464,21 @@
       "weight_block": "SCI-12",
       "implementation": [
         "scripts/wave2_fdroid_resolved_inventory.init.gradle",
-        "scripts/verify_wave2_fdroid_inventory.py"
+        "scripts/verify_wave2_fdroid_inventory.py",
+        "scripts/verify_wave2_cyclonedx_schema.py",
+        "scripts/test_wave2_cyclonedx_schema.py",
+        "docs/development/super-cross-integration/SCI_R3_QA05_LICENSE_REVIEW.md"
       ],
       "evidence": [
         "EV-QA05-R1",
-        "EV-QA05-R2"
+        "EV-QA05-R2",
+        "EV-QA05-R3"
       ],
       "verification": [
         "wave2FdroidResolvedInventory + verify_wave2_fdroid_inventory --draft-review en 952e663b"
       ],
-      "blocker": "Aprobacion humana independiente de las 278 licencias/artefactos (ledger producto UNREVIEWED); validacion tecnica CycloneDX 1.5 completada.",
-      "next_action": "Entrada externa requerida: esquemas CycloneDX oficiales + revision humana de licencias; no auto-aprobar."
+      "blocker": "Validación técnica CycloneDX 1.5 completada y verificador corregido en eec2cb6f; falta aprobación humana independiente de las 278 coordenadas/licencias (ledger real UNREVIEWED) y export con ledger aprobado.",
+      "next_action": "Revisar SCI_R3_QA05_LICENSE_REVIEW.md y aprobar/rechazar cada coordenada con evidencia de licencia; después ejecutar verify_wave2_fdroid_inventory.py --cyclonedx con el bundle fijado. No autoaprobar."
     },
     {
       "id": "QA06",
