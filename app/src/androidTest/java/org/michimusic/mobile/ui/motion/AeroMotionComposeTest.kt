@@ -215,6 +215,73 @@ class AeroMotionComposeTest {
         return phase.get()
     }
 
+    private fun shell(command: String): String {
+        val descriptor = InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand(command)
+        return android.os.ParcelFileDescriptor.AutoCloseInputStream(descriptor)
+            .bufferedReader()
+            .use { it.readText() }
+    }
+
+    private fun waitUntil(timeoutMillis: Long, condition: () -> Boolean) {
+        val deadline = android.os.SystemClock.uptimeMillis() + timeoutMillis
+        while (!condition()) {
+            if (android.os.SystemClock.uptimeMillis() >= deadline) {
+                throw AssertionError("condition not met within ${timeoutMillis}ms")
+            }
+            Thread.sleep(50)
+        }
+    }
+
+    @Test fun powerSaveModeFreezesTheActiveMeshWithoutInventingMotion() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        assumeFalse("Low-RAM devices intentionally freeze Dynamic Mesh", activityManager.isLowRamDevice)
+        assumeFalse("The test owns battery saver and must restore it", powerManager.isPowerSaveMode)
+
+        val phase = java.util.concurrent.atomic.AtomicReference(0f)
+        val playing = androidx.compose.runtime.mutableStateOf(true)
+        var contentSet = false
+        try {
+            // Force the real PowerManager state instead of stubbing isPowerSaveMode.
+            shell("dumpsys battery unplug")
+            shell("settings put global low_power 1")
+            waitUntil(5_000) { powerManager.isPowerSaveMode }
+
+            rule.mainClock.autoAdvance = false
+            rule.setContent {
+                AeroTheme(VisualPreferences()) {
+                    AeroDynamicMeshBackground(
+                        track = null,
+                        playing = playing.value,
+                        modifier = Modifier.width(180.dp).height(280.dp),
+                        onFramePhase = { phase.set(it) },
+                    )
+                }
+            }
+            contentSet = true
+            rule.mainClock.advanceTimeByFrame()
+            val savingStart = currentPhase(phase)
+            rule.mainClock.advanceTimeBy(1_000)
+            assertEquals(
+                "Battery saver must retire active mesh motion",
+                savingStart,
+                currentPhase(phase),
+            )
+        } finally {
+            // Stop the infinite frame job before Compose's auto-advance resumes;
+            // otherwise the test rule can wait forever for an idle clock.
+            if (contentSet) {
+                rule.runOnIdle { playing.value = false }
+                rule.mainClock.advanceTimeByFrame()
+            }
+            rule.mainClock.autoAdvance = true
+            shell("settings put global low_power 0")
+            shell("dumpsys battery reset")
+        }
+    }
+
     @Test fun remotePaletteRequiresCurrentVisibleReceiptAndReleasesBorrowedBitmap() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
