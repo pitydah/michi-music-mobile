@@ -3240,7 +3240,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Mezclador DEFAULT y readback HAL / nueva generación AudioTrack (R27.22)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3249,7 +3249,7 @@
         "player/src/main/java/org/michimusic/player/SignalTruthAudioTrackReceiptPolicy.kt"
       ],
       "evidence": [
-        "EV-DIAG02-R1"
+        "EV-DIAG02-R2"
       ],
       "verification": [
         "SignalTruthAudioTrackReceiptPolicyTest",
@@ -3257,7 +3257,7 @@
         "Wave2Tier2HalQualificationTest"
       ],
       "blocker": null,
-      "next_action": "Verificado por evidencia ejecutada en HEAD; conservar evidencia ante cualquier cambio posterior."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "DIAG03",
@@ -3265,7 +3265,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Lease DEFAULT y limpieza propia (R27.23)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3274,14 +3274,14 @@
         "player/src/main/java/org/michimusic/player/wave2/Wave2UsbExclusiveArbitrationPolicy.kt"
       ],
       "evidence": [
-        "EV-DIAG03-R1"
+        "EV-DIAG03-R2"
       ],
       "verification": [
         "Wave2R2711DiagnosticsTest",
         "Wave2Tier2HalQualificationTest"
       ],
       "blocker": null,
-      "next_action": "Verificado por evidencia ejecutada en HEAD; conservar evidencia ante cualquier cambio posterior."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "DIAG04",
@@ -3289,7 +3289,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Adaptador Android Tier2 y arbitraje de laboratorio (R27.23)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3299,14 +3299,14 @@
         "player/src/main/java/org/michimusic/player/wave2/Wave2Tier2OwnerRuntime.kt"
       ],
       "evidence": [
-        "EV-DIAG04-R1"
+        "EV-DIAG04-R2"
       ],
       "verification": [
         "Wave2Diag04LabArbitrationTest",
         "Wave2Tier2HalQualificationTest"
       ],
       "blocker": null,
-      "next_action": "Verificado por evidencia ejecutada en HEAD; conservar evidencia ante cualquier cambio posterior."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "DIAG05",
@@ -3314,7 +3314,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Admisión Tier2 en proveedor AudioOutput (R27.24; entrada usuario pendiente)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3322,13 +3322,13 @@
         "player/src/main/java/org/michimusic/player/wave2/Wave2Tier2OwnerRuntime.kt"
       ],
       "evidence": [
-        "EV-DIAG05-R1"
+        "EV-DIAG05-R2"
       ],
       "verification": [
         "Wave2Diag05Tier2OutputAdmissionTest"
       ],
       "blocker": null,
-      "next_action": "Verificado por evidencia ejecutada en HEAD; conservar evidencia ante cualquier cambio posterior."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "DIAG06",
@@ -3363,7 +3363,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Receiver Bluetooth público conectado y correlacionado",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3372,13 +3372,13 @@
         "player/src/main/java/org/michimusic/player/wave2/Wave2A2dpCaptureReader.kt"
       ],
       "evidence": [
-        "EV-DIAG07-R1"
+        "EV-DIAG07-R2"
       ],
       "verification": [
         "Wave2Diag07PublicBluetoothReceiverTest"
       ],
       "blocker": null,
-      "next_action": "Verificado por evidencia ejecutada en HEAD; conservar evidencia ante cualquier cambio posterior."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "DIAG08",
@@ -3386,7 +3386,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Observación multiruta API36 y ciclo de vida real de eventos",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3394,13 +3394,13 @@
         "player/src/main/java/org/michimusic/player/wave2/Wave2WirelessSignalPolicy.kt"
       ],
       "evidence": [
-        "EV-DIAG08-R1"
+        "EV-DIAG08-R2"
       ],
       "verification": [
         "Wave2R2711DiagnosticsTest"
       ],
       "blocker": null,
-      "next_action": "Verificado por evidencia ejecutada en HEAD; conservar evidencia ante cualquier cambio posterior."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "USB01",
@@ -3408,7 +3408,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Parser y negociación UAC2 con readback",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3417,13 +3417,13 @@
         "player/src/main/java/org/michimusic/player/wave2/Wave2UsbExclusiveEngine.kt"
       ],
       "evidence": [
-        "EV-USB01-R1"
+        "EV-USB01-R2"
       ],
       "verification": [
         "Wave2Usb01Uac2TopologyTest"
       ],
       "blocker": null,
-      "next_action": "Verificado por evidencia ejecutada en HEAD; conservar evidencia ante cualquier cambio posterior."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "USB02",
@@ -3431,7 +3431,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "UAC1 FS PCM y negociación específica (R27.25)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3439,13 +3439,13 @@
         "player/src/main/java/org/michimusic/player/wave2/Wave2UsbExclusiveEngine.kt"
       ],
       "evidence": [
-        "EV-USB02-R1"
+        "EV-USB02-R2"
       ],
       "verification": [
         "Wave2Usb02Uac1TopologyTest"
       ],
       "blocker": null,
-      "next_action": "Verificado por evidencia ejecutada en HEAD; conservar evidencia ante cualquier cambio posterior."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "USB03",
@@ -3453,7 +3453,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Volumen/mute UAC2 con readback (R27.18/R27.19)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3462,13 +3462,13 @@
         "player/src/main/java/org/michimusic/player/wave2/Wave2AndroidUsbExclusiveHostPort.kt"
       ],
       "evidence": [
-        "EV-USB03-R1"
+        "EV-USB03-R2"
       ],
       "verification": [
         "Wave2Usb03VolumeMuteTest"
       ],
       "blocker": null,
-      "next_action": "Verificado por evidencia ejecutada en HEAD; conservar evidencia ante cualquier cambio posterior."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "USB04",
@@ -3476,7 +3476,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Feedback explícito y vencimiento de sesión (R27.17/R27.25)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3484,13 +3484,13 @@
         "player/src/main/java/org/michimusic/player/wave2/Wave2UsbExclusiveEngine.kt"
       ],
       "evidence": [
-        "EV-USB04-R1"
+        "EV-USB04-R2"
       ],
       "verification": [
         "Wave2Usb04FeedbackSessionTest"
       ],
       "blocker": null,
-      "next_action": "Verificado por evidencia ejecutada en HEAD; conservar evidencia ante cualquier cambio posterior."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "USB05",
@@ -3498,7 +3498,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "USBFS ring/JNI: completación y fault terminal (R27.14/R27.16)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3506,13 +3506,13 @@
         "player/src/main/java/org/michimusic/player/wave2/Wave2AndroidUsbExclusiveHostPort.kt"
       ],
       "evidence": [
-        "EV-USB05-R1"
+        "EV-USB05-R2"
       ],
       "verification": [
         "Wave2Usb05CompletionFaultTest"
       ],
       "blocker": null,
-      "next_action": "Verificado por evidencia ejecutada en HEAD; conservar evidencia ante cualquier cambio posterior."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "USB06",
@@ -3520,7 +3520,7 @@
       "priority": "P1",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Lease, rollback y cierre comprobable (R27.15)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -3529,13 +3529,13 @@
         "player/src/main/java/org/michimusic/player/wave2/Wave2UsbLabProviderFactory.kt"
       ],
       "evidence": [
-        "EV-USB06-R1"
+        "EV-USB06-R2"
       ],
       "verification": [
         "Wave2Usb06LeaseRollbackTest"
       ],
       "blocker": null,
-      "next_action": "Verificado por evidencia ejecutada en HEAD; conservar evidencia ante cualquier cambio posterior."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "USB07",
@@ -3556,31 +3556,46 @@
       "id": "USB08",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Admisión PCM exacto y backpressure (R27.25)",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UsbExclusiveEngine.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2Uac2FeedbackPacer.kt"
+      ],
+      "evidence": [
+        "EV-USB08-R1"
+      ],
+      "verification": [
+        "Wave2Usb08ExactPcmAdmissionTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "USB09",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "UAC1 control de volumen/mute por Feature Unit",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UacHardwareVolumeAndQuirks.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2Uac1Topology.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UsbExclusiveEngine.kt"
+      ],
+      "evidence": [
+        "EV-USB09-R1"
+      ],
+      "verification": [
+        "Wave2Usb09Uac1FeatureVolumeTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "USB10",
@@ -3601,16 +3616,23 @@
       "id": "USB11",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Feedback implícito mediante ISO IN y asociación inequívoca",
       "weight_block": "SCI-05",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2Uac2Topology.kt",
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UsbExclusiveEngine.kt"
+      ],
+      "evidence": [
+        "EV-USB11-R1"
+      ],
+      "verification": [
+        "Wave2Usb11ImplicitFeedbackTest"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Verificado por evidencia ejecutada en 5395595; conservar evidencia ante cualquier cambio posterior."
     },
     {
       "id": "USB12",

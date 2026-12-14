@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 9,
-  "updated_at": "2026-12-14T03:37:21+00:00",
+  "iteration": 10,
+  "updated_at": "2026-12-14T03:44:24+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "1861dbc3fe6f47b49032c961e6be8f9896c31893",
+  "head": "5395595f09b96c2ae2c3da51331e59e4ae6ae52c",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "USB/DIAG batch (DIAG02-08, USB01-06)",
-  "last_result": "PROGRESS: 12 criterios verificados (DIAG02-05/07/08, USB01-06) + DIAG06 re-auditado; 26 abiertos",
+  "active_task": "USB08/09/11 batch",
+  "last_result": "PROGRESS: USB08, USB09 y USB11 verificados; 12 criterios previos re-ejecutados en el nuevo SHA; 23 abiertos",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -20,24 +20,24 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "26 criterios P1 abiertos. Continuar con el siguiente lote ejecutable; INF-07 sigue siendo el siguiente terminal.",
+  "next_action": "23 criterios P1 abiertos. Continuar con el siguiente lote ejecutable; INF-07 sigue siendo el siguiente terminal.",
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T03:37:21+00:00",
+    "computed_at": "2026-12-14T03:44:24+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
-      "criteria_open": 26,
+      "criteria_open": 23,
       "open_p0": 1,
       "scenarios": 120,
       "scenarios_open": 0,
       "adaptations_classified": 119,
-      "evidence_records": 182
+      "evidence_records": 197
     }
   },
   "next_task": "INF-07",
-  "gate_head": "1861dbc3fe6f47b49032c961e6be8f9896c31893",
+  "gate_head": "5395595f09b96c2ae2c3da51331e59e4ae6ae52c",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {}
