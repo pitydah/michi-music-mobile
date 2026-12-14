@@ -53,9 +53,51 @@ historical labels as non-authoritative.
 - Legacy queue metadata that lacks versioned occurrences is admitted only when an
   endpoint explicitly advertises `LEGACY_QUEUE`; an empty DTO alone is not
   authority.
+- `SignalTruthRtpSessionLedger` has no consumer. Its sender contract (session,
+  generation, ssrc, packet count and the 3-second TTL) is implemented and used by
+  `SignalTruthRtpSenderReceipt`; its authenticated receiver-ACK branch has no
+  producer, so it is **not** preserved and not claimed. Recorded as
+  INTENTIONAL_REPLACEMENT with that gap stated.
+- `UI9PlaylistEditDialog` is only referenced by its own test. The three
+  mutations it covered are shipped by `RenamePlaylistDialog`,
+  `DeletePlaylistDialog` and `RemoveTrackFromPlaylistDialog` in
+  `DialogComponents`, consumed by `PlaylistDetailScreen`. Recorded as
+  INTENTIONAL_REPLACEMENT.
+
+## Per-file reconciliation (INF-06)
+
+`tools/sci_r3_adaptations.py` no longer classifies by diff or by module prefix.
+For every one of the 119 memberships (75 UI9 + 44 Mega Wave, 101 physical paths)
+`tools/sci_r3_adaptation_semantics.py` resolves, from the current sources:
+
+1. **contract** — the file's public/internal top-level declarations; for Koin
+   modules, the types it wires.
+2. **consumer** — a real code usage (an unused import or a same-named type in
+   another package does not count), walked backwards to a top-level
+   `Application`/`Activity`/`Service`/`MediaLibraryService` class. The chain is
+   stored hop by hop. A file whose only consumer is the host benchmark harness is
+   marked `HOST_HARNESS` and is never described as entry-point reachable.
+3. **assertion** — a test that uses a contract symbol (depth 1) or a producer
+   that uses it (depth 2–3, marked `INDIRECT` with the producer named), whose
+   executed methods appear as PASS in the module JUnit XML. Instrumented
+   assertions are marked `COMPILED_ONLY`: the device run is not inferred from
+   compilation. Skipped methods are listed and not claimed.
+
+The JUnit index is bound to the tree by `junit_provenance`: a result directory
+older than the newest Kotlin source of its module is stale and fails closed.
+Results are written to `SCI_R3_ADAPTATION_MANIFEST.json` (`status`,
+`semantic_reconciliation`, per-record `consumer`, `contract`, `assertion`,
+`assertion_execution`, `limitation`). `python3 tools/sci_r3_adaptations.py
+--check` exits non-zero while any record is unresolved.
+
+Reconstructed membership note: the historical 75/44 file lists are not in the
+repository. The deterministic reconstruction reproduces exactly 75 and 44
+memberships and 18 shared physical paths; the historical denominator of 19
+shared paths is retained only as history, not as a current count.
 
 ## Unverified
 
-Files not sampled above remain `UNVERIFIED` until a line-level audit or a passing
-targeted regression names their productive consumer. File presence alone is not a
-verdict.
+Nothing is sampled: a file is `UNVERIFIED` only when the reconciliation cannot
+resolve its consumer or its assertion. In the current tree the only non-executed
+assertions are the eight instrumented ones (`COMPILED_ONLY`, device required) and
+the two documented replacements above.

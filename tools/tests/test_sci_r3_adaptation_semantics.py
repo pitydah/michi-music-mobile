@@ -134,6 +134,30 @@ internal object OrphanLedger { fun evaluate(): Int = 0 }
         self.assertIsNone(index.assertion_chain(
             "app/src/main/java/org/michimusic/mobile/Orphan.kt"))
 
+    def test_string_literal_mention_is_not_a_consumer(self) -> None:
+        write(self.root, "app/src/main/java/org/michimusic/mobile/Logging.kt", """
+package org.michimusic.mobile
+
+internal object Logging {
+    const val TAG = "OrphanLedger"
+    fun line() = "OrphanLedger.evaluate"
+}
+""")
+        write(self.root, "app/src/main/java/org/michimusic/mobile/OrphanLedger.kt", """
+package org.michimusic.mobile
+
+internal object OrphanLedger { fun evaluate(): Int = 0 }
+""")
+        index = semantics.SourceIndex(self.root)
+        self.assertIsNone(index.consumer_chain(
+            "app/src/main/java/org/michimusic/mobile/OrphanLedger.kt"))
+
+    def test_strip_strings_preserves_code_around_literals(self) -> None:
+        text = 'val a = "hidden" + visible + """raw hidden""" + b'
+        stripped = semantics.strip_strings(text)
+        self.assertNotIn("hidden", stripped)
+        self.assertIn("visible", stripped)
+
     def test_membership_denominator_is_not_reduced(self) -> None:
         records = [
             {"path": "app/src/main/java/org/michimusic/mobile/PlaybackAuthority.kt",
@@ -147,6 +171,101 @@ internal object OrphanLedger { fun evaluate(): Int = 0 }
         self.assertEqual([record["membership"] for record in outcome.records],
                          ["MEGA_WAVE", "UI9"])
         self.assertEqual(len(outcome.records), 2)
+
+
+class ReferenceSoundnessTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        kotlin_tree(self.root)
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_unused_import_is_not_a_reference(self) -> None:
+        write(self.root, "app/src/main/java/org/other/Unrelated.kt", """
+package org.other
+
+import org.michimusic.mobile.PlaybackAuthority
+
+class Unrelated { fun nothing() = Unit }
+""")
+        index = semantics.SourceIndex(self.root)
+        self.assertEqual(index.references(
+            ["PlaybackAuthority"], ["app/src/main/java/org/other/Unrelated.kt"],
+            "app/src/main/java/org/michimusic/mobile/PlaybackAuthority.kt"), {})
+
+    def test_same_name_in_another_package_is_not_a_reference(self) -> None:
+        write(self.root, "app/src/main/java/org/other/PlaybackAuthority.kt", """
+package org.other
+
+class PlaybackAuthority { fun admit(): Boolean = false }
+""")
+        index = semantics.SourceIndex(self.root)
+        hits = index.references(
+            ["PlaybackAuthority"],
+            ["app/src/main/java/org/other/PlaybackAuthority.kt"],
+            "app/src/main/java/org/michimusic/mobile/PlaybackAuthority.kt")
+        self.assertEqual(hits, {})
+
+    def test_nested_anonymous_receiver_is_not_an_entry_point(self) -> None:
+        write(self.root, "app/src/main/java/org/michimusic/mobile/Sheet.kt", """
+package org.michimusic.mobile
+
+import android.content.BroadcastReceiver
+
+internal fun Sheet() {
+    val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) = Unit
+    }
+}
+""")
+        index = semantics.SourceIndex(self.root)
+        self.assertNotIn("app/src/main/java/org/michimusic/mobile/Sheet.kt", index.entries)
+
+
+class InstrumentedAndProvenanceTest(unittest.TestCase):
+    def test_instrumented_assertion_is_compiled_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            kotlin_tree(root)
+            (root / "app/src/test/java/org/michimusic/mobile/PlaybackAuthorityTest.kt").unlink()
+            write(root, "app/src/androidTest/java/org/michimusic/mobile/AuthorityLabTest.kt", """
+package org.michimusic.mobile
+
+class AuthorityLabTest {
+    @Test fun labAdmits() { assert(PlaybackAuthority().admit()) }
+}
+""")
+            records = [{
+                "path": "app/src/main/java/org/michimusic/mobile/PlaybackAuthority.kt",
+                "membership": "UI9", "original_blob": "a", "integrated_blob": "b",
+                "current_blob": "c", "verdict": "SEMANTICALLY_PRESERVED", "change": "x",
+            }]
+            outcome = semantics.reconcile(root, records,
+                                          {"tests": {}, "tasks": {}, "roots": []})
+            record = outcome.records[0]
+            self.assertEqual(record["assertion_execution"], "COMPILED_ONLY")
+            self.assertIn("requiere dispositivo", record["limitation"])
+            self.assertFalse(record["assertion_detail"]["executed_pass"])
+
+    def test_junit_provenance_flags_stale_xml(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write(root, "app/src/main/java/A.kt", "class A\n")
+            xml = root / "app/build/test-results/testNormalDebugUnitTest/TEST-a.A.xml"
+            xml.parent.mkdir(parents=True)
+            xml.write_text('<testsuite name="a.A"><testcase classname="a.A" name="ok"/>'
+                           "</testsuite>", encoding="utf-8")
+            source = root / "app/src/main/java/A.kt"
+            source.write_text("class A\nclass B\n", encoding="utf-8")
+            import os
+            os.utime(xml, (1_000_000, 1_000_000))
+            os.utime(source, (2_000_000, 2_000_000))
+            provenance = semantics.junit_provenance(
+                root, ["app/build/test-results/testNormalDebugUnitTest"])
+            self.assertFalse(provenance["fresh"])
+            self.assertTrue(provenance["stale"])
 
 
 class VerdictTest(unittest.TestCase):
@@ -172,7 +291,7 @@ class VerdictTest(unittest.TestCase):
         self.assertIn("no ejecutadas", outcome.records[0]["assertion"])
 
     def test_executed_assertion_verifies(self) -> None:
-        executed = {"tests": {"PlaybackAuthorityTest.admissionIsBounded": "PASS"},
+        executed = {"tests": {"org.michimusic.mobile.PlaybackAuthorityTest.admissionIsBounded": "PASS"},
                     "tasks": {"app:testNormalDebugUnitTest": {"tests": 1, "failures": 0,
                                                               "errors": 0}},
                     "roots": ["app/build/test-results/testNormalDebugUnitTest"]}
@@ -182,7 +301,7 @@ class VerdictTest(unittest.TestCase):
         self.assertEqual(outcome.records[0]["consumer_kind"], "PRODUCTION")
 
     def test_failed_assertion_is_not_verified(self) -> None:
-        executed = {"tests": {"PlaybackAuthorityTest.admissionIsBounded": "FAIL"},
+        executed = {"tests": {"org.michimusic.mobile.PlaybackAuthorityTest.admissionIsBounded": "FAIL"},
                     "tasks": {}, "roots": []}
         outcome = semantics.reconcile(self.root, self.records, executed)
         self.assertTrue(outcome.unresolved)
@@ -200,7 +319,7 @@ internal object OrphanLedger { fun evaluate(): Int = 0 }
             "original_blob": "a", "integrated_blob": "b", "current_blob": "c",
             "verdict": "SEMANTICALLY_PRESERVED", "change": "x",
         }]
-        executed = {"tests": {"PlaybackAuthorityTest.admissionIsBounded": "PASS"},
+        executed = {"tests": {"org.michimusic.mobile.PlaybackAuthorityTest.admissionIsBounded": "PASS"},
                     "tasks": {}, "roots": []}
         missing = {"app/src/main/java/org/michimusic/mobile/Orphan.kt": {
             "replacement": "app/src/main/java/org/michimusic/mobile/Absent.kt",

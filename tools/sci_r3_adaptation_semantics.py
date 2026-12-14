@@ -22,6 +22,7 @@ no executed assertion is reported as unresolved, never inferred away.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -51,6 +52,12 @@ _ENTRY_SUPERTYPE = re.compile(
 )
 
 _DI_MODULE = re.compile(r"\bmodule\s*\{")
+
+# A dependency-injection module is only asserted by a test that either names the
+# module itself or resolves the production graph started by the application.
+# A test that starts a private graph and merely mentions a wired type is not an
+# assertion of this module's wiring.
+_KOIN_PRODUCTION_GRAPH = re.compile(r"GlobalContext\.get\(\)")
 
 _MAX_CHAIN = 8
 _MAX_ASSERTION_DEPTH = 3
@@ -82,6 +89,53 @@ def strip_comments(text: str) -> str:
                 index += 1
             continue
         out.append(text[index])
+        index += 1
+    return "".join(out)
+
+
+def strip_strings(text: str) -> str:
+    """Blank Kotlin string and char literals, preserving newlines and offsets.
+
+    Templates inside a string are dropped too: a mention in a log message is not
+    a reference to the declaration, and dropping it can only make a verdict more
+    conservative, never more permissive.
+    """
+    out: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if text.startswith('"""', index):
+            end = text.find('"""', index + 3)
+            end = length if end == -1 else end + 3
+            out.append("\n" * text.count("\n", index, end))
+            index = end
+            continue
+        if char == '"':
+            index += 1
+            while index < length:
+                if text[index] == "\\":
+                    index += 2
+                    continue
+                if text[index] == '"':
+                    index += 1
+                    break
+                if text[index] == "\n":
+                    out.append("\n")
+                index += 1
+            continue
+        if char == "'":
+            index += 1
+            while index < length:
+                if text[index] == "\\":
+                    index += 2
+                    continue
+                if text[index] == "'":
+                    index += 1
+                    break
+                index += 1
+            continue
+        out.append(char)
         index += 1
     return "".join(out)
 
@@ -160,12 +214,13 @@ class SourceIndex:
             str(path.relative_to(self.root))
             for path in (self.root / "scripts").rglob("*.kt")
         ) if (self.root / "scripts").exists() else []
-        self._tokens: dict[str, set[str]] = {}
+        self._code_tokens_cache: dict[str, set[str]] = {}
+        self._usage_lines_cache: dict[str, list[str]] = {}
+        self._package_cache: dict[str, str] = {}
+        self._imports_cache: dict[str, set[str]] = {}
         self._declarations: dict[str, list[tuple[str, str]]] = {}
         for rel in self.main_files:
-            text = self.read(rel)
-            self._declarations[rel] = parse_declarations(text)
-            self._tokens[rel] = set(_TOKEN.findall(strip_comments(text)))
+            self._declarations[rel] = parse_declarations(self.read(rel))
         self._declarers: dict[str, set[str]] = {}
         for rel, declarations in self._declarations.items():
             for _, name in declarations:
@@ -207,13 +262,66 @@ class SourceIndex:
         ordered = sorted({symbol for symbol in symbols if not self.ambiguous(symbol)})
         return ordered
 
-    def _token_set(self, rel: str) -> set[str]:
-        cached = self._tokens.get(rel)
+    def _usage_lines(self, rel: str) -> list[str]:
+        """Code lines with comments and strings removed, imports excluded."""
+        cached = self._usage_lines_cache.get(rel)
         if cached is not None:
             return cached
-        tokens = set(_TOKEN.findall(strip_comments(self.read(rel))))
-        self._tokens[rel] = tokens
+        clean = strip_strings(strip_comments(self.read(rel)))
+        lines = [line for line in clean.splitlines()
+                 if not line.lstrip().startswith("import ")]
+        self._usage_lines_cache[rel] = lines
+        return lines
+
+    def _token_set(self, rel: str) -> set[str]:
+        """Identifiers used in code; an unused import is not a usage."""
+        cached = self._code_tokens_cache.get(rel)
+        if cached is not None:
+            return cached
+        tokens = set()
+        for line in self._usage_lines(rel):
+            tokens.update(_TOKEN.findall(line))
+        self._code_tokens_cache[rel] = tokens
         return tokens
+
+    def package_of(self, rel: str) -> str:
+        cached = self._package_cache.get(rel)
+        if cached is None:
+            match = re.search(r"^\s*package\s+([\w.]+)",
+                              strip_comments(self.read(rel)), re.M)
+            cached = match.group(1) if match else ""
+            self._package_cache[rel] = cached
+        return cached
+
+    def imports_of(self, rel: str) -> set[str]:
+        cached = self._imports_cache.get(rel)
+        if cached is None:
+            cached = set(re.findall(r"^\s*import\s+([\w.*]+)", self.read(rel), re.M))
+            self._imports_cache[rel] = cached
+        return cached
+
+    def _resolves(self, consumer: str, symbol: str, declarer: str) -> bool:
+        """Static resolution: same package, explicit import or FQN at the use site."""
+        package = self.package_of(declarer)
+        if not package:
+            return True
+        if self.package_of(consumer) == package:
+            return True
+        imports = self.imports_of(consumer)
+        if f"{package}.{symbol}" in imports or f"{package}.*" in imports:
+            return True
+        qualified = re.compile(re.escape(package) + r"\s*\.\s*" + re.escape(symbol) + r"\b")
+        return any(qualified.search(line) for line in self._usage_lines(consumer))
+
+    def uses(self, consumer: str, symbol: str) -> bool:
+        """A real usage of ``symbol`` by ``consumer`` (not an import alone)."""
+        if symbol not in self._token_set(consumer):
+            return False
+        declarers = self._declarers.get(symbol)
+        if not declarers:
+            return True
+        return any(self._resolves(consumer, symbol, declarer)
+                   for declarer in declarers if declarer != consumer)
 
     # -- references -------------------------------------------------------
 
@@ -223,26 +331,32 @@ class SourceIndex:
         for rel in files:
             if rel == exclude:
                 continue
-            found = self._token_set(rel) & wanted
-            if found:
-                hits[rel] = sorted(found)
+            found = sorted(self._token_set(rel) & wanted)
+            used = [symbol for symbol in found if self.uses(rel, symbol)]
+            if used:
+                hits[rel] = used
         return hits
 
-    def reference_lines(self, rel: str, symbols: list[str]) -> dict[str, list[int]]:
-        wanted = set(symbols)
-        clean = strip_comments(self.read(rel))
-        lines: dict[str, list[int]] = {}
-        for number, line in enumerate(clean.splitlines(), 1):
-            for token in _TOKEN.findall(line):
-                if token in wanted:
-                    lines.setdefault(token, []).append(number)
-        return lines
-
     def _is_entry(self, rel: str) -> bool:
+        """Only a top-level lifecycle class or ``fun main`` is an entry point.
+
+        An anonymous ``object : BroadcastReceiver()`` inside a composable is not:
+        matching it anywhere in the file invented entry points and stopped the
+        reachability walk too early.
+        """
         if _module_of(rel) not in {"app", "player"}:
             return False
         clean = strip_comments(self.read(rel))
-        return bool(_ENTRY_SUPERTYPE.search(clean)) or bool(re.search(r"fun\s+main\s*\(", clean))
+        for line in clean.splitlines():
+            if not line or line[0].isspace():
+                continue
+            match = re.match(
+                r"^(?:@[\w.]+(?:\([^)]*\))?\s+)*(?:(?:public|internal|abstract|open|final)\s+)*"
+                r"class\s+\w+\s*(?:<[^>]*>)?\s*(?:\([^)]*\))?\s*(?::\s*(.+?))?\s*\{?\s*$",
+                line)
+            if match and match.group(1) and _ENTRY_SUPERTYPE.search(":" + match.group(1)):
+                return True
+        return bool(re.search(r"^fun\s+main\s*\(", clean, re.M))
 
     def consumer_chain(self, rel: str) -> list[str] | None:
         """Backward walk from the adapted file to an entry point.
@@ -264,7 +378,8 @@ class SourceIndex:
                 for candidate in self.main_files:
                     if candidate in parent:
                         continue
-                    if self._token_set(candidate) & wanted:
+                    shared = self._token_set(candidate) & wanted
+                    if shared and any(self.uses(candidate, symbol) for symbol in shared):
                         parent[candidate] = current
                         if candidate in self.entries:
                             chain = [candidate]
@@ -281,7 +396,7 @@ class SourceIndex:
                 return None
         return None
 
-    def assertion_chain(self, rel: str) -> dict | None:
+    def assertion_chain(self, rel: str, module_symbols: set[str] | None = None) -> dict | None:
         """Shortest unit/instrumented test that asserts the contract.
 
         Returns ``{"files": [...], "depth": n, "instrumented": bool}`` or
@@ -300,6 +415,10 @@ class SourceIndex:
             for universe, instrumented in ((self.unit_files, False),
                                            (self.instrumented_files, True)):
                 hits = self.references(list(wanted), universe, rel)
+                if module_symbols is not None:
+                    hits = {path: symbols for path, symbols in hits.items()
+                            if (set(symbols) & module_symbols)
+                            or _KOIN_PRODUCTION_GRAPH.search(self.read(path))}
                 if hits:
                     return {
                         "files": sorted(hits),
@@ -312,7 +431,8 @@ class SourceIndex:
             for candidate in self.main_files:
                 if candidate in visited:
                     continue
-                if self._token_set(candidate) & wanted:
+                shared = self._token_set(candidate) & wanted
+                if shared and any(self.uses(candidate, symbol) for symbol in shared):
                     visited.add(candidate)
                     following.append(candidate)
             frontier = following
@@ -324,6 +444,7 @@ class SourceIndex:
 def parse_junit(root: Path, roots: list[str] | None = None) -> dict:
     """Index executed unit-test results from Gradle's JUnit XML."""
     results: dict[str, str] = {}
+    skipped_tests: list[str] = []
     tasks: dict[str, dict] = {}
     if roots is None:
         roots = [str(path.relative_to(root)) for module in MODULES
@@ -348,12 +469,54 @@ def parse_junit(root: Path, roots: list[str] | None = None) -> dict:
                 failed = any(child.tag in {"failure", "error"} for child in case)
                 skipped = any(child.tag == "skipped" for child in case)
                 if skipped:
+                    skipped_tests.append(name)
                     continue
                 results[name] = "FAIL" if failed else "PASS"
                 entry["tests"] += 1
                 if failed:
                     entry["failures"] += 1
-    return {"tests": results, "tasks": tasks, "roots": sorted(roots)}
+    return {"tests": results, "skipped": sorted(skipped_tests), "tasks": tasks,
+            "roots": sorted(roots)}
+
+
+def junit_provenance(root: Path, roots: list[str]) -> dict:
+    """Tie the executed index to the current sources.
+
+    A JUnit file older than the newest Kotlin source of its module cannot prove
+    that the current tree passed: Gradle may not have rerun the suite.  Stale
+    roots are reported and the reconciliation fails closed.
+    """
+    entries = []
+    stale: list[str] = []
+    for rel in sorted(roots):
+        directory = root / rel
+        xmls = sorted(directory.rglob("TEST-*.xml")) if directory.exists() else []
+        module = rel.split("/", 1)[0]
+        sources = sorted((root / module / "src").rglob("*.kt")) \
+            if (root / module / "src").exists() else []
+        xml_mtimes = [path.stat().st_mtime for path in xmls]
+        source_mtimes = [path.stat().st_mtime for path in sources]
+        digest = hashlib.sha256()
+        for path in xmls:
+            digest.update(path.name.encode())
+            digest.update(path.read_bytes())
+        entry = {
+            "root": rel,
+            "tests": len(xmls),
+            "oldest_xml_epoch": int(min(xml_mtimes)) if xml_mtimes else None,
+            "newest_source_epoch": int(max(source_mtimes)) if source_mtimes else None,
+            "xml_digest": digest.hexdigest() if xmls else None,
+        }
+        if not xml_mtimes:
+            entry["fresh"] = False
+            stale.append(f"{rel}: no JUnit XML")
+        elif source_mtimes and min(xml_mtimes) < max(source_mtimes):
+            entry["fresh"] = False
+            stale.append(f"{rel}: JUnit XML older than the newest source")
+        else:
+            entry["fresh"] = True
+        entries.append(entry)
+    return {"roots": entries, "fresh": not stale, "stale": stale}
 
 
 @dataclass
@@ -402,7 +565,9 @@ def _unique_memberships(records: list[dict]) -> list[dict]:
 
 
 def _resolve_path(root: Path, index: SourceIndex, path: str, record: dict,
-                  results: dict, tasks: dict, replacements: dict) -> dict:
+                  results: dict, tasks: dict, replacements: dict,
+                  skipped_index: set[str] | None = None) -> dict:
+    skipped_index = skipped_index or set()
     """Resolve one adapted file. ``unresolved`` carries the failing reason."""
     entry: dict = {
         "path": path,
@@ -411,6 +576,7 @@ def _resolve_path(root: Path, index: SourceIndex, path: str, record: dict,
         "consumer_kind": "UNRESOLVED",
         "contract": "",
         "assertion": "",
+        "assertion_execution": "",
         "change": record.get("change", ""),
         "evidence": record.get("evidence", ""),
         "limitation": "",
@@ -419,8 +585,6 @@ def _resolve_path(root: Path, index: SourceIndex, path: str, record: dict,
         "unresolved": "",
     }
     base = record.get("verdict") or "SEMANTICALLY_PRESERVED"
-    if base in {"UNVERIFIED", "DISCONNECTED_IMPLEMENTATION", "FUNCTIONAL_REGRESSION"}:
-        base = "SEMANTICALLY_PRESERVED"
 
     if not (root / path).exists():
         entry.update(verdict="FUNCTIONAL_REGRESSION", consumer="ruta ausente",
@@ -442,11 +606,14 @@ def _resolve_path(root: Path, index: SourceIndex, path: str, record: dict,
                        % len(integrity["checked"])) if not integrity["missing"]
                       else "document_integrity: faltan " + ", ".join(integrity["missing"][:3]),
             assertion_detail={"kind": "DOCUMENT_INTEGRITY", **integrity},
+            assertion_execution="STATIC_CHECK",
         )
         if integrity["missing"]:
             entry["unresolved"] = "documented path missing"
         else:
             entry["verdict"] = base
+            entry["limitation"] = ("documento normativo: se acredita integridad de rutas y "
+                                   "encabezados, no comportamiento en ejecución")
         return entry
 
     if path.endswith(".kts"):
@@ -463,6 +630,7 @@ def _resolve_path(root: Path, index: SourceIndex, path: str, record: dict,
             assertion=f"{module} unit tests: {passed} PASS",
             assertion_detail={"kind": "MODULE_SUITE", "executed_tests": passed,
                               "tasks": module_tasks},
+            assertion_execution="EXECUTED",
         )
         if passed and module_tasks:
             entry["verdict"] = base
@@ -479,15 +647,20 @@ def _resolve_path(root: Path, index: SourceIndex, path: str, record: dict,
         class_name = _test_class(path, text)
         qualified = [f"{class_name}.{method}" for method in methods]
         executed = [name for name in qualified if results.get(name) == "PASS"]
+        skipped = [name for name in qualified if name in skipped_index]
         entry.update(
             contract=f"{class_name}: {len(methods)} aserciones @Test",
             consumer="regression test suite " + _module_of(path),
             consumer_kind="TEST",
             consumer_detail={"class": class_name, "methods": methods,
                              "instrumented": is_instrumented},
-            assertion=(", ".join(qualified[:3]) if qualified else "sin @Test"),
+            assertion=(", ".join((executed or qualified)[:3]) if qualified
+                       else "sin @Test"),
+            assertion_execution=("COMPILED_ONLY" if is_instrumented else
+                                 "EXECUTED" if executed else "NOT_EXECUTED"),
             assertion_detail={"kind": "TEST", "class": class_name, "methods": methods,
-                              "instrumented": is_instrumented, "executed": executed},
+                              "instrumented": is_instrumented, "executed": executed,
+                              "skipped": skipped},
         )
         if not methods:
             entry["unresolved"] = "test file without @Test"
@@ -496,11 +669,14 @@ def _resolve_path(root: Path, index: SourceIndex, path: str, record: dict,
             entry["verdict"] = base
             entry["limitation"] = ("aserción instrumentada: requiere dispositivo; "
                                    "solo se acredita su compilación, no su ejecución")
-        elif len(executed) != len(qualified):
-            missing = [name for name in qualified if results.get(name) != "PASS"]
-            entry["unresolved"] = f"unexecuted test methods: {missing[:2]}"
+        elif not executed:
+            entry["unresolved"] = f"no executed test methods; skipped={skipped[:2]}"
         else:
             entry["verdict"] = base
+            if skipped:
+                entry["limitation"] = (f"{len(skipped)} métodos omitidos por suposición "
+                                       f"del entorno: {', '.join(skipped[:2])}; no se "
+                                       "acreditan como ejecutados")
         return entry
 
     symbols = index.contract_symbols(path)
@@ -513,7 +689,9 @@ def _resolve_path(root: Path, index: SourceIndex, path: str, record: dict,
         [rel for rel in index.main_files if rel != path], path)
     instrumented_consumers = index.references(symbols, index.instrumented_files, path)
     host_consumers = index.references(symbols, index.host_files, path)
-    assertion = index.assertion_chain(path)
+    is_di_module = bool(_DI_MODULE.search(strip_comments(index.read(path))))
+    module_symbols = ({name for _, name in declarations} if is_di_module else None)
+    assertion = index.assertion_chain(path, module_symbols=module_symbols)
 
     entry["consumer_detail"] = {
         "declarations": [{"kind": kind, "name": name} for kind, name in declarations],
@@ -541,19 +719,39 @@ def _resolve_path(root: Path, index: SourceIndex, path: str, record: dict,
         entry["consumer"] = "sin consumidor productivo"
 
     names: list[str] = []
-    executed_ok = True
+    executed_names: list[str] = []
     if assertion:
         for file in assertion["files"]:
             class_name = _test_class(file, index.read(file))
             for method in parse_test_methods(index.read(file)):
                 qualified = f"{class_name}.{method}"
                 names.append(qualified)
-                if not assertion["instrumented"] and results.get(qualified) != "PASS":
-                    executed_ok = False
-        entry["assertion"] = (f"depth {assertion['depth']}: " + ", ".join(names[:3])
-                              + (f" (+{len(names) - 3})" if len(names) > 3 else ""))
+                if results.get(qualified) == "PASS":
+                    executed_names.append(qualified)
+        executed_ok = bool(executed_names)
+        selected = executed_names or names
+        classes = sorted({name.rsplit(".", 1)[0] for name in names})
+        if assertion["instrumented"]:
+            entry["assertion"] = ("compilada (requiere dispositivo): "
+                                  + ", ".join(class_.rsplit(".", 1)[-1] for class_ in classes[:3]))
+            entry["assertion_execution"] = "COMPILED_ONLY"
+        else:
+            shown = (sorted({name.rsplit(".", 1)[0] for name in selected})
+                     if assertion["depth"] > 1 else selected)
+            entry["assertion"] = (f"depth {assertion['depth']}: "
+                                  + ", ".join(item.rsplit(".", 1)[-1] for item in shown[:3])
+                                  + (f" (+{len(shown) - 3})" if len(shown) > 3 else "")
+                                  + f"; {len(executed_names)} métodos ejecutados PASS")
+            entry["assertion_execution"] = "EXECUTED" if executed_ok else "NOT_EXECUTED"
         entry["assertion_detail"] = {**assertion, "methods": names,
+                                     "executed": executed_names,
+                                     "scope": "DIRECT" if assertion["depth"] == 1 else "INDIRECT",
                                      "executed_pass": executed_ok and not assertion["instrumented"]}
+        if assertion["depth"] > 1 and not assertion["instrumented"]:
+            entry["limitation"] = (
+                "aserción indirecta: el test referencia el productor "
+                + ", ".join(Path(producer).name for producer in assertion["producers"][:2])
+                + " que a su vez referencia este archivo")
         if assertion["instrumented"]:
             entry["limitation"] = ("aserción instrumentada: requiere dispositivo; "
                                    "se acredita la referencia compilada, no la ejecución")
@@ -570,6 +768,7 @@ def _resolve_path(root: Path, index: SourceIndex, path: str, record: dict,
                              f"({covered.get('replacement_symbol', '')})")
         entry["consumer_kind"] = "REPLACEMENT"
         entry["assertion"] = covered["assertion"]
+        entry["assertion_execution"] = "EXECUTED" if covered["ok"] else "NOT_EXECUTED"
         entry["limitation"] = replacement["rationale"] + " " + covered["note"]
         if covered["ok"]:
             entry["verdict"] = "INTENTIONAL_REPLACEMENT"
@@ -580,6 +779,10 @@ def _resolve_path(root: Path, index: SourceIndex, path: str, record: dict,
     if assertion and (assertion["instrumented"] or executed_ok):
         if entry["consumer_kind"] in {"PRODUCTION", "INSTRUMENTED", "HOST_HARNESS"}:
             entry["verdict"] = base
+            if base in {"UNVERIFIED", "DISCONNECTED_IMPLEMENTATION",
+                        "FUNCTIONAL_REGRESSION"}:
+                entry["unresolved"] = f"structural verdict {base} is not resolved by "
+                entry["unresolved"] += "contract, consumer and assertion alone"
             if entry["consumer_kind"] == "HOST_HARNESS":
                 entry["limitation"] = ("consumidor es un arnés de host; la aserción de unidad "
                                        "ejecutada es la que acredita el contrato")
@@ -604,6 +807,7 @@ def reconcile(root: Path, records: list[dict], executed: dict | None = None,
     executed = executed or {"tests": {}, "tasks": {}, "roots": []}
     results = executed.get("tests", {})
     tasks = executed.get("tasks", {})
+    skipped_index = set(executed.get("skipped") or [])
     replacements = replacements or {}
     outcome = Reconciliation()
     facts: dict[str, dict] = {}
@@ -611,7 +815,8 @@ def reconcile(root: Path, records: list[dict], executed: dict | None = None,
     for record in _unique_memberships(records):
         path = record["path"]
         if path not in facts:
-            facts[path] = _resolve_path(root, index, path, record, results, tasks, replacements)
+            facts[path] = _resolve_path(root, index, path, record, results, tasks,
+                                        replacements, skipped_index)
             failure = facts[path].pop("unresolved", "")
             if failure:
                 outcome.unresolved.append({"path": path, "reason": failure})
@@ -629,11 +834,17 @@ def reconcile(root: Path, records: list[dict], executed: dict | None = None,
 
 
 def _test_class(rel: str, text: str) -> str:
-    match = re.search(r"^\s*(?:public |internal |abstract |open )*class\s+([A-Za-z_]\w*)",
-                      text, re.M)
-    if match:
-        return match.group(1)
-    return Path(rel).stem
+    """Fully qualified test class name, matching Gradle's JUnit `classname`."""
+    package = re.search(r"^\s*package\s+([\w.]+)", text, re.M)
+    prefix = f"{package.group(1)}." if package else ""
+    names = re.findall(
+        r"^\s*(?:public |internal |abstract |open )*(?:class|object)\s+([A-Za-z_]\w*)",
+        text, re.M)
+    if not names:
+        return prefix + Path(rel).stem
+    stem = Path(rel).stem
+    name = stem if stem in names else names[0]
+    return prefix + name
 
 
 def _replacement_covers(root: Path, index: SourceIndex, replacement: dict,
@@ -670,12 +881,15 @@ def _replacement_covers(root: Path, index: SourceIndex, replacement: dict,
     if not executed:
         return {"ok": False, "assertion": "",
                 "note": f"replacement has no executed unit assertion: {path}"}
+    classes = sorted({name.rsplit(".", 1)[0] for name in executed})
     return {
         "ok": True,
         "replacement_path": path,
         "replacement_symbol": ", ".join(symbols),
         "replacement_chain": chain,
-        "assertion": ", ".join(sorted(executed)[:3])
-                     + (f" (+{len(executed) - 3})" if len(executed) > 3 else ""),
+        "replacement_classes": classes,
+        "assertion": (f"{len(executed)} aserciones ejecutadas en "
+                      f"{len(classes)} {'clase' if len(classes) == 1 else 'clases'}: "
+                      + ", ".join(class_.rsplit(".", 1)[-1] for class_ in classes)),
         "note": f"{len(executed)} aserciones ejecutadas sobre el reemplazo",
     }

@@ -96,23 +96,27 @@ def numstat(integrated: str, path: str) -> tuple[int, int]:
 # unit assertions.  It is never claimed as exercised code.
 REPLACEMENTS: dict[str, dict] = {
     "app/src/main/java/org/michimusic/mobile/playback/SignalTruthRtpSessionLedger.kt": {
-        "replacement": "app/src/main/java/org/michimusic/mobile/playback/SignalTruthGraphProjector.kt",
-        "symbols": ["SignalTruthGraphProjector"],
+        "replacement": "app/src/main/java/org/michimusic/mobile/playback/SignalTruthRtpSenderReceipt.kt",
+        "symbols": ["SignalTruthRtpSenderReceipt"],
         "rationale": (
-            "El ledger RTP del Mega Wave quedó sin consumidor: la evaluación de "
-            "liveness se resolvió en SignalTruthMobileSheet (muestra de remitente con "
-            "generación/ssrc) y en SignalTruthGraphProjector (nodos rtp y "
-            "remote-receiver). Se registra como reemplazo intencional, no como código "
-            "ejercitado; una limpieza futura puede retirarlo."),
+            "El ledger RTP del Mega Wave duplica el contrato de remitente que ya "
+            "implementa y consume SignalTruthRtpSenderReceipt (sesión, generación, "
+            "ssrc, paquetes y TTL de 3 s), usado por SignalTruthMobileSheet y por el "
+            "proyector. Su rama de ACK autenticado del receptor no tiene productor y no "
+            "se acredita como ejercitada: el código quedó sin consumidor y una limpieza "
+            "futura puede retirarlo. Se registra como reemplazo intencional documentado, "
+            "no como comportamiento preservado en ejecución."),
     },
     "app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistEditDialog.kt": {
         "replacement": "app/src/main/java/org/michimusic/mobile/ui/components/DialogComponents.kt",
-        "symbols": ["RenamePlaylistDialog", "DeletePlaylistDialog"],
+        "symbols": ["RenamePlaylistDialog", "DeletePlaylistDialog",
+                    "RemoveTrackFromPlaylistDialog"],
         "rationale": (
-            "El diálogo UI9 monolítico fue reemplazado por RenamePlaylistDialog y "
-            "DeletePlaylistDialog, consumidos por PlaylistDetailScreen y asertados por "
-            "la suite de diálogos; el composable original solo lo referencia su propio "
-            "test, por lo que no se acredita como UI ejercitada."),
+            "El diálogo UI9 monolítico fue reemplazado por RenamePlaylistDialog, "
+            "DeletePlaylistDialog y RemoveTrackFromPlaylistDialog (las tres mutaciones "
+            "que cubría), consumidos por PlaylistDetailScreen y asertados por la suite "
+            "de diálogos; el composable original solo lo referencia su propio test, por "
+            "lo que no se acredita como UI ejercitada."),
     },
 }
 
@@ -176,6 +180,10 @@ def build_records() -> dict:
                          "script, generated output and instrumented-only visual matrix "
                          "excluded",
             "shared": sorted(shared),
+            "note": "La lista histórica de 75/44 no existe en el repositorio: esta "
+                    "regla determinista reconstruye exactamente 75 y 44. "
+                    "shared_deduplicated=18 es la intersección reconstruida por ruta "
+                    "física, no el valor histórico 19 de los denominadores.",
         },
         "source": "docs/development/super-cross-integration/SCI_R3_ADAPTATION_MANIFEST.json",
     }
@@ -184,7 +192,10 @@ def build_records() -> dict:
 def reconcile_payload(payload: dict, junit_roots: list[str] | None = None) -> dict:
     """Attach per-file semantic facts and decide the manifest status."""
     executed = semantics.parse_junit(ROOT, junit_roots)
+    provenance = semantics.junit_provenance(ROOT, executed["roots"])
     outcome = semantics.reconcile(ROOT, payload["records"], executed, REPLACEMENTS)
+    for failure in provenance["stale"]:
+        outcome.unresolved.append({"path": "<junit>", "reason": failure})
     records = outcome.records
     for record in records:
         record["evidence"] = (
@@ -195,6 +206,10 @@ def reconcile_payload(payload: dict, junit_roots: list[str] | None = None) -> di
     payload["status"] = "COMPLETE" if not outcome.unresolved else "PARTIAL"
     passed = sum(1 for result in executed["tests"].values() if result == "PASS")
     failed = sum(1 for result in executed["tests"].values() if result == "FAIL")
+    executed_modes: dict[str, int] = {}
+    for record in records:
+        mode = record.get("assertion_execution") or "UNKNOWN"
+        executed_modes[mode] = executed_modes.get(mode, 0) + 1
     payload["semantic_reconciliation"] = {
         "method": "tools/sci_r3_adaptation_semantics.py (contrato, consumidor "
                   "alcanzable y aserción ejecutada; sin muestreo)",
@@ -203,7 +218,11 @@ def reconcile_payload(payload: dict, junit_roots: list[str] | None = None) -> di
             "tasks": executed["tasks"],
             "tests_passed": passed,
             "tests_failed": failed,
+            "skipped": len(executed.get("skipped") or []),
+            "assertion_modes": executed_modes,
         },
+        "provenance": provenance,
+        "entry_points": sorted(semantics.SourceIndex(ROOT).entries),
         "unresolved": outcome.unresolved,
         "head": git("rev-parse", "HEAD"),
         "replacements": {path: entry["rationale"] for path, entry in REPLACEMENTS.items()},
@@ -227,7 +246,9 @@ def main() -> int:
           f"shared={payload['shared_deduplicated']} unique={payload['unique_paths']} "
           f"classified={payload['classified']} status={payload['status']} "
           f"tests={semantic['executed']['tests_passed']} PASS/"
-          f"{semantic['executed']['tests_failed']} FAIL")
+          f"{semantic['executed']['tests_failed']} FAIL "
+          f"fresh={semantic['provenance']['fresh']} "
+          f"modes={semantic['executed']['assertion_modes']}")
     for failure in semantic["unresolved"]:
         print(f"  UNRESOLVED {failure['path']}: {failure['reason']}")
     if not args.write and not args.check:
