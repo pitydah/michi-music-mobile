@@ -215,7 +215,7 @@
       "dependencies": [
         "INF-01"
       ],
-      "attempts": 1,
+      "attempts": 3,
       "contract": "El rechazo de recuperación sensible no se reporta como éxito.",
       "weight_block": "SCI-05",
       "implementation": [
@@ -226,13 +226,15 @@
       "evidence": [
         "EV-G1-11",
         "EV-16-F",
-        "EV-REC-QUEUE-02"
+        "EV-REC-QUEUE-02",
+        "EV-REC-G1-11-02"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "MW-UI9-12",
@@ -242,7 +244,7 @@
       "dependencies": [
         "INF-01"
       ],
-      "attempts": 1,
+      "attempts": 3,
       "contract": "Revalidar autoridad tras Pause observable y antes de setMediaItems.",
       "weight_block": "SCI-03",
       "implementation": [
@@ -256,23 +258,25 @@
         "EV-16-F",
         "EV-AUTH-RECOVERY-D",
         "EV-REC-QUEUE-01",
-        "EV-REC-QUEUE-02"
+        "EV-REC-QUEUE-02",
+        "EV-REC-QUEUE-03"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Revalidar si una modificacion posterior toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "MW-UI9-13",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [
         "INF-01"
       ],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Origen explícito de submit a través de commit, transport y AudioController.",
       "weight_block": "SCI-03",
       "implementation": [
@@ -292,7 +296,8 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "MW-UI9-14",
@@ -346,11 +351,11 @@
       "id": "MW-UI9-16",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [
         "INF-01"
       ],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "RecoveryPending end-to-end: identidad de transacción, ciclo terminal y propagación sin conversión prematura a Boolean.",
       "weight_block": "SCI-05",
       "implementation": [
@@ -377,17 +382,18 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "MW-UI9-17",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [
         "MW-UI9-16"
       ],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Eliminar Handled ambiguo: una transición exclusiva no acredita propiedad del nuevo comando; exigir identidad correlacionada y rechazar incompatibles.",
       "weight_block": "SCI-03",
       "implementation": [
@@ -402,17 +408,18 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "MW-UI9-18",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [
         "MW-UI9-16"
       ],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Separar cola instalada de autorización acústica; Play rechazado no invalida la cola ni provoca error de identidad musical.",
       "weight_block": "SCI-03",
       "implementation": [
@@ -431,17 +438,18 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "MW-UI9-19",
       "kind": "defect",
       "priority": "P0",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [
         "MW-UI9-16"
       ],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Handoff: separar preparación, transferencia, autoridad musical y consentimiento acústico; no adquirir Play con IN_APP_UI_BUTTON.",
       "weight_block": "SCI-10",
       "implementation": [
@@ -464,7 +472,8 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "MW-UI9-20",
@@ -788,9 +797,9 @@
       "id": "TOUCH-15",
       "kind": "criterion",
       "priority": "P0",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Play/Pause rápido: intención ordenada y estado confirmado.",
       "weight_block": "SCI-04",
       "implementation": [
@@ -809,15 +818,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "TOUCH-16",
       "kind": "criterion",
       "priority": "P0",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Ordenar Next/Previous remotos sin eliminar saltos legítimos.",
       "weight_block": "SCI-04",
       "implementation": [
@@ -837,15 +847,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "TOUCH-17",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Deshabilitar interacciones del MiniPlayer durante salida.",
       "weight_block": "SCI-04",
       "implementation": [
@@ -864,15 +875,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "TOUCH-18",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Cierre modal seguro con operación activa y resultado visible.",
       "weight_block": "SCI-04",
       "implementation": [
@@ -892,15 +904,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "TOUCH-19",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Menú de canción desplazable con ventana pequeña y fuente grande.",
       "weight_block": "SCI-04",
       "implementation": [
@@ -921,15 +934,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "TOUCH-20",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Epoch, endpoint y token del receptor verificados antes/después de IO.",
       "weight_block": "SCI-04",
       "implementation": [
@@ -949,15 +963,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "TOUCH-21",
       "kind": "criterion",
       "priority": "P0",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Shuffle rápido sin perder intención ni confirmar estado falso.",
       "weight_block": "SCI-04",
       "implementation": [
@@ -976,15 +991,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "TOUCH-22",
       "kind": "criterion",
       "priority": "P0",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Repeat rápido: ciclo completo, conservar semántica vigente.",
       "weight_block": "SCI-04",
       "implementation": [
@@ -1003,15 +1019,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "TOUCH-23",
       "kind": "criterion",
       "priority": "P0",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Rechazar confirmaciones remotas fuera de secuencia.",
       "weight_block": "SCI-04",
       "implementation": [
@@ -1030,15 +1047,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "TOUCH-24",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "MiniPlayer y Now Playing con disponibilidad coherente.",
       "weight_block": "SCI-04",
       "implementation": [
@@ -1058,7 +1076,8 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "TOUCH-25",
@@ -2415,9 +2434,9 @@
       "id": "PLAY01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Restauración de cola atómica y pausada: Wave2StartupRestoreFence (R17)",
       "weight_block": "SCI-03",
       "implementation": [
@@ -2436,15 +2455,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "PLAY02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Pausa y latch de recuperación al retirar DAC: UsbDacManager/PlayerController",
       "weight_block": "SCI-05",
       "implementation": [
@@ -2464,15 +2484,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "PLAY03",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Reinicio pausado con gesto autorizado: UsbHotplugRendererRecovery (R27.10)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -2492,15 +2513,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "PLAY04",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Vigilancia de stall y caducidad: ManualStallRetryGate (R27.10)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -2519,15 +2541,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "PLAY05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Toggle playWhenReady/buffering: AudioController/PlaybackSessionManager (R27.19)",
       "weight_block": "SCI-03",
       "implementation": [
@@ -2547,15 +2570,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "PLAY06",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Auto-skip cercado por ocurrencia/autoridad: Wave2ErrorSkipFence (R17)",
       "weight_block": "SCI-03",
       "implementation": [
@@ -2575,15 +2599,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "PLAY07",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Autorización de tecla hardware API31–32 con controller nulo (F-BUG-04; R27.30 callback síncrono, sin lease transferible)",
       "weight_block": "SCI-05",
       "implementation": [
@@ -2603,7 +2628,8 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "PLAY08",
@@ -2624,9 +2650,9 @@
       "id": "RTP01",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Autoridad local/remota y fence de handoff: PlayerDependencies/PlaybackSessionManager (historial R34/R50)",
       "weight_block": "SCI-10",
       "implementation": [
@@ -2646,15 +2672,16 @@
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest --tests org.michimusic.player.PlayerDependenciesPcmTest :app:compileNormalDebugAndroidTestKotlin"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "RTP02",
       "kind": "criterion",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Identidad de cola y sesión RTP: R50, Wave2RtpSessionLeaseCoordinator",
       "weight_block": "SCI-10",
       "implementation": [
@@ -2674,7 +2701,8 @@
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest --tests org.michimusic.player.PlayerDependenciesPcmTest :app:compileNormalDebugAndroidTestKotlin"
       ],
       "blocker": null,
-      "next_action": "Evidencia re-registrada en 0be46e18; reabrir solo si otra modificacion toca estas rutas."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "RTP03",
@@ -4081,9 +4109,9 @@
       "id": "FB-01",
       "kind": "defect",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Ratificar que la recreacion de PlayerController no permite confundir una transaccion antigua con una nueva; conservar el contador global del proceso y verificar el servicio propietario.",
       "weight_block": "SCI-12",
       "implementation": [
@@ -4100,15 +4128,16 @@
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest --tests org.michimusic.player.SensitiveRecoveryRecreationTest"
       ],
       "blocker": null,
-      "next_action": "Verificado y revisado adversarialmente; el test usa el asignador de produccion. Reabrir si se toca la identidad de transaccion."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "FB-02",
       "kind": "defect",
       "priority": "P1",
-      "status": "VERIFIED",
+      "status": "REOPENED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Proteger el consumo terminal frente a A->B->A, nueva seleccion, ocurrencia, generacion de ruta y cambio de autoridad.",
       "weight_block": "SCI-12",
       "implementation": [
@@ -4126,7 +4155,8 @@
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9HandoffRecoveryConsumptionTest"
       ],
       "blocker": null,
-      "next_action": "Redisenado tras revision adversarial (identidad de seleccion, sin foto de cola, autoridad local sincrona, UNKNOWN resuelto); reabrir si se toca esta ruta."
+      "next_action": "Reejecutar la prueba real y registrar evidencia en el HEAD vigente.",
+      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
     },
     {
       "id": "FB-03",

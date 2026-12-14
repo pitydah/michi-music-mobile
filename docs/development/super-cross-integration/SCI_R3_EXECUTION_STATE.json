@@ -1,16 +1,16 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 4,
-  "updated_at": "2026-12-14T00:50:17+00:00",
+  "iteration": 5,
+  "updated_at": "2026-12-14T00:54:19+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "23b45c2e62a1320ae037fafc97122cfd6b4d2d43",
+  "head": "13867b3227f6e1db731a4dbf3f287fc0040885f7",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "FB-03",
-  "last_result": "PAUSED: child interrupted",
+  "active_task": "MW-UI9-11, MW-UI9-12",
+  "last_result": "BATCH_VERIFIED: MW-UI9-11 + MW-UI9-12 re-ejecutados en HEAD (122 tests, 0 fallos)",
   "flags": {
-    "G1_TERMINAL_CONTRACT_VERIFIED": true,
+    "G1_TERMINAL_CONTRACT_VERIFIED": false,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
     "G3_TERMINAL_RELEASE_GATE_VERIFIED": false,
     "SCI_SOFTWARE_INTEGRATION_COMPLETE": false,
@@ -20,24 +20,24 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "Continuar con FB-03/FB-04 segun el contrato; no cerrar el sprint.",
+  "next_action": "Continuar con el siguiente lote reabierto por invalidacion (MW-UI9-13 y siguientes); no cerrar el sprint.",
   "gate": {
-    "verdict": "ERROR",
-    "code": 30,
-    "computed_at": "2026-12-14T00:50:17+00:00",
+    "verdict": "CONTINUE",
+    "code": 10,
+    "computed_at": "2026-12-14T00:54:19+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
-      "criteria_open": 45,
-      "open_p0": 3,
+      "criteria_open": 64,
+      "open_p0": 13,
       "scenarios": 120,
       "scenarios_open": 5,
       "adaptations_classified": 119,
-      "evidence_records": 117
+      "evidence_records": 119
     }
   },
-  "next_task": "INF-05",
-  "gate_head": "23b45c2e62a1320ae037fafc97122cfd6b4d2d43",
+  "next_task": "MW-UI9-13",
+  "gate_head": "13867b3227f6e1db731a4dbf3f287fc0040885f7",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
