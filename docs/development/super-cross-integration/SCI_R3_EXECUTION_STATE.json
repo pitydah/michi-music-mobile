@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 11,
-  "updated_at": "2026-12-14T04:37:51+00:00",
+  "iteration": 12,
+  "updated_at": "2026-12-14T04:39:04+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "543d5fe519f7bcf4edc499d2781a1d991148aeb4",
+  "head": "95d281b99fef841a14147b8c5a1507f735ab12c9",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "TOUCH-02",
-  "last_result": "PROGRESS: TOUCH-02 VERIFIED (EV-TOUCH-02-R1); 11 criterios abiertos",
+  "active_task": "TOUCH-12",
+  "last_result": "PROGRESS: TOUCH-12 VERIFIED (EV-TOUCH-12-R1); 10 criterios abiertos",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -20,24 +20,24 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "11 criterios P1 abiertos. Siguiente lote ejecutable TOUCH-12 (tests productivos existentes de modo Ajustar y cambio de escala); INF-07 sigue siendo el terminal. Hallazgo adyacente pendiente: autoscrollJob sobrevive a un cambio de visibleIds a mitad de arrastre.",
+  "next_action": "10 criterios P1 abiertos. Siguientes lotes ejecutables: TOUCH-64, VIS-07/09, RTP05, FMT05/07/08; INF-07 sigue siendo el terminal. Hallazgo adyacente persistente: autoscrollJob sobrevive a un cambio de visibleIds a mitad de arrastre.",
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T04:37:51+00:00",
+    "computed_at": "2026-12-14T04:39:04+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
-      "criteria_open": 11,
+      "criteria_open": 10,
       "open_p0": 1,
       "scenarios": 120,
       "scenarios_open": 0,
       "adaptations_classified": 119,
-      "evidence_records": 211
+      "evidence_records": 212
     }
   },
   "next_task": "INF-07",
-  "gate_head": "543d5fe519f7bcf4edc499d2781a1d991148aeb4",
+  "gate_head": "95d281b99fef841a14147b8c5a1507f735ab12c9",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
