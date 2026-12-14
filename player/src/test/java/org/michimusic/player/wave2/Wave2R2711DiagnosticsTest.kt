@@ -153,4 +153,24 @@ class Wave2R2711DiagnosticsTest {
         assertNull(result.deviceId)
         assertNull(result.confirmedProfile)
     }
+    @Test fun defaultMixerFailureNeverExcludesARate() {
+        val p = Port(); val b = Wave2Tier2MixerRuntimeBridge(p)
+        negotiate(b)
+        // Drop the HAL confirmation; a later failure is no longer a Tier2 failure.
+        b.onPlatformPreferredMixerChanged(11, null)
+        val decision = b.onAudioTrackFailure(11, 96000, isUninitialized = false, isUsbDetaching = false)
+        assertEquals(Tier2PostAction.CLEAR_HAL_AND_CLEAR_DEVICE_EXCLUSIONS, decision.action)
+        assertFalse(decision.excludeRateInTier2Only)
+        assertFalse(b.isRateExcludedInTier2(11, 96000))
+    }
+    @Test fun staleRendererGenerationCannotRevokeTheNewTier2Session() {
+        val p = Port(); val b = Wave2Tier2MixerRuntimeBridge(p)
+        negotiate(b)
+        // A failure from another device/generation is evidence-only, never a revocation
+        // of the current HAL preference or an exclusion for the new session.
+        val decision = b.onAudioTrackFailure(12, 96000, isUninitialized = true, isUsbDetaching = false)
+        assertEquals(Tier2PostAction.REVOKE_EVIDENCE_ONLY_NO_AUTO_RESTART, decision.action)
+        assertEquals(Tier2BridgeState.ACTIVE_HAL_PREFERENCE_CONFIRMED, b.currentSnapshot().state)
+        assertFalse(b.isRateExcludedInTier2(12, 96000))
+    }
 }
