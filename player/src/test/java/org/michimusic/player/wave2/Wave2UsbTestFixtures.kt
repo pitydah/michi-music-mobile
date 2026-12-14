@@ -29,6 +29,9 @@ internal object Wave2UsbDescriptors {
         includeFeature: Boolean = true,
         formatType: Int = 1,
         outAttributes: Int = 0x05,
+        subslot: Int = 3,
+        bits: Int = 24,
+        implicitFeedback: Boolean = false,
         extraConfigurations: Boolean = false,
     ): ByteArray {
         val bytes = ArrayList<Byte>(256)
@@ -57,13 +60,17 @@ internal object Wave2UsbDescriptors {
         }
         // OUTPUT_TERMINAL id 3, type 0x0301 (speaker, physical), source 2
         bodyAdd(12, 0x24, 3, 3, 0x01, 0x03, 0, 2, 0, 0, 0, 0)
+        if (implicitFeedback) {
+            // USB streaming OUTPUT terminal id 4 with clock 5 (non-physical).
+            bodyAdd(12, 0x24, 3, 4, 0x01, 0x01, 0, 1, 5, 0, 0, 0)
+        }
 
         // AS interface alt 1
         bodyAdd(9, 4, 1, 1, if (includeFeedback) 2 else 1, 1, 2, 0x20, 0)
         // AS_GENERAL terminal 1, format type 1, PCM bit0, 2 channels
         bodyAdd(16, 0x24, 1, 1, 0, formatType, 0x01, 0, 0, 0, 2, 0x03, 0, 0, 0, 0)
-        // FORMAT_TYPE_I subslot 3, 24 bits
-        bodyAdd(6, 0x24, 2, 1, 3, 24)
+        // FORMAT_TYPE_I
+        bodyAdd(6, 0x24, 2, 1, subslot, bits)
         // ISO OUT endpoint
         bodyAdd(7, 5, 0x01, outAttributes)
         bodyBytes(le16(packetBytes))
@@ -73,6 +80,15 @@ internal object Wave2UsbDescriptors {
             bodyAdd(7, 5, 0x81, 0x11)
             bodyBytes(le16(3))
             bodyAdd(1)
+        }
+        if (implicitFeedback) {
+            // Separate AS interface 2 alternate 1: implicit feedback DATA IN.
+            bodyAdd(9, 4, 2, 1, 1, 1, 2, 0x20, 0)
+            bodyAdd(16, 0x24, 1, 4, 0, formatType, 0x01, 0, 0, 0, 2, 0x03, 0, 0, 0, 0)
+            bodyAdd(6, 0x24, 2, 1, subslot, bits)
+            bodyAdd(7, 5, 0x82, 0x25)
+            bodyBytes(le16(32))
+            bodyAdd(interval)
         }
 
         val config = ArrayList<Byte>(300)
@@ -169,6 +185,7 @@ internal object Wave2UsbDescriptors {
 internal class FakeUsbControl(
     private val clockId: Int = 5,
     private val controlInterface: Int = 0,
+    private val uac1: Boolean = false,
     var currentRate: Int = 48_000,
     var honorRateWrite: Boolean = true,
     var rangeMinimum: Int = 44_100,
@@ -201,9 +218,62 @@ internal class FakeUsbControl(
     override fun transfer(requestType: Int, request: Int, value: Int, index: Int,
                          buffer: ByteArray, timeoutMs: Int): Int {
         if (!authorized()) return -1
-        if (index == clockIndex) return clock(requestType, request, buffer)
-        if (index == featureIndex) return feature(requestType, request, value, buffer)
+        if (uac1 && requestType == 0xA2 && request == 0x81 && value == 0x0100 && index in 1..15 && buffer.size == 3) {
+            repeat(3) { buffer[it] = ((currentRate ushr (8 * it)) and 0xff).toByte() }
+            return 3
+        }
+        if (uac1 && requestType == 0x22 && request == 0x01 && value == 0x0100 && index in 1..15 && buffer.size == 3) {
+            val hz = (buffer[0].toInt() and 255) or ((buffer[1].toInt() and 255) shl 8) or
+                ((buffer[2].toInt() and 255) shl 16)
+            clockSets += hz
+            if (honorRateWrite) currentRate = hz
+            return 3
+        }
+        if (!uac1 && index == clockIndex) return clock(requestType, request, buffer)
+        if (index == featureIndex) return if (uac1) featureUac1(requestType, request, value, buffer)
+            else feature(requestType, request, value, buffer)
         return -1
+    }
+
+    private fun featureUac1(type: Int, request: Int, value: Int, buffer: ByteArray): Int {
+        fun word(v: Int, signed: Boolean = true): Int = if (signed) v.toShort().toInt() else v
+        return when (value) {
+            0x0200 -> when {
+                type == 0xA1 && request == 0x81 && buffer.size == 2 -> {
+                    putLe16(buffer, 0, volumeRaw); 2
+                }
+                type == 0xA1 && request == 0x82 && buffer.size == 2 -> {
+                    putLe16(buffer, 0, word(volumeMinimum)); 2
+                }
+                type == 0xA1 && request == 0x83 && buffer.size == 2 -> {
+                    putLe16(buffer, 0, word(volumeMaximum)); 2
+                }
+                type == 0xA1 && request == 0x84 && buffer.size == 2 -> {
+                    putLe16(buffer, 0, word(volumeResolution, false)); 2
+                }
+                type == 0x21 && request == 0x01 && buffer.size == 2 -> {
+                    writes += Triple(type, request, buffer.copyOf())
+                    if (volumeHonorsWrite) {
+                        volumeRaw = ((buffer[0].toInt() and 255) or
+                            ((buffer[1].toInt() and 255) shl 8)).toShort().toInt()
+                    }
+                    2
+                }
+                else -> -1
+            }
+            0x0100 -> when {
+                type == 0xA1 && request == 0x81 && buffer.size == 1 -> {
+                    buffer[0] = if (muted) 1 else 0; 1
+                }
+                type == 0x21 && request == 0x01 && buffer.size == 1 -> {
+                    writes += Triple(type, request, buffer.copyOf())
+                    if (muteHonorsWrite) muted = buffer[0].toInt() == 1
+                    1
+                }
+                else -> -1
+            }
+            else -> -1
+        }
     }
 
     private fun clock(type: Int, request: Int, buffer: ByteArray): Int {
@@ -355,6 +425,12 @@ internal class FakeUsbIso(
     var feedbackObservation: (() -> Pair<Long, Long>)? = null
     var submits = 0
     var stopThrows = false
+    var implicitSupported = false
+    var implicitConfigured = 0
+    var implicitPreview: IntArray? = null
+    var implicitSealed = 0
+    var lastCount = -1
+    var lastBytes: ByteArray? = null
     override val nativeIsoAvailable: Boolean get() = available
     override fun observedServiceIntervalMicros(interfaceNumber: Int, alternate: Int,
                                                endpointAddress: Int, intervalExponent: Int) = interval
@@ -369,6 +445,8 @@ internal class FakeUsbIso(
     override fun submit(pcmBytes: ByteArray, offset: Int, count: Int): Boolean { submits++; return true }
     override fun submitWithResult(pcmBytes: ByteArray, offset: Int, count: Int): Wave2UsbIsoSubmitResult {
         submits++
+        lastCount = count
+        lastBytes = pcmBytes.copyOfRange(offset, offset + count)
         return submitResult
     }
     override fun configureExplicitFeedback(endpointIn: Int, wordBytes: Int): Boolean {
@@ -377,6 +455,13 @@ internal class FakeUsbIso(
     }
     override fun latestFeedbackObservation(nowNanos: () -> Long): Pair<Long, Long>? =
         feedbackObservation?.invoke()
+    override val supportsImplicitFeedback: Boolean get() = implicitSupported
+    override fun configureImplicitFeedback(spec: Wave2UsbImplicitCadenceSpec): Boolean {
+        implicitConfigured++
+        return true
+    }
+    override fun previewImplicitCadence(): IntArray? = implicitPreview
+    override fun sealImplicitInput(): Boolean { implicitSealed++; return true }
     override fun observedUsbSpeed(): Int = speed
     override fun completedPcmBytes(): Long = completed
     override fun clockReceipt(): Wave2UsbHostClockReceipt? = receipt
