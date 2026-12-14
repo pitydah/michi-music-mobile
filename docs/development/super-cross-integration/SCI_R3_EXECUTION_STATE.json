@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 5,
-  "updated_at": "2026-12-14T01:22:39+00:00",
+  "iteration": 6,
+  "updated_at": "2026-12-14T01:22:52+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "686b85cb41d527b530e8bb0e21626f1de8c76c69",
+  "head": "5c7f1dc59f13d02be3f815079ac88426883264f7",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "INF-06",
-  "last_result": "PROGRESS: SCN-117,TOUCH-66,INF-05,TOUCH-63",
+  "active_task": "SCN-117",
+  "last_result": "PROGRESS: SCN-117; opencode_exit=0",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -24,7 +24,7 @@
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T01:22:39+00:00",
+    "computed_at": "2026-12-14T01:22:52+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -37,13 +37,14 @@
     }
   },
   "next_task": "INF-06",
-  "gate_head": "f8fcd58fb170362e0f94a2d0e75bcf80abc9bfe6",
+  "gate_head": "5c7f1dc59f13d02be3f815079ac88426883264f7",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
     "FB-01": 0,
     "FB-02": 0,
     "MW-UI9-11": 0,
-    "MW-UI9-12": 0
+    "MW-UI9-12": 0,
+    "SCN-117": 0
   }
 }
