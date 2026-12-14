@@ -1,6 +1,8 @@
 package org.michimusic.mobile.ui.screens
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -38,7 +40,7 @@ class UI9PlaylistStationaryAutoscrollTest {
     private val moves = mutableListOf<Triple<String, Int, Int>>()
     private val clicks = mutableListOf<String>()
 
-    private fun setUpList() {
+    private fun setUpList(header: Boolean = false) {
         compose.setContent {
             AeroTheme {
                 Box(Modifier.size(300.dp, 260.dp)) {
@@ -49,6 +51,11 @@ class UI9PlaylistStationaryAutoscrollTest {
                         onReorder = { id, from, to, expected ->
                             assertEquals(tracks.map { it.id }, expected)
                             moves.add(Triple(id, from, to))
+                        },
+                        headerContent = if (header) {
+                            { Box(Modifier.fillMaxWidth().height(40.dp)) }
+                        } else {
+                            null
                         },
                     )
                 }
@@ -64,12 +71,13 @@ class UI9PlaylistStationaryAutoscrollTest {
         yFraction: Float,
         holdMs: Long,
         cancel: Boolean = false,
+        pressFraction: Float = 0.12f,
         beforeRelease: () -> Unit = {},
     ): Triple<String, Int, Int>? {
         val before = moves.size
         val list = compose.onNodeWithTag("playlist_detail_track_list")
         list.performTouchInput {
-            down(Offset(width * .35f, height * .12f))
+            down(Offset(width * .35f, height * pressFraction))
             advanceEventTime(700L)
         }
         compose.mainClock.advanceTimeBy(750L)
@@ -183,6 +191,33 @@ class UI9PlaylistStationaryAutoscrollTest {
             assertTrue("unexpected label: $shown", shown.startsWith("Soltar en: Track "))
             val shownIndex = shown.removePrefix("Soltar en: Track ").toInt()
             assertEquals(shownIndex, committed?.third)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun headerChromeKeepsTheShownDestinationEqualToTheCommittedRow() {
+        setUpList(header = true)
+        compose.mainClock.autoAdvance = false
+        try {
+            var shown = ""
+            val committed = dragAndHold(
+                yFraction = 0.99f,
+                holdMs = 1_800L,
+                pressFraction = 0.35f,
+                beforeRelease = {
+                    val nodes = compose.onAllNodesWithTag("playlist_detail_drop_destination")
+                        .fetchSemanticsNodes()
+                    assertEquals(1, nodes.size)
+                    shown = nodes.single().config[SemanticsProperties.Text].joinToString("")
+                },
+            )
+
+            assertTrue("unexpected label: $shown", shown.startsWith("Soltar en: Track "))
+            val shownIndex = shown.removePrefix("Soltar en: Track ").toInt()
+            assertTrue(requireNotNull(committed).third > 0)
+            assertEquals(shownIndex, committed.third)
         } finally {
             compose.mainClock.autoAdvance = true
         }

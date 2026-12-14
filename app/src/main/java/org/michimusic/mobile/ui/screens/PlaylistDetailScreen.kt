@@ -772,7 +772,11 @@ private fun PlaylistTracksListLegacy(
                                 updateDragTarget()
                             },
                             onDragEnd = {
-                                updateDragTarget()
+                                // Recompute with the ticks already observed. Never start
+                                // autoscroll here: even if a resize or IME change flipped
+                                // the edge state after the last loop iteration, the commit
+                                // must not gain a tick after the pointer is gone.
+                                recomputeDragTarget()
                                 val origin = fromIndex
                                 val destination = targetIndex
                                 val id = activeId
