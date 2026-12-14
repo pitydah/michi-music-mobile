@@ -1327,6 +1327,10 @@ class PlaybackSessionManager(
             rtpMetrics = finalMetrics,
             statusMessage = message ?: if (wasRemote) "Reproduciendo en este teléfono" else null
         )
+        // The state already asserts this phone owns output; publish it now instead
+        // of waiting for the asynchronous sessionState collector. A handoff resume
+        // can run in the same dispatcher turn and must observe the local owner.
+        org.michimusic.player.PlayerDependencies.publishOutputAuthority("local_phone", true)
         // A completed local endpoint may now collect NEW listening evidence.
         org.michimusic.core.intelligence.MichiPlaybackIntentFence.confirmedLocalEndpoint()
 
@@ -1559,15 +1563,30 @@ class PlaybackSessionManager(
                     finishHandoff(UI9HandoffKind.LOCAL_PREPARED, true, message)
                     val transactionId = resume.transactionId
                     val awaited = UI9RecoveryConsumptionContext.capture(
-                        _sessionState.value, _sessionEpoch.get())
+                        _sessionState.value, _sessionEpoch.get(), resume.selectionGeneration)
+                    val pendingMessage = message
+                    fun retireIfOwned(text: String) {
+                        if (_sessionState.value.statusMessage == pendingMessage) {
+                            _sessionState.value = _sessionState.value.copy(statusMessage = text)
+                        }
+                    }
                     if (transactionId != null) {
                         scope.launch {
                             val terminal = audioController?.awaitHandoffRecoveryTerminal(transactionId)
                                 ?: org.michimusic.player.HandoffRecoveryState.UNKNOWN
-                            // A new selection, occurrence, authority or route generation
-                            // owns the session now; the old terminal must not describe it.
-                            if (!awaited.stillDescribes(_sessionState.value, _sessionEpoch.get()) ||
-                                terminal == org.michimusic.player.HandoffRecoveryState.UNKNOWN) return@launch
+                            if (terminal == org.michimusic.player.HandoffRecoveryState.UNKNOWN) {
+                                // No verifiable terminal (registry expired or the service was
+                                // recreated). Resolve the pending message instead of claiming.
+                                retireIfOwned("Recuperación sensible sin resultado verificable; reproducción no certificada")
+                                return@launch
+                            }
+                            // A new selection, authority or route generation owns the session
+                            // now; the old terminal must not describe it.
+                            if (!awaited.stillDescribes(_sessionState.value, _sessionEpoch.get(),
+                                    audioController?.isSelectionCurrent(awaited.selectionGeneration ?: -1L) == true)) {
+                                retireIfOwned("Selección sustituida; recuperación sensible no certificada")
+                                return@launch
+                            }
                             val suffix = when (terminal) {
                                 org.michimusic.player.HandoffRecoveryState.DISPATCHED ->
                                     "Play despachado por la transacción autorizada; reproducción no certificada"

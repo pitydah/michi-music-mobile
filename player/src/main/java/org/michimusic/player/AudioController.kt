@@ -932,7 +932,12 @@ class AudioController(
         val playDispatched: Boolean,
         val recoveryPending: Boolean,
         val transactionId: Long?,
+        /** Exact selection that owns a pending recovery; a newer selection invalidates it. */
+        val selectionGeneration: Long? = null,
     )
+
+    /** Only the selection that produced a pending recovery may consume its terminal. */
+    fun isSelectionCurrent(generation: Long): Boolean = selectionEpoch.isCurrent(generation)
 
     /**
      * Await exactly one terminal for a recovery transaction that a handoff
@@ -969,6 +974,7 @@ class AudioController(
                     playDispatched = outcome.playDispatched,
                     recoveryPending = pending != null,
                     transactionId = pending?.transactionId,
+                    selectionGeneration = ticket,
                 )
             }
             UI9ResumeOutcome.NotResumed -> {

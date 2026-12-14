@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -32,12 +33,13 @@ import org.michimusic.player.UsbDacManager
 
 /**
  * FB-02: the terminal result of a pending sensitive recovery belongs to one
- * exact consumption context. A new selection, a different occurrence, a remote
- * authority handoff or a route-generation change must invalidate the report
- * instead of attributing the terminal to newer intent.
+ * exact consumption context. A new selection (including the same track or a
+ * different occurrence), a remote authority handoff or a route-generation change
+ * must invalidate the report instead of attributing the terminal to newer intent.
  *
- * Every case mutates the live product state from inside the awaited terminal,
- * which is the same window a real recovery completion races with a selection.
+ * Selection identity is the production signal: every new queue choice advances
+ * the controller selection epoch. The queue itself is not snapshotted because
+ * Media3 reconciles the prepared handoff queue after admission.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class UI9HandoffRecoveryConsumptionTest {
@@ -49,12 +51,16 @@ class UI9HandoffRecoveryConsumptionTest {
     private lateinit var manager: PlaybackSessionManager
     private lateinit var controller: AudioController
     private lateinit var state: MutableStateFlow<PlaybackSessionState>
+    private var selectionCurrent = true
     private val queue = listOf(Track(id = "a", title = "A", filepath = "content://ui9/a"))
 
     @Before
     fun setup() {
         Dispatchers.setMain(testDispatcher)
         PlayerDependencies.resetTestingOverrides()
+        selectionCurrent = true
+        controller = mockk<AudioController>(relaxed = true)
+        every { controller.isSelectionCurrent(SELECTION) } answers { selectionCurrent }
         val linkClient = mockk<LinkClient>(relaxed = true)
         coEvery { linkClient.sendPlaybackCommand("pause") } returns Result.success("ok")
         val connectionManager = object : ConnectionManager(mockk(relaxed = true), mockk(relaxed = true)) {
@@ -62,7 +68,6 @@ class UI9HandoffRecoveryConsumptionTest {
                 if (deviceId == REMOTE_ID) linkClient else null
         }
         connectionManager.updateState(REMOTE_ID, SyncConnectionState.CONNECTED)
-        controller = mockk<AudioController>(relaxed = true)
         every { controller.state } returns MutableStateFlow(PlayerState())
         val discovery = mockk<LinkDiscovery>(relaxed = true)
         every { discovery.peers } returns MutableStateFlow(emptyMap())
@@ -78,9 +83,7 @@ class UI9HandoffRecoveryConsumptionTest {
         state.value = state.value.copy(queue = queue, queueItemIds = listOf("occurrence-a"),
             queueIndex = 0, position = 0L, isPlaying = true)
         coEvery { controller.prepareQueueForHandoff(queue, 0, 0L, any()) } returns true
-        every { controller.resumePreparedHandoffResult(any()) } returns
-            AudioController.HandoffResumeResult(true, playDispatched = false,
-                recoveryPending = true, transactionId = TRANSACTION)
+        every { controller.resumePreparedHandoffResult(any()) } returns pendingResume()
     }
 
     @After
@@ -98,6 +101,10 @@ class UI9HandoffRecoveryConsumptionTest {
     private fun remoteEndpoint() =
         PlaybackEndpoint(REMOTE_ID, "Remote", EndpointType.DESKTOP_PLAYER, isLocal = false)
 
+    private fun pendingResume() =
+        AudioController.HandoffResumeResult(true, playDispatched = false,
+            recoveryPending = true, transactionId = TRANSACTION, selectionGeneration = SELECTION)
+
     private fun handOffToPhone() {
         manager.handoffTo(PlaybackEndpoint.LocalPhone) { _, _ -> }
         testDispatcher.scheduler.advanceUntilIdle()
@@ -113,15 +120,15 @@ class UI9HandoffRecoveryConsumptionTest {
     private fun reportedDispatched() =
         manager.sessionState.value.statusMessage?.contains("Play despachado") == true
 
+    private fun stillPending() =
+        manager.sessionState.value.statusMessage?.contains("pendiente") == true
+
     @Test
-    fun aNewOccurrenceOfTheSameTrackCannotConsumeTheOldTerminal() {
-        answerTerminalWith {
-            state.value = state.value.copy(queueItemIds = listOf("occurrence-b"))
-        }
+    fun aNewSelectionCannotConsumeTheOldTerminal() {
+        answerTerminalWith { selectionCurrent = false }
         handOffToPhone()
-        assertTrue("the pending recovery must still be visible",
-            manager.sessionState.value.statusMessage?.contains("recuperación sensible pendiente") == true)
-        assertFalse("an old terminal must not describe a newer occurrence", reportedDispatched())
+        assertFalse("an old terminal must not describe a newer selection", reportedDispatched())
+        assertFalse("the pending message must not remain indefinitely", stillPending())
     }
 
     @Test
@@ -134,16 +141,27 @@ class UI9HandoffRecoveryConsumptionTest {
         handOffToPhone()
         assertFalse("a changed route generation must invalidate the old terminal",
             reportedDispatched())
+        assertFalse("the pending message must not remain indefinitely", stillPending())
     }
 
     @Test
     fun aRemoteAuthorityHandoffCannotConsumeTheOldTerminal() {
-        // The real product transition: epoch, endpoint and published authority
-        // all move away from this phone before the old terminal arrives.
         answerTerminalWith { manager.attachRemote(remoteEndpoint()) { _, _ -> } }
         handOffToPhone()
         assertFalse("a remote authority handoff must invalidate the old terminal",
             reportedDispatched())
+        assertFalse("the pending message must not remain indefinitely", stillPending())
+    }
+
+    @Test
+    fun anUnknownTerminalIsResolvedWithoutClaimingPlayback() {
+        coEvery { controller.awaitHandoffRecoveryTerminal(TRANSACTION) } returns
+            HandoffRecoveryState.UNKNOWN
+        handOffToPhone()
+        assertFalse("an unknown terminal must never claim a Play", reportedDispatched())
+        assertFalse("an unknown terminal must not leave the pending message", stillPending())
+        assertTrue("the resolution must state the absence of a verifiable result",
+            manager.sessionState.value.statusMessage?.contains("sin resultado verificable") == true)
     }
 
     @Test
@@ -154,8 +172,18 @@ class UI9HandoffRecoveryConsumptionTest {
             reportedDispatched())
     }
 
+    @Test
+    fun selectingTheLocalEndpointPublishesTheLocalAuthoritySynchronously() {
+        PlayerDependencies.publishOutputAuthority(REMOTE_ID, false)
+        manager.selectLocalEndpoint()
+        // No dispatcher advance: the resume in the same turn must see a local owner.
+        assertEquals("local_phone", PlayerDependencies.outputAuthority.value.endpointId)
+        assertTrue(PlayerDependencies.outputAuthority.value.isLocal)
+    }
+
     private companion object {
         const val REMOTE_ID = "remote_recovery_consumption"
         const val TRANSACTION = 41L
+        const val SELECTION = 7L
     }
 }

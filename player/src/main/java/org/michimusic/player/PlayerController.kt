@@ -2070,6 +2070,8 @@ class PlayerController(
         return true
     }
 
+    internal fun nextSensitiveRecoveryTransaction(): Long = sensitiveRecoveryTransaction.incrementAndGet()
+
     /** Called exclusively from the origin-checked MediaSession Play command. */
     private fun resumeUsbAfterControlledPause(
         origin: PlayCommandOrigin,
@@ -2082,7 +2084,7 @@ class PlayerController(
             return null
         }
         val anchor = captureUsbReentryAnchor(previous) ?: return null
-        val transaction = sensitiveRecoveryTransaction.incrementAndGet()
+        val transaction = nextSensitiveRecoveryTransaction()
         sensitiveRecoveryTransactions.open(transaction)
         usbResumeAfterPauseEntry = null // one-shot; no automatic retries or focus resume
         usbResumeAfterSeekTarget = null

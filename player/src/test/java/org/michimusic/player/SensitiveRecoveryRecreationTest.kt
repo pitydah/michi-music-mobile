@@ -13,15 +13,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.lang.reflect.Modifier
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * FB-01: recreation of [PlayerController] must not let an old recovery
@@ -48,38 +45,19 @@ class SensitiveRecoveryRecreationTest {
         Dispatchers.resetMain()
     }
 
-    /** The productive allocator field, found wherever Kotlin placed the companion. */
-    private fun processTransactionCounter(): AtomicLong {
-        val candidates = listOf(PlayerController::class.java) +
-            PlayerController::class.java.declaredClasses.toList()
-        for (type in candidates) {
-            val field = type.declaredFields.firstOrNull {
-                it.name == "sensitiveRecoveryTransaction" && AtomicLong::class.java.isAssignableFrom(it.type)
-            } ?: continue
-            assertTrue("the transaction counter must be process-wide, not per instance",
-                Modifier.isStatic(field.modifiers))
-            field.isAccessible = true
-            return field.get(null) as AtomicLong
-        }
-        throw AssertionError("process transaction counter field not found; the identity contract changed")
-    }
-
     @Test
     fun recreationSharesOneProcessCounterAndNeverReissuesAnIdentity() {
         val first = PlayerController(context)
-        val counter = processTransactionCounter()
-        val start = counter.get()
-        val assignedWhileFirstLives = (1..3).map { counter.incrementAndGet() }
+        val assignedWhileFirstLives = (1..3).map { first.nextSensitiveRecoveryTransaction() }
         first.release()
 
         val recreated = PlayerController(context)
         try {
-            assertSame("recreation must not replace the process counter",
-                counter, processTransactionCounter())
-            val assignedAfterRecreation = (1..3).map { counter.incrementAndGet() }
+            val assignedAfterRecreation = (1..3).map { recreated.nextSensitiveRecoveryTransaction() }
+            // A per-instance counter would restart at 1 here; the production
+            // allocator must keep one process-wide, strictly increasing identity.
             assertTrue("identities assigned after recreation must keep growing",
                 assignedAfterRecreation.first() > assignedWhileFirstLives.last())
-            assertTrue("the counter must be past its pre-recreation value", counter.get() > start)
             assertEquals("identities are unique across the recreation boundary",
                 6, (assignedWhileFirstLives + assignedAfterRecreation).toSet().size)
         } finally {
