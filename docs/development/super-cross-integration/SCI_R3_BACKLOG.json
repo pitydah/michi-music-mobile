@@ -1,6 +1,6 @@
 {
   "sprint": "SCI-R3",
-  "revision": 4,
+  "revision": 5,
   "branch": "fix/sci-r1-unified-playback-authority",
   "pr": 37,
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
@@ -160,7 +160,7 @@
       "priority": "P0",
       "status": "IN_PROGRESS",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Matriz adversarial >=120 escenarios con evidencia por fila.",
       "weight_block": "SCI-12",
       "implementation": [
@@ -171,11 +171,12 @@
         "EV-SCN-055",
         "EV-SCN-056",
         "EV-SCN-057",
-        "EV-SCN-093"
+        "EV-SCN-093",
+        "EV-SCN-117"
       ],
       "verification": [],
       "blocker": null,
-      "next_action": "Cerrar SCN-117 (biblioteca grande + scroll: sin escaneo extra ni recomposicion patologica); 119/120 PASS."
+      "next_action": "SCN-117 cerrado (120/120 PASS). Verificar el contrato INF-05 con la auditoría read-only tools/sci_r3_scenario_audit.py."
     },
     {
       "id": "INF-06",
@@ -1956,16 +1957,24 @@
       "id": "TOUCH-66",
       "kind": "criterion",
       "priority": "P1",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Rendimiento con biblioteca grande, sin escaneo extra.",
       "weight_block": "SCI-08",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "app/src/main/java/org/michimusic/mobile/ui/screens/AlbumsScreen.kt",
+        "app/src/main/java/org/michimusic/mobile/screens/AlbumsViewModel.kt",
+        "data/src/main/java/org/michimusic/data/repository/LocalMediaRepository.kt"
+      ],
+      "evidence": [
+        "EV-SCN-117"
+      ],
+      "verification": [
+        "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.ui.screens.LibraryLargeScrollPerformanceTest --rerun-tasks"
+      ],
       "blocker": null,
-      "next_action": "Localizar la implementación y su consumidor productivo, comprobar el contrato cruzado, ejecutar una prueba real en HEAD y registrar evidencia."
+      "next_action": "Revalidar si una modificación posterior toca estas rutas."
     },
     {
       "id": "TOUCH-67",

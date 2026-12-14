@@ -1519,11 +1519,12 @@
       "precondition": "Biblioteca grande.",
       "operation": "Scroll.",
       "expected": "Sin escaneo extra ni recomposición patológica.",
-      "test": null,
-      "result": "NOT_RUN",
-      "sha": null,
-      "status": "PENDING",
-      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio."
+      "test": "LibraryLargeScrollPerformanceTest.largeLibraryScrollDoesNotRescanOrRecomposeTheScreen",
+      "result": "PASS",
+      "sha": "a3bde36848ddf702b2119b6a3e60431602546bca",
+      "status": "PASS",
+      "limitation": "Definición reconstruida desde las familias de riesgo documentadas; la tabla histórica fila a fila no está en el repositorio. Ejecutado en HEAD a3bde368 sobre AlbumsScreen real con 1200 pistas.",
+      "evidence_id": "EV-SCN-117"
     },
     {
       "id": "SCN-118",
