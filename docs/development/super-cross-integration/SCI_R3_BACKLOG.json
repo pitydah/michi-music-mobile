@@ -188,7 +188,7 @@
       "priority": "P0",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 3,
+      "attempts": 4,
       "contract": "Conciliar 75 adaptaciones UI9 y 44 Mega Wave sin muestreo terminal.",
       "weight_block": "SCI-02",
       "implementation": [
@@ -202,7 +202,8 @@
         "EV-INF-06-R2",
         "EV-INF-06-R3",
         "EV-INF-06-R6",
-        "EV-INF-06-R7"
+        "EV-INF-06-R7",
+        "EV-INF-06-R8"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_adaptation_semantics.py",
@@ -210,7 +211,7 @@
         "./gradlew :core:testDebugUnitTest :data:testDebugUnitTest :michi-link-client:testDebugUnitTest :player:testDebugUnitTest :app:testNormalDebugUnitTest :app:compileNormalDebugAndroidTestKotlin :player:compileDebugAndroidTestKotlin :data:compileDebugAndroidTestKotlin --rerun-tasks"
       ],
       "blocker": null,
-      "next_action": "Reconciliación acreditada en el SHA de código de esta iteración: 119/119 resoluciones (110 aserciones ejecutadas, 8 instrumentadas compiladas, 1 comprobación estática) y 7874 pruebas PASS. Reabrir solo si un cambio posterior toca estas rutas.",
+      "next_action": "Reconciliación acreditada en d7baa549: 119/119 resoluciones (110 ejecutadas, 8 compiladas, 1 estática) y 7874 PASS. Reabrir solo si un cambio posterior toca estas rutas.",
       "reopen_reason": null
     },
     {
