@@ -589,7 +589,7 @@ fun AlbumsScreen(
                 when (selectedTab) {
                     LibraryTab.SONGS -> {
                         LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize().testTag("library_songs_list"),
                             contentPadding = PaddingValues(start = 20.dp, end = 12.dp, bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
