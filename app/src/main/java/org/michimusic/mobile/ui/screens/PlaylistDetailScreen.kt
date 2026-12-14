@@ -815,12 +815,16 @@ private fun PlaylistTracksListLegacy(
             item { Spacer(Modifier.height(24.dp)) }
         }
 
-        val composedTrackIndices = listState.layoutInfo.visibleItemsInfo
-            .filter { it.key != "playlist_detail_chrome" }
-            .map { it.index - headerItemCount }
-            .toSet()
-        val shownDestination = targetIndex.takeIf {
-            activeId != null && it in tracks.indices && it !in composedTrackIndices
+        // Read layoutInfo only while a drag is active: a composition-level read
+        // during ordinary scrolling would recompose this list on every frame.
+        val shownDestination = if (activeId == null) {
+            null
+        } else {
+            val composedTrackIndices = listState.layoutInfo.visibleItemsInfo
+                .filter { it.key != "playlist_detail_chrome" }
+                .map { it.index - headerItemCount }
+                .toSet()
+            targetIndex.takeIf { it in tracks.indices && it !in composedTrackIndices }
         }
         if (shownDestination != null) {
             // The projected hold can outrun the composed rows: show the row a
