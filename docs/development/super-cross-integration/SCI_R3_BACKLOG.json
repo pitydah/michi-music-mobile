@@ -201,7 +201,7 @@
       "evidence": [
         "EV-INF-06-R2",
         "EV-INF-06-R3",
-        "EV-INF-06-R5"
+        "EV-INF-06-R6"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_adaptation_semantics.py",
@@ -2605,30 +2605,26 @@
       "id": "PLAY05",
       "kind": "criterion",
       "priority": "P1",
-      "status": "REOPENED",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 2,
+      "attempts": 3,
       "contract": "Toggle playWhenReady/buffering: AudioController/PlaybackSessionManager (R27.19)",
       "weight_block": "SCI-03",
       "implementation": [
         "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt",
-        "player/src/main/java/org/michimusic/player/AudioController.kt"
+        "player/src/main/java/org/michimusic/player/AudioController.kt",
+        "player/src/main/java/org/michimusic/player/Wave2ManualStallRetryPolicy.kt",
+        "player/src/test/java/org/michimusic/player/AudioControllerToggleContractTest.kt"
       ],
       "evidence": [
-        "EV-MW-PLAY",
-        "EV-MW-PLAY-B",
-        "EV-MW-PLAY-C",
-        "EV-MW-PLAY-D",
-        "EV-MW-PLAY-E",
-        "EV-REC-PLAY-01",
-        "EV-REC-PLAY-02"
+        "EV-PLAY05"
       ],
       "verification": [
-        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlaybackStateStoreTest --tests org.michimusic.player.UsbHotplugRendererRecoveryTest --tests org.michimusic.player.UsbHotplugResumePolicyTest --tests org.michimusic.player.Wave2R275WiredManualStallTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackReauthTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest"
+        "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2UserTogglePolicyTest --tests org.michimusic.player.AudioControllerToggleContractTest --rerun-tasks --console=plain --no-scan"
       ],
-      "blocker": "GAP_TEST: sin asercion directa del contrato PLAY05.",
-      "next_action": "Falta una prueba directa del toggle playWhenReady/buffering en AudioController/PlaybackSessionManager; la suite actual no lo afirma.",
-      "reopen_reason": "Evidencia invalidada por cambio posterior o ausente"
+      "blocker": null,
+      "next_action": "Aserción directa del toggle (tabla del policy + delegación en AudioController.shouldPauseForUserToggle); reabrir si un cambio toca estas rutas.",
+      "reopen_reason": null
     },
     {
       "id": "PLAY06",
@@ -16062,21 +16058,21 @@
         "consumer": "player build (clase de test resuelta por la suite del módulo)",
         "consumer_kind": "MODULE_SUITE",
         "contract": "configuración Gradle del módulo player",
-        "assertion": "player unit tests: 1206 PASS",
+        "assertion": "player unit tests: 1214 PASS",
         "assertion_execution": "EXECUTED",
         "change": "solo adiciones posteriores (+103/-0)",
-        "evidence": "EV-INF-06: MODULE_SUITE + aserción [player unit tests: 1206 PASS]",
+        "evidence": "EV-INF-06: MODULE_SUITE + aserción [player unit tests: 1214 PASS]",
         "limitation": "",
         "consumer_detail": {
           "module": "player",
           "executed_tasks": [
             "player:testDebugUnitTest"
           ],
-          "executed_tests": 1206
+          "executed_tests": 1214
         },
         "assertion_detail": {
           "kind": "MODULE_SUITE",
-          "executed_tests": 1206,
+          "executed_tests": 1214,
           "tasks": [
             "player:testDebugUnitTest"
           ]
@@ -16092,10 +16088,10 @@
         "consumer": "MichiApp.kt → … → AudioController.kt (3 saltos, 14 referencias)",
         "consumer_kind": "PRODUCTION",
         "contract": "declaraciones: class HandoffRecoveryState, class AudioController",
-        "assertion": "depth 1: staleCollectionConfirmationNeverWritesAgainstSameSourceAtNewRevision, creatingFolderFromDefaultMusicNeverCallsTheSafProvider, writeGrantCannotBeCapturedForAnotherSelectedTree (+300); 303 métodos ejecutados PASS",
+        "assertion": "depth 1: staleCollectionConfirmationNeverWritesAgainstSameSourceAtNewRevision, creatingFolderFromDefaultMusicNeverCallsTheSafProvider, writeGrantCannotBeCapturedForAnotherSelectedTree (+304); 307 métodos ejecutados PASS",
         "assertion_execution": "EXECUTED",
         "change": "el archivo sigue presente; diferencia +795/-380 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
-        "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: staleCollectionConfirmationNeverWritesAgainstSameSourceAtNewRevision, creatingFolderFromDefaultMusicNeverCallsTheSafProvider, writeGrantCannotBeCapturedForAnotherSelectedTree (+300); 303 métodos ejecutados PASS]",
+        "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: staleCollectionConfirmationNeverWritesAgainstSameSourceAtNewRevision, creatingFolderFromDefaultMusicNeverCallsTheSafProvider, writeGrantCannotBeCapturedForAnotherSelectedTree (+304); 307 métodos ejecutados PASS]",
         "limitation": "",
         "consumer_detail": {
           "declarations": [
@@ -16190,6 +16186,7 @@
             "app/src/test/java/org/michimusic/mobile/ui/screens/UI8PlaylistGeometryParityTest.kt",
             "app/src/test/java/org/michimusic/mobile/ui/screens/UI8PlaylistListCardsTest.kt",
             "player/src/test/java/org/michimusic/player/AudioControllerTest.kt",
+            "player/src/test/java/org/michimusic/player/AudioControllerToggleContractTest.kt",
             "player/src/test/java/org/michimusic/player/LibraryProviderTest.kt",
             "player/src/test/java/org/michimusic/player/QueueEntryDisambiguationTest.kt"
           ],
@@ -16249,6 +16246,9 @@
               "AudioController"
             ],
             "player/src/test/java/org/michimusic/player/AudioControllerTest.kt": [
+              "AudioController"
+            ],
+            "player/src/test/java/org/michimusic/player/AudioControllerToggleContractTest.kt": [
               "AudioController"
             ],
             "player/src/test/java/org/michimusic/player/LibraryProviderTest.kt": [
@@ -16557,6 +16557,14 @@
             "org.michimusic.player.AudioControllerTest.selection transport sends the canonical LibraryProvider song mediaId, not the raw track id",
             "org.michimusic.player.AudioControllerTest.insert request builds canonical song identity",
             "org.michimusic.player.AudioControllerTest.disconnected move and remove are rejected instead of replayed by ID",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsAlwaysCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentPausesEvenBeforeTheFirstFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aBufferingIntentIsCancellableUnlessAStallRetryOwnsIt",
+            "org.michimusic.player.AudioControllerToggleContractTest.anAbsentPlayIntentDoesNotPause",
+            "org.michimusic.player.AudioControllerToggleContractTest.bufferingWithAPlayIntentIsCancellableWithoutWaitingForRendering",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentIsCancellableBeforeTheFirstRenderedFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.anIdlePlayerWithoutAPlayIntentStartsPlaybackInsteadOfPausing",
             "org.michimusic.player.LibraryProviderTest.resolveForPlayback resolves an item built with the canonical song mediaId AudioController now sends",
             "org.michimusic.player.LibraryProviderTest.a full two-track queue built the way AudioController sends it resolves without dropping any item",
             "org.michimusic.player.LibraryProviderTest.the pre-fix raw track id mediaId is discarded, reproducing the on-device bug",
@@ -16862,6 +16870,10 @@
             "org.michimusic.player.AudioControllerTest.selection transport sends the canonical LibraryProvider song mediaId, not the raw track id",
             "org.michimusic.player.AudioControllerTest.insert request builds canonical song identity",
             "org.michimusic.player.AudioControllerTest.disconnected move and remove are rejected instead of replayed by ID",
+            "org.michimusic.player.AudioControllerToggleContractTest.bufferingWithAPlayIntentIsCancellableWithoutWaitingForRendering",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentIsCancellableBeforeTheFirstRenderedFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.anIdlePlayerWithoutAPlayIntentStartsPlaybackInsteadOfPausing",
             "org.michimusic.player.LibraryProviderTest.resolveForPlayback resolves an item built with the canonical song mediaId AudioController now sends",
             "org.michimusic.player.LibraryProviderTest.a full two-track queue built the way AudioController sends it resolves without dropping any item",
             "org.michimusic.player.LibraryProviderTest.the pre-fix raw track id mediaId is discarded, reproducing the on-device bug",
@@ -16887,10 +16899,10 @@
         "consumer": "MichiApp.kt → … → AudioController.kt (3 saltos, 14 referencias)",
         "consumer_kind": "PRODUCTION",
         "contract": "declaraciones: class HandoffRecoveryState, class AudioController",
-        "assertion": "depth 1: staleCollectionConfirmationNeverWritesAgainstSameSourceAtNewRevision, creatingFolderFromDefaultMusicNeverCallsTheSafProvider, writeGrantCannotBeCapturedForAnotherSelectedTree (+300); 303 métodos ejecutados PASS",
+        "assertion": "depth 1: staleCollectionConfirmationNeverWritesAgainstSameSourceAtNewRevision, creatingFolderFromDefaultMusicNeverCallsTheSafProvider, writeGrantCannotBeCapturedForAnotherSelectedTree (+304); 307 métodos ejecutados PASS",
         "assertion_execution": "EXECUTED",
         "change": "el archivo sigue presente; diferencia +438/-39 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
-        "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: staleCollectionConfirmationNeverWritesAgainstSameSourceAtNewRevision, creatingFolderFromDefaultMusicNeverCallsTheSafProvider, writeGrantCannotBeCapturedForAnotherSelectedTree (+300); 303 métodos ejecutados PASS]",
+        "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: staleCollectionConfirmationNeverWritesAgainstSameSourceAtNewRevision, creatingFolderFromDefaultMusicNeverCallsTheSafProvider, writeGrantCannotBeCapturedForAnotherSelectedTree (+304); 307 métodos ejecutados PASS]",
         "limitation": "",
         "consumer_detail": {
           "declarations": [
@@ -16985,6 +16997,7 @@
             "app/src/test/java/org/michimusic/mobile/ui/screens/UI8PlaylistGeometryParityTest.kt",
             "app/src/test/java/org/michimusic/mobile/ui/screens/UI8PlaylistListCardsTest.kt",
             "player/src/test/java/org/michimusic/player/AudioControllerTest.kt",
+            "player/src/test/java/org/michimusic/player/AudioControllerToggleContractTest.kt",
             "player/src/test/java/org/michimusic/player/LibraryProviderTest.kt",
             "player/src/test/java/org/michimusic/player/QueueEntryDisambiguationTest.kt"
           ],
@@ -17044,6 +17057,9 @@
               "AudioController"
             ],
             "player/src/test/java/org/michimusic/player/AudioControllerTest.kt": [
+              "AudioController"
+            ],
+            "player/src/test/java/org/michimusic/player/AudioControllerToggleContractTest.kt": [
               "AudioController"
             ],
             "player/src/test/java/org/michimusic/player/LibraryProviderTest.kt": [
@@ -17352,6 +17368,14 @@
             "org.michimusic.player.AudioControllerTest.selection transport sends the canonical LibraryProvider song mediaId, not the raw track id",
             "org.michimusic.player.AudioControllerTest.insert request builds canonical song identity",
             "org.michimusic.player.AudioControllerTest.disconnected move and remove are rejected instead of replayed by ID",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsAlwaysCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentPausesEvenBeforeTheFirstFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aBufferingIntentIsCancellableUnlessAStallRetryOwnsIt",
+            "org.michimusic.player.AudioControllerToggleContractTest.anAbsentPlayIntentDoesNotPause",
+            "org.michimusic.player.AudioControllerToggleContractTest.bufferingWithAPlayIntentIsCancellableWithoutWaitingForRendering",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentIsCancellableBeforeTheFirstRenderedFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.anIdlePlayerWithoutAPlayIntentStartsPlaybackInsteadOfPausing",
             "org.michimusic.player.LibraryProviderTest.resolveForPlayback resolves an item built with the canonical song mediaId AudioController now sends",
             "org.michimusic.player.LibraryProviderTest.a full two-track queue built the way AudioController sends it resolves without dropping any item",
             "org.michimusic.player.LibraryProviderTest.the pre-fix raw track id mediaId is discarded, reproducing the on-device bug",
@@ -17657,6 +17681,10 @@
             "org.michimusic.player.AudioControllerTest.selection transport sends the canonical LibraryProvider song mediaId, not the raw track id",
             "org.michimusic.player.AudioControllerTest.insert request builds canonical song identity",
             "org.michimusic.player.AudioControllerTest.disconnected move and remove are rejected instead of replayed by ID",
+            "org.michimusic.player.AudioControllerToggleContractTest.bufferingWithAPlayIntentIsCancellableWithoutWaitingForRendering",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentIsCancellableBeforeTheFirstRenderedFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.anIdlePlayerWithoutAPlayIntentStartsPlaybackInsteadOfPausing",
             "org.michimusic.player.LibraryProviderTest.resolveForPlayback resolves an item built with the canonical song mediaId AudioController now sends",
             "org.michimusic.player.LibraryProviderTest.a full two-track queue built the way AudioController sends it resolves without dropping any item",
             "org.michimusic.player.LibraryProviderTest.the pre-fix raw track id mediaId is discarded, reproducing the on-device bug",
@@ -20902,10 +20930,10 @@
         "consumer": "MichiApp.kt → … → PlayerDependencies.kt (2 saltos, 22 referencias)",
         "consumer_kind": "PRODUCTION",
         "contract": "declaraciones: object PlayerDependencies",
-        "assertion": "depth 1: ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, testEndpointTypes, handoffToRemote_transfersQueueAndSelectsRemote (+76); 79 métodos ejecutados PASS",
+        "assertion": "depth 1: ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, testEndpointTypes, handoffToRemote_transfersQueueAndSelectsRemote (+80); 83 métodos ejecutados PASS",
         "assertion_execution": "EXECUTED",
         "change": "solo adiciones posteriores (+5/-0)",
-        "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, testEndpointTypes, handoffToRemote_transfersQueueAndSelectsRemote (+76); 79 métodos ejecutados PASS]",
+        "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, testEndpointTypes, handoffToRemote_transfersQueueAndSelectsRemote (+80); 83 métodos ejecutados PASS]",
         "limitation": "",
         "consumer_detail": {
           "declarations": [
@@ -21015,6 +21043,7 @@
             "app/src/test/java/org/michimusic/mobile/playback/RemoteQueueAuthorizationTest.kt",
             "app/src/test/java/org/michimusic/mobile/ui/components/SignalTruthReplayGainControlsTest.kt",
             "app/src/test/java/org/michimusic/mobile/ui/screens/SettingsHierarchyTest.kt",
+            "player/src/test/java/org/michimusic/player/AudioControllerToggleContractTest.kt",
             "player/src/test/java/org/michimusic/player/MichiPlaybackServiceTest.kt",
             "player/src/test/java/org/michimusic/player/MichiPlaybackServiceThreadingTest.kt",
             "player/src/test/java/org/michimusic/player/PlayerDependenciesPcmTest.kt"
@@ -21030,6 +21059,9 @@
               "PlayerDependencies"
             ],
             "app/src/test/java/org/michimusic/mobile/ui/screens/SettingsHierarchyTest.kt": [
+              "PlayerDependencies"
+            ],
+            "player/src/test/java/org/michimusic/player/AudioControllerToggleContractTest.kt": [
               "PlayerDependencies"
             ],
             "player/src/test/java/org/michimusic/player/MichiPlaybackServiceTest.kt": [
@@ -21117,6 +21149,14 @@
             "org.michimusic.mobile.ui.screens.SettingsHierarchyTest.testLibraryRootSectionExposesCurrentRootAndRescanAction",
             "org.michimusic.mobile.ui.screens.SettingsHierarchyTest.testCoverFlowReflectionControlInvokesPersistedPreference",
             "org.michimusic.mobile.ui.screens.SettingsHierarchyTest.testHapticsToggleInAccessibilitySection_invokesRepository",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsAlwaysCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentPausesEvenBeforeTheFirstFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aBufferingIntentIsCancellableUnlessAStallRetryOwnsIt",
+            "org.michimusic.player.AudioControllerToggleContractTest.anAbsentPlayIntentDoesNotPause",
+            "org.michimusic.player.AudioControllerToggleContractTest.bufferingWithAPlayIntentIsCancellableWithoutWaitingForRendering",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentIsCancellableBeforeTheFirstRenderedFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.anIdlePlayerWithoutAPlayIntentStartsPlaybackInsteadOfPausing",
             "org.michimusic.player.MichiPlaybackServiceTest.onCreate initializes service successfully",
             "org.michimusic.player.MichiPlaybackServiceTest.onTaskRemoved handles task removal",
             "org.michimusic.player.MichiPlaybackServiceThreadingTest.snapshotState reads the Player correctly when called from its own application thread",
@@ -21198,6 +21238,10 @@
             "org.michimusic.mobile.ui.screens.SettingsHierarchyTest.testLibraryRootSectionExposesCurrentRootAndRescanAction",
             "org.michimusic.mobile.ui.screens.SettingsHierarchyTest.testCoverFlowReflectionControlInvokesPersistedPreference",
             "org.michimusic.mobile.ui.screens.SettingsHierarchyTest.testHapticsToggleInAccessibilitySection_invokesRepository",
+            "org.michimusic.player.AudioControllerToggleContractTest.bufferingWithAPlayIntentIsCancellableWithoutWaitingForRendering",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentIsCancellableBeforeTheFirstRenderedFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.anIdlePlayerWithoutAPlayIntentStartsPlaybackInsteadOfPausing",
             "org.michimusic.player.MichiPlaybackServiceTest.onCreate initializes service successfully",
             "org.michimusic.player.MichiPlaybackServiceTest.onTaskRemoved handles task removal",
             "org.michimusic.player.MichiPlaybackServiceThreadingTest.snapshotState reads the Player correctly when called from its own application thread",
@@ -21223,10 +21267,10 @@
         "consumer": "MichiApp.kt → … → PlayerDependencies.kt (2 saltos, 22 referencias)",
         "consumer_kind": "PRODUCTION",
         "contract": "declaraciones: object PlayerDependencies",
-        "assertion": "depth 1: ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, testEndpointTypes, handoffToRemote_transfersQueueAndSelectsRemote (+76); 79 métodos ejecutados PASS",
+        "assertion": "depth 1: ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, testEndpointTypes, handoffToRemote_transfersQueueAndSelectsRemote (+80); 83 métodos ejecutados PASS",
         "assertion_execution": "EXECUTED",
         "change": "solo adiciones posteriores (+82/-0)",
-        "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, testEndpointTypes, handoffToRemote_transfersQueueAndSelectsRemote (+76); 79 métodos ejecutados PASS]",
+        "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, testEndpointTypes, handoffToRemote_transfersQueueAndSelectsRemote (+80); 83 métodos ejecutados PASS]",
         "limitation": "",
         "consumer_detail": {
           "declarations": [
@@ -21336,6 +21380,7 @@
             "app/src/test/java/org/michimusic/mobile/playback/RemoteQueueAuthorizationTest.kt",
             "app/src/test/java/org/michimusic/mobile/ui/components/SignalTruthReplayGainControlsTest.kt",
             "app/src/test/java/org/michimusic/mobile/ui/screens/SettingsHierarchyTest.kt",
+            "player/src/test/java/org/michimusic/player/AudioControllerToggleContractTest.kt",
             "player/src/test/java/org/michimusic/player/MichiPlaybackServiceTest.kt",
             "player/src/test/java/org/michimusic/player/MichiPlaybackServiceThreadingTest.kt",
             "player/src/test/java/org/michimusic/player/PlayerDependenciesPcmTest.kt"
@@ -21351,6 +21396,9 @@
               "PlayerDependencies"
             ],
             "app/src/test/java/org/michimusic/mobile/ui/screens/SettingsHierarchyTest.kt": [
+              "PlayerDependencies"
+            ],
+            "player/src/test/java/org/michimusic/player/AudioControllerToggleContractTest.kt": [
               "PlayerDependencies"
             ],
             "player/src/test/java/org/michimusic/player/MichiPlaybackServiceTest.kt": [
@@ -21438,6 +21486,14 @@
             "org.michimusic.mobile.ui.screens.SettingsHierarchyTest.testLibraryRootSectionExposesCurrentRootAndRescanAction",
             "org.michimusic.mobile.ui.screens.SettingsHierarchyTest.testCoverFlowReflectionControlInvokesPersistedPreference",
             "org.michimusic.mobile.ui.screens.SettingsHierarchyTest.testHapticsToggleInAccessibilitySection_invokesRepository",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsAlwaysCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentPausesEvenBeforeTheFirstFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aBufferingIntentIsCancellableUnlessAStallRetryOwnsIt",
+            "org.michimusic.player.AudioControllerToggleContractTest.anAbsentPlayIntentDoesNotPause",
+            "org.michimusic.player.AudioControllerToggleContractTest.bufferingWithAPlayIntentIsCancellableWithoutWaitingForRendering",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentIsCancellableBeforeTheFirstRenderedFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.anIdlePlayerWithoutAPlayIntentStartsPlaybackInsteadOfPausing",
             "org.michimusic.player.MichiPlaybackServiceTest.onCreate initializes service successfully",
             "org.michimusic.player.MichiPlaybackServiceTest.onTaskRemoved handles task removal",
             "org.michimusic.player.MichiPlaybackServiceThreadingTest.snapshotState reads the Player correctly when called from its own application thread",
@@ -21519,6 +21575,10 @@
             "org.michimusic.mobile.ui.screens.SettingsHierarchyTest.testLibraryRootSectionExposesCurrentRootAndRescanAction",
             "org.michimusic.mobile.ui.screens.SettingsHierarchyTest.testCoverFlowReflectionControlInvokesPersistedPreference",
             "org.michimusic.mobile.ui.screens.SettingsHierarchyTest.testHapticsToggleInAccessibilitySection_invokesRepository",
+            "org.michimusic.player.AudioControllerToggleContractTest.bufferingWithAPlayIntentIsCancellableWithoutWaitingForRendering",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentIsCancellableBeforeTheFirstRenderedFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.anIdlePlayerWithoutAPlayIntentStartsPlaybackInsteadOfPausing",
             "org.michimusic.player.MichiPlaybackServiceTest.onCreate initializes service successfully",
             "org.michimusic.player.MichiPlaybackServiceTest.onTaskRemoved handles task removal",
             "org.michimusic.player.MichiPlaybackServiceThreadingTest.snapshotState reads the Player correctly when called from its own application thread",
@@ -22832,10 +22892,10 @@
         "consumer": "MichiApp.kt → … → UsbDacManager.kt (3 saltos, 16 referencias)",
         "consumer_kind": "PRODUCTION",
         "contract": "declaraciones: class AudioOutputDevice, class UsbMixerState, class UsbDacInfo, class SystemAudioDeviceSource, class UsbDacManager",
-        "assertion": "depth 1: unsupportedAndroidVersionIsReadOnly, detectedOrRequestedDacDoesNotUnlockMixer, physicalDeviceSelectionMustMatchTheObservedRoute (+59); 62 métodos ejecutados PASS",
+        "assertion": "depth 1: unsupportedAndroidVersionIsReadOnly, detectedOrRequestedDacDoesNotUnlockMixer, physicalDeviceSelectionMustMatchTheObservedRoute (+63); 66 métodos ejecutados PASS",
         "assertion_execution": "EXECUTED",
         "change": "solo adiciones posteriores (+5/-0)",
-        "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: unsupportedAndroidVersionIsReadOnly, detectedOrRequestedDacDoesNotUnlockMixer, physicalDeviceSelectionMustMatchTheObservedRoute (+59); 62 métodos ejecutados PASS]",
+        "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: unsupportedAndroidVersionIsReadOnly, detectedOrRequestedDacDoesNotUnlockMixer, physicalDeviceSelectionMustMatchTheObservedRoute (+63); 66 métodos ejecutados PASS]",
         "limitation": "",
         "consumer_detail": {
           "declarations": [
@@ -22948,6 +23008,7 @@
           "files": [
             "app/src/test/java/org/michimusic/mobile/playback/UsbDacMixerControlPolicyTest.kt",
             "app/src/test/java/org/michimusic/mobile/ui/components/AudioOutputNamingPolicyTest.kt",
+            "player/src/test/java/org/michimusic/player/AudioControllerToggleContractTest.kt",
             "player/src/test/java/org/michimusic/player/MichiPlaybackServiceTest.kt",
             "player/src/test/java/org/michimusic/player/PlayerControllerTest.kt",
             "player/src/test/java/org/michimusic/player/SignalTruthRuntimeWiringTest.kt",
@@ -22959,6 +23020,9 @@
             ],
             "app/src/test/java/org/michimusic/mobile/ui/components/AudioOutputNamingPolicyTest.kt": [
               "AudioOutputDevice"
+            ],
+            "player/src/test/java/org/michimusic/player/AudioControllerToggleContractTest.kt": [
+              "UsbDacManager"
             ],
             "player/src/test/java/org/michimusic/player/MichiPlaybackServiceTest.kt": [
               "UsbDacManager"
@@ -22992,6 +23056,14 @@
             "org.michimusic.mobile.ui.components.AudioOutputNamingPolicyTest.emulatorIdentifierNeverLeaksIntoConsumerName",
             "org.michimusic.mobile.ui.components.AudioOutputNamingPolicyTest.realManufacturerNameSurvivesNormalization",
             "org.michimusic.mobile.ui.components.AudioOutputNamingPolicyTest.unknownTypeNeverPretendsToBeSpeaker",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsAlwaysCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentPausesEvenBeforeTheFirstFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aBufferingIntentIsCancellableUnlessAStallRetryOwnsIt",
+            "org.michimusic.player.AudioControllerToggleContractTest.anAbsentPlayIntentDoesNotPause",
+            "org.michimusic.player.AudioControllerToggleContractTest.bufferingWithAPlayIntentIsCancellableWithoutWaitingForRendering",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentIsCancellableBeforeTheFirstRenderedFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.anIdlePlayerWithoutAPlayIntentStartsPlaybackInsteadOfPausing",
             "org.michimusic.player.MichiPlaybackServiceTest.onCreate initializes service successfully",
             "org.michimusic.player.MichiPlaybackServiceTest.onTaskRemoved handles task removal",
             "org.michimusic.player.PlayerControllerTest.playQueue updates state and sets media items",
@@ -23056,6 +23128,10 @@
             "org.michimusic.mobile.ui.components.AudioOutputNamingPolicyTest.emulatorIdentifierNeverLeaksIntoConsumerName",
             "org.michimusic.mobile.ui.components.AudioOutputNamingPolicyTest.realManufacturerNameSurvivesNormalization",
             "org.michimusic.mobile.ui.components.AudioOutputNamingPolicyTest.unknownTypeNeverPretendsToBeSpeaker",
+            "org.michimusic.player.AudioControllerToggleContractTest.bufferingWithAPlayIntentIsCancellableWithoutWaitingForRendering",
+            "org.michimusic.player.AudioControllerToggleContractTest.aReadyPlayIntentIsCancellableBeforeTheFirstRenderedFrame",
+            "org.michimusic.player.AudioControllerToggleContractTest.aRenderingPlayerIsCancellable",
+            "org.michimusic.player.AudioControllerToggleContractTest.anIdlePlayerWithoutAPlayIntentStartsPlaybackInsteadOfPausing",
             "org.michimusic.player.MichiPlaybackServiceTest.onCreate initializes service successfully",
             "org.michimusic.player.MichiPlaybackServiceTest.onTaskRemoved handles task removal",
             "org.michimusic.player.PlayerControllerTest.playQueue updates state and sets media items",
@@ -25587,7 +25663,7 @@
             "errors": 0
           },
           "player:testDebugUnitTest": {
-            "tests": 1206,
+            "tests": 1214,
             "failures": 0,
             "errors": 0
           },
@@ -25597,7 +25673,7 @@
             "errors": 0
           }
         },
-        "tests_passed": 7861,
+        "tests_passed": 7869,
         "tests_failed": 0,
         "skipped": 16,
         "assertion_modes": {
@@ -25642,10 +25718,10 @@
           },
           {
             "root": "player/build/test-results/testDebugUnitTest",
-            "tests": 131,
-            "oldest_xml_epoch": 1797214295,
-            "newest_source_epoch": 1797214211,
-            "xml_digest": "47740b2d2a4c163677d1770bcf1122bec9399680d4a7f6a4170ecd9549e804d1",
+            "tests": 133,
+            "oldest_xml_epoch": 1797214505,
+            "newest_source_epoch": 1797214432,
+            "xml_digest": "caebe3e685de765f5e943c7e2a43430d17a640b3f204f18b863a4cde68f430b4",
             "fresh": true
           }
         ],
@@ -25658,7 +25734,7 @@
         "player/src/main/java/org/michimusic/player/MichiPlaybackService.kt"
       ],
       "unresolved": [],
-      "head": "89bfd8b3d0f8dad618916efe60694fe01d0c96e2",
+      "head": "82b55ddd30194d5de634a2f27dff2dca14fc29e2",
       "replacements": {
         "app/src/main/java/org/michimusic/mobile/playback/SignalTruthRtpSessionLedger.kt": "El ledger RTP del Mega Wave duplica el contrato de remitente que ya implementa y consume SignalTruthRtpSenderReceipt (sesión, generación, ssrc, paquetes y TTL de 3 s), usado por SignalTruthMobileSheet y por el proyector. Su rama de ACK autenticado del receptor no tiene productor y no se acredita como ejercitada: el código quedó sin consumidor y una limpieza futura puede retirarlo. Se registra como reemplazo intencional documentado, no como comportamiento preservado en ejecución.",
         "app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistEditDialog.kt": "El diálogo UI9 monolítico fue reemplazado por RenamePlaylistDialog, DeletePlaylistDialog y RemoveTrackFromPlaylistDialog (las tres mutaciones que cubría), consumidos por PlaylistDetailScreen y asertados por la suite de diálogos; el composable original solo lo referencia su propio test, por lo que no se acredita como UI ejercitada."
