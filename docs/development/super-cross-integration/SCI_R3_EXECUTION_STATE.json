@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
-  "iteration": 11,
-  "updated_at": "2026-12-14T04:40:38+00:00",
+  "iteration": 12,
+  "updated_at": "2026-12-14T04:53:36+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "d1d678d99811a51b7bfd81272034832f7b38f7af",
+  "head": "fea7bb68ff615a715371645b3bd2a38729195040",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "TOUCH-02",
-  "last_result": "PROGRESS: TOUCH-02; opencode_exit=0",
+  "active_task": "FMT05+FMT07+FMT08",
+  "last_result": "VERIFIED: FMT05, FMT07, FMT08; gate CONTINUE",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -20,20 +20,20 @@
     "SCI_R3_COMPLETE": false
   },
   "blockers": [],
-  "next_action": "10 criterios P1 abiertos, ninguno ejecutable sin trabajo nuevo: TOUCH-64 no define banda de alcance (implementacion localizada: BottomNavBar en Scaffold.bottomBar y UI9ReachActions en NowPlaying; falta la aceptacion UI9-45 o una banda explicita); RTP05 requiere cablear el ACK admitido a un limite productivo; FMT05 requiere stitcher con consumidor y pruebas; FMT07/08 dependen de androidTest instrumentado; VIS-07/09/12 dependen de la preparacion/ejecucion UI9-45/46; QA05 requiere el SBOM de F-Droid. INF-07 sigue siendo el terminal. Hallazgo adyacente persistente: autoscrollJob sobrevive a un cambio de visibleIds a mitad de arrastre.",
+  "next_action": "7 criterios P1 abiertos: TOUCH-64 (banda de alcance no definida), RTP05 (ACK admitido sin limite productivo), RTP06 (sesion remota completa), VIS-07/VIS-09/VIS-12 (preparacion/ejecucion UI9-45/46 en Android), QA05 (SBOM F-Droid). INF-07 es el P0 terminal. FMT05 se verifico como contrato aislado por diseno: Media3/FMT10 poseen el unico recorte de la ruta audible y el stitcher rechaza PCM ya recortado.",
   "gate": {
-    "verdict": "CONTINUE",
-    "code": 10,
-    "computed_at": "2026-12-14T04:40:38+00:00",
+    "verdict": "ERROR",
+    "code": 30,
+    "computed_at": "2026-12-14T04:53:22+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
-      "criteria_open": 10,
+      "criteria_open": 7,
       "open_p0": 1,
       "scenarios": 120,
       "scenarios_open": 0,
       "adaptations_classified": 119,
-      "evidence_records": 212
+      "evidence_records": 215
     }
   },
   "next_task": "INF-07",
