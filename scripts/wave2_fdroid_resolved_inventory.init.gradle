@@ -16,6 +16,8 @@ String digest(File f) {
 }
 
 gradle.projectsEvaluated {
+    // Nested builds (buildSrc) receive the same init script but have no :app.
+    if (gradle.rootProject.findProject(':app') == null) return
     def app = gradle.rootProject.project(':app')
     app.tasks.register('wave2FdroidResolvedInventory') {
         doLast {
@@ -46,7 +48,7 @@ gradle.projectsEvaluated {
                 File f = a.file
                 if (!f.isFile()) throw new GradleException('Non-file external artifact')
                 [component: a.id.componentIdentifier.displayName, name: f.name, bytes: f.length(), sha256: digest(f)]
-            }.sort { x, y -> (x.component <=> y.component) ?: (x.name <=> y.name) ?: (x.sha256 <=> y.sha256) }
+            }.unique().sort { x, y -> (x.component <=> y.component) ?: (x.name <=> y.name) ?: (x.sha256 <=> y.sha256) }
             def report = [schema: 'michi-fdroid-resolved-v1', configuration: cfg.name,
                 root: result.root.id.displayName, components: nodes, edges: edges, artifacts: artifacts]
             target.parentFile.mkdirs()
