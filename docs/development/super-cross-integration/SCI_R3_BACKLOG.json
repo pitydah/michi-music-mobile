@@ -4801,7 +4801,7 @@
         "contract": "org.michimusic.mobile.ui.motion.AeroMotionComposeTest: 9 aserciones @Test",
         "assertion": "org.michimusic.mobile.ui.motion.AeroMotionComposeTest.sourceTextChangesWithoutInventingConnectionState, org.michimusic.mobile.ui.motion.AeroMotionComposeTest.pendingBannerDisappearsWhenAuthorityClearsIt, org.michimusic.mobile.ui.motion.AeroMotionComposeTest.dynamicMeshFallsBackWithoutAnArtworkOrPlaybackSession",
         "assertion_execution": "COMPILED_ONLY",
-        "change": "el archivo sigue presente; diferencia +119/-46 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
+        "change": "el archivo sigue presente; diferencia +129/-46 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
         "evidence": "EV-INF-06: TEST + aserción [org.michimusic.mobile.ui.motion.AeroMotionComposeTest.sourceTextChangesWithoutInventingConnectionState, org.michimusic.mobile.ui.motion.AeroMotionComposeTest.pendingBannerDisappearsWhenAuthorityClearsIt, org.michimusic.mobile.ui.motion.AeroMotionComposeTest.dynamicMeshFallsBackWithoutAnArtworkOrPlaybackSession]",
         "limitation": "aserción instrumentada: requiere dispositivo; solo se acredita su compilación, no su ejecución",
         "consumer_detail": {
@@ -4840,7 +4840,7 @@
         "membership": "UI9",
         "original_blob": "fdc4efa367ca87843425e64e2bce455247177f8f",
         "integrated_blob": "a32aea1fb098af74bf7c0fe950425be579893fe3",
-        "current_blob": "f4b53f466679c07808f6d395af3403a1d61b0c6e"
+        "current_blob": "c410dd6a85d8ce8e75f2ffd6044e6ee26005835d"
       },
       {
         "path": "app/src/main/java/org/michimusic/mobile/PlayerModule.kt",
@@ -26227,9 +26227,9 @@
           {
             "root": "app/build/test-results/testNormalDebugUnitTest",
             "tests": 569,
-            "oldest_xml_epoch": 1797294883,
-            "newest_source_epoch": 1797293678,
-            "xml_digest": "2dbc705010f28015aa3c64e23ebec5b0ff15b52e0bc240cbbabf271473abc202",
+            "oldest_xml_epoch": 1797298103,
+            "newest_source_epoch": 1797297129,
+            "xml_digest": "4a55624de50527bbee56be7506ae00762d2aca42411f2a2776c176fb549fb347",
             "fresh": true
           },
           {
@@ -26274,7 +26274,7 @@
         "player/src/main/java/org/michimusic/player/MichiPlaybackService.kt"
       ],
       "unresolved": [],
-      "head": "b8abc8a84b1445a22e9df0e57b58d07aa5e8bd7e",
+      "head": "150b03049a514f52a847dcc5893b8bf9f06247a2",
       "replacements": {
         "app/src/main/java/org/michimusic/mobile/playback/SignalTruthRtpSessionLedger.kt": "El ledger RTP del Mega Wave duplica el contrato de remitente que ya implementa y consume SignalTruthRtpSenderReceipt (sesión, generación, ssrc, paquetes y TTL de 3 s), usado por SignalTruthMobileSheet y por el proyector. Su rama de ACK autenticado del receptor no tiene productor y no se acredita como ejercitada: el código quedó sin consumidor y una limpieza futura puede retirarlo. Se registra como reemplazo intencional documentado, no como comportamiento preservado en ejecución.",
         "app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistEditDialog.kt": "El diálogo UI9 monolítico fue reemplazado por RenamePlaylistDialog, DeletePlaylistDialog y RemoveTrackFromPlaylistDialog (las tres mutaciones que cubría), consumidos por PlaylistDetailScreen y asertados por la suite de diálogos; el composable original solo lo referencia su propio test, por lo que no se acredita como UI ejercitada."
