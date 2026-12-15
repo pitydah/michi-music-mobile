@@ -4,19 +4,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UI9AdaptiveTouchLayoutTest {
-    @Test fun smallWindowWinsOverTabletConfiguration() {
-        val p = ui9PlayerViewport(320f, 600f, 1f, 1200, 1000)
-        assertTrue(p.compact); assertTrue(p.scroll); assertEquals(206, p.artworkHeightDp)
-    }
-    @Test fun largeFontAlwaysEnablesScroll() {
-        assertTrue(ui9PlayerViewport(800f, 1000f, 2f, 800, 1000).scroll)
-    }
-    @Test fun artworkCannotExceedNarrowWindow() {
-        assertEquals(124, ui9PlayerViewport(160f, 800f, 1f, 1200, 1000).artworkHeightDp)
-    }
-    @Test fun nonFiniteConstraintsUseConfigurationFallback() {
-        assertFalse(ui9PlayerViewport(Float.POSITIVE_INFINITY, Float.NaN, 1f, 400, 800).scroll)
-    }
     @Test fun tabletControlsRemainInCentralReachZone() {
         val p = ui9TransportLayout(1200f)
         assertEquals(420f, p.widthDp, 0f); assertFalse(p.compact)
@@ -39,10 +26,6 @@ class UI9AdaptiveTouchLayoutTest {
         assertTrue(compact.endpointMaxDp < normal.endpointMaxDp)
         assertEquals(0, ui9MiniPlayerLayout(230f, 1f).artDp)
         assertEquals(compact, ui9MiniPlayerLayout(360f, 2f))
-    }
-    @Test fun measuredWindowCanGrowBeyondStaleConfiguration() {
-        val p = ui9PlayerViewport(800f, 900f, 1f, 320, 500)
-        assertFalse(p.compact); assertFalse(p.scroll); assertEquals(240, p.artworkHeightDp)
     }
     @Test fun narrowWindowStacksTransportBeforeOpeningTargetCollapses() {
         assertTrue(ui9MiniPlayerLayout(180f, 1f).stackedTransport)

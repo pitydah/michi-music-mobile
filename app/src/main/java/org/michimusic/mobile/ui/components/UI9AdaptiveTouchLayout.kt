@@ -1,20 +1,5 @@
 package org.michimusic.mobile.ui.components
 
-/** Window constraints, not the physical display or an orientation assumption. */
-internal data class UI9PlayerViewport(val compact: Boolean, val scroll: Boolean, val artworkHeightDp: Int)
-
-internal fun ui9PlayerViewport(widthDp: Float, heightDp: Float, fontScale: Float,
-                               fallbackWidthDp: Int, fallbackHeightDp: Int): UI9PlayerViewport {
-    fun bound(measured: Float, fallback: Int): Int =
-        if (measured.isFinite() && measured >= 0f) measured.toInt()
-        else fallback.coerceAtLeast(0)
-    val width = bound(widthDp, fallbackWidthDp)
-    val height = bound(heightDp, fallbackHeightDp)
-    val compact = height < 730 || !fontScale.isFinite() || fontScale > 1.15f || width < 340
-    return UI9PlayerViewport(compact, shouldScrollNowPlaying(height, fontScale) || width < 340,
-        scrollArtworkHeightDp(height).coerceAtMost((width - 36).coerceAtLeast(0)))
-}
-
 /** Keep primary controls within the central reach zone on expanded windows. */
 internal data class UI9TransportLayout(val widthDp: Float, val compact: Boolean,
                                       val vertical: Boolean, val sideSlotDp: Float, val playSlotDp: Float)

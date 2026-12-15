@@ -78,8 +78,6 @@ import org.michimusic.mobile.ui.components.SignalTruthMobileSheet
 import org.michimusic.mobile.ui.components.GradientProgressBar
 import org.michimusic.mobile.ui.components.ProgressAppearance
 import org.michimusic.mobile.ui.components.MichiControlBadge
-import org.michimusic.mobile.ui.components.shouldScrollNowPlaying
-import org.michimusic.mobile.ui.components.scrollArtworkHeightDp
 import org.michimusic.mobile.ui.components.decodedPcmLabel
 import org.michimusic.mobile.ui.components.QueueDialog
 import org.michimusic.mobile.ui.components.rememberIndexedNowPlayingPeople
@@ -256,30 +254,53 @@ fun NowPlayingScreen(
         if (owner != null && owner.identity != liveMenuIdentity() && trackMenu === owner) trackMenu = null
     }
     val configuration = LocalConfiguration.current
+    val meshEnabled = aeroDynamicMeshEnabled()
+    val artworkSnapshot = org.michimusic.mobile.ui.motion.aeroTrackArtSnapshot(currentTrack)
+    val visibleArtwork = remember(artworkSnapshot, meshEnabled, activeEndpoint.id) {
+        artworkSnapshot?.takeIf { meshEnabled &&
+            org.michimusic.mobile.ui.motion.aeroVisiblePaletteSource(it.source, it.sourceId, it.coverId)
+        }?.let { org.michimusic.mobile.ui.motion.AeroVisibleArtwork(it) }
+    }
+    val decoded = signalObservation.decodedFormat.takeIf {
+        SignalTruthOwnerPolicy.isVisibleTrackCurrent(
+            signalObservation, currentTrack?.id?.toString(), currentTrack?.sourceId)
+    }
+    // One shared policy for the capsule and technical inspector.
+    val streamReceiver = SignalTruthEvidencePolicy.isMichiStream(
+        sessionState.isRemoteActive, activeEndpoint, sessionManager.isStreamReceiver)
+    val pcmLabel = if ((!sessionState.isRemoteActive || streamReceiver) &&
+        decoded != null && SignalTruthEvidencePolicy.hasTimedTechnicalFormat(
+            decoded, signalObservation.decodedObservedAtMs)) {
+        decodedPcmLabel(decoded.sampleRate, decoded.bitDepth)
+    } else null
+    val fileSummary = org.michimusic.mobile.playback.SignalSourcePresentation.describe(
+        if (sessionState.isRemoteActive && !streamReceiver) null else
+            signalObservation.sourceFormat.takeIf { SignalTruthOwnerPolicy.isVisibleTrackCurrent(
+                signalObservation, currentTrack?.id?.toString(), currentTrack?.sourceId) },
+        currentTrack,
+    )
+    val nextTrack = nextQueueTrack(
+        queue = presentation.queue,
+        queueIndex = presentation.queueIndex,
+        repeatMode = presentation.repeatMode,
+        shuffleEnabled = presentation.shuffleMode != 0,
+    )
+    val metadataTitle = currentTrack?.title ?: "Sin reproducción activa"
+    val metadataArtist = indexedNowPlayingPeople?.artistsText
+        ?: currentTrack?.artist ?: "Selecciona una canción"
+    val showIndexedNotice = indexedNowPlayingPeople != null
+    var favoritePending by remember(currentTrack?.id) { mutableStateOf(false) }
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(SurfaceObsidian)
             .testTag("now_playing_screen"),
     ) {
-        val viewport = org.michimusic.mobile.ui.components.ui9PlayerViewport(
-            maxWidth.value, maxHeight.value, configuration.fontScale,
-            configuration.screenWidthDp, configuration.screenHeightDp,
-        )
-        val compactLayout = viewport.compact
-        val scrollablePlayer = viewport.scroll
-        val meshEnabled = aeroDynamicMeshEnabled()
-        val artworkSnapshot = org.michimusic.mobile.ui.motion.aeroTrackArtSnapshot(currentTrack)
-        val visibleArtwork = remember(artworkSnapshot, meshEnabled, activeEndpoint.id) {
-            artworkSnapshot?.takeIf { meshEnabled &&
-                org.michimusic.mobile.ui.motion.aeroVisiblePaletteSource(it.source, it.sourceId, it.coverId)
-            }?.let { org.michimusic.mobile.ui.motion.AeroVisibleArtwork(it) }
-        }
         // UI4.7: one ambient canvas driven by the current actual artwork.
         // Rendering lives behind album art and controls. No GL surface, blur,
         // continuous motion while paused, or fabricated Signal Truth evidence.
-        if (aeroDynamicMeshEnabled()) {
+        if (meshEnabled) {
             org.michimusic.mobile.ui.motion.AeroDynamicMeshBackground(
                 track = currentTrack,
                 playing = isPlaying,
@@ -287,114 +308,93 @@ fun NowPlayingScreen(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = if (compactLayout) 18.dp else 24.dp, vertical = 10.dp)
-                // Keep the artwork reservation independent of sibling height.
-                // Scroll only when content actually exceeds the available viewport.
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = if (scrollablePlayer) 22.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compactLayout) 12.dp else 16.dp),
+                .navigationBarsPadding(),
         ) {
-            val decoded = signalObservation.decodedFormat.takeIf {
-                SignalTruthOwnerPolicy.isVisibleTrackCurrent(
-                    signalObservation, currentTrack?.id?.toString(), currentTrack?.sourceId)
-            }
-            // One shared policy for the capsule and technical inspector.
-            val streamReceiver = SignalTruthEvidencePolicy.isMichiStream(
-                sessionState.isRemoteActive, activeEndpoint, sessionManager.isStreamReceiver)
-            val pcmLabel = if ((!sessionState.isRemoteActive || streamReceiver) &&
-                decoded != null && SignalTruthEvidencePolicy.hasTimedTechnicalFormat(
-                    decoded, signalObservation.decodedObservedAtMs)) {
-                decodedPcmLabel(decoded.sampleRate, decoded.bitDepth)
-            } else null
-            val fileSummary = org.michimusic.mobile.playback.SignalSourcePresentation.describe(
-                if (sessionState.isRemoteActive && !streamReceiver) null else
-                    signalObservation.sourceFormat.takeIf { SignalTruthOwnerPolicy.isVisibleTrackCurrent(
-                        signalObservation, currentTrack?.id?.toString(), currentTrack?.sourceId) },
-                currentTrack,
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MichiIconAction(
-                    icon = Icons.Filled.ExpandMore,
-                    contentDescription = "Colapsar reproductor",
-                    onClick = onBack,
-                    tint = PureWhite,
-                    iconSize = 24.dp,
-                    minTargetSize = MichiSpacing.minTouchTarget,
-                    testTag = "now_playing_close_button",
-                )
-
-                MichiControlBadge(
-                    activeEndpoint = sessionState.activeEndpoint,
-                    endpoints = sessionState.availableEndpoints,
-                    currentTrackTitle = currentTrack?.title,
-                    isPlaying = isPlaying,
-                    expanded = showMichiControlMenu,
-                    errorMessage = michiControlError,
-                    previews = controlPreviews,
-                    onToggle = {
-                        michiControlError = null
-                        showMichiControlMenu = !showMichiControlMenu
-                        if (showMichiControlMenu) sessionManager.refreshControlPreviews()
-                    },
-                    onDismiss = { showMichiControlMenu = false },
-                    onSelect = { endpoint ->
-                        michiControlError = null
-                        if (endpoint.isLocal) {
-                            // Control selection, NOT an implicit transfer of the remote queue.
-                            sessionManager.attachLocalControl()
-                            showMichiControlMenu = false
-                        } else {
-                            // attachRemote does not send a handoff/play command.
-                            sessionManager.attachRemote(endpoint) { success, message ->
-                                if (success) showMichiControlMenu = false
-                                else michiControlError = message
-                            }
-                        }
-                    },
-                )
-            }
-
-            org.michimusic.mobile.ui.components.UI9NowPlayingArtworkSlot(viewport) { frame ->
-                // Reuse the existing Aero frame: one shadow, one opaque metal lip,
-                // one inset. Never tint or obscure the original album-art bitmap.
-                AeroArtworkMat(
-                    modifier = frame.aeroNowPlayingHeroEnter(currentTrack != null),
-                    cornerRadius = 18.dp,
-                    inset = 3.dp,
-                    emphasis = AeroArtworkEmphasis.Hero,
-                    showInnerBorder = false,
-                ) {
-                    AeroTrackArtworkMotion(
-                        track = currentTrack,
-                        modifier = Modifier.fillMaxSize()
-                            .testTag("now_playing_album_art"),
-                        cornerRadius = 18.dp,
-                        borderWidth = 0.dp,
-                        captureVisibleArtwork = meshEnabled,
-                        visibleArtwork = visibleArtwork,
-                    )
-                }
-            }
-
-            org.michimusic.mobile.ui.components.UI9NowPlayingMetadataBlock(
+            val safeHeight = if (maxHeight.value.isFinite()) maxHeight
+            else configuration.screenHeightDp.dp
+            org.michimusic.mobile.ui.components.UI9NowPlayingAdaptiveLayout(
+                safeHeight = safeHeight,
                 trackId = currentTrack?.id,
-                title = currentTrack?.title ?: "Sin reproducción activa",
-                artist = indexedNowPlayingPeople?.artistsText ?: currentTrack?.artist ?: "Selecciona una canción",
-                showIndexedNotice = indexedNowPlayingPeople != null,
-                compact = compactLayout,
-            ) {
+                title = metadataTitle,
+                artist = metadataArtist,
+                showIndexedNotice = showIndexedNotice,
+                scrollState = androidx.compose.foundation.rememberScrollState(),
+                header = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MichiIconAction(
+                            icon = Icons.Filled.ExpandMore,
+                            contentDescription = "Colapsar reproductor",
+                            onClick = onBack,
+                            tint = PureWhite,
+                            iconSize = 24.dp,
+                            minTargetSize = MichiSpacing.minTouchTarget,
+                            testTag = "now_playing_close_button",
+                        )
+
+                        MichiControlBadge(
+                            activeEndpoint = sessionState.activeEndpoint,
+                            endpoints = sessionState.availableEndpoints,
+                            currentTrackTitle = currentTrack?.title,
+                            isPlaying = isPlaying,
+                            expanded = showMichiControlMenu,
+                            errorMessage = michiControlError,
+                            previews = controlPreviews,
+                            onToggle = {
+                                michiControlError = null
+                                showMichiControlMenu = !showMichiControlMenu
+                                if (showMichiControlMenu) sessionManager.refreshControlPreviews()
+                            },
+                            onDismiss = { showMichiControlMenu = false },
+                            onSelect = { endpoint ->
+                                michiControlError = null
+                                if (endpoint.isLocal) {
+                                    // Control selection, NOT an implicit transfer of the remote queue.
+                                    sessionManager.attachLocalControl()
+                                    showMichiControlMenu = false
+                                } else {
+                                    // attachRemote does not send a handoff/play command.
+                                    sessionManager.attachRemote(endpoint) { success, message ->
+                                        if (success) showMichiControlMenu = false
+                                        else michiControlError = message
+                                    }
+                                }
+                            },
+                        )
+                    }
+                },
+                artwork = { side ->
+                    org.michimusic.mobile.ui.components.UI9NowPlayingArtworkSlot(side) { frame ->
+                        // Reuse the existing Aero frame: one shadow, one opaque metal lip,
+                        // one inset. Never tint or obscure the original album-art bitmap.
+                        AeroArtworkMat(
+                            modifier = frame.aeroNowPlayingHeroEnter(currentTrack != null),
+                            cornerRadius = 18.dp,
+                            inset = 3.dp,
+                            emphasis = AeroArtworkEmphasis.Hero,
+                            showInnerBorder = false,
+                        ) {
+                            AeroTrackArtworkMotion(
+                                track = currentTrack,
+                                modifier = Modifier.fillMaxSize()
+                                    .testTag("now_playing_album_art"),
+                                cornerRadius = 18.dp,
+                                borderWidth = 0.dp,
+                                captureVisibleArtwork = meshEnabled,
+                                visibleArtwork = visibleArtwork,
+                            )
+                        }
+                    }
+                },
+                favorite = {
                     val isFav = currentTrack?.let { favoriteIds.contains(it.id) } == true
-                    var favoritePending by remember(currentTrack?.id) { mutableStateOf(false) }
                     MichiIconAction(
                         icon = if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                         contentDescription = if (isFav) "Quitar de favoritos" else "Añadir a favoritos",
@@ -422,229 +422,226 @@ fun NowPlayingScreen(
                         minTargetSize = MichiSpacing.minTouchTarget,
                         testTag = "now_playing_favorite_button",
                     )
-            }
-
-            Column(modifier = Modifier.fillMaxWidth()) {
-                val seekTarget = org.michimusic.mobile.playback.ui9SeekTarget(
-                    sessionManager.currentSessionEpoch, sessionState, playerState,
-                )?.takeIf { it.durationMs == presentation.duration && currentTrack != null &&
-                    it.trackKey == org.michimusic.mobile.playback.ui9ActionIdentity(currentTrack).stableKey() }
-                GradientProgressBar(
-                    currentValue = safePositionSeconds,
-                    maxValue = safeDurationSeconds,
-                    gestureIdentity = seekTarget,
-                    seekEnabled = seekTarget != null,
-                    onSeek = { seekSec ->
-                        seekTarget?.positionForSeconds(seekSec)?.let {
-                            sessionManager.seekToIfCurrent(seekTarget, it)
-                        }
-                    },
-                    trackHeight = 4.dp,
-                    showThumb = true,
-                    testTag = "now_playing_seeker",
-                    appearance = ProgressAppearance.MICHI_AURORA,
-                    aeroStyle = seekerStyle,
-                    playing = isPlaying,
-                    waveformAmplitudes = seekerSamples,
-                    waveformBarsPreview = seekerMeasuredBars,
-                )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                androidx.compose.runtime.CompositionLocalProvider(
-                    androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = if (seekableDuration) formatTimeSeconds(safePositionSeconds) else "—:—",
-                            style = MichiTypography.microLabel,
-                            color = Color(0xCCFFFFFF),
+                },
+                seeker = {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        val seekTarget = org.michimusic.mobile.playback.ui9SeekTarget(
+                            sessionManager.currentSessionEpoch, sessionState, playerState,
+                        )?.takeIf { it.durationMs == presentation.duration && currentTrack != null &&
+                            it.trackKey == org.michimusic.mobile.playback.ui9ActionIdentity(currentTrack).stableKey() }
+                        GradientProgressBar(
+                            currentValue = safePositionSeconds,
+                            maxValue = safeDurationSeconds,
+                            gestureIdentity = seekTarget,
+                            seekEnabled = seekTarget != null,
+                            onSeek = { seekSec ->
+                                seekTarget?.positionForSeconds(seekSec)?.let {
+                                    sessionManager.seekToIfCurrent(seekTarget, it)
+                                }
+                            },
+                            trackHeight = 4.dp,
+                            showThumb = true,
+                            testTag = "now_playing_seeker",
+                            appearance = ProgressAppearance.MICHI_AURORA,
+                            aeroStyle = seekerStyle,
+                            playing = isPlaying,
+                            waveformAmplitudes = seekerSamples,
+                            waveformBarsPreview = seekerMeasuredBars,
                         )
-                        Text(
-                            text = if (seekableDuration) formatTimeSeconds(safeDurationSeconds) else "—:—",
-                            style = MichiTypography.microLabel,
-                            color = Color(0xCCFFFFFF),
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = if (seekableDuration) formatTimeSeconds(safePositionSeconds) else "—:—",
+                                    style = MichiTypography.microLabel,
+                                    color = Color(0xCCFFFFFF),
+                                )
+                                Text(
+                                    text = if (seekableDuration) formatTimeSeconds(safeDurationSeconds) else "—:—",
+                                    style = MichiTypography.microLabel,
+                                    color = Color(0xCCFFFFFF),
+                                )
+                            }
+                        }
+
+                        seekerFallbackNotice?.let { notice ->
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = notice,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("now_playing_seeker_fallback"),
+                                style = MichiTypography.microLabel,
+                                color = Color(0x99FFFFFF),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
+                },
+                transport = {
+                    androidx.compose.runtime.key(transportTarget) {
+                        org.michimusic.mobile.ui.components.premium.MichiPlaybackControls(
+                            state = org.michimusic.mobile.ui.components.premium.PlaybackControlUiState(
+                                isPlaying = isPlaying,
+                                canSkipPrevious = presentation.canControlTransport,
+                                canSkipNext = presentation.canControlTransport,
+                                canPlayPause = presentation.canControlTransport,
+                                isShuffleEnabled = isShuffle,
+                                repeatMode = repeatMode,
+                                isLoading = presentation.transportLoading,
+                            ),
+                            onPlayPause = { sessionManager.dispatchTransportIfCurrent(transportTarget,
+                                org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE, isPlaying) },
+                            onSkipPrevious = { sessionManager.dispatchTransportIfCurrent(transportTarget,
+                                org.michimusic.mobile.playback.UI9TransportAction.PREVIOUS) },
+                            onSkipNext = { sessionManager.dispatchTransportIfCurrent(transportTarget,
+                                org.michimusic.mobile.playback.UI9TransportAction.NEXT) },
+                            onToggleShuffle = { sessionManager.dispatchTransportIfCurrent(transportTarget,
+                                org.michimusic.mobile.playback.UI9TransportAction.SHUFFLE) },
+                            onCycleRepeat = { sessionManager.dispatchTransportIfCurrent(transportTarget,
+                                org.michimusic.mobile.playback.UI9TransportAction.REPEAT) },
+                            playPauseTestTag = "now_playing_play_pause",
+                            prevTestTag = "now_playing_prev",
+                            nextTestTag = "now_playing_next",
+                            shuffleTestTag = "now_playing_shuffle",
+                            repeatTestTag = "now_playing_repeat",
+                            modifier = Modifier.fillMaxWidth(),
+                            modesEnabled = presentation.canControlTransport,
                         )
                     }
-                }
-
-                seekerFallbackNotice?.let { notice ->
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = notice,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("now_playing_seeker_fallback"),
-                        style = MichiTypography.microLabel,
-                        color = Color(0x99FFFFFF),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
-
-            androidx.compose.runtime.key(transportTarget) {
-                org.michimusic.mobile.ui.components.premium.MichiPlaybackControls(
-                    state = org.michimusic.mobile.ui.components.premium.PlaybackControlUiState(
-                        isPlaying = isPlaying,
-                        canSkipPrevious = presentation.canControlTransport,
-                        canSkipNext = presentation.canControlTransport,
-                        canPlayPause = presentation.canControlTransport,
-                        isShuffleEnabled = isShuffle,
-                        repeatMode = repeatMode,
-                        isLoading = presentation.transportLoading,
-                    ),
-                    onPlayPause = { sessionManager.dispatchTransportIfCurrent(transportTarget,
-                        org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE, isPlaying) },
-                    onSkipPrevious = { sessionManager.dispatchTransportIfCurrent(transportTarget,
-                        org.michimusic.mobile.playback.UI9TransportAction.PREVIOUS) },
-                    onSkipNext = { sessionManager.dispatchTransportIfCurrent(transportTarget,
-                        org.michimusic.mobile.playback.UI9TransportAction.NEXT) },
-                    onToggleShuffle = { sessionManager.dispatchTransportIfCurrent(transportTarget,
-                        org.michimusic.mobile.playback.UI9TransportAction.SHUFFLE) },
-                    onCycleRepeat = { sessionManager.dispatchTransportIfCurrent(transportTarget,
-                        org.michimusic.mobile.playback.UI9TransportAction.REPEAT) },
-                    playPauseTestTag = "now_playing_play_pause",
-                    prevTestTag = "now_playing_prev",
-                    nextTestTag = "now_playing_next",
-                    shuffleTestTag = "now_playing_shuffle",
-                    repeatTestTag = "now_playing_repeat",
-                    modifier = Modifier.padding(top = 2.dp, bottom = 2.dp),
-                    modesEnabled = presentation.canControlTransport,
-                )
-            }
-
-            org.michimusic.mobile.ui.components.UI9ReachActions(
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 2.dp),
-            ) {
-                MichiIconAction(
-                    icon = Icons.AutoMirrored.Filled.QueueMusic,
-                    contentDescription = "Abrir cola",
-                    onClick = { showQueueDialog = true },
-                    tint = PureWhite.copy(alpha = 0.82f),
-                    iconSize = 22.dp,
-                    minTargetSize = MichiSpacing.minTouchTarget,
-                    testTag = "now_playing_queue_button",
-                )
-                MichiIconAction(
-                    icon = Icons.Filled.Timer,
-                    contentDescription = when {
-                        // The sleep timer lives in the local player. Offering it while a remote
-                        // host is playing would promise a stop that never reaches that device.
-                        sessionState.isRemoteActive -> "Temporizador no disponible con reproducción remota"
-                        playerState.sleepTimerRemainingMs > 0L -> "Temporizador activo. Cambiar duración"
-                        else -> "Activar temporizador"
-                    },
-                    onClick = {
-                        val next = cycleSleepTimer(playerState.sleepTimerRemainingMs)
-                        if (next <= 0L) audioController.cancelSleepTimer()
-                        else audioController.setSleepTimer(next)
-                    },
-                    enabled = !sessionState.isRemoteActive,
-                    tint = when {
-                        sessionState.isRemoteActive -> OnSurfaceVariant
-                        playerState.sleepTimerRemainingMs > 0L -> TertiaryCyan
-                        else -> PureWhite.copy(alpha = .82f)
-                    },
-                    iconSize = 22.dp,
-                    minTargetSize = MichiSpacing.minTouchTarget,
-                    testTag = "sleep_timer_button",
-                )
-                MichiIconAction(
-                    icon = Icons.Filled.Equalizer,
-                    contentDescription = "Abrir ecualizador",
-                    onClick = { showEqualizerDialog = true },
-                    tint = PureWhite.copy(alpha = 0.82f),
-                    iconSize = 22.dp,
-                    minTargetSize = MichiSpacing.minTouchTarget,
-                    testTag = "equalizer_button",
-                )
-                MichiIconAction(
-                    icon = Icons.Filled.MoreVert,
-                    contentDescription = if (currentTrack != null) "Más opciones de la canción" else "Sin canción seleccionada",
-                    onClick = {
-                        if (menuIdentity != null && liveMenuIdentity() == menuIdentity) {
-                            trackMenu = org.michimusic.mobile.ui.components.ui9OpenMenu(trackMenu, menuIdentity)
+                },
+                actions = {
+                    org.michimusic.mobile.ui.components.UI9ReachActions(
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        MichiIconAction(
+                            icon = Icons.AutoMirrored.Filled.QueueMusic,
+                            contentDescription = "Abrir cola",
+                            onClick = { showQueueDialog = true },
+                            tint = PureWhite.copy(alpha = 0.82f),
+                            iconSize = 22.dp,
+                            minTargetSize = MichiSpacing.minTouchTarget,
+                            testTag = "now_playing_queue_button",
+                        )
+                        MichiIconAction(
+                            icon = Icons.Filled.Timer,
+                            contentDescription = when {
+                                // The sleep timer lives in the local player. Offering it while a remote
+                                // host is playing would promise a stop that never reaches that device.
+                                sessionState.isRemoteActive -> "Temporizador no disponible con reproducción remota"
+                                playerState.sleepTimerRemainingMs > 0L -> "Temporizador activo. Cambiar duración"
+                                else -> "Activar temporizador"
+                            },
+                            onClick = {
+                                val next = cycleSleepTimer(playerState.sleepTimerRemainingMs)
+                                if (next <= 0L) audioController.cancelSleepTimer()
+                                else audioController.setSleepTimer(next)
+                            },
+                            enabled = !sessionState.isRemoteActive,
+                            tint = when {
+                                sessionState.isRemoteActive -> OnSurfaceVariant
+                                playerState.sleepTimerRemainingMs > 0L -> TertiaryCyan
+                                else -> PureWhite.copy(alpha = .82f)
+                            },
+                            iconSize = 22.dp,
+                            minTargetSize = MichiSpacing.minTouchTarget,
+                            testTag = "sleep_timer_button",
+                        )
+                        MichiIconAction(
+                            icon = Icons.Filled.Equalizer,
+                            contentDescription = "Abrir ecualizador",
+                            onClick = { showEqualizerDialog = true },
+                            tint = PureWhite.copy(alpha = 0.82f),
+                            iconSize = 22.dp,
+                            minTargetSize = MichiSpacing.minTouchTarget,
+                            testTag = "equalizer_button",
+                        )
+                        MichiIconAction(
+                            icon = Icons.Filled.MoreVert,
+                            contentDescription = if (currentTrack != null) "Más opciones de la canción" else "Sin canción seleccionada",
+                            onClick = {
+                                if (menuIdentity != null && liveMenuIdentity() == menuIdentity) {
+                                    trackMenu = org.michimusic.mobile.ui.components.ui9OpenMenu(trackMenu, menuIdentity)
+                                }
+                            },
+                            gestureIdentity = menuIdentity,
+                            metadataFocusKey = if (currentTrack != null && menuIdentity != null)
+                                org.michimusic.mobile.navigation.ui9MetadataFocusKey(currentTrack, menuIdentity) else null,
+                            enabled = menuIdentity != null && playlistPicker == null,
+                            tint = if (currentTrack != null) PureWhite.copy(alpha = 0.82f) else OnSurfaceVariant,
+                            iconSize = 22.dp,
+                            minTargetSize = MichiSpacing.minTouchTarget,
+                            testTag = "now_playing_more_button",
+                        )
+                        // Equivalent exit action within thumb reach; same guarded onBack.
+                        MichiIconAction(
+                            icon = Icons.Filled.ExpandMore,
+                            contentDescription = "Colapsar reproductor desde los controles",
+                            onClick = onBack,
+                            tint = PureWhite.copy(alpha = 0.82f),
+                            iconSize = 22.dp,
+                            minTargetSize = MichiSpacing.minTouchTarget,
+                            testTag = "now_playing_reach_close",
+                        )
+                    }
+                },
+                footer = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        // The position comes from the player, so a song that appears twice in the queue keeps
+                        // its own entry. Searching the queue by track id always finds the first one.
+                        nextTrack?.let {
+                            Text(
+                                text = "Siguiente: ${it.title}",
+                                style = MichiTypography.metadata,
+                                color = Color(0xB3FFFFFF),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(0.9f),
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
                         }
-                    },
-                    gestureIdentity = menuIdentity,
-                    metadataFocusKey = if (currentTrack != null && menuIdentity != null)
-                        org.michimusic.mobile.navigation.ui9MetadataFocusKey(currentTrack, menuIdentity) else null,
-                    enabled = menuIdentity != null && playlistPicker == null,
-                    tint = if (currentTrack != null) PureWhite.copy(alpha = 0.82f) else OnSurfaceVariant,
-                    iconSize = 22.dp,
-                    minTargetSize = MichiSpacing.minTouchTarget,
-                    testTag = "now_playing_more_button",
-                )
-                // Equivalent exit action within thumb reach; same guarded onBack.
-                MichiIconAction(
-                    icon = Icons.Filled.ExpandMore,
-                    contentDescription = "Colapsar reproductor desde los controles",
-                    onClick = onBack,
-                    tint = PureWhite.copy(alpha = 0.82f),
-                    iconSize = 22.dp,
-                    minTargetSize = MichiSpacing.minTouchTarget,
-                    testTag = "now_playing_reach_close",
-                )
-            }
 
-            // The position comes from the player, so a song that appears twice in the queue keeps
-            // its own entry. Searching the queue by track id would always find the first one and
-            // announce the wrong successor.
-            val nextTrack = nextQueueTrack(
-                queue = presentation.queue,
-                queueIndex = presentation.queueIndex,
-                repeatMode = presentation.repeatMode,
-                shuffleEnabled = presentation.shuffleMode != 0,
+                        AeroSignalRouteStrip(
+                            signalLabel = fileSummary ?: "Formato original no verificado",
+                            signalDescription = if (pcmLabel != null)
+                                "Decodificación interna: PCM $pcmLabel. No determina la calidad del archivo ni del DAC."
+                            else "PCM interno no observado; la salida física no está verificada.",
+                            destination = presentation.endpointDescription,
+                            onSignalClick = { showSignalTruthDialog = true },
+                            onDestinationClick = { showAudioRouteDialog = true },
+                            modifier = Modifier.testTag("m60_now_playing_signal_footer"),
+                        )
+
+                        presentation.transportNotice?.let { status ->
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = status,
+                                style = MichiTypography.microLabel,
+                                color = if (sessionState.lastSessionError != null) PrimaryPinkContainer else Color(0xB3FFFFFF),
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.fillMaxWidth(0.9f).then(org.michimusic.mobile.ui.components.ui9LiveStatusModifier()),
+                            )
+                        }
+                    }
+                },
             )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                nextTrack?.let {
-                    Text(
-                        text = "Siguiente: ${it.title}",
-                        style = MichiTypography.metadata,
-                        color = Color(0xB3FFFFFF),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(0.9f),
-                    )
-                }
-
-                AeroSignalRouteStrip(
-                    signalLabel = fileSummary ?: "Formato original no verificado",
-                    signalDescription = if (pcmLabel != null)
-                        "Decodificación interna: PCM $pcmLabel. No determina la calidad del archivo ni del DAC."
-                    else "PCM interno no observado; la salida física no está verificada.",
-                    destination = presentation.endpointDescription,
-                    onSignalClick = { showSignalTruthDialog = true },
-                    onDestinationClick = { showAudioRouteDialog = true },
-                    modifier = Modifier.testTag("m60_now_playing_signal_footer"),
-                )
-
-                presentation.transportNotice?.let { status ->
-                    Text(
-                        text = status,
-                        style = MichiTypography.microLabel,
-                        color = if (sessionState.lastSessionError != null) PrimaryPinkContainer else Color(0xB3FFFFFF),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(0.9f).then(org.michimusic.mobile.ui.components.ui9LiveStatusModifier()),
-                    )
-                }
-            }
         }
+
         // Dialogs
         if (showAudioRouteDialog) {
             org.michimusic.mobile.ui.components.AudioRouteDialog(onDismiss = { showAudioRouteDialog = false })
