@@ -245,15 +245,25 @@ class AeroMotionComposeTest {
         var contentSet = false
         try {
             // Force the real PowerManager state instead of stubbing isPowerSaveMode.
-            // On API 36 `settings put global low_power` alone races the power
-            // service propagation; `cmd power set-mode 1` drives the same
-            // BatterySaverController path as the system and is verified below.
+            // BatteryService needs both the frozen unplugged state and a battery-change
+            // broadcast so BatterySaverStateMachine observes mIsPowered=false before
+            // the manual low_power setting is applied. On API 36 the shell command
+            // also accepts the explicit low-power mode; the persisted setting is
+            // written unconditionally and the real PowerManager state is verified.
             shell("dumpsys battery unplug")
+            shell("dumpsys battery unplug -f")
             shell("cmd power set-mode 1")
-            if (!powerManager.isPowerSaveMode) {
-                shell("settings put global low_power 1")
+            shell("settings put global low_power 1")
+            try {
+                waitUntil(10_000) { powerManager.isPowerSaveMode }
+            } catch (error: AssertionError) {
+                val lowPower = shell("settings get global low_power").trim()
+                val powered = shell("dumpsys battery").lineSequence()
+                    .firstOrNull { it.contains("AC powered") }?.trim()
+                throw AssertionError(
+                    "Battery saver did not become active (low_power=$lowPower, $powered)", error,
+                )
             }
-            waitUntil(10_000) { powerManager.isPowerSaveMode }
 
             rule.mainClock.autoAdvance = false
             rule.setContent {
