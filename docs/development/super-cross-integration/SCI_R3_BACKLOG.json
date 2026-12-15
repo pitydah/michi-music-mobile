@@ -206,7 +206,8 @@
         "EV-INF-06-R7",
         "EV-INF-06-R8",
         "EV-INF-06-R9",
-        "EV-INF-06-R10"
+        "EV-INF-06-R10",
+        "EV-INF-06-R11"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_adaptation_semantics.py",
@@ -214,7 +215,7 @@
         "./gradlew :core:testDebugUnitTest :data:testDebugUnitTest :michi-link-client:testDebugUnitTest :player:testDebugUnitTest :app:testNormalDebugUnitTest :app:compileNormalDebugAndroidTestKotlin :player:compileDebugAndroidTestKotlin :data:compileDebugAndroidTestKotlin --rerun-tasks"
       ],
       "blocker": null,
-      "next_action": "Reconciliación semántica regenerada en 4df4c651 (código b8abc8a8): 119/119, 8487 PASS/0 FAIL, fresh=True. Reabrir solo si un cambio posterior toca estas rutas.",
+      "next_action": "Reconciliación semántica regenerada en 0f888891 (código 150b0304): 119/119, 8487 PASS/0 FAIL, fresh=True. Reabrir solo si un cambio posterior toca estas rutas.",
       "reopen_reason": null
     },
     {
@@ -2271,10 +2272,11 @@
       ],
       "evidence": [
         "EV-VIS07-R1",
-        "EV-VIS07-R2"
+        "EV-VIS07-R2",
+        "EV-VIS07-R3"
       ],
       "verification": [
-        "./gradlew :app:connectedNormalDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMotionComposeTest,org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest -Pandroid.testInstrumentationRunnerArguments.notClass=org.michimusic.mobile.ui.motion.AeroMeshBenchmarkProbeTest --rerun-tasks"
+        "API36 local motion bucket 13/13 PASS; API31 local powerSave PASS; CI pendiente"
       ],
       "blocker": null,
       "next_action": "Revalidar si una modificación posterior toca AeroDynamicMeshBackground o AeroMotionComposeTest. No extrapolar a energía física."
