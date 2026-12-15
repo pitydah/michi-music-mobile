@@ -424,6 +424,15 @@ class PlaybackSessionManagerTest {
         coVerify(exactly = 0) { linkClient.transferQueue(any()) }
         assertTrue("Handoff a receiver debe ser exitoso", successResult)
         assertEquals(receiverEndpoint, manager.sessionState.value.activeEndpoint)
+        val generation = manager.activeRtpSenderGeneration
+        assertTrue("RTP sender generation must be bound after successful start", generation > 0L)
+        assertEquals(generation, manager.getRtpMetrics().senderGeneration)
+        assertEquals(12345L, manager.getRtpMetrics().ssrc)
+        assertEquals(12345L, manager.activeReceiverRtpSsrc)
+        manager.selectLocalEndpoint()
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(0L, manager.activeRtpSenderGeneration)
+        assertFalse(manager.getRtpMetrics().isActive)
     }
 
     @Test
@@ -944,6 +953,9 @@ class PlaybackSessionManagerTest {
         val receiverEndpoint = PlaybackEndpoint("stream_1", "Michi Stream Receiver", EndpointType.STREAM_RECEIVER, isLocal = false, capabilities = setOf("PLAYBACK", "AUDIO_OUTPUT"))
         manager.handoffTo(receiverEndpoint) { _, _ -> }
         testDispatcher.scheduler.advanceUntilIdle()
+        val firstGeneration = manager.activeRtpSenderGeneration
+        assertTrue("Initial RTP sender generation must be bound", firstGeneration > 0L)
+        assertEquals(firstGeneration, manager.getRtpMetrics().senderGeneration)
 
         // Switch to compatible 48 kHz track while playing
         formatFlow.value = PcmFormat(sampleRate = 48000, channels = 2, bitDepth = 16, codec = "pcm_s16le")
@@ -953,6 +965,11 @@ class PlaybackSessionManagerTest {
         assertEquals(receiverEndpoint, manager.sessionState.value.activeEndpoint)
         assertEquals("s_48000", manager.activeReceiverSessionId)
         assertEquals("tok_48000", manager.activeReceiverSessionToken)
+        val renegotiatedGeneration = manager.activeRtpSenderGeneration
+        assertTrue("Renegotiated sender must use a fresh generation", renegotiatedGeneration > firstGeneration)
+        assertEquals(renegotiatedGeneration, manager.getRtpMetrics().senderGeneration)
+        assertEquals(1001L, manager.getRtpMetrics().ssrc)
+        assertEquals(1001L, manager.activeReceiverRtpSsrc)
         verify(atLeast = 1) { audioController.resumeAutomatically() }
     }
 

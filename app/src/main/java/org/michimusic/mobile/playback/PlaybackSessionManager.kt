@@ -1731,14 +1731,17 @@ class PlaybackSessionManager(
                         effective = sessionResp.effective,
                         scope = scope
                     )
+                    val senderGeneration = rtpAudioSender.currentSenderGeneration
 
-                    if (!rtpAudioSender.isActive) {
+                    if (!rtpAudioSender.isActive || senderGeneration <= 0L) {
+                        rtpAudioSender.stop()
                         scope.launch(ioDispatcher) {
                             client.deleteReceiverLiteSession(sessionResp.sessionToken)
                         }
                         onResult(false, "No se pudo inicializar la transmisión RTP hacia $targetHost:${eff.streamPort}")
                         return@onSuccess
                     }
+                    activeRtpSenderGeneration = senderGeneration
 
                     activeReceiverSessionId = sessionResp.sessionId
                     activeReceiverSessionToken = sessionResp.sessionToken
@@ -5273,7 +5276,9 @@ class PlaybackSessionManager(
             org.michimusic.player.PlayerDependencies.pausePcmStreaming()
             if (!current()) return
             receiverHeartbeatJob?.cancel()
+            stopRtpWifiLease()
             rtpAudioSender.stop()
+            activeRtpSenderGeneration = 0L
             if (!current()) return
             val deleted = client.deleteReceiverLiteSession(owner.token)
             if (!current()) return
@@ -5326,10 +5331,14 @@ class PlaybackSessionManager(
             ui9BindReceiverRtpError(installed)
             rtpAudioSender.start(targetHost = targetHost, effective = eff, scope = scope)
             if (!installedCurrent()) return
-            if (!rtpAudioSender.isActive) {
+            val senderGeneration = rtpAudioSender.currentSenderGeneration
+            if (!rtpAudioSender.isActive || senderGeneration <= 0L) {
+                rtpAudioSender.stop()
                 installedFailure("No se pudo iniciar la transmisión de audio; reproducción pausada")
                 return
             }
+            activeRtpSenderGeneration = senderGeneration
+            beginRtpWifiLease(installed.endpoint, installed.sessionId)
             org.michimusic.player.PlayerDependencies.startPcmStreaming(
                 listener = rtpAudioSender.capturePcmSink(),
                 sessionToken = installed.token,

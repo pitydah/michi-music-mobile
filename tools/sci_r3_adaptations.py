@@ -44,6 +44,11 @@ DOCS = ROOT / "docs" / "development" / "super-cross-integration"
 BASE = "043a5178f58c4cd8db5724ccfbc8cb1fed979302"
 UI9_REF = "ae66a4f854d22ea62cb9dab92612fbdd0e5c0852"
 MW_REF = "50e046ac4915cf4ff57cbe30b312af5672e0796d"
+# Frozen historical membership snapshot (75 UI9 / 44 Mega Wave). Later fixes
+# may touch additional files from the same historical ranges; those do not
+# retroactively enlarge the frozen historical denominator. They are reported
+# separately as post-snapshot changes and remain covered by CI/evidence.
+MEMBERSHIP_REF = "7e361a9384719e3978b1fd447dd8955c360c6f21"
 MW_EXCLUDED = {
     "player/build.gradle.kts",
     "app/src/androidTest/java/org/michimusic/mobile/ui/components/SignalTruthR26VisualMatrixTest.kt",
@@ -139,13 +144,21 @@ def _generated(path: str) -> bool:
 
 
 def build_records() -> dict:
-    ui9 = [path for path in changed_paths(UI9_REF)
-           if not _generated(path) and current_blob(path) != blob(UI9_REF, path)]
-    mega = [path for path in changed_paths(MW_REF)
-            if path not in MW_EXCLUDED and not _generated(path)
-            and current_blob(path) != blob(MW_REF, path)]
-    if len(ui9) != 75 or len(mega) != 44:
-        raise SystemExit(f"reconstruction mismatch: UI9={len(ui9)} Mega={len(mega)}")
+    ui9_history = [path for path in changed_paths(UI9_REF)
+                   if not _generated(path)
+                   and blob(MEMBERSHIP_REF, path) != blob(UI9_REF, path)]
+    mega_history = [path for path in changed_paths(MW_REF)
+                    if path not in MW_EXCLUDED and not _generated(path)
+                    and blob(MEMBERSHIP_REF, path) != blob(MW_REF, path)]
+    if len(ui9_history) != 75 or len(mega_history) != 44:
+        raise SystemExit(f"reconstruction mismatch: UI9={len(ui9_history)} Mega={len(mega_history)}")
+    ui9_now = [path for path in changed_paths(UI9_REF)
+               if not _generated(path) and current_blob(path) != blob(UI9_REF, path)]
+    mega_now = [path for path in changed_paths(MW_REF)
+                if path not in MW_EXCLUDED and not _generated(path)
+                and current_blob(path) != blob(MW_REF, path)]
+    ui9 = ui9_history
+    mega = mega_history
     records = []
     for membership, paths, ref in (("UI9", ui9, UI9_REF), ("MEGA_WAVE", mega, MW_REF)):
         for path in sorted(paths):
@@ -174,16 +187,27 @@ def build_records() -> dict:
         "classified": len(records),
         "records": records,
         "reconstruction_rule": {
-            "ui9": "043a5178..ae66a4f8, current blob != ae66a4f8, docs and "
-                   "generated build output excluded",
-            "mega_wave": "043a5178..50e046ac, current blob != 50e046ac, module build "
-                         "script, generated output and instrumented-only visual matrix "
-                         "excluded",
+            "ui9": "043a5178..ae66a4f8, blob at frozen membership snapshot != "
+                   "ae66a4f8, docs and generated build output excluded",
+            "mega_wave": "043a5178..50e046ac, blob at frozen membership snapshot != "
+                         "50e046ac, module build script, generated output and "
+                         "instrumented-only visual matrix excluded",
+            "frozen_membership_ref": MEMBERSHIP_REF,
+            "post_snapshot_changes": {
+                "ui9": sorted(set(ui9_now) - set(ui9_history)),
+                "mega_wave": sorted(set(mega_now) - set(mega_history)),
+                "note": "Rutas de los rangos históricos modificadas después del "
+                        "snapshot congelado; no amplían el denominador histórico "
+                        "75/44 y se validan mediante evidencia de criterio y CI.",
+            },
             "shared": sorted(shared),
             "note": "La lista histórica de 75/44 no existe en el repositorio: esta "
-                    "regla determinista reconstruye exactamente 75 y 44. "
-                    "shared_deduplicated=18 es la intersección reconstruida por ruta "
-                    "física, no el valor histórico 19 de los denominadores.",
+                    "regla determinista reconstruye exactamente 75 y 44 en el "
+                    "snapshot congelado; los blobs actuales y la reconciliación "
+                    "semántica se recalculan en cada ejecución sin reducir el "
+                    "denominador. shared_deduplicated=18 es la intersección "
+                    "reconstruida por ruta física, no el valor histórico 19 de "
+                    "los denominadores.",
         },
         "source": "docs/development/super-cross-integration/SCI_R3_ADAPTATION_MANIFEST.json",
     }
