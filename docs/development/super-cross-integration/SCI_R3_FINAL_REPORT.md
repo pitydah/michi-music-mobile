@@ -151,7 +151,7 @@ Mantenidos en el denominador 170 (no se eliminan ni se convierten en PASS):
   records de evidencia: **244**.
 - Flags: `G1_TERMINAL_CONTRACT_VERIFIED=true`;
   `G2_SEMANTIC_CERTIFICATION_VERIFIED=false`;
-  `G3_TERMINAL_RELEASE_GATE_VERIFIED=false`;
+  `G3_TERMINAL_RELEASE_GATE_VERIFIED=true` (sub-bandera del gate: 0 escenarios abiertos, 0 P0 y worktree limpio; no implica release);
   `SCI_SOFTWARE_INTEGRATION_COMPLETE=false`;
   `SCI_INTEGRATION_COMPLETE=false`; `SCI_R3_COMPLETE=false`;
   `PHYSICAL_CERTIFICATION=PENDING`; `RELEASE_GO=false`.
