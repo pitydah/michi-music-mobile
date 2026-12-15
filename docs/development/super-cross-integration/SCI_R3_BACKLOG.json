@@ -235,7 +235,8 @@
         "EV-INF-07-AUDIT",
         "EV-INF-07-AUDIT-R",
         "EV-INF-07-AUDIT-2",
-        "EV-INF-07-AUDIT-R2"
+        "EV-INF-07-AUDIT-R2",
+        "EV-CI-3fc0"
       ],
       "verification": [
         "auditoría independiente read-only en tres rondas; PASS final en d962dc6d/código 150b0304"

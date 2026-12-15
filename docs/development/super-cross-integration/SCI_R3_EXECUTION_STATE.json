@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
   "iteration": 13,
-  "updated_at": "2026-12-15T01:50:00+00:00",
+  "updated_at": "2026-12-15T02:30:00+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "d962dc6da2b4b7f0d4e7c99ebf15bee5c33d13ec",
+  "head": "3fc02e991764680813367de97ad5a938f13aa2ed",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "FINAL_CI",
-  "last_result": "Auditoría independiente final PASS en d962dc6d (código 150b0304); 4 criterios externos abiertos; pendiente PUBLICAR y verificar CI 9/9 del nuevo candidato.",
+  "active_task": "TERMINAL_REPORT",
+  "last_result": "CI 9/9 verificado en run 49439267520/head 3fc02e99 (código 150b0304); auditoría final PASS; 4 criterios externos abiertos; trabajo software ejecutable agotado.",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -25,11 +25,11 @@
     "RTP06: prueba física de dos nodos pendiente",
     "QA05: aprobación humana de 278 licencias pendiente"
   ],
-  "next_action": "Publicar la rama SCI-R3 y verificar CI 9/9 del candidato 150b0304/d962dc6d; después registrar evidencia CI y entregar informe terminal.",
+  "next_action": "Entregar informe terminal; no hay trabajo software ejecutable restante. Obligaciones externas: TOUCH-64 aceptación ergonómica/física, RTP05 contrato ACK, RTP06 prueba física dos nodos, QA05 aprobación humana de licencias.",
   "gate": {
     "verdict": "BLOCKED",
     "code": 20,
-    "computed_at": "2026-12-15T01:00:00+00:00",
+    "computed_at": "2026-12-15T02:30:00+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -38,11 +38,11 @@
       "scenarios": 120,
       "scenarios_open": 0,
       "adaptations_classified": 119,
-      "evidence_records": 243
+      "evidence_records": 244
     }
   },
   "next_task": "TOUCH-64",
-  "gate_head": "d962dc6da2b4b7f0d4e7c99ebf15bee5c33d13ec",
+  "gate_head": "3fc02e991764680813367de97ad5a938f13aa2ed",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
