@@ -238,6 +238,29 @@ class AeroDynamicMeshSettingsIntegrationTest {
             rule.mainClock.advanceTimeBy(20_300L)
             rule.mainClock.advanceTimeByFrame()
             rule.onNodeWithText("Ver animación").assertExists()
+
+            // Activation budget restarts after Obsidian/high-contrast disables the surface.
+            rule.onNodeWithTag("settings_now_playing_background_preview_toggle")
+                .performSemanticsAction(SemanticsActions.OnClick)
+            rule.mainClock.advanceTimeByFrame()
+            rule.mainClock.advanceTimeBy(10_000L)
+            rule.runOnIdle {
+                repository.setNowPlayingBackgroundMode(AeroNowPlayingBackgroundMode.OBSIDIAN)
+            }
+            rule.mainClock.advanceTimeByFrame()
+            rule.runOnIdle {
+                repository.setNowPlayingBackgroundMode(AeroNowPlayingBackgroundMode.ANIMATED)
+            }
+            rule.mainClock.advanceTimeByFrame()
+            rule.onNodeWithTag("settings_now_playing_background_preview_toggle")
+                .performSemanticsAction(SemanticsActions.OnClick)
+            rule.mainClock.advanceTimeByFrame()
+            rule.mainClock.advanceTimeBy(11_000L)
+            rule.mainClock.advanceTimeByFrame()
+            rule.onNodeWithText("Detener").assertExists()
+            rule.mainClock.advanceTimeBy(9_300L)
+            rule.mainClock.advanceTimeByFrame()
+            rule.onNodeWithText("Ver animación").assertExists()
         } finally {
             rule.mainClock.autoAdvance = true
         }

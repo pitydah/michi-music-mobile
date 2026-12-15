@@ -140,6 +140,7 @@ internal fun AeroDynamicMeshSurface(
 
     LaunchedEffect(targetPalette, basePalette, intensity, speed, policy, highContrast) {
         if (highContrast || !policy.drawPalette) {
+            if (maxRunMs != null) runClock.elapsedNs = 0L
             transition.clear()
             return@LaunchedEffect
         }
