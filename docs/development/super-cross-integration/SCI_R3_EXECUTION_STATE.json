@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
   "iteration": 13,
-  "updated_at": "2026-12-15T00:40:00+00:00",
+  "updated_at": "2026-12-15T01:00:00+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "4df4c651d6a04f2d23d48cdf0013a82ca0f85d58",
+  "head": "2646fe8abd0106483372f63670a92517b8ef995f",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "INF-07",
-  "last_result": "FINAL_CONVERGENCE: QA05/TOUCH-64/RTP delimitados; RTP lease/generation fix b8abc8a8; INF-06 regenerado; auditoría pendiente de revalidación",
+  "active_task": "FINAL_REPORT_CI",
+  "last_result": "Auditoría independiente INF-07 PASS en 2646fe8a (código b8abc8a8); 4 criterios externos abiertos; pendiente publicar y verificar CI 9/9 del candidato.",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -25,24 +25,24 @@
     "RTP06: prueba física de dos nodos pendiente",
     "QA05: aprobación humana de 278 licencias pendiente"
   ],
-  "next_action": "Revalidar auditoría independiente sobre el árbol corregido, publicar y verificar CI 9/9 del candidato b8abc8a8/descendientes docs-only; después informe terminal.",
+  "next_action": "Publicar rama SCI-R3 y verificar CI 9/9 del candidato; después entregar informe terminal. No hay trabajo software ejecutable restante.",
   "gate": {
-    "verdict": "CONTINUE",
-    "code": 10,
-    "computed_at": "2026-12-15T00:40:00+00:00",
+    "verdict": "BLOCKED",
+    "code": 20,
+    "computed_at": "2026-12-15T01:00:00+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
       "criteria_open": 4,
-      "open_p0": 1,
+      "open_p0": 0,
       "scenarios": 120,
       "scenarios_open": 0,
       "adaptations_classified": 119,
-      "evidence_records": 237
+      "evidence_records": 239
     }
   },
-  "next_task": "INF-07",
-  "gate_head": "4df4c651d6a04f2d23d48cdf0013a82ca0f85d58",
+  "next_task": "TOUCH-64",
+  "gate_head": "2646fe8abd0106483372f63670a92517b8ef995f",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {

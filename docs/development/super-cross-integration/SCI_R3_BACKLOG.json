@@ -221,16 +221,24 @@
       "id": "INF-07",
       "kind": "infrastructure",
       "priority": "P0",
-      "status": "PENDING",
+      "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 0,
+      "attempts": 1,
       "contract": "Auditoría final independiente con evidencia PASS en el SHA de código.",
       "weight_block": "SCI-12",
-      "implementation": [],
-      "evidence": [],
-      "verification": [],
+      "implementation": [
+        "tools/sci_r3_terminal_gate.py",
+        "docs/development/super-cross-integration/SCI_R3_MASTER_MANDATE.md"
+      ],
+      "evidence": [
+        "EV-INF-07-AUDIT",
+        "EV-INF-07-AUDIT-R"
+      ],
+      "verification": [
+        "auditoría independiente read-only de dos rondas; PASS en 2646fe8a/código b8abc8a8"
+      ],
       "blocker": null,
-      "next_action": "Ejecutar revisión independiente read-only y registrar evidencia."
+      "next_action": "Auditoría terminal independiente PASS en 2646fe8a (código b8abc8a8); no reabrir salvo cambio posterior en las rutas auditadas."
     },
     {
       "id": "MW-UI9-11",
