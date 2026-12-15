@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
   "iteration": 13,
-  "updated_at": "2026-12-14T22:19:59+00:00",
+  "updated_at": "2026-12-15T00:40:00+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "eec2cb6f05551131d7c4141bb50f9a12094c91ef",
+  "head": "4df4c651d6a04f2d23d48cdf0013a82ca0f85d58",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "TOUCH-64",
-  "last_result": "PAUSED_BUDGET: child stopped after 6844.8s (iteration timeout 14400.0s, remaining budget 6844s); previous=RUNNING: TOUCH-64,VIS-07,VIS-09,VIS-12 (ejecución directa y prueba dirigida)",
+  "active_task": "INF-07",
+  "last_result": "FINAL_CONVERGENCE: QA05/TOUCH-64/RTP delimitados; RTP lease/generation fix b8abc8a8; INF-06 regenerado; auditoría pendiente de revalidación",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -19,12 +19,17 @@
     "RELEASE_GO": false,
     "SCI_R3_COMPLETE": false
   },
-  "blockers": [],
-  "next_action": "QA05/TOUCH-64/RTP05/RTP06 delimitados en software; pendiente auditoría independiente INF-07, publicación y CI 9/9 del candidato eec2cb6f.",
+  "blockers": [
+    "TOUCH-64: aceptación ergonómica/física del propietario pendiente",
+    "RTP05: contrato ACK receptor ausente en michi-link",
+    "RTP06: prueba física de dos nodos pendiente",
+    "QA05: aprobación humana de 278 licencias pendiente"
+  ],
+  "next_action": "Revalidar auditoría independiente sobre el árbol corregido, publicar y verificar CI 9/9 del candidato b8abc8a8/descendientes docs-only; después informe terminal.",
   "gate": {
     "verdict": "CONTINUE",
     "code": 10,
-    "computed_at": "2026-12-14T22:19:59+00:00",
+    "computed_at": "2026-12-15T00:40:00+00:00",
     "counts": {
       "tasks": 194,
       "criteria": 170,
@@ -33,11 +38,11 @@
       "scenarios": 120,
       "scenarios_open": 0,
       "adaptations_classified": 119,
-      "evidence_records": 226
+      "evidence_records": 237
     }
   },
   "next_task": "INF-07",
-  "gate_head": "eec2cb6f05551131d7c4141bb50f9a12094c91ef",
+  "gate_head": "4df4c651d6a04f2d23d48cdf0013a82ca0f85d58",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {

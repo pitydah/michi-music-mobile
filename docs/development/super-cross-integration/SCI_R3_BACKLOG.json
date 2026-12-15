@@ -63,7 +63,7 @@
       "priority": "P0",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 4,
+      "attempts": 5,
       "contract": "Persistir mandato, backlog, estado, evidencia y checkpoint reanudables.",
       "weight_block": "SCI-12",
       "implementation": [
@@ -75,14 +75,15 @@
         "EV-INF-01-F",
         "EV-INF-01-E",
         "EV-INF-01",
-        "EV-INF-01-C"
+        "EV-INF-01-C",
+        "EV-INF-01-G"
       ],
       "verification": [
         "python3 tools/sci_r3_state_check.py",
         "python3 -m unittest tools/tests/test_sci_r3_state_check.py"
       ],
       "blocker": null,
-      "next_action": "Reanudacion verificada en 6668aec1; reabrir solo si otra modificacion toca estas rutas.",
+      "next_action": "Reanudacion verificada en 4df4c651; reabrir solo si otra modificacion toca estas rutas.",
       "reopen_reason": null
     },
     {
@@ -188,7 +189,7 @@
       "priority": "P0",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 5,
+      "attempts": 6,
       "contract": "Conciliar 75 adaptaciones UI9 y 44 Mega Wave sin muestreo terminal.",
       "weight_block": "SCI-02",
       "implementation": [
@@ -204,7 +205,8 @@
         "EV-INF-06-R6",
         "EV-INF-06-R7",
         "EV-INF-06-R8",
-        "EV-INF-06-R9"
+        "EV-INF-06-R9",
+        "EV-INF-06-R10"
       ],
       "verification": [
         "python3 -m unittest tools/tests/test_sci_r3_adaptation_semantics.py",
@@ -212,7 +214,7 @@
         "./gradlew :core:testDebugUnitTest :data:testDebugUnitTest :michi-link-client:testDebugUnitTest :player:testDebugUnitTest :app:testNormalDebugUnitTest :app:compileNormalDebugAndroidTestKotlin :player:compileDebugAndroidTestKotlin :data:compileDebugAndroidTestKotlin --rerun-tasks"
       ],
       "blocker": null,
-      "next_action": "Reconciliación acreditada en 7e361a93: 119/119 resoluciones (110 ejecutadas, 8 compiladas, 1 estática) y 7874 PASS. Reabrir solo si un cambio posterior toca estas rutas.",
+      "next_action": "Reconciliación semántica regenerada en 4df4c651 (código b8abc8a8): 119/119, 8487 PASS/0 FAIL, fresh=True. Reabrir solo si un cambio posterior toca estas rutas.",
       "reopen_reason": null
     },
     {
@@ -402,7 +404,8 @@
         "EV-REC-QUEUE-01",
         "EV-REC-QUEUE-02",
         "EV-REC-G1-16-02",
-        "EV-REC-PSM-03"
+        "EV-REC-PSM-03",
+        "EV-FINAL-REVAL-PSM"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
@@ -496,7 +499,8 @@
         "EV-REC-QUEUE-01",
         "EV-REC-QUEUE-02",
         "EV-REC-G1-19-02",
-        "EV-REC-PSM-03"
+        "EV-REC-PSM-03",
+        "EV-FINAL-REVAL-PSM"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.PlayerControllerTest --tests org.michimusic.player.UI9LocalQueueCommitTest --tests org.michimusic.player.UI9ExternalQueueAuthorityTest --tests org.michimusic.player.Wave2MediaSessionPlayGatePlayerTest --tests org.michimusic.player.Wave2SessionGateTest --tests org.michimusic.player.SensitiveRecoveryTransactionsTest --tests org.michimusic.player.Wave2LocalPlayAuthorityTest"
@@ -891,7 +895,8 @@
         "EV-AUTH-RECOVERY-D",
         "EV-REC-TOUCH-15-24-01",
         "EV-REC-TOUCH-15-24-02",
-        "EV-REC-TOUCH-16-03"
+        "EV-REC-TOUCH-16-03",
+        "EV-FINAL-REVAL-PSM"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
@@ -1011,7 +1016,8 @@
         "EV-AUTH-RECOVERY-D",
         "EV-REC-TOUCH-15-24-01",
         "EV-REC-TOUCH-15-24-02",
-        "EV-REC-TOUCH-20-03"
+        "EV-REC-TOUCH-20-03",
+        "EV-FINAL-REVAL-PSM"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
@@ -1098,7 +1104,8 @@
         "EV-AUTH-RECOVERY-D",
         "EV-REC-TOUCH-15-24-01",
         "EV-REC-TOUCH-15-24-02",
-        "EV-REC-TOUCH-23-03"
+        "EV-REC-TOUCH-23-03",
+        "EV-FINAL-REVAL-PSM"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.UI9LocalModeObservationFenceTest :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest --tests org.michimusic.mobile.playback.RemoteCommandAuthorityTest --tests org.michimusic.mobile.playback.UI9HostTransportLaneTest --tests org.michimusic.mobile.playback.ActivePlaybackPresentationTest --tests org.michimusic.mobile.ui.components.MiniPlayerContentTest --tests org.michimusic.mobile.ui.components.UI9WindowContactAuthorityTest --tests org.michimusic.mobile.ui.components.UI9ModalWindowComposeTest --tests org.michimusic.mobile.ui.components.UI9AdaptiveModalComposeTest --tests org.michimusic.mobile.ui.components.UI9GestureLifetimeTest --tests org.michimusic.mobile.navigation.ComposeNavigationIntegrationTest"
@@ -1990,7 +1997,8 @@
         "docs/development/super-cross-integration/SCI_R3_TOUCH64_SOFTWARE_PREP.md"
       ],
       "evidence": [
-        "EV-TOUCH64-PREP"
+        "EV-TOUCH64-PREP",
+        "EV-TOUCH64-PREP-R2"
       ],
       "verification": [
         "gradle-run targeted: 13 UI9/TOUCH layout/compose/navigation classes PASS en eec2cb6f"
@@ -2713,7 +2721,8 @@
         "player/src/test/java/org/michimusic/player/AudioControllerToggleContractTest.kt"
       ],
       "evidence": [
-        "EV-PLAY05"
+        "EV-PLAY05",
+        "EV-FINAL-REVAL-PSM"
       ],
       "verification": [
         "./gradlew :player:testDebugUnitTest --tests org.michimusic.player.Wave2UserTogglePolicyTest --tests org.michimusic.player.AudioControllerToggleContractTest --rerun-tasks --console=plain --no-scan"
@@ -2822,7 +2831,8 @@
         "EV-MW-PLAY-E",
         "EV-REC-RTP-01",
         "EV-REC-RTP-02",
-        "EV-REC-RTP-03"
+        "EV-REC-RTP-03",
+        "EV-FINAL-REVAL-PSM"
       ],
       "verification": [
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest --tests org.michimusic.player.PlayerDependenciesPcmTest :app:compileNormalDebugAndroidTestKotlin"
@@ -2852,7 +2862,8 @@
         "EV-MW-PLAY-E",
         "EV-REC-RTP-01",
         "EV-REC-RTP-02",
-        "EV-REC-RTP-04"
+        "EV-REC-RTP-04",
+        "EV-FINAL-REVAL-PSM"
       ],
       "verification": [
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest --tests org.michimusic.player.PlayerDependenciesPcmTest :app:compileNormalDebugAndroidTestKotlin"
@@ -2921,12 +2932,13 @@
       ],
       "evidence": [
         "EV-RTP05-DELIM",
-        "EV-RTP05-R3"
+        "EV-RTP05-R3",
+        "EV-RTP05-R4"
       ],
       "verification": [
-        "gradle-run targeted RTP policy/lease/receiver tests: 55 tests PASS en eec2cb6f"
+        "gradle-run targeted RTP suite 87 tests PASS; full unit suites 8503 casos/0 fallos/16 skipped; sci_r3_adaptations --check 8487 PASS en b8abc8a8"
       ],
-      "blocker": "Política red/lease/ACK fail-closed verificada; michi-link no define ACK autenticado de receptor (occurrence/generation/SSRC/HMAC) y evaluateIncomingAck no tiene consumidor productivo. Alcance original de confirmaciones de receptor diferido; no se inventa protocolo.",
+      "blocker": "Política red/lease/ACK fail-closed y consumidor productivo de generación/lease verificados (fix b8abc8a8); michi-link no define ACK autenticado de receptor y evaluateIncomingAck no tiene consumidor productivo. Alcance original de confirmaciones de receptor diferido; no se inventa protocolo.",
       "next_action": "Definir en michi-link el contrato ACK/confirmación de receptor o aceptar el límite original diferido; no cablear con REST status ni éxito UDP.",
       "reopen_reason": null
     },
@@ -2947,10 +2959,11 @@
       ],
       "evidence": [
         "EV-RTP06-DELIM",
-        "EV-RTP06-R3"
+        "EV-RTP06-R3",
+        "EV-RTP06-R4"
       ],
       "verification": [
-        "gradle-run targeted receiver lifecycle/renegotiation/handoff tests: 55 tests PASS en eec2cb6f"
+        "gradle-run targeted ReceiverLite lifecycle/renegotiation tests PASS; full unit suites 8503 casos/0 fallos/16 skipped en b8abc8a8"
       ],
       "blocker": "Sesión remota software verificada; falta prueba física con dos nodos y ACK legítimo/playout confirmado. No acreditable por emulador/mocks.",
       "next_action": "Ejecutar SCI_PHYSICAL_VALIDATION_PROTOCOL.md sección RTP05/RTP06 con dos dispositivos reales cuando existan; conservar RTP06 en PHYSICAL_PENDING."
@@ -4472,7 +4485,8 @@
       "evidence": [
         "EV-QA05-R1",
         "EV-QA05-R2",
-        "EV-QA05-R3"
+        "EV-QA05-R3",
+        "EV-QA05-R4"
       ],
       "verification": [
         "wave2FdroidResolvedInventory + verify_wave2_fdroid_inventory --draft-review en 952e663b"
@@ -4587,7 +4601,8 @@
         "EV-FB-02-R",
         "EV-FB-02-B",
         "EV-FB-02-C",
-        "EV-FB-02-R2"
+        "EV-FB-02-R2",
+        "EV-FINAL-REVAL-PSM"
       ],
       "verification": [
         "./gradlew :app:testNormalDebugUnitTest --tests org.michimusic.mobile.playback.UI9HandoffRecoveryConsumptionTest"
@@ -4631,7 +4646,8 @@
         "player/src/main/java/org/michimusic/player/AudioController.kt"
       ],
       "evidence": [
-        "EV-FB-04-R2"
+        "EV-FB-04-R2",
+        "EV-FINAL-REVAL-PSM"
       ],
       "verification": [],
       "blocker": null,
@@ -4658,7 +4674,8 @@
         "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt"
       ],
       "evidence": [
-        "EV-FB-05-R2"
+        "EV-FB-05-R2",
+        "EV-FINAL-REVAL-PSM"
       ],
       "verification": [],
       "blocker": null,
