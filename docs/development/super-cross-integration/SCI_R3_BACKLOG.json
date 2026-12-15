@@ -224,7 +224,7 @@
       "priority": "P0",
       "status": "VERIFIED",
       "dependencies": [],
-      "attempts": 1,
+      "attempts": 2,
       "contract": "Auditoría final independiente con evidencia PASS en el SHA de código.",
       "weight_block": "SCI-12",
       "implementation": [
@@ -233,13 +233,15 @@
       ],
       "evidence": [
         "EV-INF-07-AUDIT",
-        "EV-INF-07-AUDIT-R"
+        "EV-INF-07-AUDIT-R",
+        "EV-INF-07-AUDIT-2",
+        "EV-INF-07-AUDIT-R2"
       ],
       "verification": [
-        "auditoría independiente read-only de dos rondas; PASS en 2646fe8a/código b8abc8a8"
+        "auditoría independiente read-only en tres rondas; PASS final en d962dc6d/código 150b0304"
       ],
       "blocker": null,
-      "next_action": "Auditoría terminal independiente PASS en 2646fe8a (código b8abc8a8); no reabrir salvo cambio posterior en las rutas auditadas."
+      "next_action": "Auditoría terminal independiente PASS final en d962dc6d (código 150b0304); no reabrir salvo cambio posterior en las rutas auditadas."
     },
     {
       "id": "MW-UI9-11",

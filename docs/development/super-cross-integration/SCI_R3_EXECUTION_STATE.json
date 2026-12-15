@@ -1,14 +1,14 @@
 {
   "sprint": "SCI-R3",
   "iteration": 13,
-  "updated_at": "2026-12-15T01:30:00+00:00",
+  "updated_at": "2026-12-15T01:50:00+00:00",
   "branch": "fix/sci-r1-unified-playback-authority",
-  "head": "150b03049a514f52a847dcc5893b8bf9f06247a2",
+  "head": "d962dc6da2b4b7f0d4e7c99ebf15bee5c33d13ec",
   "baseline": "daf02cec05bafce0a0bc6f82ce9bd241fb2e10c2",
   "master": "425a22074d4e5c550791470930269f0eca379ae5",
   "pr": 37,
-  "active_task": "INF-07",
-  "last_result": "Fixture Aero corregido en 150b0304; INF-06 regenerado en 0f888891; pendiente revalidación de auditoría y CI 9/9 del nuevo candidato.",
+  "active_task": "FINAL_CI",
+  "last_result": "Auditoría independiente final PASS en d962dc6d (código 150b0304); 4 criterios externos abiertos; pendiente PUBLICAR y verificar CI 9/9 del nuevo candidato.",
   "flags": {
     "G1_TERMINAL_CONTRACT_VERIFIED": true,
     "G2_SEMANTIC_CERTIFICATION_VERIFIED": false,
@@ -25,7 +25,7 @@
     "RTP06: prueba física de dos nodos pendiente",
     "QA05: aprobación humana de 278 licencias pendiente"
   ],
-  "next_action": "Revalidar auditoría independiente del fixture Aero/manifiesto, registrar evidencia final, publicar y verificar CI 9/9.",
+  "next_action": "Publicar la rama SCI-R3 y verificar CI 9/9 del candidato 150b0304/d962dc6d; después registrar evidencia CI y entregar informe terminal.",
   "gate": {
     "verdict": "BLOCKED",
     "code": 20,
@@ -38,11 +38,11 @@
       "scenarios": 120,
       "scenarios_open": 0,
       "adaptations_classified": 119,
-      "evidence_records": 241
+      "evidence_records": 243
     }
   },
-  "next_task": "INF-07",
-  "gate_head": "150b03049a514f52a847dcc5893b8bf9f06247a2",
+  "next_task": "TOUCH-64",
+  "gate_head": "d962dc6da2b4b7f0d4e7c99ebf15bee5c33d13ec",
   "stagnation": {},
   "avoided_tasks": [],
   "task_strikes": {
