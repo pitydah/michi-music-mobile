@@ -105,10 +105,10 @@
       "verdict": "SEMANTICALLY_PRESERVED",
       "consumer": "regression test suite app",
       "consumer_kind": "TEST",
-      "contract": "org.michimusic.mobile.ui.motion.AeroMotionComposeTest: 8 aserciones @Test",
+      "contract": "org.michimusic.mobile.ui.motion.AeroMotionComposeTest: 9 aserciones @Test",
       "assertion": "org.michimusic.mobile.ui.motion.AeroMotionComposeTest.sourceTextChangesWithoutInventingConnectionState, org.michimusic.mobile.ui.motion.AeroMotionComposeTest.pendingBannerDisappearsWhenAuthorityClearsIt, org.michimusic.mobile.ui.motion.AeroMotionComposeTest.dynamicMeshFallsBackWithoutAnArtworkOrPlaybackSession",
       "assertion_execution": "COMPILED_ONLY",
-      "change": "el archivo sigue presente; diferencia +45/-46 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
+      "change": "el archivo sigue presente; diferencia +119/-46 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
       "evidence": "EV-INF-06: TEST + aserción [org.michimusic.mobile.ui.motion.AeroMotionComposeTest.sourceTextChangesWithoutInventingConnectionState, org.michimusic.mobile.ui.motion.AeroMotionComposeTest.pendingBannerDisappearsWhenAuthorityClearsIt, org.michimusic.mobile.ui.motion.AeroMotionComposeTest.dynamicMeshFallsBackWithoutAnArtworkOrPlaybackSession]",
       "limitation": "aserción instrumentada: requiere dispositivo; solo se acredita su compilación, no su ejecución",
       "consumer_detail": {
@@ -119,6 +119,7 @@
           "dynamicMeshFallsBackWithoutAnArtworkOrPlaybackSession",
           "dynamicMeshUsesTheLatestLocalArtworkPalette",
           "dynamicMeshMovesOnlyDuringActiveForegroundPlayback",
+          "powerSaveModeFreezesTheActiveMeshWithoutInventingMotion",
           "remotePaletteRequiresCurrentVisibleReceiptAndReleasesBorrowedBitmap",
           "unknownProgressRemainsIndeterminateInHighContrast",
           "unknownProgressRemainsIndeterminateWithReducedMotion"
@@ -134,6 +135,7 @@
           "dynamicMeshFallsBackWithoutAnArtworkOrPlaybackSession",
           "dynamicMeshUsesTheLatestLocalArtworkPalette",
           "dynamicMeshMovesOnlyDuringActiveForegroundPlayback",
+          "powerSaveModeFreezesTheActiveMeshWithoutInventingMotion",
           "remotePaletteRequiresCurrentVisibleReceiptAndReleasesBorrowedBitmap",
           "unknownProgressRemainsIndeterminateInHighContrast",
           "unknownProgressRemainsIndeterminateWithReducedMotion"
@@ -145,7 +147,7 @@
       "membership": "UI9",
       "original_blob": "fdc4efa367ca87843425e64e2bce455247177f8f",
       "integrated_blob": "a32aea1fb098af74bf7c0fe950425be579893fe3",
-      "current_blob": "0b7622a60484ab5846cf0cc877c23c4c4721f012"
+      "current_blob": "f4b53f466679c07808f6d395af3403a1d61b0c6e"
     },
     {
       "path": "app/src/main/java/org/michimusic/mobile/PlayerModule.kt",
@@ -842,7 +844,7 @@
       "contract": "declaraciones: class RemoteEndpointPreview, class PlaybackSessionManager",
       "assertion": "depth 1: ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, testEndpointTypes, handoffToRemote_transfersQueueAndSelectsRemote (+202); 205 métodos ejecutados PASS",
       "assertion_execution": "EXECUTED",
-      "change": "el archivo sigue presente; diferencia +3562/-1584 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
+      "change": "el archivo sigue presente; diferencia +3571/-1584 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
       "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, testEndpointTypes, handoffToRemote_transfersQueueAndSelectsRemote (+202); 205 métodos ejecutados PASS]",
       "limitation": "",
       "consumer_detail": {
@@ -1444,7 +1446,7 @@
       "membership": "MEGA_WAVE",
       "original_blob": "b611af60529cf525219b329cc4112c80fee39d75",
       "integrated_blob": "24dedd70afbd38d8ec4948cc14296b01787ccb07",
-      "current_blob": "94e3ad838dad310969c04b17ed8528efaa4b1150"
+      "current_blob": "5d72d97daa579943c74194910c72ba85543f9f83"
     },
     {
       "path": "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt",
@@ -1454,7 +1456,7 @@
       "contract": "declaraciones: class RemoteEndpointPreview, class PlaybackSessionManager",
       "assertion": "depth 1: ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, testEndpointTypes, handoffToRemote_transfersQueueAndSelectsRemote (+202); 205 métodos ejecutados PASS",
       "assertion_execution": "EXECUTED",
-      "change": "el archivo sigue presente; diferencia +1763/-137 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
+      "change": "el archivo sigue presente; diferencia +1774/-139 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
       "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, testEndpointTypes, handoffToRemote_transfersQueueAndSelectsRemote (+202); 205 métodos ejecutados PASS]",
       "limitation": "",
       "consumer_detail": {
@@ -2056,7 +2058,7 @@
       "membership": "UI9",
       "original_blob": "b611af60529cf525219b329cc4112c80fee39d75",
       "integrated_blob": "c02a069e26e417dc3a7246ce26c6aee0017270eb",
-      "current_blob": "94e3ad838dad310969c04b17ed8528efaa4b1150"
+      "current_blob": "5d72d97daa579943c74194910c72ba85543f9f83"
     },
     {
       "path": "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionState.kt",
@@ -6505,10 +6507,10 @@
       "consumer": "MainActivity.kt → … → AeroDynamicMeshBackground.kt (4 saltos, 1 referencias)",
       "consumer_kind": "PRODUCTION",
       "contract": "declaraciones: fun AeroDynamicMeshBackground",
-      "assertion": "compilada (requiere dispositivo): AeroMotionComposeTest",
+      "assertion": "compilada (requiere dispositivo): AeroCanvasAndroid12ComposeTest, AeroMeshBenchmarkProbeTest, AeroMotionComposeTest",
       "assertion_execution": "COMPILED_ONLY",
       "change": "solo adiciones posteriores (+17/-0)",
-      "evidence": "EV-INF-06: PRODUCTION + aserción [compilada (requiere dispositivo): AeroMotionComposeTest]",
+      "evidence": "EV-INF-06: PRODUCTION + aserción [compilada (requiere dispositivo): AeroCanvasAndroid12ComposeTest, AeroMeshBenchmarkProbeTest, AeroMotionComposeTest]",
       "limitation": "aserción instrumentada: requiere dispositivo; se acredita la referencia compilada, no la ejecución",
       "consumer_detail": {
         "declarations": [
@@ -6526,6 +6528,12 @@
           ]
         },
         "instrumented_references": {
+          "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroCanvasAndroid12ComposeTest.kt": [
+            "AeroDynamicMeshBackground"
+          ],
+          "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroMeshBenchmarkProbeTest.kt": [
+            "AeroDynamicMeshBackground"
+          ],
           "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroMotionComposeTest.kt": [
             "AeroDynamicMeshBackground"
           ]
@@ -6540,9 +6548,17 @@
       },
       "assertion_detail": {
         "files": [
+          "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroCanvasAndroid12ComposeTest.kt",
+          "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroMeshBenchmarkProbeTest.kt",
           "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroMotionComposeTest.kt"
         ],
         "symbols": {
+          "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroCanvasAndroid12ComposeTest.kt": [
+            "AeroDynamicMeshBackground"
+          ],
+          "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroMeshBenchmarkProbeTest.kt": [
+            "AeroDynamicMeshBackground"
+          ],
           "app/src/androidTest/java/org/michimusic/mobile/ui/motion/AeroMotionComposeTest.kt": [
             "AeroDynamicMeshBackground"
           ]
@@ -6553,11 +6569,17 @@
           "app/src/main/java/org/michimusic/mobile/ui/motion/AeroDynamicMeshBackground.kt"
         ],
         "methods": [
+          "org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest.canvasDrawsOnAndroid12OrNewerAtCompactProportion",
+          "org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest.canvasDrawsOnAndroid12OrNewerAtPhoneProportion",
+          "org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest.canvasDrawsOnAndroid12OrNewerAtTabletProportion",
+          "org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest.highContrastCanvasDrawsASolidAuthoritativeSurfaceOnAndroid12OrNewer",
+          "org.michimusic.mobile.ui.motion.AeroMeshBenchmarkProbeTest.dynamicMeshFrameBudgetIsMeasuredAgainstTheStaticBaseline",
           "org.michimusic.mobile.ui.motion.AeroMotionComposeTest.sourceTextChangesWithoutInventingConnectionState",
           "org.michimusic.mobile.ui.motion.AeroMotionComposeTest.pendingBannerDisappearsWhenAuthorityClearsIt",
           "org.michimusic.mobile.ui.motion.AeroMotionComposeTest.dynamicMeshFallsBackWithoutAnArtworkOrPlaybackSession",
           "org.michimusic.mobile.ui.motion.AeroMotionComposeTest.dynamicMeshUsesTheLatestLocalArtworkPalette",
           "org.michimusic.mobile.ui.motion.AeroMotionComposeTest.dynamicMeshMovesOnlyDuringActiveForegroundPlayback",
+          "org.michimusic.mobile.ui.motion.AeroMotionComposeTest.powerSaveModeFreezesTheActiveMeshWithoutInventingMotion",
           "org.michimusic.mobile.ui.motion.AeroMotionComposeTest.remotePaletteRequiresCurrentVisibleReceiptAndReleasesBorrowedBitmap",
           "org.michimusic.mobile.ui.motion.AeroMotionComposeTest.unknownProgressRemainsIndeterminateInHighContrast",
           "org.michimusic.mobile.ui.motion.AeroMotionComposeTest.unknownProgressRemainsIndeterminateWithReducedMotion"
@@ -7059,7 +7081,7 @@
       "contract": "org.michimusic.mobile.playback.PlaybackSessionManagerTest: 41 aserciones @Test",
       "assertion": "org.michimusic.mobile.playback.PlaybackSessionManagerTest.ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, org.michimusic.mobile.playback.PlaybackSessionManagerTest.testEndpointTypes, org.michimusic.mobile.playback.PlaybackSessionManagerTest.handoffToRemote_transfersQueueAndSelectsRemote",
       "assertion_execution": "EXECUTED",
-      "change": "el archivo sigue presente; diferencia +358/-85 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
+      "change": "el archivo sigue presente; diferencia +375/-85 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
       "evidence": "EV-INF-06: TEST + aserción [org.michimusic.mobile.playback.PlaybackSessionManagerTest.ui9HostTransportPreservesFifoAndSkipsRevokedEpoch, org.michimusic.mobile.playback.PlaybackSessionManagerTest.testEndpointTypes, org.michimusic.mobile.playback.PlaybackSessionManagerTest.handoffToRemote_transfersQueueAndSelectsRemote]",
       "limitation": "",
       "consumer_detail": {
@@ -7204,7 +7226,7 @@
       "membership": "UI9",
       "original_blob": "2d58e2a73f05affd9c5f94de145cc16536a3530f",
       "integrated_blob": "e70c2b271abb1d10c35cf022b15d6b5bc2849a07",
-      "current_blob": "9ac1dcd449b671d7f9a973ff8e0517a0fd821c88"
+      "current_blob": "10c1243525bb455e0a8cabed174c3e5055ecd2b7"
     },
     {
       "path": "app/src/test/java/org/michimusic/mobile/playback/QueueMappingTest.kt",
@@ -9206,10 +9228,10 @@
       "consumer": "MichiApp.kt → … → LinkClient.kt (3 saltos, 17 referencias)",
       "consumer_kind": "PRODUCTION",
       "contract": "declaraciones: class MichiTestOnly, class LinkClient, class ServerQueueDto, class AltQueueDto, class StreamRangeResult, fun validateStreamRangeHeaders",
-      "assertion": "depth 1: exploringACatalogueGroupsTheTracksByTheirAlbum, aSourceThatCannotExploreKeepsTheUserOnThePicker, theSelectionCarriesTheDigestTheCatalogueShowed (+374); 377 métodos ejecutados PASS",
+      "assertion": "depth 1: narrowSourcePortFetchesRemoteIdWithoutChangingLocalIdentity, managedAirCatCannotUseUnmarkedPlaybackSourceEvenWithValidDigest, managedAirCatRejectsMissingShaBeforeOpeningSource (+433); 436 métodos ejecutados PASS",
       "assertion_execution": "EXECUTED",
       "change": "el archivo sigue presente; diferencia +185/-34 reconciliada por contrato, consumidor alcanzable y aserción ejecutada, sin muestreo",
-      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: exploringACatalogueGroupsTheTracksByTheirAlbum, aSourceThatCannotExploreKeepsTheUserOnThePicker, theSelectionCarriesTheDigestTheCatalogueShowed (+374); 377 métodos ejecutados PASS]",
+      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: narrowSourcePortFetchesRemoteIdWithoutChangingLocalIdentity, managedAirCatCannotUseUnmarkedPlaybackSourceEvenWithValidDigest, managedAirCatRejectsMissingShaBeforeOpeningSource (+433); 436 métodos ejecutados PASS]",
       "limitation": "",
       "consumer_detail": {
         "declarations": [
@@ -9961,6 +9983,65 @@
           "org.michimusic.link.rtp.SimulatedReceiverLiteE2ETest.completeNetworkE2E_simulatedReceiverLifecycleAndRtpStreaming"
         ],
         "executed": [
+          "org.michimusic.link.transfer.ResumableTransferTest.narrowSourcePortFetchesRemoteIdWithoutChangingLocalIdentity",
+          "org.michimusic.link.transfer.ResumableTransferTest.managedAirCatCannotUseUnmarkedPlaybackSourceEvenWithValidDigest",
+          "org.michimusic.link.transfer.ResumableTransferTest.managedAirCatRejectsMissingShaBeforeOpeningSource",
+          "org.michimusic.link.transfer.ResumableTransferTest.managedAirCatUsesOriginalPortAndDoesNotClaimDurableCommitEarly",
+          "org.michimusic.link.transfer.ResumableTransferTest.unverifiedLegacyDownloadCannotReclaimAnExistingFileWithoutStreaming",
+          "org.michimusic.link.transfer.ResumableTransferTest.remoteIdIsUsedForRequestButLocalIdForFile",
+          "org.michimusic.link.transfer.ResumableTransferTest.partialDownloadResumesAtOffsetTest",
+          "org.michimusic.link.transfer.ResumableTransferTest.rangeNotSupportedFallsBackHonestRestartTest",
+          "org.michimusic.link.transfer.ResumableTransferTest.checksumMismatchNeverPromotesTest",
+          "org.michimusic.link.transfer.ResumableTransferTest.cancelPreservesSafePartTest",
+          "org.michimusic.link.transfer.ResumableTransferTest.atomicPromotionKeepsOldGoodFileTest",
+          "org.michimusic.link.transfer.ResumableTransferTest.rangeNotSatisfiableRecoversGracefullyTest",
+          "org.michimusic.link.transfer.ResumableTransferTest.offsetAlignment_truncatesPartFileWhenPhysicalSizeExceedsVerifiedCheckpointBytes",
+          "org.michimusic.link.transfer.ResumableTransferTest.atomicPromotion_preservesBackupAndAllowsRestorationOnFailure",
+          "org.michimusic.link.transfer.ResumableTransferTest.reconcileOrphanBackups_restoresMissingTargetFromBackup",
+          "org.michimusic.link.transfer.ResumableTransferTest.reconcileOrphanBackups_restoresBackup_whenTargetFileExistsButIsNotRegisteredInRoom",
+          "org.michimusic.link.transfer.ResumableTransferTest.reconcileOrphanBackups_preservesBackup_whenTargetFileIsConfirmedRegisteredInRoom",
+          "org.michimusic.link.transfer.ResumableTransferTest.receivedBytesSeparatedFromVerifiedBytes_onMidStreamFailure",
+          "org.michimusic.link.transfer.ResumableTransferTest.clearingTransferUiStateNeverDeletesCompletedAudio",
+          "org.michimusic.mobile.devices.aircat.AirCatA25JournalGuardTest.committedJournalBlocksNewTransferWithoutReplacingRoomReceipt",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatUnauthorizedPeerRejectedTest",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatManifestVersionMismatchTest",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatDestinationCapacityTest",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatDuplicatedTransferIdTest",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatSuccessfulTransferBindsLibraryTest",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatRevokedPeerRejectedTest",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatExpiredIntentRejectedTest",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatMismatchedTransferIdRejectedTest",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatInvalidManifestStructureRejectedTest",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatPauseAndCancelTransferTest",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatPersistentCheckpointResumeAcrossRecreationTest",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatRecoverIncompleteTransfersResumesPendingCheckpoints",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatRecoverIncompleteTransfersFailsWhenPeerIsRevoked",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatRecoverIncompleteTransfersFailsWhenTokenMismatches",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatRecoverIncompleteTransfersAbortsWhenPeerRevokedMidTransfer",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatExecuteTransferFailsWhenLibraryRegistrationFails",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatRecoverIncompleteTransfers_strictCompositeCriteria_matchesDestinationLibraryAndHash",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatRecoverIncompleteTransfers_strictHashMatching_rejectsEmptyOrMismatchingHashWhenHashIsExpected",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.recoverIncompleteTransfers_rejectsCheckpoint_whenPlanIdDoesNotMatch",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.executeTransfer_failsClosed_whenExistingIdentityHasConflictingContentHash",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatTransfer_failsClosed_whenLibraryRepositoryIsNull",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.aircatTransfer_nonDestructivePolicy_neverDeletesExistingRegisteredTrackOnConflict",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.manifestTrackCountMismatch_itemsEmptyButTotalTracksPositive_rejectedWithInvalidManifestStructure",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.manifestLegitimateZeroTracks_finishesAsNoFilesWithoutClaimingVerified",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.manifestTrackWithMalformedSha256_rejectedWithInvalidManifestStructure",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.manifestWithDuplicateTrackIds_rejectedWithInvalidManifestStructure",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.transferWithEmptySha256OnItem_rejectedBeforeStreaming",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.manifestWithOverflowRequiredBytes_rejectedWithInvalidManifestStructure",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.manifestWithZeroTotalBytesAndNonEmptyItems_rejectedWithInvalidManifestStructure",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.manifestEmptyItemsWithNonZeroTotalBytes_rejectedWithInvalidManifestStructure",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.manifestWithNegativeTrackSize_rejectedWithInvalidManifestStructure",
+          "org.michimusic.mobile.devices.aircat.AirCatContractTest.manifestWithZeroTracksAndZeroBytes_succeedsEvenWithLowStorage",
+          "org.michimusic.mobile.devices.aircat.AirCatHomeSessionPeerTest.a verified home session authorizes the source without a legacy registry token",
+          "org.michimusic.mobile.devices.aircat.AirCatHomeSessionPeerTest.a revoked local peer is not revived by a valid home session",
+          "org.michimusic.mobile.devices.aircat.AirCatHomeSessionPeerTest.a home session for another server still rejects the source",
+          "org.michimusic.mobile.devices.aircat.AirCatHomeSessionPeerTest.a local registry revocation outranks a valid home session",
+          "org.michimusic.mobile.devices.aircat.AirCatHomeSessionPeerTest.a cancelled checkpoint tombstone is never selected for recovery",
+          "org.michimusic.mobile.devices.aircat.AirCatOwnedClientCustodianTest.unregisteredSessionClosesOwnedClient",
+          "org.michimusic.mobile.devices.aircat.AirCatOwnedClientCustodianTest.cancelClosesAndRemovesOwnedSessionClient",
           "org.michimusic.mobile.devices.aircat.experience.AirCatExperienceControllerTest.exploringACatalogueGroupsTheTracksByTheirAlbum",
           "org.michimusic.mobile.devices.aircat.experience.AirCatExperienceControllerTest.aSourceThatCannotExploreKeepsTheUserOnThePicker",
           "org.michimusic.mobile.devices.aircat.experience.AirCatExperienceControllerTest.theSelectionCarriesTheDigestTheCatalogueShowed",
@@ -11763,21 +11844,21 @@
       "consumer": "player build (clase de test resuelta por la suite del módulo)",
       "consumer_kind": "MODULE_SUITE",
       "contract": "configuración Gradle del módulo player",
-      "assertion": "player unit tests: 1219 PASS",
+      "assertion": "player unit tests: 1399 PASS",
       "assertion_execution": "EXECUTED",
       "change": "solo adiciones posteriores (+103/-0)",
-      "evidence": "EV-INF-06: MODULE_SUITE + aserción [player unit tests: 1219 PASS]",
+      "evidence": "EV-INF-06: MODULE_SUITE + aserción [player unit tests: 1399 PASS]",
       "limitation": "",
       "consumer_detail": {
         "module": "player",
         "executed_tasks": [
           "player:testDebugUnitTest"
         ],
-        "executed_tests": 1219
+        "executed_tests": 1399
       },
       "assertion_detail": {
         "kind": "MODULE_SUITE",
-        "executed_tests": 1219,
+        "executed_tests": 1399,
         "tasks": [
           "player:testDebugUnitTest"
         ]
@@ -19204,10 +19285,10 @@
       "consumer": "MichiPlaybackService.kt → … → Wave2ExclusiveLabAccess.kt (2 saltos, 7 referencias)",
       "consumer_kind": "PRODUCTION",
       "contract": "declaraciones: object Wave2ExclusiveLabAccess",
-      "assertion": "depth 2: MichiPlaybackServiceTest, MichiPlaybackServiceThreadingTest, PlayerControllerTest (+1); 24 métodos ejecutados PASS",
+      "assertion": "depth 2: MichiPlaybackServiceTest, MichiPlaybackServiceThreadingTest, PlayerControllerTest (+2); 31 métodos ejecutados PASS",
       "assertion_execution": "EXECUTED",
       "change": "solo adiciones posteriores (+1/-0)",
-      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 2: MichiPlaybackServiceTest, MichiPlaybackServiceThreadingTest, PlayerControllerTest (+1); 24 métodos ejecutados PASS]",
+      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 2: MichiPlaybackServiceTest, MichiPlaybackServiceThreadingTest, PlayerControllerTest (+2); 31 métodos ejecutados PASS]",
       "limitation": "aserción indirecta: el test referencia el productor MichiPlaybackService.kt, PlayerController.kt que a su vez referencia este archivo",
       "consumer_detail": {
         "declarations": [
@@ -19267,7 +19348,8 @@
           "player/src/test/java/org/michimusic/player/MichiPlaybackServiceTest.kt",
           "player/src/test/java/org/michimusic/player/MichiPlaybackServiceThreadingTest.kt",
           "player/src/test/java/org/michimusic/player/PlayerControllerTest.kt",
-          "player/src/test/java/org/michimusic/player/SensitiveRecoveryRecreationTest.kt"
+          "player/src/test/java/org/michimusic/player/SensitiveRecoveryRecreationTest.kt",
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Usb12IndependentPlayoutActivationTest.kt"
         ],
         "symbols": {
           "player/src/test/java/org/michimusic/player/MichiPlaybackServiceTest.kt": [
@@ -19281,6 +19363,9 @@
           ],
           "player/src/test/java/org/michimusic/player/SensitiveRecoveryRecreationTest.kt": [
             "PlayerController"
+          ],
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Usb12IndependentPlayoutActivationTest.kt": [
+            "Wave2UsbProductionAdmission"
           ]
         },
         "depth": 2,
@@ -19318,7 +19403,14 @@
           "org.michimusic.player.SensitiveRecoveryRecreationTest.recreationSharesOneProcessCounterAndNeverReissuesAnIdentity",
           "org.michimusic.player.SensitiveRecoveryRecreationTest.aRecreatedControllerCannotSeeOrResolveAnOldTransaction",
           "org.michimusic.player.SensitiveRecoveryRecreationTest.detachingTheOwningServiceClosesItsRecoveryAwaitSource",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.aSupersededServiceCannotReplaceTheLiveRecoverySource"
+          "org.michimusic.player.SensitiveRecoveryRecreationTest.aSupersededServiceCannotReplaceTheLiveRecoverySource",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.independentPlayoutSourceIsMandatoryBeforeActivation",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.explicitLocalAuthorityAndConsentAreMandatory",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.oneExplicitLeasePerProviderLifetime",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.issuedExclusiveOutputNeverFallsBackToAndroid",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.activationRequiresAnExplicitlyPreparedLeaseNotAnAndroidRoute",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.realTransportIsDebugOptInOnly",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.revokedLeaseCannotBeRevivedByClockRecovery"
         ],
         "executed": [
           "org.michimusic.player.MichiPlaybackServiceTest.onCreate initializes service successfully",
@@ -19344,7 +19436,14 @@
           "org.michimusic.player.SensitiveRecoveryRecreationTest.recreationSharesOneProcessCounterAndNeverReissuesAnIdentity",
           "org.michimusic.player.SensitiveRecoveryRecreationTest.aRecreatedControllerCannotSeeOrResolveAnOldTransaction",
           "org.michimusic.player.SensitiveRecoveryRecreationTest.detachingTheOwningServiceClosesItsRecoveryAwaitSource",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.aSupersededServiceCannotReplaceTheLiveRecoverySource"
+          "org.michimusic.player.SensitiveRecoveryRecreationTest.aSupersededServiceCannotReplaceTheLiveRecoverySource",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.independentPlayoutSourceIsMandatoryBeforeActivation",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.explicitLocalAuthorityAndConsentAreMandatory",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.oneExplicitLeasePerProviderLifetime",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.issuedExclusiveOutputNeverFallsBackToAndroid",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.activationRequiresAnExplicitlyPreparedLeaseNotAnAndroidRoute",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.realTransportIsDebugOptInOnly",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.revokedLeaseCannotBeRevivedByClockRecovery"
         ],
         "scope": "INDIRECT",
         "executed_pass": true
@@ -19457,10 +19556,10 @@
       "consumer": "MichiPlaybackService.kt → … → Wave2Tier2UiControls.kt (3 saltos, 2 referencias)",
       "consumer_kind": "PRODUCTION",
       "contract": "declaraciones: object Wave2Tier2UiControls",
-      "assertion": "depth 3: SignalTruthPopupTest, MichiPlaybackServiceTest, MichiPlaybackServiceThreadingTest (+2); 27 métodos ejecutados PASS",
+      "assertion": "depth 3: SignalTruthPopupTest, MichiPlaybackServiceTest, MichiPlaybackServiceThreadingTest (+3); 34 métodos ejecutados PASS",
       "assertion_execution": "EXECUTED",
       "change": "solo adiciones posteriores (+2/-0)",
-      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 3: SignalTruthPopupTest, MichiPlaybackServiceTest, MichiPlaybackServiceThreadingTest (+2); 27 métodos ejecutados PASS]",
+      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 3: SignalTruthPopupTest, MichiPlaybackServiceTest, MichiPlaybackServiceThreadingTest (+3); 34 métodos ejecutados PASS]",
       "limitation": "aserción indirecta: el test referencia el productor SignalTruthMobileSheet.kt, AudioRouteScreen.kt que a su vez referencia este archivo",
       "consumer_detail": {
         "declarations": [
@@ -19501,7 +19600,8 @@
           "player/src/test/java/org/michimusic/player/MichiPlaybackServiceTest.kt",
           "player/src/test/java/org/michimusic/player/MichiPlaybackServiceThreadingTest.kt",
           "player/src/test/java/org/michimusic/player/PlayerControllerTest.kt",
-          "player/src/test/java/org/michimusic/player/SensitiveRecoveryRecreationTest.kt"
+          "player/src/test/java/org/michimusic/player/SensitiveRecoveryRecreationTest.kt",
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Usb12IndependentPlayoutActivationTest.kt"
         ],
         "symbols": {
           "app/src/test/java/org/michimusic/mobile/ui/components/SignalTruthPopupTest.kt": [
@@ -19518,6 +19618,9 @@
           ],
           "player/src/test/java/org/michimusic/player/SensitiveRecoveryRecreationTest.kt": [
             "PlayerController"
+          ],
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Usb12IndependentPlayoutActivationTest.kt": [
+            "Wave2UsbProductionAdmission"
           ]
         },
         "depth": 3,
@@ -19559,7 +19662,14 @@
           "org.michimusic.player.SensitiveRecoveryRecreationTest.recreationSharesOneProcessCounterAndNeverReissuesAnIdentity",
           "org.michimusic.player.SensitiveRecoveryRecreationTest.aRecreatedControllerCannotSeeOrResolveAnOldTransaction",
           "org.michimusic.player.SensitiveRecoveryRecreationTest.detachingTheOwningServiceClosesItsRecoveryAwaitSource",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.aSupersededServiceCannotReplaceTheLiveRecoverySource"
+          "org.michimusic.player.SensitiveRecoveryRecreationTest.aSupersededServiceCannotReplaceTheLiveRecoverySource",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.independentPlayoutSourceIsMandatoryBeforeActivation",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.explicitLocalAuthorityAndConsentAreMandatory",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.oneExplicitLeasePerProviderLifetime",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.issuedExclusiveOutputNeverFallsBackToAndroid",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.activationRequiresAnExplicitlyPreparedLeaseNotAnAndroidRoute",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.realTransportIsDebugOptInOnly",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.revokedLeaseCannotBeRevivedByClockRecovery"
         ],
         "executed": [
           "org.michimusic.mobile.ui.components.SignalTruthPopupTest.popupHasNoVisibleCloseButtonAndKeepsOneOutputCta",
@@ -19588,7 +19698,14 @@
           "org.michimusic.player.SensitiveRecoveryRecreationTest.recreationSharesOneProcessCounterAndNeverReissuesAnIdentity",
           "org.michimusic.player.SensitiveRecoveryRecreationTest.aRecreatedControllerCannotSeeOrResolveAnOldTransaction",
           "org.michimusic.player.SensitiveRecoveryRecreationTest.detachingTheOwningServiceClosesItsRecoveryAwaitSource",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.aSupersededServiceCannotReplaceTheLiveRecoverySource"
+          "org.michimusic.player.SensitiveRecoveryRecreationTest.aSupersededServiceCannotReplaceTheLiveRecoverySource",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.independentPlayoutSourceIsMandatoryBeforeActivation",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.explicitLocalAuthorityAndConsentAreMandatory",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.oneExplicitLeasePerProviderLifetime",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.issuedExclusiveOutputNeverFallsBackToAndroid",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.activationRequiresAnExplicitlyPreparedLeaseNotAnAndroidRoute",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.realTransportIsDebugOptInOnly",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.revokedLeaseCannotBeRevivedByClockRecovery"
         ],
         "scope": "INDIRECT",
         "executed_pass": true
@@ -19677,10 +19794,10 @@
       "consumer": "MichiPlaybackService.kt → … → Wave2LocalDspUpstream.kt (3 saltos, 5 referencias)",
       "consumer_kind": "PRODUCTION",
       "contract": "declaraciones: interface Wave2LocalDspUpstream, interface Wave2DoublePcmStage",
-      "assertion": "depth 2: SignalTruthReplayGainControlsTest, SettingsHierarchyTest, AudioModeAndSignalTruthTest (+9); 104 métodos ejecutados PASS",
+      "assertion": "depth 2: SignalTruthReplayGainControlsTest, SettingsHierarchyTest, AudioModeAndSignalTruthTest (+11); 109 métodos ejecutados PASS",
       "assertion_execution": "EXECUTED",
       "change": "solo adiciones posteriores (+1/-0)",
-      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 2: SignalTruthReplayGainControlsTest, SettingsHierarchyTest, AudioModeAndSignalTruthTest (+9); 104 métodos ejecutados PASS]",
+      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 2: SignalTruthReplayGainControlsTest, SettingsHierarchyTest, AudioModeAndSignalTruthTest (+11); 109 métodos ejecutados PASS]",
       "limitation": "aserción indirecta: el test referencia el productor HeadphonePeqAudioProcessor.kt, ReplayGainAudioProcessor.kt que a su vez referencia este archivo",
       "consumer_detail": {
         "declarations": [
@@ -19739,6 +19856,8 @@
           "player/src/test/java/org/michimusic/player/ReplayGainMultiFormatTest.kt",
           "player/src/test/java/org/michimusic/player/Wave2ExpandedPeqProfileTest.kt",
           "player/src/test/java/org/michimusic/player/wave2/Wave2CrossfeedAudioProcessorTest.kt",
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Fmt04SrcScratchAndBusTest.kt",
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Fmt09SrcAudioSinkTest.kt",
           "player/src/test/java/org/michimusic/player/wave2/Wave2Media3PcmContractTest.kt",
           "player/src/test/java/org/michimusic/player/wave2/Wave2R4CrossfeedStrengthTest.kt"
         ],
@@ -19772,6 +19891,12 @@
           ],
           "player/src/test/java/org/michimusic/player/wave2/Wave2CrossfeedAudioProcessorTest.kt": [
             "Wave2CrossfeedAudioProcessor"
+          ],
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Fmt04SrcScratchAndBusTest.kt": [
+            "Wave2LocalFloatDspAudioProcessor"
+          ],
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Fmt09SrcAudioSinkTest.kt": [
+            "Wave2LocalFloatDspAudioProcessor"
           ],
           "player/src/test/java/org/michimusic/player/wave2/Wave2Media3PcmContractTest.kt": [
             "Wave2LocalFloatDspAudioProcessor"
@@ -19884,6 +20009,11 @@
           "org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest.invalidationDuringBufferCannotRestoreOldEvidence",
           "org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest.changingRequestDuringBufferCannotRestoreOldEvidence",
           "org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest.nextBufferAfterInvalidationClearsFilterMemory",
+          "org.michimusic.player.wave2.Wave2Fmt04SrcScratchAndBusTest.callerOwnedScratchIsReusedAcrossChunks",
+          "org.michimusic.player.wave2.Wave2Fmt04SrcScratchAndBusTest.outputExpansionIsBoundedByTheScratchBudget",
+          "org.michimusic.player.wave2.Wave2Fmt04SrcScratchAndBusTest.localBusInstallsSrcForANegotiatedTargetOnly",
+          "org.michimusic.player.wave2.Wave2Fmt04SrcScratchAndBusTest.localBusRequiresTheSameAuthorityForSrcReceipt",
+          "org.michimusic.player.wave2.Wave2Fmt09SrcAudioSinkTest.audioSinkNegotiatesSrcAndDropsTheReceiptOnAuthorityChange",
           "org.michimusic.player.wave2.Wave2Media3PcmContractTest.realPipelineCarriesSincAcrossTrimmedContentBoundary",
           "org.michimusic.player.wave2.Wave2Media3PcmContractTest.generatedSinkReusesOutputAcrossDifferentTrimWithContinuousSrc",
           "org.michimusic.player.wave2.Wave2Media3PcmContractTest.stockSinkNegotiatesInt16BeforeCustomProcessors",
@@ -19992,6 +20122,11 @@
           "org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest.invalidationDuringBufferCannotRestoreOldEvidence",
           "org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest.changingRequestDuringBufferCannotRestoreOldEvidence",
           "org.michimusic.player.wave2.Wave2CrossfeedAudioProcessorTest.nextBufferAfterInvalidationClearsFilterMemory",
+          "org.michimusic.player.wave2.Wave2Fmt04SrcScratchAndBusTest.callerOwnedScratchIsReusedAcrossChunks",
+          "org.michimusic.player.wave2.Wave2Fmt04SrcScratchAndBusTest.outputExpansionIsBoundedByTheScratchBudget",
+          "org.michimusic.player.wave2.Wave2Fmt04SrcScratchAndBusTest.localBusInstallsSrcForANegotiatedTargetOnly",
+          "org.michimusic.player.wave2.Wave2Fmt04SrcScratchAndBusTest.localBusRequiresTheSameAuthorityForSrcReceipt",
+          "org.michimusic.player.wave2.Wave2Fmt09SrcAudioSinkTest.audioSinkNegotiatesSrcAndDropsTheReceiptOnAuthorityChange",
           "org.michimusic.player.wave2.Wave2Media3PcmContractTest.stockSinkNegotiatesInt16BeforeCustomProcessors",
           "org.michimusic.player.wave2.Wave2Media3PcmContractTest.highResolutionFloatPathDoesNotConfigureCustomDsp",
           "org.michimusic.player.wave2.Wave2Media3PcmContractTest.stockSinkFinalDrainRetainsTrailingPaddingWithoutSuccessorConfigure",
@@ -20017,11 +20152,11 @@
       "consumer": "MainActivity.kt → … → Wave2PublicBluetoothProfileQuery.kt (6 saltos, 1 referencias)",
       "consumer_kind": "PRODUCTION",
       "contract": "declaraciones: class Wave2PublicBluetoothProfileQuery",
-      "assertion": "depth 3: SignalTruthPopupTest; 3 métodos ejecutados PASS",
+      "assertion": "depth 1: connectedPeerIsReportedOnlyAfterBothReadsAgree, stateWithoutExactMembershipIsRejected, duplicatedMembershipIsAmbiguousAndRejected (+6); 9 métodos ejecutados PASS",
       "assertion_execution": "EXECUTED",
       "change": "solo adiciones posteriores (+1/-0)",
-      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 3: SignalTruthPopupTest; 3 métodos ejecutados PASS]",
-      "limitation": "aserción indirecta: el test referencia el productor SignalTruthMobileSheet.kt que a su vez referencia este archivo",
+      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: connectedPeerIsReportedOnlyAfterBothReadsAgree, stateWithoutExactMembershipIsRejected, duplicatedMembershipIsAmbiguousAndRejected (+6); 9 métodos ejecutados PASS]",
+      "limitation": "",
       "consumer_detail": {
         "declarations": [
           {
@@ -20050,29 +20185,41 @@
       },
       "assertion_detail": {
         "files": [
-          "app/src/test/java/org/michimusic/mobile/ui/components/SignalTruthPopupTest.kt"
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Diag07PublicBluetoothReceiverTest.kt"
         ],
         "symbols": {
-          "app/src/test/java/org/michimusic/mobile/ui/components/SignalTruthPopupTest.kt": [
-            "SignalTruthMobileSheet"
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Diag07PublicBluetoothReceiverTest.kt": [
+            "Wave2PublicBluetoothProfileQuery"
           ]
         },
-        "depth": 3,
+        "depth": 1,
         "instrumented": false,
         "producers": [
-          "app/src/main/java/org/michimusic/mobile/ui/components/SignalTruthMobileSheet.kt"
+          "player/src/main/java/org/michimusic/player/wave2/Wave2PublicBluetoothProfileQuery.kt"
         ],
         "methods": [
-          "org.michimusic.mobile.ui.components.SignalTruthPopupTest.popupHasNoVisibleCloseButtonAndKeepsOneOutputCta",
-          "org.michimusic.mobile.ui.components.SignalTruthPopupTest.outsideScrimExposesDismissAction",
-          "org.michimusic.mobile.ui.components.SignalTruthPopupTest.unobservedRouteNeverBorrowsARequestedDeviceLabel"
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.connectedPeerIsReportedOnlyAfterBothReadsAgree",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.stateWithoutExactMembershipIsRejected",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.duplicatedMembershipIsAmbiguousAndRejected",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.aDifferentPeerNeverCorrelatesWithTheRouteAddress",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.permissionRouteIdentityAndTransportTypeAreAllRequired",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.missingRouteOrProxyFailsClosed",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.addressEvidenceRejectsPlaceholdersAndNonMacs",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.freshnessWindowsAreBounded",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.captureReaderRefusesAnUncorrelatedTargetBeforeReading"
         ],
         "executed": [
-          "org.michimusic.mobile.ui.components.SignalTruthPopupTest.popupHasNoVisibleCloseButtonAndKeepsOneOutputCta",
-          "org.michimusic.mobile.ui.components.SignalTruthPopupTest.outsideScrimExposesDismissAction",
-          "org.michimusic.mobile.ui.components.SignalTruthPopupTest.unobservedRouteNeverBorrowsARequestedDeviceLabel"
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.connectedPeerIsReportedOnlyAfterBothReadsAgree",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.stateWithoutExactMembershipIsRejected",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.duplicatedMembershipIsAmbiguousAndRejected",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.aDifferentPeerNeverCorrelatesWithTheRouteAddress",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.permissionRouteIdentityAndTransportTypeAreAllRequired",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.missingRouteOrProxyFailsClosed",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.addressEvidenceRejectsPlaceholdersAndNonMacs",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.freshnessWindowsAreBounded",
+          "org.michimusic.player.wave2.Wave2Diag07PublicBluetoothReceiverTest.captureReaderRefusesAnUncorrelatedTargetBeforeReading"
         ],
-        "scope": "INDIRECT",
+        "scope": "DIRECT",
         "executed_pass": true
       },
       "membership": "MEGA_WAVE",
@@ -20086,11 +20233,11 @@
       "consumer": "MichiPlaybackService.kt → … → Wave2UsbMedia3AudioOutput.kt (4 saltos, 1 referencias)",
       "consumer_kind": "PRODUCTION",
       "contract": "declaraciones: class Wave2UsbMedia3AudioOutput",
-      "assertion": "depth 3: PlayerControllerTest, SensitiveRecoveryRecreationTest; 19 métodos ejecutados PASS",
+      "assertion": "depth 1: independentClockCannotOutrunHostCompletedBytes, boundedClockAcceptsOnlyReapedFrames, regressingIndependentClockRevokesTheLease (+13); 16 métodos ejecutados PASS",
       "assertion_execution": "EXECUTED",
       "change": "solo adiciones posteriores (+1/-0)",
-      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 3: PlayerControllerTest, SensitiveRecoveryRecreationTest; 19 métodos ejecutados PASS]",
-      "limitation": "aserción indirecta: el test referencia el productor PlayerController.kt, Wave2UsbLabProviderFactory.kt que a su vez referencia este archivo",
+      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: independentClockCannotOutrunHostCompletedBytes, boundedClockAcceptsOnlyReapedFrames, regressingIndependentClockRevokesTheLease (+13); 16 métodos ejecutados PASS]",
+      "limitation": "",
       "consumer_detail": {
         "declarations": [
           {
@@ -20124,66 +20271,59 @@
       },
       "assertion_detail": {
         "files": [
-          "player/src/test/java/org/michimusic/player/PlayerControllerTest.kt",
-          "player/src/test/java/org/michimusic/player/SensitiveRecoveryRecreationTest.kt"
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Usb07Media3ClockBoundaryTest.kt",
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Usb12IndependentPlayoutActivationTest.kt"
         ],
         "symbols": {
-          "player/src/test/java/org/michimusic/player/PlayerControllerTest.kt": [
-            "PlayerController"
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Usb07Media3ClockBoundaryTest.kt": [
+            "Wave2UsbMedia3AudioOutput"
           ],
-          "player/src/test/java/org/michimusic/player/SensitiveRecoveryRecreationTest.kt": [
-            "PlayerController"
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Usb12IndependentPlayoutActivationTest.kt": [
+            "Wave2UsbMedia3AudioOutput"
           ]
         },
-        "depth": 3,
+        "depth": 1,
         "instrumented": false,
         "producers": [
-          "player/src/main/java/org/michimusic/player/PlayerController.kt",
-          "player/src/main/java/org/michimusic/player/wave2/Wave2UsbLabProviderFactory.kt"
+          "player/src/main/java/org/michimusic/player/wave2/Wave2UsbMedia3AudioOutput.kt"
         ],
         "methods": [
-          "org.michimusic.player.PlayerControllerTest.playQueue updates state and sets media items",
-          "org.michimusic.player.PlayerControllerTest.addToQueue appends track to queue",
-          "org.michimusic.player.PlayerControllerTest.clearQueue removes all tracks",
-          "org.michimusic.player.PlayerControllerTest.setRepeatMode updates exoplayer repeat mode",
-          "org.michimusic.player.PlayerControllerTest.toggleShuffle updates exoplayer shuffle mode",
-          "org.michimusic.player.PlayerControllerTest.playNext inserts track directly after current index",
-          "org.michimusic.player.PlayerControllerTest.moveQueueItem swaps positions accurately in queue",
-          "org.michimusic.player.PlayerControllerTest.moveQueueItem boundary tests with invalid indices or single item do not alter queue",
-          "org.michimusic.player.PlayerControllerTest.playNext with empty queue creates single track queue at index 0",
-          "org.michimusic.player.PlayerControllerTest.timeline synchronization updates state queue when player items are modified directly",
-          "org.michimusic.player.PlayerControllerTest.timeline synchronization preserves duplicate track entries without collapsing",
-          "org.michimusic.player.PlayerControllerTest.adversarial out of order callbacks between identical configs in PlayerController maintains accurate generation and track attachment",
-          "org.michimusic.player.PlayerControllerTest.exclusive lab transition alone never reports the request as handled",
-          "org.michimusic.player.PlayerControllerTest.in-flight usb resume without a pending boundary never reports handled",
-          "org.michimusic.player.PlayerControllerTest.sensitive recovery refusal is rejected instead of reported as handled",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.recreationSharesOneProcessCounterAndNeverReissuesAnIdentity",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.aRecreatedControllerCannotSeeOrResolveAnOldTransaction",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.detachingTheOwningServiceClosesItsRecoveryAwaitSource",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.aSupersededServiceCannotReplaceTheLiveRecoverySource"
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.independentClockCannotOutrunHostCompletedBytes",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.boundedClockAcceptsOnlyReapedFrames",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.regressingIndependentClockRevokesTheLease",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.lostIndependentAuthorityStopsPcmAndPosition",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.flushTerminatesInsteadOfSeekingOnTheOldLease",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.operationalClockCannotInventProgressForAStalledTail",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.operationalReceiptBeyondAcceptedBytesRevokes",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.media3ParameterOrVolumeChangesRevokeTheExactStream",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.exactSourceBudgetRequiresAnOperationalAuthorityToConstruct",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.independentPlayoutSourceIsMandatoryBeforeActivation",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.explicitLocalAuthorityAndConsentAreMandatory",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.oneExplicitLeasePerProviderLifetime",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.issuedExclusiveOutputNeverFallsBackToAndroid",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.activationRequiresAnExplicitlyPreparedLeaseNotAnAndroidRoute",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.realTransportIsDebugOptInOnly",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.revokedLeaseCannotBeRevivedByClockRecovery"
         ],
         "executed": [
-          "org.michimusic.player.PlayerControllerTest.playQueue updates state and sets media items",
-          "org.michimusic.player.PlayerControllerTest.addToQueue appends track to queue",
-          "org.michimusic.player.PlayerControllerTest.clearQueue removes all tracks",
-          "org.michimusic.player.PlayerControllerTest.setRepeatMode updates exoplayer repeat mode",
-          "org.michimusic.player.PlayerControllerTest.toggleShuffle updates exoplayer shuffle mode",
-          "org.michimusic.player.PlayerControllerTest.playNext inserts track directly after current index",
-          "org.michimusic.player.PlayerControllerTest.moveQueueItem swaps positions accurately in queue",
-          "org.michimusic.player.PlayerControllerTest.moveQueueItem boundary tests with invalid indices or single item do not alter queue",
-          "org.michimusic.player.PlayerControllerTest.playNext with empty queue creates single track queue at index 0",
-          "org.michimusic.player.PlayerControllerTest.timeline synchronization updates state queue when player items are modified directly",
-          "org.michimusic.player.PlayerControllerTest.timeline synchronization preserves duplicate track entries without collapsing",
-          "org.michimusic.player.PlayerControllerTest.adversarial out of order callbacks between identical configs in PlayerController maintains accurate generation and track attachment",
-          "org.michimusic.player.PlayerControllerTest.exclusive lab transition alone never reports the request as handled",
-          "org.michimusic.player.PlayerControllerTest.in-flight usb resume without a pending boundary never reports handled",
-          "org.michimusic.player.PlayerControllerTest.sensitive recovery refusal is rejected instead of reported as handled",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.recreationSharesOneProcessCounterAndNeverReissuesAnIdentity",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.aRecreatedControllerCannotSeeOrResolveAnOldTransaction",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.detachingTheOwningServiceClosesItsRecoveryAwaitSource",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.aSupersededServiceCannotReplaceTheLiveRecoverySource"
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.independentClockCannotOutrunHostCompletedBytes",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.boundedClockAcceptsOnlyReapedFrames",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.regressingIndependentClockRevokesTheLease",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.lostIndependentAuthorityStopsPcmAndPosition",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.flushTerminatesInsteadOfSeekingOnTheOldLease",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.operationalClockCannotInventProgressForAStalledTail",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.operationalReceiptBeyondAcceptedBytesRevokes",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.media3ParameterOrVolumeChangesRevokeTheExactStream",
+          "org.michimusic.player.wave2.Wave2Usb07Media3ClockBoundaryTest.exactSourceBudgetRequiresAnOperationalAuthorityToConstruct",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.independentPlayoutSourceIsMandatoryBeforeActivation",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.explicitLocalAuthorityAndConsentAreMandatory",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.oneExplicitLeasePerProviderLifetime",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.issuedExclusiveOutputNeverFallsBackToAndroid",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.activationRequiresAnExplicitlyPreparedLeaseNotAnAndroidRoute",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.realTransportIsDebugOptInOnly",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.revokedLeaseCannotBeRevivedByClockRecovery"
         ],
-        "scope": "INDIRECT",
+        "scope": "DIRECT",
         "executed_pass": true
       },
       "membership": "MEGA_WAVE",
@@ -20197,11 +20337,11 @@
       "consumer": "MichiPlaybackService.kt → … → Wave2UsbMedia3OutputProvider.kt (3 saltos, 2 referencias)",
       "consumer_kind": "PRODUCTION",
       "contract": "declaraciones: class Wave2UsbMedia3OutputProvider",
-      "assertion": "depth 2: PlayerControllerTest, SensitiveRecoveryRecreationTest; 19 métodos ejecutados PASS",
+      "assertion": "depth 1: independentPlayoutSourceIsMandatoryBeforeActivation, explicitLocalAuthorityAndConsentAreMandatory, oneExplicitLeasePerProviderLifetime (+4); 7 métodos ejecutados PASS",
       "assertion_execution": "EXECUTED",
       "change": "solo adiciones posteriores (+1/-0)",
-      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 2: PlayerControllerTest, SensitiveRecoveryRecreationTest; 19 métodos ejecutados PASS]",
-      "limitation": "aserción indirecta: el test referencia el productor PlayerController.kt, Wave2UsbLabProviderFactory.kt que a su vez referencia este archivo",
+      "evidence": "EV-INF-06: PRODUCTION + aserción [depth 1: independentPlayoutSourceIsMandatoryBeforeActivation, explicitLocalAuthorityAndConsentAreMandatory, oneExplicitLeasePerProviderLifetime (+4); 7 métodos ejecutados PASS]",
+      "limitation": "",
       "consumer_detail": {
         "declarations": [
           {
@@ -20234,66 +20374,37 @@
       },
       "assertion_detail": {
         "files": [
-          "player/src/test/java/org/michimusic/player/PlayerControllerTest.kt",
-          "player/src/test/java/org/michimusic/player/SensitiveRecoveryRecreationTest.kt"
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Usb12IndependentPlayoutActivationTest.kt"
         ],
         "symbols": {
-          "player/src/test/java/org/michimusic/player/PlayerControllerTest.kt": [
-            "PlayerController"
-          ],
-          "player/src/test/java/org/michimusic/player/SensitiveRecoveryRecreationTest.kt": [
-            "PlayerController"
+          "player/src/test/java/org/michimusic/player/wave2/Wave2Usb12IndependentPlayoutActivationTest.kt": [
+            "Wave2UsbMedia3OutputProvider"
           ]
         },
-        "depth": 2,
+        "depth": 1,
         "instrumented": false,
         "producers": [
-          "player/src/main/java/org/michimusic/player/PlayerController.kt",
-          "player/src/main/java/org/michimusic/player/wave2/Wave2UsbLabProviderFactory.kt"
+          "player/src/main/java/org/michimusic/player/wave2/Wave2UsbMedia3OutputProvider.kt"
         ],
         "methods": [
-          "org.michimusic.player.PlayerControllerTest.playQueue updates state and sets media items",
-          "org.michimusic.player.PlayerControllerTest.addToQueue appends track to queue",
-          "org.michimusic.player.PlayerControllerTest.clearQueue removes all tracks",
-          "org.michimusic.player.PlayerControllerTest.setRepeatMode updates exoplayer repeat mode",
-          "org.michimusic.player.PlayerControllerTest.toggleShuffle updates exoplayer shuffle mode",
-          "org.michimusic.player.PlayerControllerTest.playNext inserts track directly after current index",
-          "org.michimusic.player.PlayerControllerTest.moveQueueItem swaps positions accurately in queue",
-          "org.michimusic.player.PlayerControllerTest.moveQueueItem boundary tests with invalid indices or single item do not alter queue",
-          "org.michimusic.player.PlayerControllerTest.playNext with empty queue creates single track queue at index 0",
-          "org.michimusic.player.PlayerControllerTest.timeline synchronization updates state queue when player items are modified directly",
-          "org.michimusic.player.PlayerControllerTest.timeline synchronization preserves duplicate track entries without collapsing",
-          "org.michimusic.player.PlayerControllerTest.adversarial out of order callbacks between identical configs in PlayerController maintains accurate generation and track attachment",
-          "org.michimusic.player.PlayerControllerTest.exclusive lab transition alone never reports the request as handled",
-          "org.michimusic.player.PlayerControllerTest.in-flight usb resume without a pending boundary never reports handled",
-          "org.michimusic.player.PlayerControllerTest.sensitive recovery refusal is rejected instead of reported as handled",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.recreationSharesOneProcessCounterAndNeverReissuesAnIdentity",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.aRecreatedControllerCannotSeeOrResolveAnOldTransaction",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.detachingTheOwningServiceClosesItsRecoveryAwaitSource",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.aSupersededServiceCannotReplaceTheLiveRecoverySource"
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.independentPlayoutSourceIsMandatoryBeforeActivation",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.explicitLocalAuthorityAndConsentAreMandatory",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.oneExplicitLeasePerProviderLifetime",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.issuedExclusiveOutputNeverFallsBackToAndroid",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.activationRequiresAnExplicitlyPreparedLeaseNotAnAndroidRoute",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.realTransportIsDebugOptInOnly",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.revokedLeaseCannotBeRevivedByClockRecovery"
         ],
         "executed": [
-          "org.michimusic.player.PlayerControllerTest.playQueue updates state and sets media items",
-          "org.michimusic.player.PlayerControllerTest.addToQueue appends track to queue",
-          "org.michimusic.player.PlayerControllerTest.clearQueue removes all tracks",
-          "org.michimusic.player.PlayerControllerTest.setRepeatMode updates exoplayer repeat mode",
-          "org.michimusic.player.PlayerControllerTest.toggleShuffle updates exoplayer shuffle mode",
-          "org.michimusic.player.PlayerControllerTest.playNext inserts track directly after current index",
-          "org.michimusic.player.PlayerControllerTest.moveQueueItem swaps positions accurately in queue",
-          "org.michimusic.player.PlayerControllerTest.moveQueueItem boundary tests with invalid indices or single item do not alter queue",
-          "org.michimusic.player.PlayerControllerTest.playNext with empty queue creates single track queue at index 0",
-          "org.michimusic.player.PlayerControllerTest.timeline synchronization updates state queue when player items are modified directly",
-          "org.michimusic.player.PlayerControllerTest.timeline synchronization preserves duplicate track entries without collapsing",
-          "org.michimusic.player.PlayerControllerTest.adversarial out of order callbacks between identical configs in PlayerController maintains accurate generation and track attachment",
-          "org.michimusic.player.PlayerControllerTest.exclusive lab transition alone never reports the request as handled",
-          "org.michimusic.player.PlayerControllerTest.in-flight usb resume without a pending boundary never reports handled",
-          "org.michimusic.player.PlayerControllerTest.sensitive recovery refusal is rejected instead of reported as handled",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.recreationSharesOneProcessCounterAndNeverReissuesAnIdentity",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.aRecreatedControllerCannotSeeOrResolveAnOldTransaction",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.detachingTheOwningServiceClosesItsRecoveryAwaitSource",
-          "org.michimusic.player.SensitiveRecoveryRecreationTest.aSupersededServiceCannotReplaceTheLiveRecoverySource"
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.independentPlayoutSourceIsMandatoryBeforeActivation",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.explicitLocalAuthorityAndConsentAreMandatory",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.oneExplicitLeasePerProviderLifetime",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.issuedExclusiveOutputNeverFallsBackToAndroid",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.activationRequiresAnExplicitlyPreparedLeaseNotAnAndroidRoute",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.realTransportIsDebugOptInOnly",
+          "org.michimusic.player.wave2.Wave2Usb12IndependentPlayoutActivationTest.revokedLeaseCannotBeRevivedByClockRecovery"
         ],
-        "scope": "INDIRECT",
+        "scope": "DIRECT",
         "executed_pass": true
       },
       "membership": "MEGA_WAVE",
@@ -21316,8 +21427,25 @@
     }
   ],
   "reconstruction_rule": {
-    "ui9": "043a5178..ae66a4f8, current blob != ae66a4f8, docs and generated build output excluded",
-    "mega_wave": "043a5178..50e046ac, current blob != 50e046ac, module build script, generated output and instrumented-only visual matrix excluded",
+    "ui9": "043a5178..ae66a4f8, blob at frozen membership snapshot != ae66a4f8, docs and generated build output excluded",
+    "mega_wave": "043a5178..50e046ac, blob at frozen membership snapshot != 50e046ac, module build script, generated output and instrumented-only visual matrix excluded",
+    "frozen_membership_ref": "7e361a9384719e3978b1fd447dd8955c360c6f21",
+    "post_snapshot_changes": {
+      "ui9": [
+        "app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistDragPolicy.kt"
+      ],
+      "mega_wave": [
+        "player/src/main/java/org/michimusic/player/wave2/Wave2UsbSyncModePolicy.kt",
+        "player/src/test/java/org/michimusic/player/wave2/Wave2R2711DiagnosticsTest.kt",
+        "player/src/test/java/org/michimusic/player/wave2/Wave2R276SanitizedSafetyTest.kt",
+        "scripts/mega-wave-usbfs-native/test_usbfs_ring.cpp",
+        "scripts/test_wave2_cyclonedx_schema.py",
+        "scripts/verify_mega_wave_usbfs_native.sh",
+        "scripts/verify_wave2_cyclonedx_schema.py",
+        "scripts/wave2_fdroid_resolved_inventory.init.gradle"
+      ],
+      "note": "Rutas de los rangos históricos modificadas después del snapshot congelado; no amplían el denominador histórico 75/44 y se validan mediante evidencia de criterio y CI."
+    },
     "shared": [
       "app/src/main/java/org/michimusic/mobile/PlayerModule.kt",
       "app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt",
@@ -21338,13 +21466,14 @@
       "player/src/main/java/org/michimusic/player/PlayerController.kt",
       "player/src/main/java/org/michimusic/player/PlayerDependencies.kt"
     ],
-    "note": "La lista histórica de 75/44 no existe en el repositorio: esta regla determinista reconstruye exactamente 75 y 44. shared_deduplicated=18 es la intersección reconstruida por ruta física, no el valor histórico 19 de los denominadores."
+    "note": "La lista histórica de 75/44 no existe en el repositorio: esta regla determinista reconstruye exactamente 75 y 44 en el snapshot congelado; los blobs actuales y la reconciliación semántica se recalculan en cada ejecución sin reducir el denominador. shared_deduplicated=18 es la intersección reconstruida por ruta física, no el valor histórico 19 de los denominadores."
   },
   "source": "docs/development/super-cross-integration/SCI_R3_ADAPTATION_MANIFEST.json",
   "semantic_reconciliation": {
     "method": "tools/sci_r3_adaptation_semantics.py (contrato, consumidor alcanzable y aserción ejecutada; sin muestreo)",
     "executed": {
       "roots": [
+        "aircat-transfer/build/test-results/testDebugUnitTest",
         "app/build/test-results/testNormalDebugUnitTest",
         "core/build/test-results/testDebugUnitTest",
         "data/build/test-results/testDebugUnitTest",
@@ -21353,7 +21482,7 @@
       ],
       "tasks": {
         "app:testNormalDebugUnitTest": {
-          "tests": 3988,
+          "tests": 4000,
           "failures": 0,
           "errors": 0
         },
@@ -21368,7 +21497,7 @@
           "errors": 0
         },
         "player:testDebugUnitTest": {
-          "tests": 1219,
+          "tests": 1399,
           "failures": 0,
           "errors": 0
         },
@@ -21376,9 +21505,14 @@
           "tests": 369,
           "failures": 0,
           "errors": 0
+        },
+        "aircat-transfer:testDebugUnitTest": {
+          "tests": 421,
+          "failures": 0,
+          "errors": 0
         }
       },
-      "tests_passed": 7874,
+      "tests_passed": 8487,
       "tests_failed": 0,
       "skipped": 16,
       "assertion_modes": {
@@ -21390,43 +21524,51 @@
     "provenance": {
       "roots": [
         {
+          "root": "aircat-transfer/build/test-results/testDebugUnitTest",
+          "tests": 35,
+          "oldest_xml_epoch": 1797294022,
+          "newest_source_epoch": 1797123115,
+          "xml_digest": "871f2b88951f5259de169359a68a1ca34c5529974d68071e5983ca72f16d2745",
+          "fresh": true
+        },
+        {
           "root": "app/build/test-results/testNormalDebugUnitTest",
-          "tests": 567,
-          "oldest_xml_epoch": 1797217903,
-          "newest_source_epoch": 1797211028,
-          "xml_digest": "286e8ecdb0cb01b272eea83459abfe10e9fc429a78b838968a0008e4df6e89e2",
+          "tests": 569,
+          "oldest_xml_epoch": 1797294883,
+          "newest_source_epoch": 1797293678,
+          "xml_digest": "2dbc705010f28015aa3c64e23ebec5b0ff15b52e0bc240cbbabf271473abc202",
           "fresh": true
         },
         {
           "root": "core/build/test-results/testDebugUnitTest",
           "tests": 132,
-          "oldest_xml_epoch": 1797217082,
-          "newest_source_epoch": 1797123115,
-          "xml_digest": "8c9fec10381170527e70a37be2dc0c504cf4b2f72fefd49fa66bfac5989249df",
+          "oldest_xml_epoch": 1797293967,
+          "newest_source_epoch": 1797222152,
+          "xml_digest": "fea30e6581b4020236e438847d80d7f05e1fff86daf5f72eb87d5703a80e2d0d",
           "fresh": true
         },
         {
           "root": "data/build/test-results/testDebugUnitTest",
           "tests": 172,
-          "oldest_xml_epoch": 1797217146,
+          "oldest_xml_epoch": 1797294043,
           "newest_source_epoch": 1797123115,
-          "xml_digest": "2e7b1a5d706d52e3284fcac97f7395f8da1621b31d96b8221dd129c6fb3e0b9f",
+          "xml_digest": "c77bc72e4030e10630a1a9a10e92ac51bfe572fb523158818f68e809bfd84a84",
           "fresh": true
         },
         {
           "root": "michi-link-client/build/test-results/testDebugUnitTest",
           "tests": 57,
-          "oldest_xml_epoch": 1797217121,
+          "oldest_xml_epoch": 1797294011,
           "newest_source_epoch": 1797123115,
-          "xml_digest": "559b3f652b929451c435456966b1acc4b0a13f4de2b9d3a772a6e751e21ad509",
+          "xml_digest": "ffc6c730714fcfe5177a69ad12d8f53668659a7d05e5dee1656f0a23d503ce73",
           "fresh": true
         },
         {
           "root": "player/build/test-results/testDebugUnitTest",
-          "tests": 134,
-          "oldest_xml_epoch": 1797217167,
-          "newest_source_epoch": 1797217065,
-          "xml_digest": "8679b45fb4c106e8b38ee44ac4aa3718d0d69ec559c6cf726b30319328e5d4d3",
+          "tests": 157,
+          "oldest_xml_epoch": 1797294069,
+          "newest_source_epoch": 1797223824,
+          "xml_digest": "71d6d31b924151675c9dbd79490266c71abf2984608fc8e7371b4f717f980ea6",
           "fresh": true
         }
       ],
@@ -21439,7 +21581,7 @@
       "player/src/main/java/org/michimusic/player/MichiPlaybackService.kt"
     ],
     "unresolved": [],
-    "head": "d953b96a2a2795576c33b07cb0ee02b63ff6c8d6",
+    "head": "b8abc8a84b1445a22e9df0e57b58d07aa5e8bd7e",
     "replacements": {
       "app/src/main/java/org/michimusic/mobile/playback/SignalTruthRtpSessionLedger.kt": "El ledger RTP del Mega Wave duplica el contrato de remitente que ya implementa y consume SignalTruthRtpSenderReceipt (sesión, generación, ssrc, paquetes y TTL de 3 s), usado por SignalTruthMobileSheet y por el proyector. Su rama de ACK autenticado del receptor no tiene productor y no se acredita como ejercitada: el código quedó sin consumidor y una limpieza futura puede retirarlo. Se registra como reemplazo intencional documentado, no como comportamiento preservado en ejecución.",
       "app/src/main/java/org/michimusic/mobile/ui/screens/UI9PlaylistEditDialog.kt": "El diálogo UI9 monolítico fue reemplazado por RenamePlaylistDialog, DeletePlaylistDialog y RemoveTrackFromPlaylistDialog (las tres mutaciones que cubría), consumidos por PlaylistDetailScreen y asertados por la suite de diálogos; el composable original solo lo referencia su propio test, por lo que no se acredita como UI ejercitada."

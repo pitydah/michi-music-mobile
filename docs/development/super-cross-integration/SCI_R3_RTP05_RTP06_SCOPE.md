@@ -35,6 +35,16 @@ is promoted to `VERIFIED`.
   the bounded Wi-Fi lease; `Wave2AndroidRtpWifiLease` is consumed by
   `PlaybackSessionManager.beginRtpWifiLease` and releases on paused/stopped,
   route change, network change, 15 s outage and teardown.
+- **RTP sender generation/lease binding fixed (audit finding):** the
+  pre-audit tree left `activeRtpSenderGeneration` at `0L`, so
+  `beginRtpWifiLease` returned immediately and sender receipts could never be
+  observed. In code candidate `b8abc8a8`, `activeRtpSenderGeneration` is bound
+  to `rtpAudioSender.currentSenderGeneration` only after a successful sender
+  start in both the initial handoff and format renegotiation; renegotiation and
+  teardown stop the previous lease and clear the generation. Regression tests
+  assert the positive bound generation matches `getRtpMetrics().senderGeneration`
+  and SSRC, and that renegotiation uses a fresh generation and local teardown
+  clears it.
 - **No production ACK consumer:** `evaluateIncomingAck` has no production caller;
   its only callers are `Wave2R275AppPoliciesTest`. `SignalTruthRtpSessionLedger`
   is also policy-only and has no production caller. `LinkClient.getReceiverLiteSession`
@@ -44,43 +54,33 @@ is promoted to `VERIFIED`.
 - **RTP06 software session paths:** ReceiverLite create/negotiate, format
   renegotiation, cancel/revoke/error fallback, heartbeat lease renewal, handoff
   rejection and truthful "salida física no confirmada" reporting are exercised
-  by the targeted tests below. Physical two-node playout and receiver ACK
-  acceptance remain pending.
+  by the tests below. Physical two-node playout and receiver ACK acceptance
+  remain pending.
 
-### Executed evidence (current tree)
+### Executed evidence (current tree `b8abc8a8`)
 
-Command (via `gradle-run` bounded wrapper, 55 tests, 0 failures, exit 0):
+Targeted RTP regression suite (via `gradle-run` bounded wrapper, exit 0):
+`PlaybackSessionManagerTest` (41 tests), `Wave2R275AppPoliciesTest` (3),
+`Wave2RtpSessionLeaseCoordinatorTest` (8), `SignalTruthRtpSenderReceiptTest` (5),
+`SignalTruthRtpSenderReceiptV1Test` (9), and `RtpPcmAudioTapTest` (21) —
+87 tests, 0 failures.
 
-```
-./gradlew :app:testNormalDebugUnitTest \
-  --tests org.michimusic.mobile.playback.Wave2R275AppPoliciesTest \
-  --tests org.michimusic.mobile.playback.Wave2RtpSessionLeaseCoordinatorTest \
-  --tests org.michimusic.mobile.playback.SignalTruthRtpSenderReceiptTest \
-  --tests org.michimusic.mobile.playback.SignalTruthRtpSenderReceiptV1Test \
-  --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest.handoffToReceiver_abortsWhenFormatIsUnknown \
-  --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest.handoffToReceiver_doesNotTransferQueue \
-  --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest.dynamicFormatChange_duringStreamRenegotiatesReceiverSession \
-  --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest.dynamicFormatChange_toIncompatibleFormat_fallsBackToLocalCleanlyWithReason \
-  --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest.dynamicFormatChange_createSessionFailure_tearsDownCleanlyWithReason \
-  --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest.dynamicFormatChange_renegotiationFailure_resumesPlaybackWhenWasPlayingTrue \
-  --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest.dynamicFormatChange_renegotiationFailure_doesNotPlayWhenWasPlayingFalse \
-  --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest.dynamicFormatChange_successfulRenegotiation_rebindsSessionAndResumes \
-  --tests org.michimusic.mobile.playback.PlaybackSessionManagerTest.rtpError_pausesLocalOutputBeforeReleasingMuteAndSetsRtpFailureIntent \
-  :player:testDebugUnitTest --tests org.michimusic.player.RtpPcmAudioTapTest
-```
-
-- App results: 34 tests, 0 failures (PlaybackSessionManagerTest 9,
-  SignalTruthRtpSenderReceiptTest 5, SignalTruthRtpSenderReceiptV1Test 9,
-  Wave2R275AppPoliciesTest 3, Wave2RtpSessionLeaseCoordinatorTest 8).
-- Player results: 21 tests, 0 failures (RtpPcmAudioTapTest).
-- Physical procedure: `SCI_PHYSICAL_VALIDATION_PROTOCOL.md` section
-  "RTP05/RTP06 — two-node remote playout procedure".
+Full unit suites on the current tree (same bounded wrapper, `--rerun-tasks`,
+exit 0): `:core:testDebugUnitTest`, `:data:testDebugUnitTest`,
+`:michi-link-client:testDebugUnitTest`, `:aircat-transfer:testDebugUnitTest`,
+`:player:testDebugUnitTest`, `:app:testNormalDebugUnitTest` — 8,503 total
+test cases, 0 failures, 16 skipped; `sci_r3_adaptations.py --check` reports
+8,487 executed PASS. Physical procedure:
+`SCI_PHYSICAL_VALIDATION_PROTOCOL.md` section
+"RTP05/RTP06 — two-node remote playout procedure".
 
 ## Status boundaries
 
-- **RTP05:** software network/lease/fail-closed policy verified; receiver
-  confirmation runtime and authenticated ACK are `ORIGINAL_SCOPE_DEFERRED` and
-  `BLOCKED_EXTERNAL` on a `michi-link` ACK contract. Not `VERIFIED`.
+- **RTP05:** software network/lease/fail-closed policy verified (including
+  generation-bound productive lease/sender consumer after fix `b8abc8a8`);
+  receiver confirmation runtime and authenticated ACK are
+  `ORIGINAL_SCOPE_DEFERRED` and `BLOCKED_EXTERNAL` on a `michi-link` ACK
+  contract. Not `VERIFIED`.
 - **RTP06:** software session lifecycle verified; two-node physical playout and
   legitimate receiver ACK are `PHYSICAL_PENDING` / `BLOCKED_EXTERNAL`. Emulator
   or mocks cannot accredit it. Not `VERIFIED`.
