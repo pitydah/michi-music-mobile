@@ -137,9 +137,33 @@ internal fun UI9NowPlayingAdaptiveLayout(
                 metadataCompactHeightDp = if (compact) actualMetadataDp else provisional.metadataCompactHeightDp,
             )
             val metrics = ui9NowPlayingLayoutMetrics(measuredInput, forcedCompact = compact)
-            val artworkSidePx = with(density) {
-                metrics.artworkSideDp.dp.roundToPx()
-            }.coerceIn(0, contentWidthPx)
+            val spacing = metrics.spacing
+            val topMarginPx = with(density) { spacing.topMarginDp.dp.roundToPx() }
+            val bottomMarginPx = with(density) { spacing.bottomMarginDp.dp.roundToPx() }
+            val gapsPx = spacing.externalGapsDp.map { gap ->
+                with(density) { gap.dp.roundToPx() }
+            }
+            // Pixel-accurate budget: gaps and margins round individually, so
+            // deriving the artwork from the dp estimate can leave a 1-3px
+            // overflow on non-integer densities. Use the real measured pixels.
+            val fixedHeightPx = topMarginPx + bottomMarginPx + gapsPx.sum() +
+                headerPlaceable.height + metadataPlaceable.height +
+                seekerPlaceable.height + transportPlaceable.height +
+                actionsPlaceable.height + footerPlaceable.height
+            val minimumFitArtworkPx = with(density) {
+                minOf(UI9_NOW_PLAYING_MIN_FIT_ARTWORK_DP, metrics.contentWidthDp)
+                    .dp.roundToPx()
+            }.coerceAtLeast(0)
+            val remainingPx = safeHeightPx - fixedHeightPx
+            val scrollable = remainingPx < minimumFitArtworkPx
+            val artworkSidePx = if (scrollable) {
+                val preferredPx = with(density) {
+                    UI9_NOW_PLAYING_PREFERRED_ARTWORK_DP.dp.roundToPx()
+                }
+                minOf(contentWidthPx, maxOf(preferredPx, minimumFitArtworkPx))
+            } else {
+                minOf(contentWidthPx, remainingPx.coerceAtLeast(0))
+            }
             val artworkSideDp = with(density) { artworkSidePx.toDp() }
             val artworkPlaceable = subcompose("artwork") {
                 artwork(artworkSideDp)
@@ -151,13 +175,6 @@ internal fun UI9NowPlayingAdaptiveLayout(
                     maxHeight = infiniteHeight,
                 ),
             )
-
-            val spacing = metrics.spacing
-            val topMarginPx = with(density) { spacing.topMarginDp.dp.roundToPx() }
-            val bottomMarginPx = with(density) { spacing.bottomMarginDp.dp.roundToPx() }
-            val gapsPx = spacing.externalGapsDp.map { gap ->
-                with(density) { gap.dp.roundToPx() }
-            }
 
             var cursorY = topMarginPx
             val placements = mutableListOf<Pair<Placeable, Pair<Int, Int>>>()

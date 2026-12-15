@@ -72,7 +72,7 @@ private data class NowPlayingScenario(
 )
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33], application = android.app.Application::class, qualifiers = "w800dp-h1000dp")
+@Config(sdk = [33], application = android.app.Application::class, qualifiers = "w1200dp-h2200dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class UI9NowPlayingAdaptiveLayoutTest {
     @get:Rule val compose = createComposeRule()
@@ -90,8 +90,9 @@ class UI9NowPlayingAdaptiveLayoutTest {
         fontScale: Float,
         state: NowPlayingVisualState,
         scrollState: ScrollState,
+        density: Float = 1f,
     ) {
-        CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
+        CompositionLocalProvider(LocalDensity provides Density(density, fontScale)) {
             MichiTheme {
                 Box(Modifier.width(width).testTag("test_root")) {
                     UI9NowPlayingAdaptiveLayout(
@@ -473,4 +474,20 @@ class UI9NowPlayingAdaptiveLayoutTest {
             assertEquals(1, routeClicks)
         }
     }
+    @Test fun fractionalDensityUsesPixelAccurateBudgetWithoutTinyOverflow() {
+        val scrollState = ScrollState(0)
+        compose.setContent {
+            Host(393.dp, 740.dp, 1f, NowPlayingVisualState(), scrollState, density = 2.625f)
+        }
+        compose.waitForIdle()
+        assertEquals("Fractional density must not leave a rounding scroll range",
+            0, scrollState.maxValue)
+        val art = bounds("now_playing_artwork_frame")
+        assertTrue("Artwork remains square at fractional density",
+            art.width > 0f && kotlin.math.abs(art.width - art.height) <= 1f)
+        val footer = bounds("test_footer_block")
+        assertTrue("Footer stays inside fractional-density viewport",
+            footer.bottom <= 740f * 2.625f + 1f)
+    }
+
 }
