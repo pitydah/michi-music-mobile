@@ -146,4 +146,133 @@ class VisualPreferencesRepositoryTest {
         assertEquals(AeroCoverFlowReflection.NORMAL, repo.preferences.value.coverFlowReflection)
         repo.stop()
     }
+    @Test
+    fun nowPlayingBackgroundDefaultsApplyToMigratedStoredSettings() = runTest {
+        prefs().edit()
+            .putBoolean("high_contrast", true)
+            .putString("aero_appearance_profile", AeroAppearanceProfile.DISCRETO.name)
+            .putString("aero_seeker_style", AeroSeekerStyle.WAVY.name)
+            .commit()
+        val repository = VisualPreferencesRepository(context, UnconfinedTestDispatcher(testScheduler))
+        repository.start(this)
+        advanceUntilIdle()
+        val value = repository.preferences.value
+        assertTrue(value.highContrast)
+        assertEquals(AeroAppearanceProfile.DISCRETO, value.appearanceProfile)
+        assertEquals(AeroSeekerStyle.WAVY, value.seekerStyle)
+        assertEquals(AeroNowPlayingBackgroundMode.ANIMATED, value.nowPlayingBackgroundMode)
+        assertEquals(AeroNowPlayingBackgroundIntensity.BALANCED,
+            value.nowPlayingBackgroundIntensity)
+        assertEquals(AeroNowPlayingBackgroundSpeed.NORMAL, value.nowPlayingBackgroundSpeed)
+        repository.stop()
+    }
+
+    @Test
+    fun backgroundSettersPersistReloadAndPreserveChoicesAcrossModes() = runTest {
+        val repo = VisualPreferencesRepository(context, UnconfinedTestDispatcher(testScheduler))
+        repo.start(this)
+        advanceUntilIdle()
+        repo.setNowPlayingBackgroundIntensity(AeroNowPlayingBackgroundIntensity.VIVID)
+        repo.setNowPlayingBackgroundSpeed(AeroNowPlayingBackgroundSpeed.FAST)
+        repo.setNowPlayingBackgroundMode(AeroNowPlayingBackgroundMode.STATIC)
+        assertEquals(AeroNowPlayingBackgroundMode.STATIC, repo.preferences.value.nowPlayingBackgroundMode)
+        assertEquals(AeroNowPlayingBackgroundIntensity.VIVID,
+            repo.preferences.value.nowPlayingBackgroundIntensity)
+        assertEquals(AeroNowPlayingBackgroundSpeed.FAST, repo.preferences.value.nowPlayingBackgroundSpeed)
+        assertEquals("STATIC", prefs().getString("aero_now_playing_background_mode", null))
+        assertEquals("VIVID", prefs().getString("aero_now_playing_background_intensity", null))
+        assertEquals("FAST", prefs().getString("aero_now_playing_background_speed", null))
+
+        repo.setNowPlayingBackgroundMode(AeroNowPlayingBackgroundMode.OBSIDIAN)
+        assertEquals(AeroNowPlayingBackgroundIntensity.VIVID,
+            repo.preferences.value.nowPlayingBackgroundIntensity)
+        assertEquals(AeroNowPlayingBackgroundSpeed.FAST, repo.preferences.value.nowPlayingBackgroundSpeed)
+        repo.setNowPlayingBackgroundMode(AeroNowPlayingBackgroundMode.ANIMATED)
+
+        val restarted = VisualPreferencesRepository(context, UnconfinedTestDispatcher(testScheduler))
+        restarted.start(this)
+        advanceUntilIdle()
+        assertEquals(AeroNowPlayingBackgroundMode.ANIMATED,
+            restarted.preferences.value.nowPlayingBackgroundMode)
+        assertEquals(AeroNowPlayingBackgroundIntensity.VIVID,
+            restarted.preferences.value.nowPlayingBackgroundIntensity)
+        assertEquals(AeroNowPlayingBackgroundSpeed.FAST,
+            restarted.preferences.value.nowPlayingBackgroundSpeed)
+        repo.stop()
+        restarted.stop()
+    }
+
+    @Test
+    fun resetAppearanceResetsBackgroundButNotAccessibility() = runTest {
+        val repo = VisualPreferencesRepository(context, UnconfinedTestDispatcher(testScheduler))
+        repo.start(this)
+        advanceUntilIdle()
+        repo.setHighContrast(true)
+        repo.setReducedMotion(true)
+        repo.setHapticsEnabled(false)
+        repo.setNowPlayingBackgroundMode(AeroNowPlayingBackgroundMode.OBSIDIAN)
+        repo.setNowPlayingBackgroundIntensity(AeroNowPlayingBackgroundIntensity.VIVID)
+        repo.setNowPlayingBackgroundSpeed(AeroNowPlayingBackgroundSpeed.SLOW)
+        repo.setAppearanceProfile(AeroAppearanceProfile.CRISTALINO)
+        repo.resetAppearance()
+        val value = repo.preferences.value
+        assertEquals(AeroNowPlayingBackgroundMode.ANIMATED, value.nowPlayingBackgroundMode)
+        assertEquals(AeroNowPlayingBackgroundIntensity.BALANCED, value.nowPlayingBackgroundIntensity)
+        assertEquals(AeroNowPlayingBackgroundSpeed.NORMAL, value.nowPlayingBackgroundSpeed)
+        assertEquals(AeroAppearanceProfile.EQUILIBRADO, value.appearanceProfile)
+        assertTrue(value.highContrast)
+        assertTrue(value.reducedMotion)
+        assertFalse(value.hapticsEnabled)
+        assertEquals("ANIMATED", prefs().getString("aero_now_playing_background_mode", null))
+        assertEquals("BALANCED", prefs().getString("aero_now_playing_background_intensity", null))
+        assertEquals("NORMAL", prefs().getString("aero_now_playing_background_speed", null))
+        assertTrue(prefs().getBoolean("high_contrast", false))
+        assertTrue(prefs().getBoolean("reduced_motion", false))
+        assertFalse(prefs().getBoolean("haptics_enabled", true))
+        repo.stop()
+    }
+
+    @Test
+    fun wrongTypesAndUnknownEnumsFallBackPerKeyWithoutLosingValidSettings() = runTest {
+        prefs().edit()
+            .putString("high_contrast", "wrong_boolean_type")
+            .putBoolean("reduced_motion", true)
+            .putBoolean("aero_now_playing_background_mode", true)
+            .putString("aero_now_playing_background_intensity", "VIVID")
+            .putString("aero_now_playing_background_speed", "FUTURE_SPEED")
+            .commit()
+        val repo = VisualPreferencesRepository(context, UnconfinedTestDispatcher(testScheduler))
+        repo.start(this)
+        advanceUntilIdle()
+        val value = repo.preferences.value
+        assertFalse(value.highContrast)
+        assertTrue(value.reducedMotion)
+        assertEquals(AeroNowPlayingBackgroundMode.ANIMATED, value.nowPlayingBackgroundMode)
+        assertEquals(AeroNowPlayingBackgroundIntensity.VIVID, value.nowPlayingBackgroundIntensity)
+        assertEquals(AeroNowPlayingBackgroundSpeed.NORMAL, value.nowPlayingBackgroundSpeed)
+        repo.stop()
+    }
+
+    @Test
+    fun rapidBackgroundSetterSequencePublishesLatestValuesAndStorage() = runTest {
+        val repo = VisualPreferencesRepository(context, UnconfinedTestDispatcher(testScheduler))
+        repo.start(this)
+        advanceUntilIdle()
+        repo.setNowPlayingBackgroundMode(AeroNowPlayingBackgroundMode.STATIC)
+        repo.setNowPlayingBackgroundMode(AeroNowPlayingBackgroundMode.ANIMATED)
+        repo.setNowPlayingBackgroundIntensity(AeroNowPlayingBackgroundIntensity.SUBTLE)
+        repo.setNowPlayingBackgroundIntensity(AeroNowPlayingBackgroundIntensity.VIVID)
+        repo.setNowPlayingBackgroundSpeed(AeroNowPlayingBackgroundSpeed.SLOW)
+        repo.setNowPlayingBackgroundSpeed(AeroNowPlayingBackgroundSpeed.FAST)
+        advanceUntilIdle()
+        val value = repo.preferences.value
+        assertEquals(AeroNowPlayingBackgroundMode.ANIMATED, value.nowPlayingBackgroundMode)
+        assertEquals(AeroNowPlayingBackgroundIntensity.VIVID, value.nowPlayingBackgroundIntensity)
+        assertEquals(AeroNowPlayingBackgroundSpeed.FAST, value.nowPlayingBackgroundSpeed)
+        assertEquals("ANIMATED", prefs().getString("aero_now_playing_background_mode", null))
+        assertEquals("VIVID", prefs().getString("aero_now_playing_background_intensity", null))
+        assertEquals("FAST", prefs().getString("aero_now_playing_background_speed", null))
+        repo.stop()
+    }
+
 }

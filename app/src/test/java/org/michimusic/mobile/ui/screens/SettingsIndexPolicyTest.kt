@@ -54,4 +54,13 @@ class SettingsIndexPolicyTest {
         assertEquals("Reproducción", settingsDestinationTitle(SettingsSection.PLAYBACK))
     }
 
+    @Test fun appearanceSearchFindsAmbientNowPlayingBackgroundTerms() {
+        listOf("now playing", "fondo", "ambiental", "dynamic mesh", "animacion", "portada",
+            "movimiento").forEach { term ->
+            assertTrue("term=$term",
+                filterSettingsDestinations(term).any { it.section == SettingsSection.APPEARANCE })
+        }
+        assertEquals(1, settingsIndexDestinations.count { it.section == SettingsSection.APPEARANCE })
+    }
+
 }

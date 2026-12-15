@@ -31,8 +31,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -91,10 +93,18 @@ class UI9NowPlayingAdaptiveLayoutTest {
         state: NowPlayingVisualState,
         scrollState: ScrollState,
         density: Float = 1f,
+        ambientBackground: Boolean = false,
     ) {
         CompositionLocalProvider(LocalDensity provides Density(density, fontScale)) {
             MichiTheme {
                 Box(Modifier.width(width).testTag("test_root")) {
+                    if (ambientBackground) {
+                        org.michimusic.mobile.ui.motion.AeroDynamicMeshBackground(
+                            track = null,
+                            playing = true,
+                            modifier = Modifier.matchParentSize(),
+                        )
+                    }
                     UI9NowPlayingAdaptiveLayout(
                         safeHeight = height,
                         trackId = "das-modell",
@@ -488,6 +498,45 @@ class UI9NowPlayingAdaptiveLayoutTest {
         val footer = bounds("test_footer_block")
         assertTrue("Footer stays inside fractional-density viewport",
             footer.bottom <= 740f * 2.625f + 1f)
+    }
+
+    @Test fun ambientBackgroundBehindLayoutDoesNotMoveControlsOrStealActions() {
+        favoriteClicks = 0; playClicks = 0; queueClicks = 0
+        val scrollState = ScrollState(0)
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.setContent {
+                Host(393.dp, 740.dp, 1f, NowPlayingVisualState(), scrollState,
+                    ambientBackground = true)
+            }
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithTag("aero_dynamic_mesh_background", useUnmergedTree = true)
+                .assertExists()
+            val layoutTags = listOf(
+                "test_header", "now_playing_artwork_frame", "now_playing_metadata_block",
+                "test_seeker_block", "test_transport_block", "ui9_reach_actions",
+                "test_footer_block",
+            )
+            val before = layoutTags.map(::bounds)
+            assertEquals(0, scrollState.maxValue)
+            compose.mainClock.advanceTimeBy(1_000)
+            assertEquals("Ambient frames must not change layout bounds", before,
+                layoutTags.map(::bounds))
+            compose.onNodeWithTag("now_playing_play_pause")
+                .performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag("now_playing_favorite_button")
+                .performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag("now_playing_queue_button")
+                .performSemanticsAction(SemanticsActions.OnClick)
+            compose.runOnIdle {
+                assertEquals(1, playClicks)
+                assertEquals(1, favoriteClicks)
+                assertEquals(1, queueClicks)
+            }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 
 }

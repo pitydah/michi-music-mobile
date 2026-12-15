@@ -31,13 +31,20 @@ import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeFalse
 import org.junit.Rule
 import org.junit.Test
 import org.michimusic.core.models.Track
+import org.michimusic.mobile.ui.theme.AeroNowPlayingBackgroundIntensity
+import org.michimusic.mobile.ui.theme.AeroNowPlayingBackgroundSpeed
 import org.michimusic.mobile.ui.theme.AeroTheme
 import org.michimusic.mobile.ui.theme.VisualPreferences
 import androidx.compose.material3.Text
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /** Run on emulator by OpenCode, never as a Drive-side Android test. */
 class AeroMotionComposeTest {
@@ -208,6 +215,199 @@ class AeroMotionComposeTest {
         val reducedStart = currentPhase(phase)
         rule.mainClock.advanceTimeBy(1_000)
         assertEquals("Enabling reduced motion retires the active frame job", reducedStart, currentPhase(phase))
+    }
+
+
+    @Test fun latePaletteResultFromSupersededGenerationNeverReplacesCurrentOwner() {
+        val redPalette = AeroDynamicPalette(
+            upper = Color(0xFF5A1828), center = Color(0xFF42234E), lower = Color(0xFF231523),
+        )
+        val bluePalette = AeroDynamicPalette(
+            upper = Color(0xFF18305A), center = Color(0xFF233A55), lower = Color(0xFF141B2B),
+        )
+        val trackA = Track(id = "a", title = "A", coverId = "content://fixture/a")
+        val trackB = Track(id = "b", title = "B", coverId = "content://fixture/b")
+        val a1Gate = CompletableDeferred<Unit>()
+        val a2Gate = CompletableDeferred<Unit>()
+        val aCalls = AtomicInteger(0)
+        val shownTrack = mutableStateOf<Track?>(trackA)
+        val observedPalette = java.util.concurrent.atomic.AtomicReference(AeroDefaultDynamicPalette)
+        val fallback = aeroNowPlayingBackgroundPalette(
+            AeroDefaultDynamicPalette, AeroNowPlayingBackgroundIntensity.BALANCED)
+        val expectedA = aeroNowPlayingBackgroundPalette(
+            redPalette, AeroNowPlayingBackgroundIntensity.BALANCED)
+        val expectedB = aeroNowPlayingBackgroundPalette(
+            bluePalette, AeroNowPlayingBackgroundIntensity.BALANCED)
+        try {
+            rule.setContent {
+                AeroTheme(VisualPreferences(reducedMotion = true)) {
+                    AeroDynamicMeshBackground(
+                        track = shownTrack.value,
+                        playing = false,
+                        modifier = Modifier.width(180.dp).height(280.dp),
+                        onPaletteResolved = { observedPalette.set(it) },
+                        paletteResolver = { _, source ->
+                            when (source.coverId) {
+                                "content://fixture/b" -> bluePalette
+                                "content://fixture/a" -> {
+                                    val call = aCalls.getAndIncrement()
+                                    val gate = if (call == 0) a1Gate else a2Gate
+                                    // Simulate a stubborn resolver that ignores cancellation.
+                                    withContext(NonCancellable) { gate.await() }
+                                    redPalette
+                                }
+                                else -> AeroDefaultDynamicPalette
+                            }
+                        },
+                    )
+                }
+            }
+            rule.waitUntil(timeoutMillis = 5_000) { aCalls.get() == 1 }
+            rule.runOnIdle { shownTrack.value = trackB }
+            rule.waitUntil(timeoutMillis = 5_000) { observedPalette.get() == expectedB }
+
+            // A -> B -> A must produce a fresh generation even though the snapshot equals A1.
+            rule.runOnIdle { shownTrack.value = trackA }
+            rule.waitUntil(timeoutMillis = 5_000) { aCalls.get() == 2 }
+            rule.waitUntil(timeoutMillis = 5_000) { observedPalette.get() == fallback }
+
+            rule.runOnIdle { a1Gate.complete(Unit) }
+            rule.waitForIdle()
+            assertEquals("Late A1 must not replace the pending A2 target", fallback,
+                observedPalette.get())
+            assertNotEquals("Late A1 must never publish as A2", expectedA, observedPalette.get())
+            assertNotEquals("A2 must not keep B's owner palette", expectedB, observedPalette.get())
+
+            rule.runOnIdle { a2Gate.complete(Unit) }
+            rule.waitUntil(timeoutMillis = 5_000) { observedPalette.get() == expectedA }
+        } finally {
+            a1Gate.complete(Unit)
+            a2Gate.complete(Unit)
+        }
+    }
+
+    @Test fun intensityAndSpeedChangesReuseResolutionAndKeepPhaseContinuous() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        assumeFalse(activityManager.isLowRamDevice)
+        assumeFalse(powerManager.isPowerSaveMode)
+        val track = Track(id = "a", title = "A", coverId = "content://fixture/a")
+        val resolvedPalette = AeroDynamicPalette(
+            upper = Color(0xFF5A1828), center = Color(0xFF42234E), lower = Color(0xFF231523),
+        )
+        val calls = AtomicInteger(0)
+        val preferences = mutableStateOf(VisualPreferences())
+        val palette = java.util.concurrent.atomic.AtomicReference(AeroDefaultDynamicPalette)
+        val phase = java.util.concurrent.atomic.AtomicReference(0f)
+        val lifecycleOwner = TestLifecycleOwner()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED
+        }
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                AeroTheme(preferences.value) {
+                    AeroDynamicMeshBackground(
+                        track = track,
+                        playing = true,
+                        modifier = Modifier.width(180.dp).height(280.dp),
+                        onFramePhase = { phase.set(it) },
+                        onPaletteResolved = { palette.set(it) },
+                        paletteResolver = { _, _ ->
+                            calls.incrementAndGet()
+                            resolvedPalette
+                        },
+                    )
+                }
+            }
+        }
+        rule.mainClock.advanceTimeByFrame()
+        rule.waitUntil(timeoutMillis = 5_000) { calls.get() == 1 }
+        rule.mainClock.advanceTimeBy(625)
+        val before = currentPhase(phase)
+        assertTrue("Fixture resolution must be active", calls.get() == 1)
+
+        rule.runOnIdle {
+            preferences.value = preferences.value.copy(
+                nowPlayingBackgroundIntensity = AeroNowPlayingBackgroundIntensity.VIVID,
+            )
+        }
+        rule.mainClock.advanceTimeBy(200)
+        val vividPalette = palette.get()
+        assertNotEquals(aeroNowPlayingBackgroundPalette(
+            resolvedPalette, AeroNowPlayingBackgroundIntensity.BALANCED), vividPalette)
+        assertEquals(aeroNowPlayingBackgroundPalette(
+            resolvedPalette, AeroNowPlayingBackgroundIntensity.VIVID), vividPalette)
+        assertEquals("Intensity change must not decode/resolve again", 1, calls.get())
+        val afterIntensity = currentPhase(phase)
+        assertTrue("Intensity change must keep continuous phase",
+            afterIntensity >= before && kotlin.math.abs(afterIntensity - before) < 1.2f)
+
+        rule.runOnIdle {
+            preferences.value = preferences.value.copy(
+                nowPlayingBackgroundSpeed = AeroNowPlayingBackgroundSpeed.FAST,
+            )
+        }
+        rule.mainClock.advanceTimeBy(200)
+        assertEquals("Speed change must not decode/resolve again", 1, calls.get())
+        val afterSpeed = currentPhase(phase)
+        assertTrue("Speed change must keep continuous phase",
+            afterSpeed >= afterIntensity && kotlin.math.abs(afterSpeed - afterIntensity) < 1.2f)
+        assertTrue("Fast speed must advance the phase", afterSpeed > afterIntensity)
+    }
+
+
+    @Test fun repeatedOpenCloseLeavesNoAccumulatedFrameJob() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        assumeFalse(activityManager.isLowRamDevice)
+        assumeFalse(powerManager.isPowerSaveMode)
+        val show = mutableStateOf(true)
+        val phase = java.util.concurrent.atomic.AtomicReference(0f)
+        val lifecycleOwner = TestLifecycleOwner()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            lifecycleOwner.registry.currentState = Lifecycle.State.RESUMED
+        }
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                AeroTheme(VisualPreferences()) {
+                    if (show.value) {
+                        AeroDynamicMeshBackground(
+                            track = null,
+                            playing = true,
+                            modifier = Modifier.width(180.dp).height(280.dp),
+                            onFramePhase = { phase.set(it) },
+                        )
+                    }
+                }
+            }
+        }
+        try {
+            rule.mainClock.advanceTimeByFrame()
+            repeat(3) {
+                rule.mainClock.advanceTimeBy(200)
+                rule.runOnIdle { show.value = false }
+                rule.mainClock.advanceTimeByFrame()
+                rule.mainClock.advanceTimeBy(500)
+                val hidden = phase.get()
+                rule.mainClock.advanceTimeBy(500)
+                assertEquals("Disposed mesh must not keep a frame job", hidden, phase.get())
+                rule.runOnIdle {
+                    phase.set(Float.NaN)
+                    show.value = true
+                }
+                rule.mainClock.advanceTimeByFrame()
+                rule.mainClock.advanceTimeBy(200)
+                assertTrue("Reopened mesh must produce frames", phase.get().isFinite())
+            }
+        } finally {
+            rule.runOnIdle { show.value = false }
+            rule.mainClock.advanceTimeByFrame()
+            rule.mainClock.autoAdvance = true
+        }
     }
 
     private fun currentPhase(phase: java.util.concurrent.atomic.AtomicReference<Float>): Float {

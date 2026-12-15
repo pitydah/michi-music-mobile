@@ -19,13 +19,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -110,43 +117,51 @@ fun SettingsScreen(
                 }
             }
             Spacer(Modifier.height(16.dp))
+            var contentViewport by remember { mutableStateOf<Rect?>(null) }
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .drawWithContent { clipRect { this@drawWithContent.drawContent() } }
+                    .onGloballyPositioned { coords ->
+                        val bounds = coords.boundsInRoot()
+                        if (contentViewport != bounds) contentViewport = bounds
+                    },
             ) {
-                sectionStateHolder.SaveableStateProvider(currentSection.name) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState()),
-                    ) {
-                        when (currentSection) {
-                    SettingsSection.ROOT -> SettingsHubLanding(
-                        onOpen = { currentSection = it },
-                    )
-                    SettingsSection.AUDIO_QUALITY, SettingsSection.PLAYBACK -> SettingsPlaybackPanel()
-                    SettingsSection.PROCESSING -> SettingsProcessingPanel(
-                        onOpenEqualizer = { showEqualizerDialog = true },
-                    )
-                    SettingsSection.AUDIO_OUTPUT -> SettingsOutputPanel(
-                        onOpenRoute = onNavigateToAudioRoute,
-                    )
-                    SettingsSection.LIBRARY_STORAGE -> SettingsLibraryPanel()
-                    SettingsSection.ECOSYSTEM -> SettingsEcosystemPanel(
-                        onNavigateToDevices = onNavigateToDevices,
-                    )
-                    SettingsSection.APPEARANCE -> SettingsAppearancePanel()
-                    SettingsSection.ACCESSIBILITY -> SettingsAccessibilityPanel()
-                    SettingsSection.PRIVACY -> SettingsPrivacyPanel()
-                    SettingsSection.SYSTEM -> SettingsSystemPanel(
-                        onNavigateToDiagnostics = onNavigateToDiagnostics,
-                        onReopenOnboarding = onReopenOnboarding,
-                        onNavigateToAudioRoute = onNavigateToAudioRoute,
-                        onNavigateToDevices = onNavigateToDevices,
-                        onboardingSnapshot = onboardingSnapshot,
-                    )
-                            SettingsSection.ABOUT -> SettingsAboutPanel()
+                CompositionLocalProvider(LocalSettingsContentViewport provides contentViewport) {
+                    sectionStateHolder.SaveableStateProvider(currentSection.name) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                        ) {
+                            when (currentSection) {
+                        SettingsSection.ROOT -> SettingsHubLanding(
+                            onOpen = { currentSection = it },
+                        )
+                        SettingsSection.AUDIO_QUALITY, SettingsSection.PLAYBACK -> SettingsPlaybackPanel()
+                        SettingsSection.PROCESSING -> SettingsProcessingPanel(
+                            onOpenEqualizer = { showEqualizerDialog = true },
+                        )
+                        SettingsSection.AUDIO_OUTPUT -> SettingsOutputPanel(
+                            onOpenRoute = onNavigateToAudioRoute,
+                        )
+                        SettingsSection.LIBRARY_STORAGE -> SettingsLibraryPanel()
+                        SettingsSection.ECOSYSTEM -> SettingsEcosystemPanel(
+                            onNavigateToDevices = onNavigateToDevices,
+                        )
+                        SettingsSection.APPEARANCE -> SettingsAppearancePanel()
+                        SettingsSection.ACCESSIBILITY -> SettingsAccessibilityPanel()
+                        SettingsSection.PRIVACY -> SettingsPrivacyPanel()
+                        SettingsSection.SYSTEM -> SettingsSystemPanel(
+                            onNavigateToDiagnostics = onNavigateToDiagnostics,
+                            onReopenOnboarding = onReopenOnboarding,
+                            onNavigateToAudioRoute = onNavigateToAudioRoute,
+                            onNavigateToDevices = onNavigateToDevices,
+                            onboardingSnapshot = onboardingSnapshot,
+                        )
+                                SettingsSection.ABOUT -> SettingsAboutPanel()
+                            }
                         }
                     }
                 }

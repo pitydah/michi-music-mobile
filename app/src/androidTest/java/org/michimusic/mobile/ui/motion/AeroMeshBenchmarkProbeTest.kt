@@ -11,11 +11,27 @@ import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -28,8 +44,17 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.michimusic.mobile.BuildConfig
+import org.michimusic.mobile.ui.theme.AeroNowPlayingBackgroundIntensity
+import org.michimusic.mobile.ui.theme.AeroNowPlayingBackgroundMode
+import org.michimusic.mobile.ui.theme.AeroNowPlayingBackgroundSpeed
 import org.michimusic.mobile.ui.theme.AeroTheme
+import org.michimusic.mobile.ui.theme.SurfaceObsidian
 import org.michimusic.mobile.ui.theme.VisualPreferences
+import org.michimusic.mobile.ui.components.AeroSignalRouteStrip
+import org.michimusic.mobile.ui.components.GradientProgressBar
+import org.michimusic.mobile.ui.components.premium.MichiIconAction
+import org.michimusic.mobile.ui.components.premium.MichiPlaybackControls
+import org.michimusic.mobile.ui.components.premium.PlaybackControlUiState
 
 /**
  * VIS-12 opt-in probe. It measures the real Android window frame metrics of the
@@ -51,6 +76,24 @@ class AeroMeshBenchmarkProbeTest {
             arguments.getString("michiAeroBench") == "true",
         )
         val seconds = arguments.getString("michiAeroBenchSeconds")?.toIntOrNull() ?: 8
+        val mode = runCatching {
+            AeroNowPlayingBackgroundMode.valueOf(
+                arguments.getString("michiAeroBenchMode") ?: "ANIMATED")
+        }.getOrDefault(AeroNowPlayingBackgroundMode.ANIMATED)
+        val intensity = runCatching {
+            AeroNowPlayingBackgroundIntensity.valueOf(
+                arguments.getString("michiAeroBenchIntensity") ?: "BALANCED")
+        }.getOrDefault(AeroNowPlayingBackgroundIntensity.BALANCED)
+        val speed = runCatching {
+            AeroNowPlayingBackgroundSpeed.valueOf(
+                arguments.getString("michiAeroBenchSpeed") ?: "NORMAL")
+        }.getOrDefault(AeroNowPlayingBackgroundSpeed.NORMAL)
+        val preferences = VisualPreferences(
+            nowPlayingBackgroundMode = mode,
+            nowPlayingBackgroundIntensity = intensity,
+            nowPlayingBackgroundSpeed = speed,
+        )
+        val host = arguments.getString("michiAeroBenchHost") ?: "isolated_canvas"
         val tag = arguments.getString("michiAeroBenchTag")
             ?: if (BuildConfig.AERO_DYNAMIC_MESH_ENABLED) "mesh_on" else "mesh_off"
         val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -88,15 +131,24 @@ class AeroMeshBenchmarkProbeTest {
             pssBefore = Debug.getPss()
             nativeBefore = Debug.getNativeHeapAllocatedSize()
             activity.setContent {
-                AeroTheme(VisualPreferences()) {
-                    Box(Modifier.fillMaxSize().testTag("aero_bench_host")) {
-                        if (BuildConfig.AERO_DYNAMIC_MESH_ENABLED) {
+                AeroTheme(preferences) {
+                    Box(
+                        Modifier.fillMaxSize().background(SurfaceObsidian)
+                            .testTag("aero_bench_host"),
+                    ) {
+                        if (aeroNowPlayingBackgroundMounted(preferences)) {
                             AeroDynamicMeshBackground(
                                 track = null,
                                 playing = true,
                                 modifier = Modifier.fillMaxSize().testTag("aero_bench_mesh"),
                             )
-                        } else {
+                        }
+                        if (host == "nowplaying_fixture") {
+                            NowPlayingBenchmarkFixture(
+                                playing = true,
+                                preferences = preferences,
+                            )
+                        } else if (!aeroNowPlayingBackgroundMounted(preferences)) {
                             Box(Modifier.fillMaxSize().background(Color(0xFF090B11)))
                         }
                     }
@@ -139,6 +191,10 @@ class AeroMeshBenchmarkProbeTest {
               "tag": "$tag",
               "sdk": ${Build.VERSION.SDK_INT},
               "build_dynamic_mesh_enabled": ${BuildConfig.AERO_DYNAMIC_MESH_ENABLED},
+              "background_mode": "${mode.name}",
+              "background_intensity": "${intensity.name}",
+              "background_speed": "${speed.name}",
+              "host": "$host",
               "refresh_hz": $refreshRate,
               "frame_source": "Choreographer",
               "frames": ${intervals.size},
@@ -168,4 +224,96 @@ class AeroMeshBenchmarkProbeTest {
         val index = ((values.size - 1) * fraction).toInt().coerceIn(0, values.lastIndex)
         return values[index]
     }
+    @androidx.compose.runtime.Composable
+    private fun NowPlayingBenchmarkFixture(
+        playing: Boolean,
+        preferences: VisualPreferences,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MichiIconAction(
+                    icon = Icons.Filled.MoreVert,
+                    contentDescription = "Cerrar",
+                    onClick = {},
+                    iconSize = 24.dp,
+                    minTargetSize = 48.dp,
+                )
+                Text("Michi Control", color = Color.White, fontSize = 13.sp)
+            }
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier.fillMaxWidth(0.62f).aspectRatio(1f)
+                    .background(Color(0xFF211A30)),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text("Benchmark track", color = Color.White, fontSize = 22.sp)
+            Text("Fixture artist", color = Color(0xCCFFFFFF), fontSize = 16.sp)
+            Spacer(Modifier.height(8.dp))
+            GradientProgressBar(
+                currentValue = 50f,
+                maxValue = 100f,
+                onSeek = {},
+                modifier = Modifier.fillMaxWidth(),
+                testTag = "aero_bench_seeker",
+            )
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("1:00", color = Color(0xCCFFFFFF), fontSize = 11.sp)
+                Text("2:00", color = Color(0xCCFFFFFF), fontSize = 11.sp)
+            }
+            Spacer(Modifier.height(4.dp))
+            MichiPlaybackControls(
+                state = PlaybackControlUiState(
+                    isPlaying = playing,
+                    canSkipPrevious = true,
+                    canSkipNext = true,
+                    canPlayPause = true,
+                    isShuffleEnabled = false,
+                    repeatMode = 0,
+                    isLoading = false,
+                ),
+                onPlayPause = {},
+                onSkipPrevious = {},
+                onSkipNext = {},
+                onToggleShuffle = {},
+                onCycleRepeat = {},
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                listOf("Cola", "Temporizador", "Ecualizador", "Opciones", "Cerrar")
+                    .forEachIndexed { index, label ->
+                        MichiIconAction(
+                            icon = if (index == 1) Icons.Filled.Timer else
+                                if (index == 2) Icons.Filled.Equalizer else Icons.Filled.MoreVert,
+                            contentDescription = label,
+                            onClick = {},
+                            iconSize = 22.dp,
+                            minTargetSize = 48.dp,
+                        )
+                    }
+            }
+            Spacer(Modifier.height(8.dp))
+            AeroSignalRouteStrip(
+                signalLabel = "FLAC · 44,1 kHz · 16 bit",
+                signalDescription = "PCM interno no observado; la salida física no está verificada.",
+                destination = "Este teléfono",
+                onSignalClick = {},
+                onDestinationClick = {},
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
 }

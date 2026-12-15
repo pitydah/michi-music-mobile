@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.michimusic.core.models.TrackSource
+import org.michimusic.mobile.ui.theme.AeroNowPlayingBackgroundIntensity
+import org.michimusic.mobile.ui.theme.AeroNowPlayingBackgroundSpeed
 
 class AeroDynamicPaletteTest {
     @Test fun dynamicMeshDefaultsOnAndOnlyTheBenchmarkBuildDisablesIt() {
@@ -110,19 +112,24 @@ class AeroDynamicPaletteTest {
     }
 
     @Test fun regionsStayBoundedAndMeetAtTheLoopBoundary() {
-        for (index in 0..3) {
-            for (step in 0..360) {
-                val lobe = aeroFluidLobe(index, step * 6.2831855f / 360f)
-                assertTrue(lobe.x in 0f..1f && lobe.y in 0f..1f && lobe.radius in 0.5f..0.82f)
+        for (intensity in AeroNowPlayingBackgroundIntensity.entries) {
+            for (index in 0..3) {
+                for (step in 0..360) {
+                    val lobe = aeroFluidLobe(index, step * 6.2831855f / 360f, intensity)
+                    assertTrue(lobe.x in 0f..1f && lobe.y in 0f..1f &&
+                        lobe.radius in 0.36f..0.82f)
+                }
+                val a = aeroFluidLobe(index, 0f, intensity)
+                val b = aeroFluidLobe(index, 6.2831855f, intensity)
+                assertEquals(a.x, b.x, 0.00001f)
+                assertEquals(a.y, b.y, 0.00001f)
+                assertEquals(a.radius, b.radius, 0.00001f)
             }
-            val a = aeroFluidLobe(index, 0f)
-            val b = aeroFluidLobe(index, 6.2831855f)
-            assertEquals(a.x, b.x, 0.00001f)
-            assertEquals(a.y, b.y, 0.00001f)
-            assertEquals(a.radius, b.radius, 0.00001f)
         }
         assertTrue(aeroFluidLobe(0, 0f) != aeroFluidLobe(1, 0f))
         assertTrue(aeroFluidLobe(0, 0f) != aeroFluidLobe(0, 1f))
+        assertTrue(aeroFluidLobe(0, 0f, AeroNowPlayingBackgroundIntensity.SUBTLE).radius >
+            aeroFluidLobe(0, 0f, AeroNowPlayingBackgroundIntensity.VIVID).radius)
     }
 
     @Test fun paletteTransitionRetargetsFromDisplayedFrame() {
@@ -164,4 +171,110 @@ class AeroDynamicPaletteTest {
         assertFalse(aeroPaletteBitmapWithinBudget(-1, 100))
         assertFalse(aeroPaletteBitmapWithinBudget(Int.MAX_VALUE, Int.MAX_VALUE))
     }
+    @Test fun intensityTransformMatchesCalibratedCapsAndIsMonotonic() {
+        val saturated = aeroDynamicPaletteFromPixels(
+            IntArray(400) { if (it % 4 == 0) 0xFFEE24A7.toInt() else 0xFF175EE3.toInt() },
+        )
+        val subtle = aeroNowPlayingBackgroundPalette(
+            saturated, AeroNowPlayingBackgroundIntensity.SUBTLE)
+        val balanced = aeroNowPlayingBackgroundPalette(
+            saturated, AeroNowPlayingBackgroundIntensity.BALANCED)
+        val vivid = aeroNowPlayingBackgroundPalette(
+            saturated, AeroNowPlayingBackgroundIntensity.VIVID)
+        assertEquals(saturated, subtle)
+        fun channels(p: AeroDynamicPalette) = listOf(p.upper, p.center, p.lower).flatMap {
+            listOf(it.red * 255f, it.green * 255f, it.blue * 255f)
+        }
+        val subtleSum = channels(subtle).sum()
+        val balancedSum = channels(balanced).sum()
+        val vividSum = channels(vivid).sum()
+        assertTrue(balancedSum > subtleSum)
+        assertTrue(vividSum > balancedSum)
+        listOf(balanced.upper, balanced.center, balanced.lower).forEach {
+            assertTrue(it.red * 255f <= 112f + 0.01f && it.green * 255f <= 102f + 0.01f &&
+                it.blue * 255f <= 120f + 0.01f)
+        }
+        listOf(vivid.upper, vivid.center, vivid.lower).forEach {
+            assertTrue(it.red * 255f <= 135f + 0.01f && it.green * 255f <= 120f + 0.01f &&
+                it.blue * 255f <= 145f + 0.01f)
+        }
+        // Common-scale factor preserves hue family on a known warm source color.
+        val warm = AeroDynamicPalette(
+            upper = androidx.compose.ui.graphics.Color(0xFF5A1828),
+            center = androidx.compose.ui.graphics.Color(0xFF42234E),
+            lower = androidx.compose.ui.graphics.Color(0xFF231523),
+        )
+        val balancedWarm = aeroNowPlayingBackgroundPalette(
+            warm, AeroNowPlayingBackgroundIntensity.BALANCED)
+        val upper = balancedWarm.upper
+        assertTrue(upper.red > upper.blue && upper.blue > upper.green)
+        assertEquals(112f, upper.red * 255f, 0.05f)
+        assertEquals(11f + (98f / 76f) * (24f - 11f), upper.green * 255f, 1f)
+        assertEquals(20f + (98f / 76f) * (40f - 20f), upper.blue * 255f, 1f)
+        assertEquals(1f, vivid.upper.alpha)
+    }
+
+    @Test fun intensityTransformKeepsAchromaticPalettesExactlyGray() {
+        val gray = aeroDynamicPaletteFromPixels(IntArray(400) { 0xFF808080.toInt() })
+        for (intensity in AeroNowPlayingBackgroundIntensity.entries) {
+            val transformed = aeroNowPlayingBackgroundPalette(gray, intensity)
+            listOf(transformed.upper, transformed.center, transformed.lower).forEach { color ->
+                assertEquals(color.red, color.green, 0f)
+                assertEquals(color.green, color.blue, 0f)
+            }
+        }
+        val vivid = aeroNowPlayingBackgroundPalette(
+            gray, AeroNowPlayingBackgroundIntensity.VIVID)
+        assertTrue(vivid.upper.red >= AeroNowPlayingBackgroundIntensity.entries.let {
+            aeroNowPlayingBackgroundPalette(gray, AeroNowPlayingBackgroundIntensity.SUBTLE).upper.red
+        })
+    }
+
+    @Test fun fallbackPaletteUsesTheSameChromaticTransformWithoutClaimingArtwork() {
+        val fallback = AeroDefaultDynamicPalette
+        val vivid = aeroNowPlayingBackgroundPalette(
+            fallback, AeroNowPlayingBackgroundIntensity.VIVID)
+        assertTrue(vivid != fallback)
+        assertTrue(vivid.upper.red * 255f <= 135.01f)
+    }
+
+    @Test fun speedPeriodsDrivePhaseAdvanceAndClampStalls() {
+        val normal = aeroDynamicMeshNextPhase(
+            0f, enabled = true, elapsedMillis = 100f,
+            periodMs = AeroNowPlayingBackgroundSpeed.NORMAL.periodMs.toFloat(),
+        )
+        val slow = aeroDynamicMeshNextPhase(
+            0f, enabled = true, elapsedMillis = 100f,
+            periodMs = AeroNowPlayingBackgroundSpeed.SLOW.periodMs.toFloat(),
+        )
+        val fast = aeroDynamicMeshNextPhase(
+            0f, enabled = true, elapsedMillis = 100f,
+            periodMs = AeroNowPlayingBackgroundSpeed.FAST.periodMs.toFloat(),
+        )
+        assertEquals(AERO_FLUID_TAU * 100f / 16000f, normal, 0.00001f)
+        assertEquals(AERO_FLUID_TAU * 100f / 24000f, slow, 0.00001f)
+        assertEquals(AERO_FLUID_TAU * 100f / 10000f, fast, 0.00001f)
+        assertTrue(fast > normal && normal > slow)
+        assertEquals(
+            aeroDynamicMeshNextPhase(0.5f, true, 100f, 16000f),
+            aeroDynamicMeshNextPhase(0.5f, true, 9_000f, 16000f), 0f,
+        )
+        assertEquals(
+            aeroDynamicMeshNextPhase(0.5f, true, 100f, 16000f),
+            aeroDynamicMeshNextPhase(0.5f, true, 100f, Float.NaN), 0f,
+        )
+    }
+
+    @Test fun scrimLowerAlphaMatchesIntensityTable() {
+        assertEquals(0.69f,
+            aeroNowPlayingVisualProfile(AeroNowPlayingBackgroundIntensity.SUBTLE)
+                .lowerScrimAlpha, 0.0001f)
+        assertEquals(0.48f,
+            aeroNowPlayingVisualProfile(AeroNowPlayingBackgroundIntensity.BALANCED)
+                .lowerScrimAlpha, 0.0001f)
+        assertEquals(0.42f,
+            aeroNowPlayingVisualProfile(AeroNowPlayingBackgroundIntensity.VIVID)
+                .lowerScrimAlpha, 0.0001f)
+    }
+
 }

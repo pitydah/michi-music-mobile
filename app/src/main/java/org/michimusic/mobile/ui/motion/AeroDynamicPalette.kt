@@ -3,6 +3,9 @@ package org.michimusic.mobile.ui.motion
 import androidx.compose.ui.graphics.Color
 import org.michimusic.mobile.BuildConfig
 import org.michimusic.core.models.TrackSource
+import org.michimusic.mobile.ui.theme.AeroNowPlayingBackgroundIntensity
+import org.michimusic.mobile.ui.theme.AeroNowPlayingBackgroundSpeed
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -66,17 +69,126 @@ internal fun aeroDynamicMeshEnabled(
 /** One bounded timebase for the existing Canvas; no extra animation engine. */
 internal const val AERO_FLUID_FRAME_NS = 33_000_000L
 internal const val AERO_FLUID_TRANSITION_NS = 1_500_000_000L
-private const val AERO_FLUID_TAU = 6.2831855f
+internal const val AERO_FLUID_TAU = 6.2831855f
 
 /** Pause/resume keeps the last position. Clamp long stalls rather than jumping. */
-fun aeroDynamicMeshNextPhase(previous: Float, enabled: Boolean, elapsedMillis: Float = 125f): Float {
+fun aeroDynamicMeshNextPhase(
+    previous: Float,
+    enabled: Boolean,
+    elapsedMillis: Float = 125f,
+    periodMs: Float = AeroNowPlayingBackgroundSpeed.NORMAL.periodMs.toFloat(),
+): Float {
     val safe = when {
         !previous.isFinite() -> 0f
         previous >= 0f && previous < AERO_FLUID_TAU -> previous
         else -> ((previous % AERO_FLUID_TAU) + AERO_FLUID_TAU) % AERO_FLUID_TAU
     }
     if (!enabled || !elapsedMillis.isFinite()) return safe
-    return (safe + elapsedMillis.coerceIn(0f, 100f) * AERO_FLUID_TAU / 24_000f) % AERO_FLUID_TAU
+    val nominal = if (periodMs.isFinite() && periodMs > 0f) periodMs
+    else AeroNowPlayingBackgroundSpeed.NORMAL.periodMs.toFloat()
+    return (safe + elapsedMillis.coerceIn(0f, 100f) * AERO_FLUID_TAU / nominal) % AERO_FLUID_TAU
+}
+
+internal data class AeroNowPlayingVisualProfile(
+    val signalFactor: Float,
+    val maxRed: Float,
+    val maxGreen: Float,
+    val maxBlue: Float,
+    val lowerScrimAlpha: Float,
+    val lobeBaseRadius: Float,
+)
+
+/** Single source of the calibrated intensity table. */
+internal fun aeroNowPlayingVisualProfile(intensity: AeroNowPlayingBackgroundIntensity):
+    AeroNowPlayingVisualProfile = when (intensity) {
+    AeroNowPlayingBackgroundIntensity.SUBTLE -> AeroNowPlayingVisualProfile(
+        signalFactor = 1.00f, maxRed = 90f, maxGreen = 78f, maxBlue = 95f,
+        lowerScrimAlpha = 0.69f, lobeBaseRadius = 0.67f,
+    )
+    AeroNowPlayingBackgroundIntensity.BALANCED -> AeroNowPlayingVisualProfile(
+        signalFactor = 1.35f, maxRed = 112f, maxGreen = 102f, maxBlue = 120f,
+        lowerScrimAlpha = 0.48f, lobeBaseRadius = 0.55f,
+    )
+    AeroNowPlayingBackgroundIntensity.VIVID -> AeroNowPlayingVisualProfile(
+        signalFactor = 1.65f, maxRed = 135f, maxGreen = 120f, maxBlue = 145f,
+        lowerScrimAlpha = 0.42f, lobeBaseRadius = 0.50f,
+    )
+}
+
+private const val AERO_COLOR_EPSILON = 0.5f
+
+private fun rgb255(color: Color): Triple<Float, Float, Float> =
+    Triple(color.red * 255f, color.green * 255f, color.blue * 255f)
+
+/**
+ * Single reproducible sRGB transform from the cached base palette to the selected
+ * intensity. It never decodes artwork, never changes cache format, and scales all
+ * channels of a chromatic color by one common factor so clipping cannot shift hue.
+ */
+internal fun aeroNowPlayingBackgroundPalette(
+    base: AeroDynamicPalette,
+    intensity: AeroNowPlayingBackgroundIntensity,
+): AeroDynamicPalette {
+    // Sutil preserves the exact cached base channels.
+    if (intensity == AeroNowPlayingBackgroundIntensity.SUBTLE) return base
+    val profile = aeroNowPlayingVisualProfile(intensity)
+    val caps = floatArrayOf(profile.maxRed, profile.maxGreen, profile.maxBlue)
+    val colors = listOf(base.upper, base.center, base.lower)
+    val achromatic = colors.all { color ->
+        val (r, g, b) = rgb255(color)
+        abs(r - g) <= AERO_COLOR_EPSILON && abs(g - b) <= AERO_COLOR_EPSILON
+    }
+    if (achromatic) {
+        val limit = min(profile.maxRed, min(profile.maxGreen, profile.maxBlue))
+        val bases = floatArrayOf(18f, 14f, 9f)
+        return AeroDynamicPalette(
+            upper = transformAchromatic(base.upper, bases[0], limit, profile.signalFactor),
+            center = transformAchromatic(base.center, bases[1], limit, profile.signalFactor),
+            lower = transformAchromatic(base.lower, bases[2], limit, profile.signalFactor),
+        )
+    }
+    val bases = floatArrayOf(14f, 11f, 20f)
+    return AeroDynamicPalette(
+        upper = transformChromatic(base.upper, bases, caps, profile.signalFactor),
+        center = transformChromatic(base.center, bases, caps, profile.signalFactor),
+        lower = transformChromatic(base.lower, bases, caps, profile.signalFactor),
+    )
+}
+
+private fun transformAchromatic(
+    color: Color,
+    base: Float,
+    limit: Float,
+    factor: Float,
+): Color {
+    val (r, g, b) = rgb255(color)
+    val gray = (r + g + b) / 3f
+    val delta = gray - base
+    var effective = factor
+    if (delta > 0f) effective = min(effective, (limit - base) / delta)
+    val output = (base + effective * delta).coerceIn(0f, limit)
+    val channel = output / 255f
+    return Color(channel, channel, channel, color.alpha)
+}
+
+private fun transformChromatic(
+    color: Color,
+    bases: FloatArray,
+    caps: FloatArray,
+    factor: Float,
+): Color {
+    val (r, g, b) = rgb255(color)
+    val source = floatArrayOf(r, g, b)
+    var effective = factor
+    for (index in 0..2) {
+        val delta = source[index] - bases[index]
+        if (delta > 0f) effective = min(effective, (caps[index] - bases[index]) / delta)
+    }
+    val output = FloatArray(3) { index ->
+        val delta = source[index] - bases[index]
+        (bases[index] + effective * delta).coerceIn(0f, caps[index])
+    }
+    return Color(output[0] / 255f, output[1] / 255f, output[2] / 255f, color.alpha)
 }
 
 /** A single frame clock gates both drift and finite palette transitions. */
@@ -111,14 +223,20 @@ internal data class AeroFluidLobe(val x: Float, val y: Float, val radius: Float)
 
 /** Four broad, overlapping regions with independent harmonic paths. Integer
  * harmonics make the wrap seamless; all geometry stays in normalized space. */
-internal fun aeroFluidLobe(index: Int, phase: Float): AeroFluidLobe {
+internal fun aeroFluidLobe(
+    index: Int,
+    phase: Float,
+    intensity: AeroNowPlayingBackgroundIntensity = AeroNowPlayingBackgroundIntensity.BALANCED,
+): AeroFluidLobe {
     val p = if (phase.isFinite()) phase else 0f
     val angle = p + index * (AERO_FLUID_TAU / 4f)
     val ripple = aeroAmbientSwing(2f * angle + 0.4f, 0.055f)
+    val baseRadius = aeroNowPlayingVisualProfile(intensity).lobeBaseRadius
     return AeroFluidLobe(
         x = 0.5f + 0.34f * sin(angle) + ripple,
         y = 0.38f + 0.22f * cos(angle + index * 0.6f) + 0.06f * sin(2f * p + index),
-        radius = 0.67f + 0.10f * cos(angle + 0.7f) + 0.04f * sin(2f * angle),
+        radius = (baseRadius + 0.10f * cos(angle + 0.7f) + 0.04f * sin(2f * angle))
+            .coerceIn(0.36f, 0.82f),
     )
 }
 
@@ -127,17 +245,6 @@ internal fun aeroAmbientSwing(phase: Float, amplitude: Float = 0.065f): Float {
     if (!phase.isFinite() || !amplitude.isFinite()) return 0f
     return sin(phase) * amplitude.coerceIn(0f, 0.08f)
 }
-
-/** Presentation policy is pure and testable; activity/PowerManager state is observed by the UI. */
-fun aeroDynamicMeshShouldMove(
-    playing: Boolean,
-    foreground: Boolean,
-    reducedMotion: Boolean,
-    highContrast: Boolean,
-    powerSaveMode: Boolean,
-    lowRamDevice: Boolean,
-): Boolean = playing && foreground && !reducedMotion && !highContrast &&
-    !powerSaveMode && !lowRamDevice
 
 private data class SampleBucket(
     var count: Int = 0,

@@ -71,7 +71,6 @@ import org.michimusic.mobile.ui.components.AeroSignalRouteStrip
 import org.michimusic.mobile.ui.motion.AeroTrackArtworkMotion
 import org.michimusic.mobile.ui.motion.AeroTrackTitleMotion
 import org.michimusic.mobile.ui.motion.aeroNowPlayingHeroEnter
-import org.michimusic.mobile.ui.motion.aeroDynamicMeshEnabled
 import org.michimusic.mobile.ui.components.EqualizerDialog
 import org.michimusic.mobile.ui.components.wave2.Wave2CueImportAction
 import org.michimusic.mobile.ui.components.SignalTruthMobileSheet
@@ -254,10 +253,12 @@ fun NowPlayingScreen(
         if (owner != null && owner.identity != liveMenuIdentity() && trackMenu === owner) trackMenu = null
     }
     val configuration = LocalConfiguration.current
-    val meshEnabled = aeroDynamicMeshEnabled()
+    val meshEnabled = org.michimusic.mobile.ui.motion.aeroNowPlayingBackgroundMounted(
+        visualPrefs,
+    )
     val artworkSnapshot = org.michimusic.mobile.ui.motion.aeroTrackArtSnapshot(currentTrack)
-    val visibleArtwork = remember(artworkSnapshot, meshEnabled, activeEndpoint.id) {
-        artworkSnapshot?.takeIf { meshEnabled &&
+    val visibleArtwork = remember(artworkSnapshot, meshEnabled, activeEndpoint.id, visualPrefs.highContrast) {
+        artworkSnapshot?.takeIf { meshEnabled && !visualPrefs.highContrast &&
             org.michimusic.mobile.ui.motion.aeroVisiblePaletteSource(it.source, it.sourceId, it.coverId)
         }?.let { org.michimusic.mobile.ui.motion.AeroVisibleArtwork(it) }
     }
@@ -294,12 +295,22 @@ fun NowPlayingScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SurfaceObsidian)
+            .then(
+                if (visualPrefs.highContrast) Modifier.background(
+                    Brush.verticalGradient(
+                        org.michimusic.mobile.ui.theme.aeroGradientStops(
+                            org.michimusic.mobile.ui.theme.AeroGradientRole.HeroToCanvas,
+                            highContrast = true,
+                        ),
+                    ),
+                ) else Modifier.background(SurfaceObsidian),
+            )
             .testTag("now_playing_screen"),
     ) {
         // UI4.7: one ambient canvas driven by the current actual artwork.
         // Rendering lives behind album art and controls. No GL surface, blur,
         // continuous motion while paused, or fabricated Signal Truth evidence.
+        // Obsidian mode and a disabled build flag never mount this sampler/receipt.
         if (meshEnabled) {
             org.michimusic.mobile.ui.motion.AeroDynamicMeshBackground(
                 track = currentTrack,
@@ -387,7 +398,7 @@ fun NowPlayingScreen(
                                     .testTag("now_playing_album_art"),
                                 cornerRadius = 18.dp,
                                 borderWidth = 0.dp,
-                                captureVisibleArtwork = meshEnabled,
+                                captureVisibleArtwork = meshEnabled && !visualPrefs.highContrast,
                                 visibleArtwork = visibleArtwork,
                             )
                         }

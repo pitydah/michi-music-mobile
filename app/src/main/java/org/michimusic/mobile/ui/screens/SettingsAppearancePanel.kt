@@ -195,5 +195,6 @@ internal fun SettingsAppearancePanel() {
                 testTag = "settings_seeker_technical_help",
             )
         }
+        SettingsNowPlayingBackgroundSection(visualPreferencesRepo, visualPrefs)
     }
 }
