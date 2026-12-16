@@ -18,7 +18,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -261,7 +261,7 @@ internal fun ArtistContextManagementPanel(
                         )
                     }
                     DisposableEffect(session) { onDispose { session.revoke() } }
-                    val revoked by session.revoked.collectAsState()
+                    val revoked by session.revoked.collectAsStateWithLifecycle()
                     val validateContext: suspend () -> Unit = remember(session) { { session.validate() } }
                     if (revoked) {
                         Text("El contexto dejó de ser verificable. Revisa nuevamente antes de continuar.", color = TextSecondary)

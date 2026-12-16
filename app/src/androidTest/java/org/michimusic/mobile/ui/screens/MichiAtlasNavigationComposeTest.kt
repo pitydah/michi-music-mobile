@@ -10,6 +10,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -18,6 +19,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
@@ -32,6 +34,13 @@ import org.michimusic.mobile.ui.theme.MichiTheme
 @RunWith(AndroidJUnit4::class)
 class MichiAtlasNavigationComposeTest {
     @get:Rule val rule = createComposeRule()
+
+    private fun awaitMosaicoTile(title: String) {
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithTag(mosaicArtworkTag(title), useUnmergedTree = true)
+                .fetchSemanticsNodes().isNotEmpty()
+        }
+    }
 
     private fun awaitAtlasPlayability() {
         rule.waitUntil(10_000) {
@@ -57,13 +66,14 @@ class MichiAtlasNavigationComposeTest {
             }
         }
         rule.waitForIdle()
+        awaitMosaicoTile("New Wave")
         rule.onNodeWithTag(mosaicTileTag("New Wave")).performClick()
         rule.onNodeWithTag("michi_atlas_open_new wave").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen").assertIsDisplayed()
         rule.onNodeWithTag("michi_atlas_genre_screen").performScrollToNode(
             hasTestTag("michi_atlas_connections_section"))
         rule.onNodeWithTag("michi_atlas_relation_synth-pop").assertExists().performClick()
-        rule.onNodeWithTag("michi_atlas_relation_detail").assertIsDisplayed()
+        rule.onNodeWithTag("michi_atlas_relation_detail").performScrollTo().assertIsDisplayed()
         rule.onNodeWithTag("michi_atlas_genre_screen").performScrollToNode(
             hasTestTag("michi_atlas_toolbar"))
         rule.onNodeWithContentDescription("Volver a New Wave").performClick()
@@ -88,6 +98,7 @@ class MichiAtlasNavigationComposeTest {
             }
         }
         rule.waitForIdle()
+        awaitMosaicoTile("New Wave")
         rule.onNodeWithTag(mosaicTileTag("New Wave")).performClick()
         rule.onNodeWithTag("michi_atlas_open_new wave").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
@@ -95,7 +106,7 @@ class MichiAtlasNavigationComposeTest {
         rule.onNodeWithTag("michi_atlas_relation_synth-pop").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
             .performScrollToNode(hasTestTag("michi_atlas_explore_synth-pop"))
-        rule.onNodeWithTag("michi_atlas_explore_synth-pop").performClick()
+        rule.onNodeWithTag("michi_atlas_explore_synth-pop").performScrollTo().performClick()
         rule.onNodeWithTag("michi_atlas_genre_title").assertIsDisplayed()
         rule.onNodeWithTag("michi_atlas_genre_screen")
             .performScrollToNode(hasTestTag("michi_atlas_library_section"))
@@ -135,6 +146,7 @@ class MichiAtlasNavigationComposeTest {
                 }
             }
         }
+        awaitMosaicoTile("New Wave")
         rule.onNodeWithTag(mosaicTileTag("New Wave")).performClick()
         rule.onNodeWithTag("michi_atlas_open_new wave").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
@@ -142,7 +154,7 @@ class MichiAtlasNavigationComposeTest {
         rule.onNodeWithTag("michi_atlas_relation_synth-pop").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
             .performScrollToNode(hasTestTag("michi_atlas_explore_synth-pop"))
-        rule.onNodeWithTag("michi_atlas_explore_synth-pop").performClick()
+        rule.onNodeWithTag("michi_atlas_explore_synth-pop").performScrollTo().performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
             .performScrollToNode(hasTestTag("michi_atlas_library_section"))
         rule.onNodeWithTag("michi_atlas_library_count").assertExists()
@@ -168,6 +180,7 @@ class MichiAtlasNavigationComposeTest {
                 }
             }
         }
+        awaitMosaicoTile("New Wave")
         rule.onNodeWithTag(mosaicTileTag("New Wave")).performClick()
         rule.onNodeWithTag("michi_atlas_open_new wave").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
@@ -175,7 +188,7 @@ class MichiAtlasNavigationComposeTest {
         rule.onNodeWithTag("michi_atlas_relation_synth-pop").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
             .performScrollToNode(hasTestTag("michi_atlas_explore_synth-pop"))
-        rule.onNodeWithTag("michi_atlas_explore_synth-pop").performClick()
+        rule.onNodeWithTag("michi_atlas_explore_synth-pop").performScrollTo().performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
             .performScrollToNode(hasTestTag("michi_atlas_library_section"))
         rule.onNodeWithContentDescription("Reproducir música de Synth-Pop desde Atlas")
@@ -227,9 +240,12 @@ class MichiAtlasNavigationComposeTest {
             }
         }
         rule.waitForIdle()
+        awaitMosaicoTile("Pop")
         rule.onNodeWithTag(mosaicTileTag("Pop")).performClick()
         rule.onNodeWithTag("michi_atlas_open_pop").assertIsDisplayed().performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen").assertIsDisplayed()
+        rule.onNodeWithTag("michi_atlas_genre_screen")
+            .performScrollToNode(hasTestTag("michi_atlas_library_section"))
         rule.onNodeWithTag("michi_atlas_library_count").assertIsDisplayed()
         rule.onNodeWithContentDescription("Volver a Pop").performClick()
         rule.onNodeWithTag("genre_detail_header").assertIsDisplayed()
@@ -258,6 +274,7 @@ class MichiAtlasNavigationComposeTest {
                 }
             }
         }
+        awaitMosaicoTile("Pop")
         rule.onNodeWithTag(mosaicTileTag("Pop")).performClick()
         rule.onNodeWithTag("michi_atlas_open_pop").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
@@ -283,6 +300,7 @@ class MichiAtlasNavigationComposeTest {
                 }
             }
         }
+        awaitMosaicoTile("Pop")
         rule.onNodeWithTag(mosaicTileTag("Pop")).performClick()
         rule.onNodeWithTag("michi_atlas_open_pop").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
@@ -308,6 +326,7 @@ class MichiAtlasNavigationComposeTest {
                 }
             }
         }
+        awaitMosaicoTile("New Wave")
         rule.onNodeWithTag(mosaicTileTag("New Wave")).performClick()
         rule.onNodeWithTag("michi_atlas_open_new wave").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
@@ -315,7 +334,7 @@ class MichiAtlasNavigationComposeTest {
         rule.onNodeWithTag("michi_atlas_relation_synth-pop").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
             .performScrollToNode(hasTestTag("michi_atlas_explore_synth-pop"))
-        rule.onNodeWithTag("michi_atlas_explore_synth-pop").performClick()
+        rule.onNodeWithTag("michi_atlas_explore_synth-pop").performScrollTo().performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
             .performScrollToNode(hasTestTag("michi_atlas_library_section"))
         rule.onNodeWithTag("michi_atlas_open_library_synth-pop").performScrollTo().performClick()
@@ -341,6 +360,7 @@ class MichiAtlasNavigationComposeTest {
                 }
             }
         }
+        awaitMosaicoTile("New Wave")
         rule.onNodeWithTag(mosaicTileTag("New Wave")).performClick()
         rule.onNodeWithTag("genre_detail_header_artwork", useUnmergedTree = true)
             .assertHasNoClickAction()
@@ -372,6 +392,7 @@ class MichiAtlasNavigationComposeTest {
                     scopeGeneration = 1L)
             }
         }
+        awaitMosaicoTile("New Wave")
         rule.onNodeWithTag(mosaicTileTag("New Wave")).performClick()
         val banner = rule.onNodeWithTag("michi_atlas_open_new wave")
         val oldAction = requireNotNull(banner.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
@@ -404,6 +425,7 @@ class MichiAtlasNavigationComposeTest {
                 }
             }
         }
+        awaitMosaicoTile("Pop")
         rule.onNodeWithTag(mosaicTileTag("Pop")).performClick()
         rule.onNodeWithTag("michi_atlas_open_pop").performClick()
         awaitAtlasPlayability()
@@ -435,6 +457,7 @@ class MichiAtlasNavigationComposeTest {
                 }
             }
         }
+        awaitMosaicoTile("Pop")
         rule.onNodeWithTag(mosaicTileTag("Pop")).performClick()
         rule.onNodeWithTag("michi_atlas_open_pop").performClick()
         awaitAtlasPlayability()
@@ -463,6 +486,7 @@ class MichiAtlasNavigationComposeTest {
                 }
             }
         }
+        awaitMosaicoTile("Pop")
         rule.onNodeWithTag(mosaicTileTag("Pop")).performClick()
         rule.onNodeWithTag("michi_atlas_open_pop").performClick()
         awaitAtlasPlayability()
@@ -470,11 +494,23 @@ class MichiAtlasNavigationComposeTest {
             .performScrollToNode(hasTestTag("michi_atlas_library_section"))
         rule.onNodeWithTag("michi_atlas_song_search").performScrollTo()
             .performTextInput("Pop song 20")
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithTag("michi_atlas_song_search_loading").fetchSemanticsNodes().isEmpty() &&
+                rule.onAllNodes(hasTestTag("michi_atlas_track_0") and
+                    hasContentDescription("Pop song 20", substring = true))
+                    .fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithTag("michi_atlas_track_0").performScrollTo().performClick()
         org.junit.Assert.assertEquals(19, selectedIndex)
         rule.onNodeWithTag("michi_atlas_genre_screen")
             .performScrollToNode(hasTestTag("michi_atlas_library_section"))
         rule.onNodeWithContentDescription("Limpiar búsqueda Atlas").performScrollTo().performClick()
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithTag("michi_atlas_song_search_loading").fetchSemanticsNodes().isEmpty() &&
+                rule.onAllNodes(hasTestTag("michi_atlas_track_0") and
+                    hasContentDescription("Pop song 1", substring = true))
+                    .fetchSemanticsNodes().isNotEmpty()
+        }
         rule.onNodeWithTag("michi_atlas_track_0").performScrollTo().performClick()
         org.junit.Assert.assertEquals(0, selectedIndex)
     }
@@ -496,6 +532,7 @@ class MichiAtlasNavigationComposeTest {
                 }
             }
         }
+        awaitMosaicoTile("New Wave")
         rule.onNodeWithTag(mosaicTileTag("New Wave")).performClick()
         rule.onNodeWithTag("michi_atlas_open_new wave").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
@@ -505,7 +542,7 @@ class MichiAtlasNavigationComposeTest {
                 .fetchSemanticsNodes().isEmpty()
         }
         org.junit.Assert.assertTrue(queues.isEmpty())
-        rule.onNodeWithTag("michi_atlas_route_play").performClick()
+        rule.onNodeWithTag("michi_atlas_route_play").performScrollTo().performClick()
         org.junit.Assert.assertEquals(listOf(listOf("nw1", "sp1")), queues)
     }
 
@@ -525,6 +562,7 @@ class MichiAtlasNavigationComposeTest {
                 }
             }
         }
+        awaitMosaicoTile("New Wave")
         rule.onNodeWithTag(mosaicTileTag("New Wave")).performClick()
         rule.onNodeWithTag("michi_atlas_open_new wave").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen")
@@ -730,15 +768,14 @@ class MichiAtlasNavigationComposeTest {
         rule.onNodeWithTag("michi_atlas_genre_screen")
             .performScrollToNode(hasTestTag("michi_atlas_explore_synth-pop"))
         val explore = requireNotNull(rule.onNodeWithTag("michi_atlas_explore_synth-pop")
-            .fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            .performScrollTo().fetchSemanticsNode().config[SemanticsActions.OnClick].action)
         rule.runOnIdle {
             epoch.value = AtlasEvidenceEpoch(1, updating = true)
             explore()
             epoch.value = AtlasEvidenceEpoch(2)
         }
         rule.waitForIdle()
-        rule.onNodeWithTag("michi_atlas_genre_screen")
-            .performScrollToNode(hasTestTag("michi_atlas_toolbar"))
+        rule.onNodeWithTag("michi_atlas_genre_screen").performScrollToIndex(0)
         rule.onNodeWithTag("michi_atlas_genre_title").assertTextEquals("New Wave")
         rule.runOnIdle { org.junit.Assert.assertEquals(0, plays) }
     }
@@ -761,16 +798,16 @@ class MichiAtlasNavigationComposeTest {
         rule.onNodeWithTag("michi_atlas_genre_screen").performScrollToNode(hasTestTag("michi_atlas_connections_section"))
         rule.onNodeWithTag("michi_atlas_relation_synth-pop").performClick()
         rule.onNodeWithTag("michi_atlas_genre_screen").performScrollToNode(hasTestTag("michi_atlas_explore_synth-pop"))
-        rule.onNodeWithTag("michi_atlas_explore_synth-pop").performClick()
+        rule.onNodeWithTag("michi_atlas_explore_synth-pop").performScrollTo().performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("michi_atlas_genre_screen").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithTag("michi_atlas_genre_title").assertTextEquals("Synth-Pop")
         restoration.emulateSavedInstanceStateRestore()
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("michi_atlas_genre_screen").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag("michi_atlas_genre_screen").performScrollToNode(hasTestTag("michi_atlas_toolbar"))
+        rule.onNodeWithTag("michi_atlas_genre_screen").performScrollToIndex(0)
         rule.onNodeWithTag("michi_atlas_genre_title").assertTextEquals("Synth-Pop")
         rule.onNodeWithContentDescription("Volver al Atlas anterior").performClick()
         rule.waitUntil(10_000) { rule.onAllNodesWithTag("michi_atlas_genre_screen").fetchSemanticsNodes().isNotEmpty() }
-        rule.onNodeWithTag("michi_atlas_genre_screen").performScrollToNode(hasTestTag("michi_atlas_toolbar"))
+        rule.onNodeWithTag("michi_atlas_genre_screen").performScrollToIndex(0)
         rule.onNodeWithTag("michi_atlas_genre_title").assertTextEquals("New Wave")
         rule.runOnIdle { org.junit.Assert.assertEquals(0, plays) }
     }

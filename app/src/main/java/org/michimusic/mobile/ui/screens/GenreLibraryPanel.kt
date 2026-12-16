@@ -126,12 +126,12 @@ fun GenreLibraryPanel(
     onArtworkLoad: ((GenreViewMode, String, Boolean) -> Unit)? = null,
     onTrackArtworkLoad: ((String, Boolean) -> Unit)? = null,
 ) {
-    var selectedId by key(scopeKey, scopeGeneration) { rememberSaveable { mutableStateOf<String?>(null) } }
-    var atlasOpenForId by key(scopeKey, scopeGeneration) { rememberSaveable { mutableStateOf<String?>(null) } }
+    var selectedId by rememberSaveable(scopeKey, scopeGeneration) { mutableStateOf<String?>(null) }
+    var atlasOpenForId by rememberSaveable(scopeKey, scopeGeneration) { mutableStateOf<String?>(null) }
     // Explicit origin of the open detail. It is captured when a card is opened,
     // so the header can never infer Editorial/Mosaico from a filename or from a
     // later mode selection.
-    var detailMode by key(scopeKey, scopeGeneration) { rememberSaveable { mutableStateOf<GenreViewMode?>(null) } }
+    var detailMode by rememberSaveable(scopeKey, scopeGeneration) { mutableStateOf<GenreViewMode?>(null) }
     // Save across detail navigation; state inside the overview branch would reset.
     var viewMode by rememberSaveable { mutableStateOf(GenreViewMode.FEATURED) }
     // Explicit user action only; nothing is built while the panel is idle.
@@ -155,7 +155,7 @@ fun GenreLibraryPanel(
     // Both views retain their independent positions when switching modes or opening details.
     val featuredGridState = rememberLazyGridState()
     val editorialListState = rememberLazyListState()
-    val detailListState = key(scopeKey, scopeGeneration, selectedId) { rememberLazyListState() }
+    val detailListState = remember(scopeKey, scopeGeneration, selectedId) { androidx.compose.foundation.lazy.LazyListState() }
     val openGenre: (String) -> Unit = { id ->
         detailMode = viewMode
         atlasOpenForId = null

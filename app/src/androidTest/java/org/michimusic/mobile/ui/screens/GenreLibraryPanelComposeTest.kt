@@ -184,7 +184,14 @@ class GenreLibraryPanelComposeTest {
 
     private fun waitForNode(tag: String) {
         rule.waitUntil(20_000) {
-            rule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            try {
+                rule.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            } catch (error: RuntimeException) {
+                val harnessRace = generateSequence<Throwable>(error) { it.cause }
+                    .any { it.message?.contains("performMeasureAndLayout called during measure layout") == true }
+                if (!harnessRace) throw error
+                false
+            }
         }
     }
 
@@ -591,6 +598,9 @@ class GenreLibraryPanelComposeTest {
         }
 
         val first = pairs.first()
+        rule.onNodeWithTag("genres_editorial")
+            .performScrollToNode(hasTestTag(editorialTileTag(first.leading.genre.title)))
+        rule.waitForIdle()
         assertChipBottomEnd(editorialTileTag(first.leading.genre.title),
             "genre_art_frame_${first.leading.genre.id}",
             "genre_counter_${first.leading.genre.id}", "editorial ${first.leading.genre.title}")
@@ -849,6 +859,9 @@ class GenreLibraryPanelComposeTest {
         }
         val firstPair = plan.filterIsInstance<EditorialRow.Pair>().firstOrNull()
         if (firstPair != null) {
+            rule.onNodeWithTag("genres_editorial")
+                .performScrollToNode(hasTestTag(editorialTileTag(firstPair.leading.genre.title)))
+            rule.waitForIdle()
             assertChipBottomEnd(
                 editorialTileTag(firstPair.leading.genre.title),
                 "genre_art_frame_${firstPair.leading.genre.id}",

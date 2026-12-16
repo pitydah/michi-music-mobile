@@ -55,11 +55,13 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Text
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.ProduceStateScope
+import androidx.compose.runtime.State
 import androidx.compose.runtime.key
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
@@ -85,8 +87,10 @@ import androidx.compose.ui.unit.dp
 import org.michimusic.core.models.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -129,14 +133,23 @@ internal fun MichiAtlasGenreScreen(
     val highContrast = LocalVisualPreferences.current.highContrast
     val originId = genre.id
     val originTitle = genre.title
-    var trail by key(originId, scopeIdentity, "atlas-route-v3") {
-        val saver = remember(originId, scopeIdentity) {
-            listSaver<ArrayList<String>, String>(
-                save = { atlasEncodeSavedTrail(scopeIdentity, originId, it) },
-                restore = { atlasRestoreSavedTrail(scopeIdentity, originId, it) },
-            )
-        }
-        rememberSaveable(stateSaver = saver) { mutableStateOf(arrayListOf(originId)) }
+    // Keep a single live dispatch fence even when a row callback was captured
+    // before recomposition. A changed scope, queue or route rejects the old tap.
+    // Declared before keyed producers so its effect cannot be relocated by their
+    // key changes during recomposition.
+    var dispatchAlive by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) {
+        dispatchAlive = true
+        onDispose { dispatchAlive = false }
+    }
+    val trailSaver = remember(originId, scopeIdentity) {
+        listSaver<ArrayList<String>, String>(
+            save = { atlasEncodeSavedTrail(scopeIdentity, originId, it) },
+            restore = { atlasRestoreSavedTrail(scopeIdentity, originId, it) },
+        )
+    }
+    var trail by rememberSaveable(originId, scopeIdentity, stateSaver = trailSaver) {
+        mutableStateOf(arrayListOf(originId))
     }
     val scopeGenreIndex = remember(scopeIdentity, scopedGenres) {
         AtlasScopedGenreIndex.build(scopedGenres)
@@ -157,7 +170,7 @@ internal fun MichiAtlasGenreScreen(
             onDispose { lease.close() }
         }
     }
-    val collectedEvidenceEpoch by activeKnowledgeProvider.changes.collectAsState()
+    val collectedEvidenceEpoch by activeKnowledgeProvider.changes.collectAsStateWithLifecycle()
     val evidenceEpoch = collectedEvidenceEpoch
     // K55: route and holder versions advance together. Old unbound state is
     // discarded once; new routes restore only after scope and evidence checks.
@@ -174,19 +187,18 @@ internal fun MichiAtlasGenreScreen(
     // K07: compute the potentially expensive collision index only once per scope.
     // Every visited cultural page shares the result. A new library starts as null:
     // no former owner's playback index can authorize a tap during computation.
-    val ambiguousIds by key(scopeIdentity, scopedGenres) {
-        produceState<Set<String>?>(null, scopeIdentity, scopedGenres) {
+    val ambiguousIds by keyedProduceState<Set<String>?>(null,
+        arrayOf(scopeIdentity, scopedGenres)) {
             value = withContext(Dispatchers.Default) {
                 val context = coroutineContext
                 atlasAmbiguousTrackIds(scopedGenres) { context.ensureActive() }
             }
-        }
     }
     // Saved IDs are only a navigation proposal, never proof of current authority.
     val proposedTrail = trail.toList()
-    val validatedTrail by key(originId, scopeIdentity, proposedTrail, atlasPresentGenreIds,
-        activeKnowledgeProvider, evidenceEpoch) {
-        produceState<List<String>?>(null) {
+    val validatedTrail by keyedProduceState<List<String>?>(null,
+        arrayOf(originId, scopeIdentity, proposedTrail, atlasPresentGenreIds,
+            activeKnowledgeProvider, evidenceEpoch)) {
             if (proposedTrail == listOf(originId)) {
                 value = proposedTrail
             } else if (!evidenceEpoch.updating) {
@@ -199,7 +211,6 @@ internal fun MichiAtlasGenreScreen(
                 catch (_: Exception) { listOf(originId) }
                 if (activeKnowledgeProvider.changes.value == evidenceEpoch) value = result
             }
-        }
     }
     val validated = validatedTrail
     LaunchedEffect(validated, proposedTrail, evidenceEpoch, activeKnowledgeProvider, scopeIdentity, originId) {
@@ -211,7 +222,8 @@ internal fun MichiAtlasGenreScreen(
     // No controls from a former route are exposed while validating a restored
     // path. The holder stays alive, preserving scroll of valid visited pages.
     if (proposedTrail != listOf(originId) && (validated != proposedTrail ||
-            evidenceEpoch.updating || activeKnowledgeProvider.changes.value != evidenceEpoch)) {
+            evidenceEpoch.updating ||
+            !atlasEvidenceEpochMatches(activeKnowledgeProvider, evidenceEpoch))) {
         var pendingAlive by remember(originId, scopeIdentity, proposedTrail, activeKnowledgeProvider, evidenceEpoch) {
             mutableStateOf(true)
         }
@@ -240,26 +252,23 @@ internal fun MichiAtlasGenreScreen(
     val isOrigin = currentId == originId
     val editorial = remember(currentId) { MichiAtlasEditorialCatalog.find(currentId) }
     val currentScopedGenre = scopeGenreIndex[currentId]
-    val snapshotResult by key(currentId, scopeIdentity, currentScopedGenre) {
-        produceState<AtlasGenreSnapshot?>(null) {
+    val snapshotResult by keyedProduceState<AtlasGenreSnapshot?>(null,
+        arrayOf(currentId, scopeIdentity, currentScopedGenre)) {
             value = withContext(Dispatchers.Default) {
                 val context = coroutineContext
                 currentScopedGenre?.let { atlasGenreSnapshot(it) { context.ensureActive() } }
             }
-        }
     }
     val currentSnapshot = snapshotResult
-    val knowledgeState by key(currentId, scopeIdentity, atlasPresentGenreIds,
-        activeKnowledgeProvider, evidenceEpoch) {
-        produceState<AtlasKnowledgeState?>(null, currentId, scopeIdentity,
-            atlasPresentGenreIds, activeKnowledgeProvider, evidenceEpoch) {
+    val knowledgeState by keyedProduceState<AtlasKnowledgeState?>(null,
+        arrayOf(currentId, scopeIdentity, atlasPresentGenreIds,
+            activeKnowledgeProvider, evidenceEpoch)) {
             val requestedEpoch = evidenceEpoch
             if (!requestedEpoch.updating) {
                 val result = MichiAtlasKnowledgeStore.loadOrCompose(knowledgeContext, scopeIdentity,
                     currentId, atlasPresentGenreIds, activeKnowledgeProvider, requestedEpoch)
                 if (activeKnowledgeProvider.changes.value == requestedEpoch) value = result
             }
-        }
     }
     val currentKnowledge = knowledgeState.takeIf {
         !evidenceEpoch.updating && activeKnowledgeProvider.changes.value == evidenceEpoch
@@ -267,18 +276,16 @@ internal fun MichiAtlasGenreScreen(
     val generatedKnowledge = (currentKnowledge as? AtlasKnowledgeState.Ready)?.evidence
         ?.takeIf { it.genreId == currentId && currentId in atlasPresentGenreIds }
     // Keep a distinct NOT-READY projection on every scope, page or permission change.
-    val playbackState by key(currentId, scopeIdentity, scopedGenres,
-        playableTrackIds, globallyBlockedTrackIds, ambiguousIds) {
-        produceState<AtlasPlaybackSnapshot?>(null, currentId, scopeIdentity,
-            scopedGenres, playableTrackIds, globallyBlockedTrackIds, ambiguousIds) {
-            val authorizedCollisions = ambiguousIds ?: return@produceState
+    val playbackState by keyedProduceState<AtlasPlaybackSnapshot?>(null,
+        arrayOf(currentId, scopeIdentity, scopedGenres,
+            playableTrackIds, globallyBlockedTrackIds, ambiguousIds)) {
+            val authorizedCollisions = ambiguousIds ?: return@keyedProduceState
             value = withContext(Dispatchers.Default) {
                 val context = coroutineContext
                 atlasBuildPlaybackSnapshot(currentId, scopedGenres,
                     playableTrackIds, globallyBlockedTrackIds, authorizedCollisions,
                     includeLegacyPreviews = false) { context.ensureActive() }
             }
-        }
     }
     // Kotlin cannot smart-cast a Compose delegated property. Capture a stable,
     // page-identity-checked snapshot before exposing any queue to the UI.
@@ -287,7 +294,7 @@ internal fun MichiAtlasGenreScreen(
     val playbackReady = readySnapshot != null
     // UI availability is a projection; dispatch still checks the live host callback.
     val localPlaybackAllowed = canPlayLocally() && (isOrigin ||
-        (!evidenceEpoch.updating && activeKnowledgeProvider.changes.value == evidenceEpoch))
+        (!evidenceEpoch.updating && atlasEvidenceEpochMatches(activeKnowledgeProvider, evidenceEpoch)))
     val activeTitle = currentScopedGenre?.title ?: editorial?.displayName ?: if (isOrigin) originTitle else currentId
     // Even the root must resolve uniquely in the active scope before it can
     // inherit library artwork. Ambiguous roots retain only documentary content.
@@ -302,28 +309,18 @@ internal fun MichiAtlasGenreScreen(
     }
     // K09: one explicit, provenance-bounded cross-genre queue prepared off-main.
     // A library/scope switch resets it to null; no old owner can be played.
-    val listeningRoute by key(currentId, scopeIdentity, scopedGenres,
-        playableTrackIds, globallyBlockedTrackIds, ambiguousIds, relations,
-        activeKnowledgeProvider, evidenceEpoch) {
-        produceState<AtlasListeningRoute?>(null, currentId, scopeIdentity,
-            scopedGenres, playableTrackIds, globallyBlockedTrackIds, ambiguousIds, relations,
-            activeKnowledgeProvider, evidenceEpoch) {
-            val verifiedCollisions = ambiguousIds ?: return@produceState
+    val listeningRoute by keyedProduceState<AtlasListeningRoute?>(null,
+        arrayOf(currentId, scopeIdentity, scopedGenres,
+            playableTrackIds, globallyBlockedTrackIds, ambiguousIds, relations,
+            activeKnowledgeProvider, evidenceEpoch)) {
+            val verifiedCollisions = ambiguousIds ?: return@keyedProduceState
             value = withContext(Dispatchers.Default) {
                 val context = coroutineContext
                 atlasBuildListeningRoute(currentId, scopeGenreIndex, playableTrackIds,
                     globallyBlockedTrackIds, verifiedCollisions, relations) { context.ensureActive() }
             }
-        }
     }
     val readyListeningRoute = listeningRoute?.takeIf { it.originGenreId == currentId }
-    // Keep a single live dispatch fence even when a row callback was captured
-    // before recomposition. A changed scope, queue or route rejects the old tap.
-    var dispatchAlive by remember { mutableStateOf(true) }
-    DisposableEffect(Unit) {
-        dispatchAlive = true
-        onDispose { dispatchAlive = false }
-    }
     // Distinct generation tokens are deliberately referential. Compose may
     // retain an equal data-class value in rememberUpdatedState; equality of
     // values is not proof that an old callback belongs to the current visit.
@@ -421,10 +418,10 @@ internal fun MichiAtlasGenreScreen(
         // Old filter/genre/scope results must never flash or be clickable while
         // a new bounded search page is being prepared on Dispatchers.Default.
         // A new query invalidates the entire projection; retained pages never start a new scan.
-        val indexedSongs by key(currentId, scopeIdentity, currentScopedGenre,
-            readySnapshot, availableOnly, songQuery) {
-            produceState<AtlasTrackQuery?>(null) {
-                val snapshot = readySnapshot ?: return@produceState
+        val indexedSongs by keyedProduceState<AtlasTrackQuery?>(null,
+            arrayOf(currentId, scopeIdentity, currentScopedGenre,
+                readySnapshot, availableOnly, songQuery)) {
+                val snapshot = readySnapshot ?: return@keyedProduceState
                 val query = songQuery
                 val filter = if (availableOnly) AtlasPreviewFilter.PLAYABLE_ONLY else AtlasPreviewFilter.ALL
                 if (query.isNotBlank()) delay(120)
@@ -434,15 +431,14 @@ internal fun MichiAtlasGenreScreen(
                         context.ensureActive()
                     }
                 }
-            }
         }
         val queryProjection = indexedSongs
         val indexedPage = remember(queryProjection, songPage) { queryProjection?.page(songPage) }
         // Rare pages beyond the retained prefix keep the original bounded scan.
         val overflowPage = if (queryProjection != null && indexedPage == null) {
-            key(queryProjection, songPage, readySnapshot) {
-                val result by produceState<AtlasTrackPage?>(null) {
-                    val snapshot = readySnapshot ?: return@produceState
+                val result by keyedProduceState<AtlasTrackPage?>(null,
+                    arrayOf(queryProjection, songPage, readySnapshot)) {
+                    val snapshot = readySnapshot ?: return@keyedProduceState
                     val query = songQuery
                     val page = songPage
                     val filter = if (availableOnly) AtlasPreviewFilter.PLAYABLE_ONLY else AtlasPreviewFilter.ALL
@@ -454,7 +450,6 @@ internal fun MichiAtlasGenreScreen(
                     }
                 }
                 result
-            }
         } else null
         val songResults = indexedPage ?: overflowPage
         // Restored page may no longer exist after tracks were removed.
@@ -497,13 +492,12 @@ internal fun MichiAtlasGenreScreen(
         }
         val selectedTargetId = selectedRelation?.toGenreId
         // Read only the selected destination, without generating or saving its card.
-        val targetEvidence by key(selectedTargetId, scopeIdentity, atlasPresentGenreIds,
-            activeKnowledgeProvider, evidenceEpoch) {
-            produceState<AtlasKnowledgeEvidence?>(null, selectedTargetId, scopeIdentity,
-                atlasPresentGenreIds, activeKnowledgeProvider, evidenceEpoch) {
-                val id = selectedTargetId ?: return@produceState
+        val targetEvidence by keyedProduceState<AtlasKnowledgeEvidence?>(null,
+            arrayOf(selectedTargetId, scopeIdentity, atlasPresentGenreIds,
+                activeKnowledgeProvider, evidenceEpoch)) {
+                val id = selectedTargetId ?: return@keyedProduceState
                 if (id !in atlasPresentGenreIds || evidenceEpoch.updating ||
-                    MichiAtlasEditorialCatalog.find(id) != null) return@produceState
+                    MichiAtlasEditorialCatalog.find(id) != null) return@keyedProduceState
                 val candidate = try {
                     withContext(Dispatchers.IO) {
                         activeKnowledgeProvider.findApprovedEvidence(id)?.let { atlasKnowledgeSnapshot(id, it) }
@@ -511,7 +505,6 @@ internal fun MichiAtlasGenreScreen(
                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (_: Exception) { null }
                 if (activeKnowledgeProvider.changes.value == evidenceEpoch && candidate != null) value = candidate
-            }
         }
         val targetReady = targetEvidence?.takeIf {
             !evidenceEpoch.updating && activeKnowledgeProvider.changes.value == evidenceEpoch
@@ -520,19 +513,19 @@ internal fun MichiAtlasGenreScreen(
             selectedTargetId?.let { id -> atlasEvidencePage(id,
                 scopeGenreIndex[id]?.title ?: id, targetReady) }
         }
-        val comparisonResult by key(currentId, selectedRelation, comparedRelationId,
-            scopeIdentity, scopedGenres, generatedKnowledge, targetReady, activeKnowledgeProvider, evidenceEpoch) {
-            produceState<AtlasDocumentedComparison?>(null) {
+        val comparisonResult by keyedProduceState<AtlasDocumentedComparison?>(null,
+            arrayOf(currentId, selectedRelation, comparedRelationId,
+                scopeIdentity, scopedGenres, generatedKnowledge, targetReady,
+                activeKnowledgeProvider, evidenceEpoch)) {
                 if (evidenceEpoch.updating || activeKnowledgeProvider.changes.value != evidenceEpoch)
-                    return@produceState
-                val edge = selectedRelation ?: return@produceState
-                if (comparedRelationId != atlasRelationSelectionKey(edge)) return@produceState
+                    return@keyedProduceState
+                val edge = selectedRelation ?: return@keyedProduceState
+                if (comparedRelationId != atlasRelationSelectionKey(edge)) return@keyedProduceState
                 val result = withContext(Dispatchers.Default) {
                     val context = coroutineContext
                     atlasDocumentedComparison(currentId, edge, scopeGenreIndex, generatedKnowledge, targetReady) { context.ensureActive() }
                 }
                 if (activeKnowledgeProvider.changes.value == evidenceEpoch) value = result
-            }
         }
         val relationGeneration = remember(pageGeneration, selectedRelation, comparedRelationId,
             targetReady, localRelationsOnly, relationViewGraph) { Any() }
@@ -1228,13 +1221,12 @@ internal fun MichiAtlasGenreScreen(
                 if (knowledgeProvider == null) {
                     // Diagnostic is loaded only while this section is composed;
                     // the visible result is fenced by provider and epoch.
-                    val editorialStatus by key(activeKnowledgeProvider, evidenceEpoch) {
-                        produceState<AtlasEditorialStatus?>(null) {
+                    val editorialStatus by keyedProduceState<AtlasEditorialStatus?>(null,
+                        arrayOf(activeKnowledgeProvider, evidenceEpoch)) {
                             if (!evidenceEpoch.updating) {
                                 val result = MichiAtlasEvidenceStore.inspect(knowledgeContext, effectiveImportVerifier)
                                 if (activeKnowledgeProvider.changes.value == evidenceEpoch) value = result
                             }
-                        }
                     }
                     val status = editorialStatus.takeIf { evidenceContextIsCurrent() }
                     Text(status?.let(::atlasEditorialStatusText) ?: "Comprobando conocimiento documental…",
@@ -1336,6 +1328,42 @@ internal fun MichiAtlasGenreScreen(
         } // bounded reading column
         } // AeroScreen
     }
+}
+
+private fun atlasEvidenceEpochMatches(
+    provider: AtlasKnowledgeEvidenceProvider,
+    expected: AtlasEvidenceEpoch,
+): Boolean = provider.changes.value == expected
+
+private class KeyedProduceStateScope<T>(
+    private val state: MutableState<T>,
+    override val coroutineContext: CoroutineContext,
+) : ProduceStateScope<T>, MutableState<T> by state {
+    override suspend fun awaitDispose(onDispose: () -> Unit): Nothing {
+        try {
+            awaitCancellation()
+        } finally {
+            onDispose()
+        }
+    }
+}
+
+/**
+ * Equivalent to `key(*keys) { produceState(...) }` without a movable key group.
+ * A changed key synchronously resets the state to [initialValue] and cancels
+ * the previous producer, avoiding stale scope projections and slot drift.
+ */
+@Composable
+private fun <T> keyedProduceState(
+    initialValue: T,
+    keys: Array<Any?>,
+    producer: suspend ProduceStateScope<T>.() -> Unit,
+): State<T> {
+    val state = remember(*keys) { mutableStateOf(initialValue) }
+    LaunchedEffect(*keys) {
+        KeyedProduceStateScope(state, coroutineContext).producer()
+    }
+    return state
 }
 
 @Composable

@@ -34,7 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,7 +81,7 @@ private fun MichiAtlasImportDialogSession(verifier: AtlasEvidenceImportVerifier,
     val context = LocalContext.current.applicationContext
     val importer = remember(context, verifier) { MichiAtlasEvidenceImporter(context, verifier) }
     val scope = rememberCoroutineScope()
-    val epoch by MichiAtlasEvidenceStore.changes.collectAsState()
+    val epoch by MichiAtlasEvidenceStore.changes.collectAsStateWithLifecycle()
     var state by remember { mutableStateOf<AtlasImportUiState>(AtlasImportUiState.Idle()) }
     var consent by remember { mutableStateOf(false) }
     // A close is terminal for this dialog composition, even if its parent has

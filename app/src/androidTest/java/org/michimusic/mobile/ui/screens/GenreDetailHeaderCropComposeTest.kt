@@ -159,22 +159,42 @@ class GenreDetailHeaderCropComposeTest {
      * the value stays near the obsidian surface; an unguarded crop shows the
      * poster's baked subtitle or frame and reports a bright value.
      */
-    private fun brightestGuardPixel(header: Bitmap, guardPx: Int): Float {
+    private fun brightestGuardPixel(
+        header: Bitmap,
+        guardPx: Int,
+        excluded: List<Rect> = emptyList(),
+    ): Float {
         if (guardPx <= 3) return 0f
         val x0 = (header.width * 0.55f).toInt()
         val y1 = (guardPx - 2).coerceAtMost(header.height - 1)
         var brightest = 0f
+        var sampled = 0
         var y = 1
         while (y <= y1) {
             var x = x0
             while (x < header.width) {
-                brightest = maxOf(brightest, luminance(header, x, y))
+                val covered = excluded.any { rect ->
+                    x >= rect.left - 2f && x <= rect.right + 2f &&
+                        y >= rect.top - 2f && y <= rect.bottom + 2f
+                }
+                if (!covered) {
+                    brightest = maxOf(brightest, luminance(header, x, y))
+                    sampled++
+                }
                 x += 3
             }
             y += 2
         }
+        assertTrue("guard sample must inspect matte pixels outside header controls", sampled > 0)
         return brightest
     }
+
+    private fun relativeBounds(target: Rect, container: Rect): Rect = Rect(
+        target.left - container.left,
+        target.top - container.top,
+        target.right - container.left,
+        target.bottom - container.top,
+    )
 
     private fun publish(target: File, remoteName: String) {
         val descriptor = InstrumentationRegistry.getInstrumentation().uiAutomation
@@ -215,7 +235,19 @@ class GenreDetailHeaderCropComposeTest {
         val expectedGuardDp = editorialTitleGuardDp(popRatio, bandWidthDp, bandHeightDp)
         val label = "panel=${width}dp f=$fontScaleLabel"
         val screenshot = capture("editorial-pop-${width}dp-f$fontScaleLabel")
-        val brightest = brightestGuardPixel(screenshot, pxOf(expectedGuardDp).toInt())
+        val excludedControls = buildList {
+            rule.onAllNodesWithTag("michi_atlas_open_pop", useUnmergedTree = true)
+                .fetchSemanticsNodes().firstOrNull()?.let {
+                    add(relativeBounds(it.boundsInRoot, header))
+                }
+            rule.onAllNodes(androidx.compose.ui.test.hasContentDescription("Volver a géneros"),
+                useUnmergedTree = true).fetchSemanticsNodes().firstOrNull()?.let {
+                add(relativeBounds(it.boundsInRoot, header))
+            }
+        }
+        val brightest = brightestGuardPixel(
+            screenshot, pxOf(expectedGuardDp).toInt(), excludedControls,
+        )
         val matte = if (exists("genre_detail_header_title_matte")) {
             bounds("genre_detail_header_title_matte", unmergedTree = true)
         } else {

@@ -26,7 +26,7 @@ class VerifiedArtistIdentityPresentationTest {
                     libraryId = libraryId,
                     albumId = "album-$album",
                     literalCredit = credit,
-                    trackIdentity = "track-$album-$track",
+                    trackIdentity = "track-$credit-$album-$track",
                 )
             }
         }
@@ -42,10 +42,10 @@ class VerifiedArtistIdentityPresentationTest {
         )
 
         assertEquals("one artist", 1, plan.entries.size)
-        // Both spellings share album ids in this fixture, so the union stays at three albums
-        // and the six track identities per album collapse to three distinct ones.
+        // Both spellings share album ids in this fixture but each occurrence carries a distinct
+        // track identity (D35 rejects duplicate track evidence for an identity merge).
         assertEquals(3, plan.entries.single().albumIds.size)
-        assertEquals(30, plan.entries.single().trackCount)
+        assertEquals(60, plan.entries.single().trackCount)
         assertEquals(setOf("A-ha", "a-ha"), plan.entries.single().mergedCredits.toSet())
         assertEquals(verified, plan.entries.single().mbid)
         assertTrue("no variant hint survives a verified merge", plan.variantHints.isEmpty())
