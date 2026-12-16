@@ -164,3 +164,16 @@ sci-r3-touch02-concurrency	kotlin-concurrency-and-flow	LOADED	opencode-session:s
 sci-r3-touch02-ui-state	compose-state-and-effects	LOADED	opencode-session:ses_d8d359c64ffeb5mhspcxvGF5aB
 sci-r3-touch02-ui-test	compose-ui-testing-patterns	LOADED	opencode-session:ses_d8d359c64ffeb5mhspcxvGF5aB
 sci-r3-touch02-gradle	gradle-run	LOADED	opencode-log:/tmp/gradle-run/410062896c6bcc804a1defab7ac605ba
+# AERO-NP-01 R2 (2026-12-15): Now Playing Aero Dynamic Mesh correction.
+aero-np01-bootstrap	using-chrisbanes-skills	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+aero-np01-plan	to-plan	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+aero-np01-implement	deliver-spec	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+aero-np01-concurrency	kotlin-concurrency-and-flow	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+aero-np01-api	kotlin-api-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+aero-np01-ui-state	compose-state-and-effects	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+aero-np01-ui-component	compose-component-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+aero-np01-ui-test	compose-ui-testing-patterns	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+aero-np01-gradle	gradle-run	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+aero-np01-animations	compose-animations	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+aero-np01-performance	compose-performance	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+aero-np01-benchmark	android-benchmark-comparison	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
