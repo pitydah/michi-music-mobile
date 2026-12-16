@@ -21,7 +21,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.down
@@ -53,9 +56,11 @@ import org.michimusic.mobile.playback.PlaybackSessionState
 import org.michimusic.mobile.playback.UI9TransportAction
 import org.michimusic.mobile.playback.UI9TransportOrigin
 import org.michimusic.mobile.playback.UI9VisualNoticeEvent
+import org.michimusic.mobile.playback.UI9TransportTarget
 import org.michimusic.mobile.playback.resolvePlaybackPresentation
 import org.michimusic.mobile.playback.ui9BuildPlaybackCapture
 import org.michimusic.mobile.playback.ui9EmptyPlaybackNotice
+import org.michimusic.mobile.playback.ui9TransportTarget
 import org.michimusic.mobile.ui.components.LocalMpxRecompositionProbe
 import org.michimusic.player.AudioController
 import org.michimusic.player.PlaybackStatus
@@ -72,7 +77,21 @@ class MiniPlayerChromeHostTest {
 
     private val track = Track("track-1", "Host Track", "Host Artist", duration = 200_000L)
 
-    private data class Calls(val dispatches: MutableList<Pair<UI9TransportAction, UI9TransportOrigin>> = mutableListOf())
+    private class HarnessEpoch(var value: Long)
+
+    private data class Attempt(
+        val action: UI9TransportAction,
+        val origin: UI9TransportOrigin,
+        val target: UI9TransportTarget?,
+        val displayedPlaying: Boolean?,
+    )
+
+    private data class Calls(
+        val dispatches: MutableList<Pair<UI9TransportAction, UI9TransportOrigin>> = mutableListOf(),
+        val attempts: MutableList<Attempt> = mutableListOf(),
+        val targets: MutableList<UI9TransportTarget?> = mutableListOf(),
+        val displayedPlaying: MutableList<Boolean?> = mutableListOf(),
+    )
 
     private class Harness(
         val manager: PlaybackSessionManager,
@@ -84,6 +103,7 @@ class MiniPlayerChromeHostTest {
         val calls: Calls,
         val captures: () -> Int,
         val resetCaptures: () -> Unit,
+        val epochBox: HarnessEpoch,
     )
 
     private fun harness(): Harness {
@@ -108,38 +128,49 @@ class MiniPlayerChromeHostTest {
         val selectionFlow = MutableStateFlow(false)
         val notices = MutableSharedFlow<UI9VisualNoticeEvent>(extraBufferCapacity = 16)
         val invalidations = MutableStateFlow(0L)
-        var epoch = 1L
         val calls = Calls()
         var captureCount = 0
         val manager = mockk<PlaybackSessionManager>(relaxed = true)
         every { manager.sessionState } returns sessionFlow
         every { manager.presentationInvalidation } returns invalidations
         every { manager.ui9VisualNotice } returns notices
-        every { manager.currentSessionEpoch } answers { epoch }
+        val controller = mockk<AudioController>(relaxed = true)
+        every { controller.state } returns localFlow
+        every { controller.selectionPending } returns selectionFlow
+        val epochBox = HarnessEpoch(1L)
+        every { manager.currentSessionEpoch } answers { epochBox.value }
         every { manager.ui9CapturePlaybackPresentation() } answers {
             captureCount++
             val state = sessionFlow.value
             val local = localFlow.value
             val pending = selectionFlow.value
-            val presentation = resolvePlaybackPresentation(state, local, pending, epoch)
+            val presentation = resolvePlaybackPresentation(state, local, pending, epochBox.value)
             val empty = ui9EmptyPlaybackNotice(presentation.hasActiveTrack, presentation.isRemoteActive, pending,
                 (local.playbackStatus as? PlaybackStatus.Error)?.message)
-            ui9BuildPlaybackCapture(epoch, state, presentation, emptyNotice = empty)
+            ui9BuildPlaybackCapture(epochBox.value, state, presentation, emptyNotice = empty)
         }
         every { manager.currentTransportPresentation() } answers {
-            resolvePlaybackPresentation(sessionFlow.value, localFlow.value, selectionFlow.value, epoch)
+            resolvePlaybackPresentation(sessionFlow.value, localFlow.value, selectionFlow.value, epochBox.value)
         }
+        val epochSetter = { value: Long -> epochBox.value = value }
         every { manager.dispatchTransportIfCurrent(any(), any(), any(), any()) } answers {
+            val target = arg<UI9TransportTarget?>(0)
             val action = arg<UI9TransportAction>(1)
+            val displayed = arg<Boolean?>(2)
             val origin = arg<UI9TransportOrigin>(3)
-            calls.dispatches += action to origin
-            true
+            calls.attempts += Attempt(action, origin, target, displayed)
+            val live = resolvePlaybackPresentation(sessionFlow.value, localFlow.value, selectionFlow.value, epochBox.value)
+            val allowed = target != null && target == ui9TransportTarget(epochBox.value, live) &&
+                (if (action == UI9TransportAction.PLAY_PAUSE) displayed == live.isPlaying else true)
+            if (allowed) {
+                calls.dispatches += action to origin
+                calls.targets += target
+                calls.displayedPlaying += displayed
+            }
+            allowed
         }
-        val controller = mockk<AudioController>(relaxed = true)
-        every { controller.state } returns localFlow
-        every { controller.selectionPending } returns selectionFlow
         return Harness(manager, controller, sessionFlow, localFlow, selectionFlow, notices, calls,
-            { captureCount }, { captureCount = 0 })
+            { captureCount }, { captureCount = 0 }, epochBox)
     }
 
     private class FakeLifecycleOwner : LifecycleOwner {
@@ -489,6 +520,153 @@ class MiniPlayerChromeHostTest {
             compose.onNodeWithTag("mini_player_bar").assertIsDisplayed()
         }
         assertEquals(emptyList<Pair<UI9TransportAction, UI9TransportOrigin>>(), h.calls.dispatches)
+    }
+
+
+    @Test fun staleTransportContactNeverRetargetsWhenTrackChangesBeforeRecomposition() {
+        val h = harness()
+        lateinit var nav: NavHostController
+        compose.setContent {
+            CompositionLocalProvider(LocalMpxRecompositionProbe provides null) {
+                Host(h, { nav = it }, {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_next").performTouchInput { down(center) }
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle {
+                val b = track.copy(id = "track-2", title = "New Track", artist = "New Artist")
+                h.sessionFlow.value = h.sessionFlow.value.copy(currentTrack = b, queue = listOf(b), queueIndex = 0)
+                h.localFlow.value = h.localFlow.value.copy(
+                    currentTrack = b, queue = listOf(b), queueIndex = 0,
+                    queueEntries = listOf(org.michimusic.core.models.QueueEntry(entryId = "entry-2", track = b)),
+                )
+            }
+            // Release the contact from A before the new composition becomes interactive.
+            compose.onRoot().performTouchInput { up() }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(emptyList<Pair<UI9TransportAction, UI9TransportOrigin>>(), h.calls.dispatches)
+            // Any attempted dispatch must still reference the originally displayed A,
+            // never the newly published B identity.
+            assertTrue(h.calls.attempts.all { it.target != null })
+            assertTrue(h.calls.attempts.none { it.target?.occurrence == "entry-2" })
+        }
+    }
+
+    @Test fun epochChangeAndReturnToSameTrackRejectsOldContact() {
+        val h = harness()
+        compose.setContent {
+            CompositionLocalProvider(LocalMpxRecompositionProbe provides null) {
+                Host(h, {}, {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_next").performTouchInput { down(center) }
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { h.epochBox.value = 2L }
+            compose.onRoot().performTouchInput { up() }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(emptyList<Pair<UI9TransportAction, UI9TransportOrigin>>(), h.calls.dispatches)
+            assertTrue(h.calls.attempts.all { it.target?.epoch == 1L })
+        }
+    }
+
+    @Test fun positionOnlyTickKeepsTransportContactAlive() {
+        val h = harness()
+        compose.setContent {
+            CompositionLocalProvider(LocalMpxRecompositionProbe provides null) {
+                Host(h, {}, {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_next").performTouchInput { down(center) }
+        compose.runOnIdle { h.localFlow.value = h.localFlow.value.copy(position = 55_000L) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_next").performTouchInput { up() }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(
+                listOf(UI9TransportAction.NEXT to UI9TransportOrigin.MINI_PLAYER),
+                h.calls.dispatches,
+            )
+            assertEquals(1, h.calls.attempts.size)
+            assertEquals(1L, h.calls.attempts.single().target?.epoch)
+        }
+    }
+
+    @Test fun playPauseContactIsCancelledWhenDisplayedPlayingChanges() {
+        val h = harness()
+        compose.setContent {
+            CompositionLocalProvider(LocalMpxRecompositionProbe provides null) {
+                Host(h, {}, {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_play_pause").performTouchInput { down(center) }
+        compose.runOnIdle {
+            h.localFlow.value = h.localFlow.value.copy(isPlaying = false)
+            h.sessionFlow.value = h.sessionFlow.value.copy(isPlaying = false)
+        }
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput { up() }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(emptyList<Pair<UI9TransportAction, UI9TransportOrigin>>(), h.calls.dispatches)
+            assertTrue(h.calls.attempts.isEmpty())
+        }
+    }
+
+    @Test fun semanticAndKeyboardActivationStillDispatchesThroughTheGuard() {
+        val h = harness()
+        compose.setContent {
+            CompositionLocalProvider(LocalMpxRecompositionProbe provides null) {
+                Host(h, {}, {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_next").performSemanticsAction(SemanticsActions.OnClick) { it() }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(
+                listOf(UI9TransportAction.NEXT to UI9TransportOrigin.MINI_PLAYER),
+                h.calls.dispatches,
+            )
+        }
+    }
+
+    @Test fun recoveryAfterStopUsesFreshTargetAndOneDispatch() {
+        val h = harness()
+        val fake = FakeLifecycleOwner()
+        compose.runOnIdle { fake.registry.currentState = Lifecycle.State.RESUMED }
+        compose.setContent {
+            CompositionLocalProvider(LocalMpxRecompositionProbe provides null) {
+                Host(h, {}, {}, chromeLifecycleOwner = fake)
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { fake.registry.currentState = Lifecycle.State.CREATED }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_bar").assertDoesNotExist()
+        compose.runOnIdle { fake.registry.currentState = Lifecycle.State.RESUMED }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_next").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(
+                listOf(UI9TransportAction.NEXT to UI9TransportOrigin.MINI_PLAYER),
+                h.calls.dispatches,
+            )
+        }
     }
 
 }

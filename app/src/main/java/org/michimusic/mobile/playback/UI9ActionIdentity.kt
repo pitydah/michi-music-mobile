@@ -14,6 +14,24 @@ internal data class UI9ActionFileEvidence(val identity: UI9ActionIdentity, val s
 internal fun ui9ActionFileEvidence(track: Track) =
     UI9ActionFileEvidence(ui9ActionIdentity(track), track.size, track.contentHash, track.playbackCatalogRevision)
 
+/** Content identity evidence for one playback occurrence; never includes display metadata. */
+internal fun ui9ContentEvidenceKey(identity: UI9ActionIdentity, size: Long, digest: String,
+                                   indexRevision: Long?): String =
+    listOf(identity.stableKey(), size.toString(), digest, indexRevision?.toString().orEmpty())
+        .joinToString("\u001f")
+
+internal fun ui9TrackContentKey(track: Track?): String {
+    val evidence = track?.let(::ui9ActionFileEvidence) ?: return ""
+    return ui9ContentEvidenceKey(evidence.identity, evidence.size, evidence.digest, evidence.indexRevision)
+}
+
+internal fun UI9TransportTarget.contentKey(): String {
+    val evidence = fileEvidence
+    return if (evidence != null) {
+        ui9ContentEvidenceKey(evidence.identity, evidence.size, evidence.digest, evidence.indexRevision)
+    } else identity.stableKey()
+}
+
 /** Reject ID collisions before a canonical collection's deduplication can hide them. */
 internal fun ui9ExactActionTrack(raw: List<Track>, eligible: List<Track>, selected: Track): Track? {
     val identity = ui9ActionIdentity(selected)

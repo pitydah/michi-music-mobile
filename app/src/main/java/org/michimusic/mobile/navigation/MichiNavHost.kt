@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
@@ -130,6 +131,9 @@ fun MichiNavHost(
     onboardingSnapshot: OnboardingSnapshot? = null,
 ) {
     val navController = rememberNavController()
+    org.michimusic.mobile.ui.components.LocalMpxRecompositionProbe.current?.let { probe ->
+        SideEffect { probe("host") }
+    }
     // These are real destinations from the current navigation graph, never
     // arbitrary strings or invented pairing/audio actions.
     LaunchedEffect(onboardingDestination, completionRequestId) {
@@ -655,8 +659,13 @@ fun MichiNavHost(
                                 onVisualNotice = { event ->
                                     val current = sessionManager.currentTransportPresentation()
                                     val operationalKind = current.operationalState.kind
-                                    val eligible = event.epoch == sessionManager.currentSessionEpoch &&
-                                        event.endpointId == current.endpoint.id &&
+                                    val activeKey = current.operationalState.eventKey
+                                    val epoch = sessionManager.currentSessionEpoch
+                                    val endpointId = current.endpoint.id
+                                    val eligible = event.epoch == epoch &&
+                                        event.sessionOwner == epoch &&
+                                        event.endpointId == endpointId &&
+                                        activeKey != null && event.eventKey == activeKey &&
                                         operationalKind in setOf(
                                             org.michimusic.mobile.playback.UI9OperationalKind.COMMAND_UNKNOWN,
                                             org.michimusic.mobile.playback.UI9OperationalKind.COMMAND_REJECTED,
@@ -668,7 +677,13 @@ fun MichiNavHost(
                                         eligible = eligible && originEntry != null,
                                         channelAvailable = miniPlayerVisible && pendingConfirmation == null &&
                                             !mpxRouteHasCompetingSnackbarHost(currentRoute),
+                                        activeKey = activeKey,
+                                        sessionOwner = epoch,
+                                        endpointId = endpointId,
                                     )
+                                },
+                                onActiveNoticeKey = { activeKey ->
+                                    noticeController.reconcile(activeKey)
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                             )

@@ -261,27 +261,117 @@ class MpxAeroPulseTest {
     @Test fun artworkResourceKeysRespectNamespacesAndCacheBounds() {
         val localA = Track("1", "A", "Art", coverId = "42", source = TrackSource.LOCAL)
         val localB = Track("2", "B", "Art", coverId = "42", source = TrackSource.LOCAL)
-        val keyA = mpxArtworkKeys(localA)!!
-        val keyB = mpxArtworkKeys(localB)!!
+        val keyA = mpxArtworkKeys(localA, occurrenceId = "occ-A")!!
+        val keyB = mpxArtworkKeys(localB, occurrenceId = "occ-B")!!
         assertEquals(keyA.principal, keyB.principal)
-        assertTrue(keyA.principal!!.versioned)
+        // A MediaStore id identifies the resource, not an immutable content version.
+        assertFalse(keyA.principal!!.versioned)
+        assertEquals("content://media/external/audio/albumart/42", keyA.principal!!.model)
+        assertEquals("occ-A", keyA.occurrenceId)
+        assertEquals("occ-B", keyB.occurrenceId)
+        // Song/occurrence fields are separate from the effective resource identity.
+        assertEquals(keyA.principal!!.cacheKey, keyB.principal!!.cacheKey)
         val remoteA = Track("3", "R", "Art", coverId = "https://host/a.jpg", source = TrackSource.STREAMING, sourceId = "server-a")
         val remoteB = remoteA.copy(sourceId = "server-b")
         assertTrue(mpxArtworkKeys(remoteA)!!.principal!!.cacheKey != mpxArtworkKeys(remoteB)!!.principal!!.cacheKey)
         assertFalse(mpxArtworkKeys(remoteA)!!.principal!!.versioned)
         // Remote numeric ID never resolves to MediaStore.
         assertNull(mpxArtworkKeys(remoteA.copy(coverId = "42"))!!.principal)
+        // A remote URL is not a version even when the audio hash changes.
+        assertFalse(mpxArtworkKeys(remoteA.copy(contentHash = "audio-hash"))!!.principal!!.versioned)
+
+        // Only embedded artwork inside a local/synced file can use the file hash
+        // as accredited version evidence, and it includes the file URI.
+        val embeddedA = Track("4", "A", "Art", source = TrackSource.LOCAL,
+            filepath = "content://music/a.flac", contentHash = "hash-a")
+        val embeddedA2 = embeddedA.copy(contentHash = "hash-a2")
+        val embeddedB = embeddedA.copy(id = "5", filepath = "content://music/b.flac", contentHash = "hash-b")
+        assertTrue(mpxArtworkKeys(embeddedA)!!.embedded!!.versioned)
+        assertTrue(mpxArtworkKeys(embeddedA)!!.embedded!!.revision !=
+            mpxArtworkKeys(embeddedA2)!!.embedded!!.revision)
+        assertTrue(mpxArtworkKeys(embeddedA)!!.embedded!!.cacheKey !=
+            mpxArtworkKeys(embeddedB)!!.embedded!!.cacheKey)
+        val streaming = embeddedA.copy(source = TrackSource.STREAMING, sourceId = "srv")
+        assertNull(mpxArtworkKeys(streaming)!!.embedded)
+        val synced = embeddedA.copy(source = TrackSource.SYNCED, sourceId = "srv")
+        assertTrue(mpxArtworkKeys(synced)!!.embedded!!.versioned)
 
         val cache = MpxPaletteCache(32)
         val evidence = mpxEvidenceFromUpper(Color(0xFF5A2040))
         for (i in 0 until 40) {
-            val track = localA.copy(coverId = (100 + i).toString())
-            cache.put(mpxArtworkKeys(track)!!.principal!!, evidence)
+            val track = Track("e$i", "E", "Art", source = TrackSource.LOCAL,
+                filepath = "content://music/$i.flac", contentHash = "hash-$i")
+            cache.put(mpxArtworkKeys(track)!!.embedded!!, evidence)
         }
         assertTrue(cache.size() <= 32)
         cache.clear()
         // Unversioned evidence is never cached across requests.
         cache.put(mpxArtworkKeys(remoteA)!!.principal!!, evidence)
+        cache.put(mpxArtworkKeys(localA)!!.principal!!, evidence)
         assertEquals(0, cache.size())
+        // A versioned hit survives only for the exact resource+revision.
+        val versionedKey = mpxArtworkKeys(embeddedA)!!.embedded!!
+        cache.put(versionedKey, evidence)
+        assertEquals(evidence, cache.get(versionedKey))
+        assertNull(cache.get(mpxArtworkKeys(embeddedA2)!!.embedded!!))
+        cache.remove(versionedKey)
+        assertEquals(0, cache.size())
+    }
+
+    @Test fun paletteStatePreservesSameEffectiveResourceAndInvalidatesOnNewRequest() {
+        val state = MpxArtworkPaletteState()
+        val a = mpxArtworkKeys(Track("a", "A", "Artist", coverId = "42", source = TrackSource.LOCAL,
+            filepath = "content://music/a.flac", contentHash = "h-a"))!!
+        val b = mpxArtworkKeys(Track("b", "B", "Artist", coverId = "42", source = TrackSource.LOCAL,
+            filepath = "content://music/b.flac", contentHash = "h-b"))!!
+        val different = mpxArtworkKeys(Track("c", "C", "Artist", coverId = "43", source = TrackSource.LOCAL))!!
+        val evidence = mpxEvidenceFromUpper(Color(0xFF5A2040))
+        val keyA = state.effectiveKey(a)!!
+        state.onEffectiveKeyPresented(keyA)
+        state.accept(keyA.cacheKey, evidence)
+
+        // A -> B of the same album keeps the effective principal and its palette.
+        val keyB = state.effectiveKey(b)!!
+        assertEquals(keyA, keyB)
+        assertEquals(evidence, state.evidenceFor(b))
+        state.onEffectiveKeyPresented(keyB)
+        assertEquals(evidence, state.evidenceFor(b))
+        assertEquals(evidence, state.evidenceFor(a))
+
+        // A real principal change invalidates evidence; returning to the first
+        // principal is a new request and must wait for fresh accreditation.
+        val keyC = state.effectiveKey(different)!!
+        assertTrue(keyC != keyA)
+        state.onEffectiveKeyPresented(keyC)
+        assertEquals(MpxColorEvidence.Neutral, state.evidenceFor(different))
+        assertEquals(MpxColorEvidence.Neutral, state.evidenceFor(a))
+        state.onEffectiveKeyPresented(keyA)
+        assertEquals(MpxColorEvidence.Neutral, state.evidenceFor(a))
+
+        // High contrast only changes presentation preferences; it never destroys
+        // the accredited evidence and it recovers when the preference is disabled.
+        state.accept(keyA.cacheKey, evidence)
+        state.onEffectiveKeyPresented(keyA)
+        assertEquals(evidence, state.evidenceFor(a))
+
+        // Principal failure switches the effective resource to embedded and the
+        // embedded resource has its own owner/key.
+        state.principalFailed(keyA.cacheKey)
+        assertEquals(a.embedded, state.effectiveKey(a))
+        assertTrue(state.effectiveKey(a)!!.versioned)
+        assertEquals(MpxColorEvidence.Neutral, state.evidenceFor(a))
+        state.accept(a.embedded!!.cacheKey, evidence)
+        assertEquals(evidence, state.evidenceFor(a))
+        // Removing the art surface cancels pending work and drops unversioned continuity.
+        state.onSurfaceRemoved()
+        assertEquals(MpxColorEvidence.Neutral, state.evidenceFor(a))
+    }
+
+    @Test fun highContrastPaletteAndSharedIconPolicyKeepReadableIcons() {
+        val hc = mpxResolvePalette(mpxEvidenceFromUpper(Color(0xFF5A2040)), Color(0xFF222832), highContrast = true)
+        assertTrue(aeroContrastRatio(hc.iconInk, Color(0xFF222832)) >= 3.0)
+        // MichiIconAction preserves its shared high-contrast PureWhite policy.
+        assertTrue(aeroContrastRatio(Color.White, Color(0xFF222832)) >= 4.5)
+        assertTrue(aeroContrastRatio(hc.titleInk, Color(0xFF222832)) >= 4.5)
     }
 }

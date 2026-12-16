@@ -13,8 +13,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AccessTime
@@ -82,9 +82,10 @@ import org.michimusic.mobile.playback.UI9OperationalKind
 import org.michimusic.mobile.playback.UI9OperationalState
 import org.michimusic.mobile.playback.UI9PlaybackCapture
 import org.michimusic.mobile.playback.UI9TransportAction
-import org.michimusic.mobile.playback.UI9TransportTarget
 import org.michimusic.mobile.playback.UI9TransportOrigin
+import org.michimusic.mobile.playback.UI9TransportTarget
 import org.michimusic.mobile.playback.ui9MiniPlayerIdentityKey
+import org.michimusic.mobile.playback.ui9TransportCapabilities
 import org.michimusic.mobile.playback.ui9TransportTarget
 import org.michimusic.mobile.ui.components.premium.MichiIconAction
 import org.michimusic.mobile.ui.motion.AeroArtworkPaletteLoader
@@ -100,82 +101,105 @@ import org.michimusic.player.AudioController
 import kotlin.math.ceil
 
 /**
- * Stable MPX projection: metadata/flags/endpoint/operational state only.
- * Position and duration are intentionally absent so a 250 ms tick never
- * recomposes the host, dock, metadata or artwork.
+ * Stable MPX projection: visible metadata/flags/endpoint/operational state and
+ * the accredited transport target. Position and duration are intentionally
+ * absent so a 250 ms tick never recomposes the host, dock, metadata or artwork.
  */
 internal data class MiniPlayerStableModel(
     val track: Track?,
     val isPlaying: Boolean,
     val canControlTransport: Boolean,
-    val canPlayPause: Boolean = canControlTransport,
-    val canNext: Boolean = canControlTransport,
+    val canPlayPause: Boolean = false,
+    val canNext: Boolean = false,
     val endpoint: PlaybackEndpoint = PlaybackEndpoint.LocalPhone,
     val endpointDescription: String = "Este teléfono",
     val isRemoteActive: Boolean = false,
     val isStreamReceiver: Boolean = false,
     val operational: UI9OperationalState = UI9OperationalState(),
     val identityKey: String = "",
-)
+    /** Target presented with this exact stable snapshot; never refreshed at click time. */
+    val transportTarget: UI9TransportTarget? = null,
+    /** Increments when the presented transport identity changes across publications. */
+    val transportRevision: Long = 0L,
+    val emptyNotice: String? = null,
+) {
+    override fun toString(): String = "MiniPlayerStableModel(redacted)"
+}
 
 internal fun miniPlayerStableModel(capture: UI9PlaybackCapture): MiniPlayerStableModel {
     val presentation = capture.presentation
+    val target = if (capture.coherent) ui9TransportTarget(capture.epoch, presentation) else null
+    val capabilities = ui9TransportCapabilities(presentation, target)
     return MiniPlayerStableModel(
         track = presentation.currentTrack,
         isPlaying = presentation.isPlaying,
         canControlTransport = presentation.canControlTransport,
-        canPlayPause = presentation.canControlTransport,
-        canNext = presentation.canControlTransport,
+        canPlayPause = capabilities.canPlayPause,
+        canNext = capabilities.canNext,
         endpoint = presentation.endpoint,
         endpointDescription = presentation.endpointDescription,
         isRemoteActive = presentation.isRemoteActive,
         isStreamReceiver = presentation.isStreamReceiver,
-        operational = presentation.operationalState,
+        operational = if (!capture.coherent &&
+            presentation.operationalState.kind == UI9OperationalKind.NONE) {
+            UI9OperationalState(UI9OperationalKind.AUTHORITY_UNAVAILABLE, UI9OperationalGlyph.ALERT)
+        } else presentation.operationalState,
         identityKey = capture.identityKey,
+        transportTarget = target,
+        emptyNotice = capture.emptyNotice,
     )
 }
 
 internal fun miniPlayerStableModel(
     presentation: ActivePlaybackPresentation,
     identityKey: String = ui9MiniPlayerIdentityKey(0L, presentation),
-): MiniPlayerStableModel = MiniPlayerStableModel(
-    track = presentation.currentTrack,
-    isPlaying = presentation.isPlaying,
-    canControlTransport = presentation.canControlTransport,
-    canPlayPause = presentation.canControlTransport,
-    canNext = presentation.canControlTransport,
-    endpoint = presentation.endpoint,
-    endpointDescription = presentation.endpointDescription,
-    isRemoteActive = presentation.isRemoteActive,
-    isStreamReceiver = presentation.isStreamReceiver,
-    operational = presentation.operationalState,
-    identityKey = identityKey,
-)
+): MiniPlayerStableModel {
+    val target = ui9TransportTarget(0L, presentation)
+    val capabilities = ui9TransportCapabilities(presentation, target)
+    return MiniPlayerStableModel(
+        track = presentation.currentTrack,
+        isPlaying = presentation.isPlaying,
+        canControlTransport = presentation.canControlTransport,
+        canPlayPause = capabilities.canPlayPause,
+        canNext = capabilities.canNext,
+        endpoint = presentation.endpoint,
+        endpointDescription = presentation.endpointDescription,
+        isRemoteActive = presentation.isRemoteActive,
+        isStreamReceiver = presentation.isStreamReceiver,
+        operational = presentation.operationalState,
+        identityKey = identityKey,
+        transportTarget = target,
+    )
+}
 
 /** One chrome-owned state holder; the temporal value is read only in draw/semantics. */
 internal class MiniPlayerChromeState {
     val stable = mutableStateOf<MiniPlayerStableModel?>(null)
     val temporal = mutableStateOf(MpxTemporalSample())
-    val emptyNotice = mutableStateOf<String?>(null)
     val paletteCache = MpxPaletteCache(32)
-    var transportTarget: UI9TransportTarget? = null
+    private var lastPublishedTarget: UI9TransportTarget? = null
+    private var transportRevision = 0L
     private val projection = MpxTemporalProjection()
 
     fun publish(capture: UI9PlaybackCapture) {
-        val next = miniPlayerStableModel(capture)
+        val base = miniPlayerStableModel(capture)
+        val target = base.transportTarget
+        if (target != lastPublishedTarget) {
+            transportRevision++
+            lastPublishedTarget = target
+        }
+        val next = base.copy(transportRevision = transportRevision)
         if (stable.value != next) stable.value = next
-        if (emptyNotice.value != capture.emptyNotice) emptyNotice.value = capture.emptyNotice
-        transportTarget = ui9TransportTarget(capture.epoch, capture.presentation)
         val sample = projection.update(capture.identityKey, capture.positionMs, capture.durationMs,
             capture.temporalValid, capture.stale)
         if (temporal.value != sample) temporal.value = sample
     }
 
     fun deactivate() {
-        transportTarget = null
+        lastPublishedTarget = null
+        transportRevision = 0L
         projection.reset()
         if (stable.value != null) stable.value = null
-        if (emptyNotice.value != null) emptyNotice.value = null
         if (temporal.value != MpxTemporalSample()) temporal.value = MpxTemporalSample()
     }
 }
@@ -213,7 +237,6 @@ fun MiniPlayer(
     }
     val model = state.stable.value
     val temporal = state.temporal
-    val latestModel = rememberUpdatedState(model)
     MiniPlayerModelContent(
         model = model,
         temporalSample = temporal,
@@ -221,21 +244,20 @@ fun MiniPlayer(
         visible = visible,
         onClick = onClick,
         onPlayPause = {
-            val target = state.transportTarget
-            val current = latestModel.value
-            if (target != null && current != null) {
+            val bound = model
+            val target = bound?.transportTarget
+            if (bound != null && target != null) {
                 sessionManager.dispatchTransportIfCurrent(target, UI9TransportAction.PLAY_PAUSE,
-                    current.isPlaying, UI9TransportOrigin.MINI_PLAYER)
+                    bound.isPlaying, UI9TransportOrigin.MINI_PLAYER)
             }
         },
         onNext = {
-            val target = state.transportTarget
+            val target = model?.transportTarget
             if (target != null) {
                 sessionManager.dispatchTransportIfCurrent(target, UI9TransportAction.NEXT,
                     origin = UI9TransportOrigin.MINI_PLAYER)
             }
         },
-        gestureIdentity = state.transportTarget,
         openingScope = Unit,
     )
 }
@@ -318,6 +340,110 @@ internal fun MiniPlayerModelContent(
     }
 }
 
+/**
+ * Palette evidence for the one mounted card. It keeps only keys/colors (never
+ * bitmaps), survives song changes sharing the same effective resource, and
+ * invalidates whenever the effective resource or surface changes.
+ */
+internal class MpxArtworkPaletteState {
+    var acceptedKey by mutableStateOf<String?>(null)
+        private set
+    var acceptedEvidence by mutableStateOf(MpxColorEvidence.Neutral)
+        private set
+    var failedPrincipalKey by mutableStateOf<String?>(null)
+        private set
+    var pendingReceipt by mutableStateOf<MpxArtworkReceipt?>(null)
+        internal set
+    private var presentedKey: String? = null
+
+    fun effectiveKey(keys: MpxArtworkKeys?): MpxArtworkResourceKey? {
+        val principal = keys?.principal
+        val failed = principal != null && failedPrincipalKey == principal.cacheKey
+        return if (!failed) principal else keys?.embedded
+    }
+
+    fun evidenceFor(keys: MpxArtworkKeys?): MpxColorEvidence {
+        val active = effectiveKey(keys)?.cacheKey ?: return MpxColorEvidence.Neutral
+        return if (acceptedKey == active) acceptedEvidence else MpxColorEvidence.Neutral
+    }
+
+    fun onEffectiveKeyPresented(key: MpxArtworkResourceKey?) {
+        val next = key?.cacheKey
+        if (presentedKey != next) {
+            if (presentedKey != null || acceptedKey != null) clearAccepted()
+            presentedKey = next
+        }
+    }
+
+    fun principalFailed(key: String) {
+        failedPrincipalKey = key
+        pendingReceipt = null
+        clearAccepted()
+    }
+
+    fun accept(key: String, evidence: MpxColorEvidence) {
+        if (failedPrincipalKey == key) failedPrincipalKey = null
+        acceptedKey = key
+        acceptedEvidence = evidence
+    }
+
+    fun reject(key: String) {
+        if (acceptedKey == key) clearAccepted()
+    }
+
+    fun clearAccepted() {
+        if (acceptedKey != null) acceptedKey = null
+        if (acceptedEvidence != MpxColorEvidence.Neutral) acceptedEvidence = MpxColorEvidence.Neutral
+    }
+
+    fun clearEvidence() {
+        clearAccepted()
+    }
+
+    fun hasValidEvidence(key: String): Boolean =
+        acceptedKey == key && (acceptedEvidence.status == MpxPaletteStatus.VALID_CHROMATIC ||
+            acceptedEvidence.status == MpxPaletteStatus.VALID_ACHROMATIC)
+
+    /** Borrowed surface gone: evidence is not a permanent cache hit across a new request. */
+    fun onSurfaceRemoved() {
+        pendingReceipt = null
+        failedPrincipalKey = null
+        presentedKey = null
+        clearAccepted()
+    }
+
+    fun consumePending(owner: Any) {
+        if (pendingReceipt?.owner === owner) pendingReceipt = null
+    }
+}
+
+internal data class MpxMiniPlayerTexts(
+    val title: String,
+    val artist: String,
+    val destination: String,
+)
+
+@Composable
+internal fun mpxMiniPlayerTexts(model: MiniPlayerStableModel): MpxMiniPlayerTexts {
+    val track = model.track
+    val destinationSpec = remember(model.endpoint, model.isStreamReceiver) {
+        mpxDestinationSpec(model.endpoint, model.isStreamReceiver)
+    }
+    val localPhoneLabel = androidx.compose.ui.res.stringResource(R.string.mpx_local_phone)
+    val unknownTitle = androidx.compose.ui.res.stringResource(R.string.mpx_unknown_title)
+    val unknownArtist = androidx.compose.ui.res.stringResource(R.string.mpx_unknown_artist)
+    val unknownDestination = androidx.compose.ui.res.stringResource(R.string.mpx_unknown_destination)
+    val title = track?.title?.trim()?.takeIf { it.isNotEmpty() } ?: unknownTitle
+    val artist = track?.artist?.trim()?.takeIf { it.isNotEmpty() } ?: unknownArtist
+    val destination = when (destinationSpec.role) {
+        MpxDestinationRole.LOCAL_PHONE -> localPhoneLabel
+        else -> sequenceOf(model.endpoint.name, model.endpointDescription)
+            .map { it.trim() }
+            .firstOrNull { it.isNotEmpty() } ?: unknownDestination
+    }
+    return MpxMiniPlayerTexts(title, artist, destination)
+}
+
 @Composable
 internal fun MiniPlayerCard(
     model: MiniPlayerStableModel,
@@ -346,14 +472,19 @@ internal fun MiniPlayerCard(
         microtexturesEnabled = visualPreferences.microtexturesEnabled,
         interactionActive = false,
     ).spec
-    val artworkKeys = remember(track) { mpxArtworkKeys(track) }
-    val paletteEvidence = remember(artworkKeys?.identity) { mutableStateOf(MpxColorEvidence.Neutral) }
+    val artworkKeys = remember(track, model.transportTarget?.occurrence) {
+        mpxArtworkKeys(track, model.transportTarget?.occurrence)
+    }
+    val artworkPaletteState = remember(paletteCache) { MpxArtworkPaletteState() }
+    val activeArtworkKey = artworkPaletteState.effectiveKey(artworkKeys)
+    SideEffect { artworkPaletteState.onEffectiveKeyPresented(activeArtworkKey) }
+    val paletteEvidence = artworkPaletteState.evidenceFor(artworkKeys)
     val resolvedPalette = remember(
-        paletteEvidence.value, material.fill, finishSpec.topLightAlpha, finishSpec.grainAlpha,
+        paletteEvidence, material.fill, finishSpec.topLightAlpha, finishSpec.grainAlpha,
         highContrast, visualPreferences.appearanceProfile,
     ) {
         mpxResolvePalette(
-            evidence = paletteEvidence.value,
+            evidence = paletteEvidence,
             fill = material.fill,
             topLightAlpha = finishSpec.topLightAlpha,
             grainAlpha = finishSpec.grainAlpha,
@@ -366,18 +497,10 @@ internal fun MiniPlayerCard(
     val destinationLabelInk = mpxDestinationLabelInk(destinationSpec, resolvedPalette)
     val destinationIconInk = mpxDestinationIconInk(destinationSpec, resolvedPalette)
     val destinationIcon = destinationIcon(destinationSpec.role)
-    val localPhoneLabel = androidx.compose.ui.res.stringResource(R.string.mpx_local_phone)
-    val unknownTitle = androidx.compose.ui.res.stringResource(R.string.mpx_unknown_title)
-    val unknownArtist = androidx.compose.ui.res.stringResource(R.string.mpx_unknown_artist)
-    val unknownDestination = androidx.compose.ui.res.stringResource(R.string.mpx_unknown_destination)
-    val titleText = track.title.trim().takeIf { it.isNotEmpty() } ?: unknownTitle
-    val artistText = track.artist.trim().takeIf { it.isNotEmpty() } ?: unknownArtist
-    val destinationLabel = when (destinationSpec.role) {
-        MpxDestinationRole.LOCAL_PHONE -> localPhoneLabel
-        else -> sequenceOf(model.endpoint.name, model.endpointDescription)
-            .map { it.trim() }
-            .firstOrNull { it.isNotEmpty() } ?: unknownDestination
-    }
+    val texts = mpxMiniPlayerTexts(model)
+    val titleText = texts.title
+    val artistText = texts.artist
+    val destinationLabel = texts.destination
     val operationalDescription = mpxOperationalDescription(model.operational)
     val openDescription = androidx.compose.ui.res.stringResource(
         R.string.mpx_open_description, titleText, artistText, destinationLabel,
@@ -391,12 +514,14 @@ internal fun MiniPlayerCard(
     val openGuard = rememberUI9RowGuard(openingIdentity, interactive)
     val latestOpen = rememberUpdatedState(onClick)
     val latestInteractive = rememberUpdatedState(interactive)
-    val latestPlayPause = rememberUpdatedState(onPlayPause)
-    val latestNext = rememberUpdatedState(onNext)
-    val latestCanPlayPause = rememberUpdatedState(interactive && model.canPlayPause)
-    val latestCanNext = rememberUpdatedState(interactive && model.canNext)
-    val actionRevision = remember(gestureIdentity, track.id, model.isPlaying, model.canControlTransport) { Any() }
-    val latestActionRevision = rememberUpdatedState(actionRevision)
+    // Action binding identity is derived from the immutable model (target,
+    // displayed playing, action availability and publication revision). A
+    // recomposition with any change cancels an in-flight contact; an ordinary
+    // position tick leaves this token untouched.
+    val actionIdentity = remember(
+        gestureIdentity, model.transportTarget, model.transportRevision,
+        model.isPlaying, model.canPlayPause, model.canNext, interactive,
+    ) { Any() }
     val targetDp = mpxMinimumTargetDp()
     val titleStyle = MpxTitleStyle
     val artistStyle = MpxArtistStyle
@@ -458,15 +583,12 @@ internal fun MiniPlayerCard(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (layout.artDp > 0) {
-                            val gate = remember(artworkKeys?.identity) { MpxArtworkReceiptGate() }
-                            DisposableEffect(gate) { onDispose { gate.retire() } }
                             MpxMiniArtwork(
                                 track = track,
                                 keys = artworkKeys,
                                 sizeDp = layout.artDp,
-                                gate = gate,
                                 highContrast = highContrast,
-                                paletteEvidence = paletteEvidence,
+                                paletteState = artworkPaletteState,
                                 paletteCache = paletteCache,
                             )
                             Spacer(modifier = Modifier.width(layout.gapDp.dp))
@@ -500,7 +622,7 @@ internal fun MiniPlayerCard(
                                     tint = destinationIconInk,
                                     modifier = Modifier.size(12.dp).testTag("mini_player_endpoint_status"),
                                 )
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = destinationLabel,
                                     color = destinationLabelInk,
@@ -509,7 +631,7 @@ internal fun MiniPlayerCard(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f).testTag("mini_player_endpoint"),
                                 )
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Box(
                                     modifier = Modifier.size(12.dp).testTag("mini_player_operational_status"),
                                     contentAlignment = Alignment.Center,
@@ -529,14 +651,12 @@ internal fun MiniPlayerCard(
                     }
                 },
                 transport = {
-                    key(actionRevision) {
+                    key(actionIdentity) {
                         MichiIconAction(
                             icon = if (model.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = if (model.isPlaying) pauseLabel else playLabel,
                             onClick = {
-                                if (latestCanPlayPause.value && latestActionRevision.value === actionRevision) {
-                                    latestPlayPause.value()
-                                }
+                                if (interactive && model.canPlayPause) onPlayPause()
                             },
                             enabled = interactive && model.canPlayPause,
                             isLoading = false,
@@ -544,7 +664,7 @@ internal fun MiniPlayerCard(
                             iconSize = 28.dp,
                             minTargetSize = targetDp,
                             enableHaptic = true,
-                            gestureIdentity = gestureIdentity ?: track.id,
+                            gestureIdentity = actionIdentity,
                             testTag = "mini_player_play_pause",
                             directGlyph = true,
                         )
@@ -552,9 +672,7 @@ internal fun MiniPlayerCard(
                             icon = Icons.Filled.SkipNext,
                             contentDescription = nextLabel,
                             onClick = {
-                                if (latestCanNext.value && latestActionRevision.value === actionRevision) {
-                                    latestNext.value()
-                                }
+                                if (interactive && model.canNext) onNext()
                             },
                             enabled = interactive && model.canNext,
                             isLoading = false,
@@ -562,7 +680,7 @@ internal fun MiniPlayerCard(
                             iconSize = 24.dp,
                             minTargetSize = targetDp,
                             enableHaptic = true,
-                            gestureIdentity = gestureIdentity ?: track.id,
+                            gestureIdentity = actionIdentity,
                             testTag = "mini_player_next",
                             directGlyph = true,
                         )
@@ -656,40 +774,66 @@ private fun MpxMiniArtwork(
     track: Track,
     keys: MpxArtworkKeys?,
     sizeDp: Int,
-    gate: MpxArtworkReceiptGate,
     highContrast: Boolean,
-    paletteEvidence: androidx.compose.runtime.MutableState<MpxColorEvidence>,
+    paletteState: MpxArtworkPaletteState,
     paletteCache: MpxPaletteCache,
 ) {
-    var pendingReceipt by remember(keys?.identity) { mutableStateOf<MpxArtworkReceipt?>(null) }
+    val gate = remember { MpxArtworkReceiptGate() }
+    LocalMpxRecompositionProbe.current?.let { probe -> SideEffect { probe("artwork") } }
+    val latestKeys = rememberUpdatedState(keys)
+    val latestHighContrast = rememberUpdatedState(highContrast)
+    DisposableEffect(gate) {
+        onDispose {
+            gate.retire()
+            paletteState.onSurfaceRemoved()
+        }
+    }
+    val pendingReceipt = paletteState.pendingReceipt
     LaunchedEffect(pendingReceipt) {
         val receipt = pendingReceipt ?: return@LaunchedEffect
         try {
             if (!gate.isCurrent(receipt.owner)) return@LaunchedEffect
-            val resourceKey = when (receipt.branch) {
-                MpxArtworkBranch.PRINCIPAL -> keys?.principal
-                MpxArtworkBranch.EMBEDDED -> keys?.embedded
+            val currentKeys = latestKeys.value
+            val expectedKey = when (receipt.branch) {
+                MpxArtworkBranch.PRINCIPAL -> currentKeys?.principal
+                MpxArtworkBranch.EMBEDDED -> currentKeys?.embedded
+            }
+            val key = receipt.resourceKey ?: expectedKey
+            if (receipt.resourceKey != null && expectedKey != null && receipt.resourceKey != expectedKey) {
+                return@LaunchedEffect
             }
             when (receipt.resultKind) {
                 MpxArtworkResultKind.ERROR, MpxArtworkResultKind.ABSENT -> {
-                    paletteEvidence.value = MpxColorEvidence.Neutral
+                    if (receipt.branch == MpxArtworkBranch.PRINCIPAL && receipt.resourceKey != null) {
+                        paletteState.principalFailed(receipt.resourceKey.cacheKey)
+                    } else if (key != null) {
+                        paletteState.reject(key.cacheKey)
+                    } else {
+                        paletteState.clearEvidence()
+                    }
                 }
                 MpxArtworkResultKind.UNUSABLE -> {
-                    paletteEvidence.value = MpxColorEvidence(MpxPaletteStatus.UNUSABLE)
+                    if (key != null) paletteState.accept(key.cacheKey, MpxColorEvidence(MpxPaletteStatus.UNUSABLE))
+                    else paletteState.clearEvidence()
                 }
                 MpxArtworkResultKind.SUCCESS -> {
-                    val bitmap = receipt.bitmap
-                    if (bitmap == null || resourceKey == null) {
-                        paletteEvidence.value = MpxColorEvidence(MpxPaletteStatus.UNUSABLE)
+                    if (key == null) {
+                        paletteState.clearEvidence()
                         return@LaunchedEffect
                     }
-                    val cached = paletteCache.get(resourceKey)
+                    if (receipt.resourceKey != null && receipt.resourceKey != key) return@LaunchedEffect
+                    if (paletteState.hasValidEvidence(key.cacheKey)) return@LaunchedEffect
+                    val cached = if (key.versioned) paletteCache.get(key) else null
                     if (cached != null) {
-                        if (gate.isCurrent(receipt.owner)) paletteEvidence.value = cached
+                        if (gate.isCurrent(receipt.owner)) paletteState.accept(key.cacheKey, cached)
                         return@LaunchedEffect
                     }
-                    if (highContrast) {
-                        paletteEvidence.value = MpxColorEvidence(MpxPaletteStatus.UNUSABLE)
+                    if (latestHighContrast.value) return@LaunchedEffect
+                    val bitmap = receipt.bitmap
+                    if (bitmap == null) {
+                        if (gate.isCurrent(receipt.owner)) {
+                            paletteState.accept(key.cacheKey, MpxColorEvidence(MpxPaletteStatus.UNUSABLE))
+                        }
                         return@LaunchedEffect
                     }
                     val sample: AeroDynamicPaletteSample? = MpxPaletteWorkGate.mutex.withLock {
@@ -697,13 +841,17 @@ private fun MpxMiniArtwork(
                         AeroArtworkPaletteLoader.resolveVisibleBitmapSample(bitmap)
                     }
                     if (!gate.isCurrent(receipt.owner)) return@LaunchedEffect
+                    val nowKey = latestKeys.value?.let { current ->
+                        if (receipt.branch == MpxArtworkBranch.PRINCIPAL) current.principal else current.embedded
+                    }
+                    if (nowKey != key) return@LaunchedEffect
                     val evidence = mpxEvidenceFromSample(sample)
-                    paletteCache.put(resourceKey, evidence)
-                    paletteEvidence.value = evidence
+                    if (key.versioned) paletteCache.put(key, evidence)
+                    paletteState.accept(key.cacheKey, evidence)
                 }
             }
         } finally {
-            if (pendingReceipt?.owner === receipt.owner) pendingReceipt = null
+            paletteState.consumePending(receipt.owner)
         }
     }
     AlbumArtView(
@@ -714,13 +862,27 @@ private fun MpxMiniArtwork(
         fallbackMediaUri = org.michimusic.mobile.ui.motion.aeroTrackArtworkFallbackUri(
             track.source, track.filepath,
         ),
-        modifier = Modifier.size(sizeDp.dp),
+        modifier = Modifier.size(sizeDp.dp).testTag("mini_player_artwork"),
         cornerRadius = 8.dp,
         borderWidth = 0.dp,
         contentDescription = null,
         mpxReceiptGate = gate,
+        mpxPrincipalResourceKey = keys?.principal,
+        mpxEmbeddedResourceKey = keys?.embedded,
+        mpxReceiptReemitToken = highContrast,
         onMpxArtworkReceipt = { receipt ->
-            if (gate.isCurrent(receipt.owner)) pendingReceipt = receipt
+            if (gate.isCurrent(receipt.owner)) {
+                if (receipt.resultKind == MpxArtworkResultKind.ERROR &&
+                    receipt.branch == MpxArtworkBranch.PRINCIPAL) {
+                    val key = receipt.resourceKey
+                    val principal = latestKeys.value?.principal
+                    if (key != null && principal != null && key == principal) {
+                        paletteState.principalFailed(key.cacheKey)
+                    }
+                } else {
+                    paletteState.pendingReceipt = receipt
+                }
+            }
         },
     )
 }

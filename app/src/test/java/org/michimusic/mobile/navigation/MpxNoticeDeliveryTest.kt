@@ -64,4 +64,57 @@ class MpxNoticeDeliveryTest {
         assertFalse(mpxRouteHasCompetingSnackbarHost("nowplaying"))
     }
 
+
+    @Test fun noticeRetiresWhenResultConfirmsOrOperationIsSubstituted() {
+        val c = MpxTransientNoticeController()
+        val a = event("a")
+        assertTrue(c.offer(a, true, true, activeKey = "a", sessionOwner = 1L, endpointId = "local"))
+        c.reconcile("a")
+        assertSame(a, c.current)
+        // Confirmation removes the active result key -> transient retires immediately.
+        c.reconcile(null)
+        assertNull(c.current)
+        // A different active operational key cannot keep the old event alive.
+        val b = event("b", UI9VisualNoticeKind.REJECTED_NEXT)
+        assertTrue(c.offer(b, true, true, activeKey = "b", sessionOwner = 1L, endpointId = "local"))
+        c.reconcile("c")
+        assertNull(c.current)
+    }
+
+    @Test fun oldEventCannotReplaceCurrentOperationEvenWhenBothUnknown() {
+        val c = MpxTransientNoticeController()
+        val a = event("a", UI9VisualNoticeKind.UNVERIFIED_NEXT)
+        val b = event("b", UI9VisualNoticeKind.UNVERIFIED_NEXT)
+        assertTrue(c.offer(b, true, true, activeKey = "b", sessionOwner = 1L, endpointId = "local"))
+        // The current operation is also UNKNOWN, but the stale event key is rejected.
+        assertFalse(c.offer(a, true, true, activeKey = "b", sessionOwner = 1L, endpointId = "local"))
+        assertSame(b, c.current)
+    }
+
+    @Test fun ownerEpochEndpointAndActiveKeyMustAllMatch() {
+        val c = MpxTransientNoticeController()
+        val a = event("a")
+        assertFalse(c.offer(a.copy(eventKey = "other"), true, true,
+            activeKey = "a", sessionOwner = 1L, endpointId = "local"))
+        assertFalse(c.offer(a, true, true, activeKey = "wrong", sessionOwner = 1L, endpointId = "local"))
+        assertFalse(c.offer(a, true, true, activeKey = "a", sessionOwner = 2L, endpointId = "local"))
+        assertFalse(c.offer(a, true, true, activeKey = "a", sessionOwner = 1L, endpointId = "other"))
+        assertNull(c.current)
+        // A failed attempt was not consumed, so the valid attempt can still deliver once.
+        assertTrue(c.offer(a, true, true, activeKey = "a", sessionOwner = 1L, endpointId = "local"))
+        assertSame(a, c.current)
+    }
+
+    @Test fun newEligibleOperationSupersedesOldNoticeEvenWhenSuppressed() {
+        val c = MpxTransientNoticeController()
+        val a = event("a")
+        val b = event("b", UI9VisualNoticeKind.REJECTED_NEXT)
+        assertTrue(c.offer(a, true, true, activeKey = "a", sessionOwner = 1L, endpointId = "local"))
+        assertFalse(c.offer(b, true, false, activeKey = "b", sessionOwner = 1L, endpointId = "local"))
+        assertNull(c.current)
+        // Suppressed attempt is consumed for this activation and never queued.
+        assertFalse(c.offer(b, true, true, activeKey = "b", sessionOwner = 1L, endpointId = "local"))
+        assertNull(c.current)
+    }
+
 }

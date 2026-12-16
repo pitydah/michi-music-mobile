@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import kotlin.math.ceil
 import org.junit.Rule
@@ -664,6 +665,234 @@ class MiniPlayerContentTest {
         assertEquals(3, compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size)
         compose.onNodeWithTag("mini_player_pulse").assertIsDisplayed()
         compose.onNodeWithTag("mini_player_operational_status", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+
+    @Test fun blankTrackIdDisablesTransportButKeepsOpeningAndNeutralState() {
+        var opens = 0
+        var transports = 0
+        val invalid = track.copy(id = "", title = "No ID")
+        val invalidLocal = org.michimusic.player.PlayerState(
+            currentTrack = invalid, queue = listOf(invalid), queueIndex = 0,
+            queueEntries = listOf(org.michimusic.core.models.QueueEntry("e", invalid)),
+            position = 1_000L, duration = invalid.duration,
+        )
+        val invalidPresentation = org.michimusic.mobile.playback.resolvePlaybackPresentation(
+            org.michimusic.mobile.playback.PlaybackSessionState(), invalidLocal, sessionEpoch = 1,
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                MichiTheme {
+                    Box(Modifier.requiredWidth(360.dp)) {
+                        MiniPlayerContent(
+                            presentation = invalidPresentation,
+                            onClick = { opens++ },
+                            onPlayPause = { transports++ },
+                            onNext = { transports++ },
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("mini_player_bar").assertIsDisplayed()
+        compose.onNodeWithTag("mini_player_play_pause").assertIsNotEnabled()
+        compose.onNodeWithTag("mini_player_next").assertIsNotEnabled()
+        compose.onNodeWithTag("mini_player_transport_notice", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("mini_player_open")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+                "Control de reproducción no disponible."))
+        compose.onNodeWithTag("mini_player_next").performTouchInput { click() }
+        compose.onNodeWithTag("mini_player_open").performClick()
+        assertEquals(1, opens)
+        assertEquals(0, transports)
+    }
+
+    @Test fun streamReceiverKeepsToggleEnabledAndNextDisabled() {
+        val receiver = org.michimusic.mobile.playback.PlaybackEndpoint(
+            "receiver", "Michi Stream", org.michimusic.mobile.playback.EndpointType.STREAM_RECEIVER,
+            isConnected = true,
+        )
+        val stream = presentation(endpoint = receiver).copy(
+            isRemoteActive = true, isStreamReceiver = true,
+            endpointDescription = "Michi Stream",
+        )
+        var plays = 0
+        var nexts = 0
+        compose.setContent {
+            MichiTheme {
+                MiniPlayerContent(stream, onClick = {}, onPlayPause = { plays++ }, onNext = { nexts++ })
+            }
+        }
+        compose.onNodeWithTag("mini_player_play_pause").assertIsEnabled().performClick()
+        compose.onNodeWithTag("mini_player_next").assertIsNotEnabled()
+        compose.onNodeWithTag("mini_player_next").performTouchInput { click() }
+        assertEquals(1, plays)
+        assertEquals(0, nexts)
+        compose.onNodeWithText("Michi Stream").assertIsDisplayed()
+    }
+
+    @Test fun remoteHostNextAvailableWithSingleOccurrenceShuffleAndRepeat() {
+        val host = org.michimusic.mobile.playback.PlaybackEndpoint(
+            "server", "Sala", org.michimusic.mobile.playback.EndpointType.SERVER, isConnected = true,
+        )
+        val remote = presentation(endpoint = host).copy(
+            isRemoteActive = true, isStreamReceiver = false, endpointDescription = "Sala",
+            repeatMode = 2, shuffleMode = 1, queue = listOf(track), queueIndex = 0,
+        )
+        var nexts = 0
+        compose.setContent {
+            MichiTheme { MiniPlayerContent(remote, onClick = {}, onNext = { nexts++ }) }
+        }
+        compose.onNodeWithTag("mini_player_play_pause").assertIsEnabled()
+        compose.onNodeWithTag("mini_player_next").assertIsEnabled().performClick()
+        assertEquals(1, nexts)
+    }
+
+    @Test fun recoveryFromInvalidTargetReenablesBothTransports() {
+        val state = mutableStateOf(presentation(current = track.copy(id = "")))
+        compose.setContent {
+            MichiTheme { MiniPlayerContent(state.value, onClick = {}) }
+        }
+        compose.onNodeWithTag("mini_player_play_pause").assertIsNotEnabled()
+        compose.onNodeWithTag("mini_player_next").assertIsNotEnabled()
+        compose.runOnIdle { state.value = presentation() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_play_pause").assertIsEnabled()
+        compose.onNodeWithTag("mini_player_next").assertIsEnabled()
+    }
+
+    @Test fun compactProfilesKeepIndependentTargetsAndSurfaceGeometry() {
+        val width = mutableStateOf(312f)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                MichiTheme {
+                    Box(Modifier.requiredWidth(width.value.dp)) {
+                        MiniPlayerContent(presentation = presentation(), onClick = {})
+                    }
+                }
+            }
+        }
+        for ((parentWidth, expectedSurface) in listOf(312f to 280f, 272f to 240f)) {
+            compose.runOnIdle { width.value = parentWidth }
+            compose.waitForIdle()
+            val bar = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
+            assertEquals(expectedSurface, bar.width, 1.5f)
+            val bounds = listOf("mini_player_open", "mini_player_play_pause", "mini_player_next")
+                .map { compose.onNodeWithTag(it).fetchSemanticsNode().boundsInRoot }
+            bounds.forEach { assertTrue("$it >=48", it.width >= 48f - 0.5f && it.height >= 48f - 0.5f) }
+            for (i in bounds.indices) for (j in i + 1 until bounds.size) {
+                val a = bounds[i]; val b = bounds[j]
+                assertTrue("overlap $a $b", a.left >= b.right - 0.5f || b.left >= a.right - 0.5f ||
+                    a.top >= b.bottom - 0.5f || b.top >= a.bottom - 0.5f)
+            }
+        }
+        // A physically minimum 48 dp surface still materializes every native target.
+        compose.runOnIdle { width.value = 48f }
+        compose.waitForIdle()
+        val minimal = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
+        assertEquals(48f, minimal.width, 1.5f)
+        for (tag in listOf("mini_player_open", "mini_player_play_pause", "mini_player_next")) {
+            val b = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+            assertTrue("$tag bounds=$b", b.width >= 48f - 0.5f && b.height >= 48f - 0.5f)
+        }
+    }
+
+    @Test fun largeFontScaleKeepsTextWithinMeasuredSurfaceAndStableOperationalBounds() {
+        val state = mutableStateOf(presentation())
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, fontScale = 2f)) {
+                MichiTheme {
+                    Box(Modifier.requiredWidth(360.dp)) {
+                        MiniPlayerContent(state.value, onClick = {})
+                    }
+                }
+            }
+        }
+        val baseBar = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
+        assertTrue("adaptive height expected, was ${baseBar.height}", baseBar.height > 66f)
+        for (tag in listOf("mini_player_title", "mini_player_artist", "mini_player_endpoint")) {
+            val text = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertTrue("$tag clipped: $text in $baseBar", text.top >= baseBar.top - 0.5f && text.bottom <= baseBar.bottom + 0.5f)
+        }
+        val basePlay = compose.onNodeWithTag("mini_player_play_pause").fetchSemanticsNode().boundsInRoot
+        val baseOpen = compose.onNodeWithTag("mini_player_open").fetchSemanticsNode().boundsInRoot
+        for (next in listOf(
+            presentation(duration = 0L),
+            presentation().copy(transportLoading = true),
+            presentation().copy(operationalState = org.michimusic.mobile.playback.UI9OperationalState(
+                org.michimusic.mobile.playback.UI9OperationalKind.COMMAND_UNKNOWN,
+                org.michimusic.mobile.playback.UI9OperationalGlyph.ALERT,
+                org.michimusic.mobile.playback.UI9TransportAction.NEXT)),
+        )) {
+            compose.runOnIdle { state.value = next }
+            compose.waitForIdle()
+            assertEquals(baseBar, compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot)
+            assertEquals(basePlay, compose.onNodeWithTag("mini_player_play_pause").fetchSemanticsNode().boundsInRoot)
+            assertEquals(baseOpen, compose.onNodeWithTag("mini_player_open").fetchSemanticsNode().boundsInRoot)
+        }
+    }
+
+    @Test fun progressSemanticsDistinguishesZeroFullUnknownAndMismatchedIdentity() {
+        val sample = mutableStateOf(MpxTemporalSample())
+        val base = presentation(position = 0L, duration = 100_000L)
+        val key = miniPlayerStableModel(base).identityKey
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                MichiTheme {
+                    Box(Modifier.requiredWidth(360.dp)) {
+                        MiniPlayerContent(base, onClick = {}, temporalSample = sample)
+                    }
+                }
+            }
+        }
+        compose.runOnIdle { sample.value = mpxTemporalSample(key, 0L, 100_000L) }
+        compose.onNodeWithTag("mini_player_pulse").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(0f, 0f..1f)))
+        compose.runOnIdle { sample.value = mpxTemporalSample(key, 150_000L, 100_000L) }
+        compose.onNodeWithTag("mini_player_pulse").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo(1f, 0f..1f)))
+        compose.runOnIdle { sample.value = mpxTemporalSample("different-identity", 50_000L, 100_000L) }
+        compose.onNodeWithTag("mini_player_pulse").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo, ProgressBarRangeInfo.Indeterminate))
+        compose.onNodeWithTag("mini_player_pulse").assert(
+            SemanticsMatcher.keyNotDefined(SemanticsActions.SetProgress))
+        // Bounds never change for known/unknown states.
+        assertEquals(66f, compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot.height, 2f)
+    }
+
+
+    @Test fun artworkSlotDisappearsAtNarrowWidthAndReturnsWithoutChangingOpenTarget() {
+        val width = mutableStateOf(312f)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                MichiTheme {
+                    Box(Modifier.requiredWidth(width.value.dp)) {
+                        MiniPlayerContent(presentation = presentation(), onClick = {})
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("mini_player_artwork", useUnmergedTree = true).assertExists()
+        compose.runOnIdle { width.value = 272f }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_artwork", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithTag("mini_player_open").assertExists()
+        compose.runOnIdle { width.value = 312f }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_artwork", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("mini_player_open").assertExists()
+    }
+
+    @Test fun highContrastPreferencePreservesPaletteEvidenceForRestoration() {
+        val evidence = mpxEvidenceFromUpper(androidx.compose.ui.graphics.Color(0xFF5A2040))
+        val normal = mpxResolvePalette(evidence, androidx.compose.ui.graphics.Color(0xFF232A34), highContrast = false)
+        val hc = mpxResolvePalette(evidence, androidx.compose.ui.graphics.Color(0xFF222832), highContrast = true)
+        val restored = mpxResolvePalette(evidence, androidx.compose.ui.graphics.Color(0xFF232A34), highContrast = false)
+        assertTrue(normal.tintEnabled)
+        assertFalse(hc.tintEnabled)
+        assertTrue(restored.tintEnabled)
+        assertEquals(normal.ambientStart, restored.ambientStart)
+        assertEquals(normal.pulseStart, restored.pulseStart)
     }
 
 }

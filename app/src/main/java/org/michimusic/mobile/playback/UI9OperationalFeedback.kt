@@ -17,9 +17,28 @@ data class UI9LocalTransportOutcome(
     val result: UI9CommandObservation,
     val eventKey: String,
     val origin: UI9TransportOrigin = UI9TransportOrigin.OTHER,
+    /** Accredited content identity of the occurrence this outcome belongs to. */
+    val trackKey: String = "",
 ) {
     override fun toString(): String = "UI9LocalTransportOutcome(redacted)"
 }
+
+/** Event key shared by the owner state and the transient MPX notice for one remote result. */
+internal fun ui9RemoteVisualEventKey(record: RemoteCommandRecord): String =
+    "remote:${record.epoch}:${record.endpointId}:${record.commandId}:${record.status.name}"
+
+internal fun ui9LocalOutcomeCurrent(
+    outcome: UI9LocalTransportOutcome,
+    epoch: Long,
+    endpointId: String,
+    trackKey: String,
+    occurrence: String?,
+    queueIntent: String?,
+    validateQueueIntent: Boolean = true,
+): Boolean =
+    outcome.epoch == epoch && outcome.endpointId == endpointId &&
+        outcome.trackKey == trackKey && outcome.occurrence == occurrence &&
+        (!validateQueueIntent || outcome.queueIntent == queueIntent)
 
 enum class UI9OperationalGlyph { NONE, CLOCK, ALERT, DISCONNECTED }
 
@@ -97,6 +116,11 @@ internal fun ui9ResolveOperationalState(
     localOutcome: UI9LocalTransportOutcome?,
     lastRemoteCommand: RemoteCommandRecord?,
     currentEpoch: Long? = null,
+    localTrackKey: String? = null,
+    currentOccurrence: String? = null,
+    currentQueueIntent: String? = null,
+    validateQueueIntent: Boolean = false,
+    targetAccredited: Boolean = true,
 ): UI9OperationalState {
     if (!hasTrack) return UI9OperationalState()
     val disconnected = activeEndpoint.id != PlaybackEndpoint.LocalPhone.id && !activeEndpoint.isConnected &&
@@ -117,8 +141,13 @@ internal fun ui9ResolveOperationalState(
     if (buffering) {
         return UI9OperationalState(UI9OperationalKind.BUFFERING, UI9OperationalGlyph.CLOCK)
     }
-    val outcome = localOutcome?.takeIf { it.endpointId == activeEndpoint.id &&
-        (currentEpoch == null || it.epoch == currentEpoch) }
+    val outcome = localOutcome?.takeIf {
+        it.endpointId == activeEndpoint.id &&
+            (currentEpoch == null || it.epoch == currentEpoch) &&
+            (localTrackKey == null ||
+                (it.trackKey == localTrackKey && it.occurrence == currentOccurrence)) &&
+            (!validateQueueIntent || it.queueIntent == currentQueueIntent)
+    }
     if (outcome != null) {
         return when (outcome.result) {
             UI9CommandObservation.UNKNOWN -> UI9OperationalState(UI9OperationalKind.COMMAND_UNKNOWN,
@@ -137,19 +166,19 @@ internal fun ui9ResolveOperationalState(
             RemoteCommandStatus.FAILED,
             RemoteCommandStatus.UNSUPPORTED,
             RemoteCommandStatus.DISCONNECTED -> return UI9OperationalState(UI9OperationalKind.COMMAND_REJECTED,
-                UI9OperationalGlyph.ALERT)
+                UI9OperationalGlyph.ALERT, eventKey = ui9RemoteVisualEventKey(remoteRecord))
             RemoteCommandStatus.ACCEPTED,
             RemoteCommandStatus.UNKNOWN_OUTCOME,
             RemoteCommandStatus.TIMED_OUT,
             RemoteCommandStatus.CONFLICT -> return UI9OperationalState(UI9OperationalKind.COMMAND_UNKNOWN,
-                UI9OperationalGlyph.ALERT)
+                UI9OperationalGlyph.ALERT, eventKey = ui9RemoteVisualEventKey(remoteRecord))
             else -> Unit
         }
     }
     if (localError) {
         return UI9OperationalState(UI9OperationalKind.COMMAND_REJECTED, UI9OperationalGlyph.ALERT)
     }
-    if (!transportAuthorityReady) {
+    if (!transportAuthorityReady || !targetAccredited) {
         return UI9OperationalState(UI9OperationalKind.AUTHORITY_UNAVAILABLE, UI9OperationalGlyph.ALERT)
     }
     return UI9OperationalState()

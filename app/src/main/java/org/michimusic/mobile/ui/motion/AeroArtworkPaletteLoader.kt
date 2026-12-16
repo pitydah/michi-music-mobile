@@ -17,6 +17,10 @@ import kotlinx.coroutines.withContext
 internal object AeroArtworkPaletteLoader {
     private val cache = LruCache<String, AeroPaletteCacheEntry>(64)
 
+    /** Inert test seam for MPX sampling counts; production leaves it null. */
+    @Volatile
+    internal var resolveVisibleBitmapSampleProbe: (() -> Unit)? = null
+
     /** Borrow Coil's already-decoded image; never recycle the caller's bitmap. */
     suspend fun resolveVisibleBitmap(bitmap: Bitmap): AeroDynamicPalette? =
         resolveVisibleBitmapSample(bitmap)?.palette
@@ -24,6 +28,7 @@ internal object AeroArtworkPaletteLoader {
     /** Opt-in MPX receipt sampling: returns palette plus opaque-pixel evidence from one pass. */
     suspend fun resolveVisibleBitmapSample(bitmap: Bitmap): AeroDynamicPaletteSample? = withContext(Dispatchers.Default) {
         if (bitmap.isRecycled || !aeroPaletteBitmapWithinBudget(bitmap.width, bitmap.height)) return@withContext null
+        resolveVisibleBitmapSampleProbe?.invoke()
         var ownedCopy: Bitmap? = null
         try {
             val readable = if (bitmap.config == Bitmap.Config.HARDWARE) {

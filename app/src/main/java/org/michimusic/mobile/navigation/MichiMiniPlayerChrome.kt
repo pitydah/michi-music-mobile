@@ -9,15 +9,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -30,13 +35,14 @@ import org.michimusic.mobile.playback.PlaybackSessionManager
 import org.michimusic.mobile.playback.UI9TransportAction
 import org.michimusic.mobile.playback.UI9TransportOrigin
 import org.michimusic.mobile.ui.components.LocalUI9TouchScope
+import org.michimusic.mobile.ui.components.LocalMpxRecompositionProbe
 import org.michimusic.mobile.ui.components.MiniPlayerCard
 import org.michimusic.mobile.ui.components.MiniPlayerChromeState
 import org.michimusic.mobile.ui.components.MpxArtistStyle
 import org.michimusic.mobile.ui.components.MpxDestinationStyle
 import org.michimusic.mobile.ui.components.MpxTitleStyle
-import org.michimusic.mobile.ui.components.UI9MiniPlayerLayout
 import org.michimusic.mobile.ui.components.mpxMiniPlayerPlan
+import org.michimusic.mobile.ui.components.mpxMiniPlayerTexts
 import org.michimusic.mobile.ui.components.ui9LiveStatusModifier
 import org.michimusic.mobile.ui.theme.MichiTypography
 import org.michimusic.mobile.ui.theme.TextSecondary
@@ -59,14 +65,17 @@ internal fun MichiMiniPlayerChrome(
     onOpen: () -> Unit,
     onVisualNotice: (org.michimusic.mobile.playback.UI9VisualNoticeEvent) -> Unit,
     modifier: Modifier = Modifier,
+    onActiveNoticeKey: (String?) -> Unit = {},
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
     val touch = LocalUI9TouchScope.current
     val state = remember(sessionManager, audioController) { MiniPlayerChromeState() }
+    LocalMpxRecompositionProbe.current?.let { probe -> SideEffect { probe("chrome") } }
     val latestLease = rememberUpdatedState(chromeLease)
     val latestOrigin = rememberUpdatedState(originEntry)
     val latestOnNotice = rememberUpdatedState(onVisualNotice)
+    val latestOnActiveNoticeKey = rememberUpdatedState(onActiveNoticeKey)
 
     LaunchedEffect(sessionManager, audioController, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -95,13 +104,19 @@ internal fun MichiMiniPlayerChrome(
                     }
                     launch {
                         sessionManager.ui9VisualNotice.collect { event ->
+                            // Publish before offering so the stable model already carries
+                            // the correlated operational event key.
+                            state.publish(sessionManager.ui9CapturePlaybackPresentation())
+                            val currentModel = state.stable.value
                             val currentLease = latestLease.value
+                            val liveEndpointId = sessionManager.currentTransportPresentation().endpoint.id
                             if (latestOrigin.value != null && currentLease.current() &&
                                 lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
                                 view.isAttachedToWindow && view.hasWindowFocus() &&
                                 touch?.isOpen != false &&
                                 event.epoch == sessionManager.currentSessionEpoch &&
-                                event.endpointId == sessionManager.currentTransportPresentation().endpoint.id) {
+                                event.endpointId == liveEndpointId &&
+                                event.eventKey == currentModel?.operational?.eventKey) {
                                 latestOnNotice.value(event)
                             }
                         }
@@ -116,13 +131,34 @@ internal fun MichiMiniPlayerChrome(
 
     val model = state.stable.value
     val temporal = state.temporal
+    val activeNoticeKey = model?.operational?.eventKey
+    LaunchedEffect(activeNoticeKey) {
+        latestOnActiveNoticeKey.value(activeNoticeKey)
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnActiveNoticeKey.value(null) }
+    }
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
     val fontScale = density.fontScale
     val textMeasurer = rememberTextMeasurer()
-    val textHeightDp = remember(textMeasurer, density.density, density.fontScale) {
-        val px = listOf(MpxTitleStyle, MpxArtistStyle, MpxDestinationStyle)
-            .sumOf { style -> textMeasurer.measure("Ag", style, maxLines = 1).size.height }
-        if (density.density > 0f) px / density.density + 2f else 52f
+    val displayTexts = if (model != null && model.track != null) mpxMiniPlayerTexts(model) else null
+    val textHeightDp = remember(textMeasurer, density, layoutDirection, displayTexts) {
+        if (displayTexts == null) 52f else {
+            val constraints = Constraints(maxWidth = 4096, maxHeight = 4096)
+            val px = listOf(
+                textMeasurer.measure(displayTexts.title, MpxTitleStyle,
+                    overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1,
+                    constraints = constraints, layoutDirection = layoutDirection, density = density).size.height,
+                textMeasurer.measure(displayTexts.artist, MpxArtistStyle,
+                    overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1,
+                    constraints = constraints, layoutDirection = layoutDirection, density = density).size.height,
+                textMeasurer.measure(displayTexts.destination, MpxDestinationStyle,
+                    overflow = TextOverflow.Ellipsis, softWrap = false, maxLines = 1,
+                    constraints = constraints, layoutDirection = layoutDirection, density = density).size.height,
+            ).sumOf { it }
+            if (density.density > 0f) px.toFloat() / density.density + 2f else 52f
+        }
     }
     val plan = remember(
         availableWidthDp, availableHeightDp, dockSurfaceWidthDp, dockVisible,
@@ -138,7 +174,7 @@ internal fun MichiMiniPlayerChrome(
             density = density.density,
         )
     }
-    val emptyNotice = state.emptyNotice.value
+    val emptyNotice = model?.emptyNotice
     Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         if (model?.track == null) {
             if (emptyNotice != null && plan.mode != org.michimusic.mobile.ui.components.MpxChromeMode.HIDDEN) {
@@ -154,6 +190,26 @@ internal fun MichiMiniPlayerChrome(
         } else if (plan.mode != org.michimusic.mobile.ui.components.MpxChromeMode.HIDDEN) {
             plan.layout?.let { layout ->
                 val scrollState = rememberScrollState()
+                // Bind transport to the exact immutable model presented in this
+                // composition. Never read a fresher target when a gesture releases.
+                val boundTarget = model.transportTarget
+                val boundPlaying = model.isPlaying
+                val onPlayPause: () -> Unit = {
+                    if (boundTarget != null && latestLease.value.current()) {
+                        sessionManager.dispatchTransportIfCurrent(
+                            boundTarget, UI9TransportAction.PLAY_PAUSE, boundPlaying,
+                            UI9TransportOrigin.MINI_PLAYER,
+                        )
+                    }
+                }
+                val onNext: () -> Unit = {
+                    if (boundTarget != null && latestLease.value.current()) {
+                        sessionManager.dispatchTransportIfCurrent(
+                            boundTarget, UI9TransportAction.NEXT,
+                            origin = UI9TransportOrigin.MINI_PLAYER,
+                        )
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .width(plan.surfaceWidthDp.dp)
@@ -162,25 +218,6 @@ internal fun MichiMiniPlayerChrome(
                         .testTag("mini_player_host_frame"),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    val onPlayPause: () -> Unit = {
-                        val target = state.transportTarget
-                        val current = state.stable.value
-                        if (target != null && current != null && latestLease.value.current()) {
-                            sessionManager.dispatchTransportIfCurrent(
-                                target, UI9TransportAction.PLAY_PAUSE, current.isPlaying,
-                                UI9TransportOrigin.MINI_PLAYER,
-                            )
-                        }
-                    }
-                    val onNext: () -> Unit = {
-                        val target = state.transportTarget
-                        if (target != null && latestLease.value.current()) {
-                            sessionManager.dispatchTransportIfCurrent(
-                                target, UI9TransportAction.NEXT,
-                                origin = UI9TransportOrigin.MINI_PLAYER,
-                            )
-                        }
-                    }
                     if (plan.scrollable) {
                         Box(
                             modifier = Modifier
@@ -199,7 +236,6 @@ internal fun MichiMiniPlayerChrome(
                                 onClick = onOpen,
                                 onPlayPause = onPlayPause,
                                 onNext = onNext,
-                                gestureIdentity = state.transportTarget,
                                 openingScope = originEntry,
                             )
                         }
@@ -214,7 +250,6 @@ internal fun MichiMiniPlayerChrome(
                             onClick = onOpen,
                             onPlayPause = onPlayPause,
                             onNext = onNext,
-                            gestureIdentity = state.transportTarget,
                             openingScope = originEntry,
                         )
                     }

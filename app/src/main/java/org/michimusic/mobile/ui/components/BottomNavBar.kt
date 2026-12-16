@@ -27,6 +27,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -122,6 +123,7 @@ fun BottomNavBar(
 ) {
     val configuration = LocalConfiguration.current
     val highContrast = org.michimusic.mobile.ui.theme.LocalVisualPreferences.current.highContrast
+    LocalMpxRecompositionProbe.current?.let { probe -> SideEffect { probe("dock") } }
     BoxWithConstraints(
         modifier = modifier.fillMaxWidth().navigationBarsPadding()
             .padding(vertical = 6.dp).testTag("bottom_nav_bar"),

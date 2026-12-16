@@ -20,6 +20,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -2525,6 +2526,137 @@ class PlaybackSessionManagerTest {
         assertFalse(manager.currentTransportPresentation().canControlTransport)
         assertNull(manager.sessionState.value.ui9LocalTransportOutcome)
         assertEquals("Destino del salto verificado", manager.sessionState.value.statusMessage)
+    }
+
+
+    @Test
+    fun naturalTrackChangeRetiresIncompatibleUnknownOutcomeAndNoticeKey() {
+        val t1 = Track("t1", "One", "A", duration = 100_000L)
+        val t2 = t1.copy(id = "t2", title = "Two")
+        val t3 = t1.copy(id = "t3", title = "Three")
+        val flow = MutableStateFlow(PlayerState(
+            currentTrack = t1, queue = listOf(t1, t2, t3),
+            queueEntries = listOf(QueueEntry("e1", t1), QueueEntry("e2", t2), QueueEntry("e3", t3)),
+            queueIndex = 0, isPlaying = true, position = 1_000L, duration = 100_000L,
+            playbackStatus = PlaybackStatus.Playing,
+        ))
+        val controller = localController(flow)
+        every { controller.skipRelativeVerified("e1", true) } returns
+            UI9RelativeControlReceipt(UI9LocalControlResult.ACCEPTED)
+        val manager = localDispatchManager(controller)
+        testDispatcher.scheduler.runCurrent()
+        val target = ui9TransportTarget(manager.currentSessionEpoch, manager.currentTransportPresentation())!!
+        assertTrue(manager.dispatchTransportIfCurrent(target, UI9TransportAction.NEXT,
+            origin = UI9TransportOrigin.MINI_PLAYER))
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(UI9CommandObservation.UNKNOWN, manager.sessionState.value.ui9LocalTransportOutcome?.result)
+        val key = manager.ui9CapturePlaybackPresentation().presentation.operationalState.eventKey
+        assertEquals(manager.sessionState.value.ui9LocalTransportOutcome?.eventKey, key)
+
+        // Natural jump to another occurrence/track (not a correlatable destination
+        // for an ACCEPTED receipt) retires the old result and its transient key.
+        flow.value = flow.value.copy(queueIndex = 2, currentTrack = t3)
+        testDispatcher.scheduler.runCurrent()
+        assertNull(manager.sessionState.value.ui9LocalTransportOutcome)
+        assertNull(manager.sessionState.value.statusMessage)
+        val after = manager.ui9CapturePlaybackPresentation()
+        assertTrue(after.presentation.operationalState.kind == UI9OperationalKind.NONE)
+        assertNull(after.presentation.operationalState.eventKey)
+    }
+
+    @Test
+    fun sameTrackNewOccurrenceRetiresOldOutcome() {
+        val same = Track("same", "Same", "A", duration = 100_000L)
+        val flow = MutableStateFlow(PlayerState(
+            currentTrack = same, queue = listOf(same, same),
+            queueEntries = listOf(QueueEntry("e1", same), QueueEntry("e2", same)),
+            queueIndex = 0, isPlaying = true, position = 1_000L, duration = 100_000L,
+            playbackStatus = PlaybackStatus.Playing,
+        ))
+        val controller = localController(flow)
+        every { controller.skipRelativeVerified("e1", true) } returns
+            UI9RelativeControlReceipt(UI9LocalControlResult.ACCEPTED)
+        val manager = localDispatchManager(controller)
+        testDispatcher.scheduler.runCurrent()
+        val target = ui9TransportTarget(manager.currentSessionEpoch, manager.currentTransportPresentation())!!
+        assertTrue(manager.dispatchTransportIfCurrent(target, UI9TransportAction.NEXT,
+            origin = UI9TransportOrigin.MINI_PLAYER))
+        testDispatcher.scheduler.runCurrent()
+        assertNotNull(manager.sessionState.value.ui9LocalTransportOutcome)
+
+        flow.value = flow.value.copy(queueIndex = 1, currentTrack = same)
+        testDispatcher.scheduler.runCurrent()
+        assertNull(manager.sessionState.value.ui9LocalTransportOutcome)
+    }
+
+    @Test
+    fun newLocalOperationSubstitutesOldUnknownOutcomeEvent() {
+        val t1 = Track("t1", "One", "A", duration = 100_000L)
+        val flow = MutableStateFlow(PlayerState(
+            currentTrack = t1, queue = listOf(t1),
+            queueEntries = listOf(QueueEntry("e1", t1)),
+            queueIndex = 0, isPlaying = true, position = 1_000L, duration = 100_000L,
+            playbackStatus = PlaybackStatus.Playing,
+        ))
+        val controller = localController(flow)
+        every { controller.skipRelativeVerified("e1", true) } returns
+            UI9RelativeControlReceipt(UI9LocalControlResult.ACCEPTED)
+        val manager = localDispatchManager(controller)
+        testDispatcher.scheduler.runCurrent()
+        val notices = mutableListOf<UI9VisualNoticeEvent>()
+        val job = testScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            manager.ui9VisualNotice.collect { notices += it }
+        }
+        val target = ui9TransportTarget(manager.currentSessionEpoch, manager.currentTransportPresentation())!!
+        assertTrue(manager.dispatchTransportIfCurrent(target, UI9TransportAction.NEXT,
+            origin = UI9TransportOrigin.MINI_PLAYER))
+        testDispatcher.scheduler.runCurrent()
+        val first = manager.sessionState.value.ui9LocalTransportOutcome!!
+        assertEquals(UI9CommandObservation.UNKNOWN, first.result)
+        assertEquals(1, notices.size)
+
+        every { controller.skipRelativeVerified("e1", true) } returns
+            UI9RelativeControlReceipt(UI9LocalControlResult.REJECTED)
+        assertFalse(manager.dispatchTransportIfCurrent(target, UI9TransportAction.NEXT,
+            origin = UI9TransportOrigin.MINI_PLAYER))
+        testDispatcher.scheduler.runCurrent()
+        val second = manager.sessionState.value.ui9LocalTransportOutcome!!
+        assertTrue(second.sequence > first.sequence)
+        assertTrue(second.eventKey != first.eventKey)
+        assertEquals(UI9CommandObservation.REJECTED, second.result)
+        assertEquals(2, notices.size)
+        assertEquals(second.eventKey, manager.ui9CapturePlaybackPresentation().presentation.operationalState.eventKey)
+        job.cancel()
+    }
+
+    @Test
+    fun queueIntentChangeRetiresOutcomeEvenBeforeAnotherDispatch() {
+        val t1 = Track("t1", "One", "A", duration = 100_000L)
+        val t2 = Track("t2", "Two", "A", duration = 100_000L)
+        val flow = MutableStateFlow(PlayerState(
+            currentTrack = t1, queue = listOf(t1),
+            queueEntries = listOf(QueueEntry("e1", t1)),
+            queueIndex = 0, isPlaying = true, position = 1_000L, duration = 100_000L,
+            playbackStatus = PlaybackStatus.Playing,
+        ))
+        val controller = localController(flow)
+        every { controller.skipRelativeVerified("e1", true) } returns
+            UI9RelativeControlReceipt(UI9LocalControlResult.ACCEPTED)
+        val manager = localDispatchManager(controller)
+        testDispatcher.scheduler.runCurrent()
+        val target = ui9TransportTarget(manager.currentSessionEpoch, manager.currentTransportPresentation())!!
+        assertTrue(manager.dispatchTransportIfCurrent(target, UI9TransportAction.NEXT,
+            origin = UI9TransportOrigin.MINI_PLAYER))
+        testDispatcher.scheduler.runCurrent()
+        assertNotNull(manager.sessionState.value.ui9LocalTransportOutcome)
+
+        // Starting a playlist/queue operation changes queue intent; the old
+        // result no longer belongs to that owner and is retired immediately.
+        testScope.launch {
+            manager.requestQueuePlayback(listOf(t2), 0)
+        }
+        testDispatcher.scheduler.runCurrent()
+        assertNull(manager.sessionState.value.ui9LocalTransportOutcome)
     }
 
 }

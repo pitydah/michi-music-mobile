@@ -103,4 +103,49 @@ class UI9TransportAuthorityTest {
         assertFalse(ui9TransportAllowed(target, 7, shown.copy(isPlaying = true), displayedPlaying = false))
         assertTrue(ui9TransportAllowed(target, 7, shown.copy(isPlaying = true)))
     }
+
+    @Test fun interactiveCapabilitiesFollowAccreditedTargetAndRealRoutes() {
+        val localShown = resolvePlaybackPresentation(PlaybackSessionState(), local())
+        val localTarget = ui9TransportTarget(7, localShown)
+        assertTrue(ui9TransportCapabilities(localShown, localTarget).let { it.canPlayPause && it.canNext })
+        assertFalse(ui9TransportCapabilities(localShown, null).let { it.canPlayPause || it.canNext })
+
+        // Invalid ID produces no target, even if canControlTransport remains true.
+        val blank = Track("", "Blank", filepath = "/m/blank.flac", duration = 1000L)
+        val blankShown = resolvePlaybackPresentation(PlaybackSessionState(), local(blank))
+        assertNull(ui9TransportTarget(7, blankShown))
+        assertFalse(ui9TransportCapabilities(blankShown, null).let { it.canPlayPause || it.canNext })
+
+        // Buffering, preparing, handoff and disconnect have no target/capability.
+        val pending = resolvePlaybackPresentation(PlaybackSessionState(), local().copy(playbackStatus = PlaybackStatus.Buffering))
+        assertNull(ui9TransportTarget(7, pending))
+        assertFalse(ui9TransportCapabilities(pending, null).canPlayPause)
+        val handoff = resolvePlaybackPresentation(PlaybackSessionState(handoffState = HandoffState.REMOTE_PREPARING), local())
+        assertNull(ui9TransportTarget(7, handoff))
+
+        val disconnected = PlaybackSessionState(activeEndpoint = remote.copy(isConnected = false),
+            isRemoteActive = true, currentTrack = a)
+        val disconnectedShown = resolvePlaybackPresentation(disconnected, local())
+        assertNull(ui9TransportTarget(7, disconnectedShown))
+
+        // Stream receiver: phone-owned toggle available, relative skip route
+        // rejects non-local output, so Next is disabled rather than faked.
+        val streamState = PlaybackSessionState(activeEndpoint = receiver, isRemoteActive = true, currentTrack = b)
+        val streamShown = resolvePlaybackPresentation(streamState, local(b))
+        assertTrue(streamShown.isStreamReceiver)
+        val streamTarget = ui9TransportTarget(7, streamShown)
+        assertNotNull(streamTarget)
+        val streamCaps = ui9TransportCapabilities(streamShown, streamTarget)
+        assertTrue(streamCaps.canPlayPause)
+        assertFalse(streamCaps.canNext)
+
+        // Remote host supports both host commands; queue length is irrelevant
+        // (repeat/shuffle/duplicate occurrences stay engine decisions).
+        val remoteState = PlaybackSessionState(activeEndpoint = remote, isRemoteActive = true, currentTrack = b,
+            queue = listOf(b), queueIndex = 0)
+        val remoteShown = resolvePlaybackPresentation(remoteState, null)
+        val remoteCaps = ui9TransportCapabilities(remoteShown, ui9TransportTarget(7, remoteShown))
+        assertTrue(remoteCaps.canPlayPause && remoteCaps.canNext)
+    }
+
 }

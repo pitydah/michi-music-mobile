@@ -363,11 +363,23 @@ internal fun mpxDestinationIconInk(spec: MpxDestinationSpec, palette: MpxResolve
 
 enum class MpxArtworkBranch { PRINCIPAL, EMBEDDED }
 
-internal data class MpxArtworkResourceKey(
+/** Normalizes the effective Coil model exactly as AlbumArtView loads it. */
+internal fun mpxNormalizedArtworkModel(imageModel: Any?): Any? {
+    val raw = imageModel?.toString()?.trim().orEmpty()
+    return when {
+        raw.isBlank() -> null
+        raw.toLongOrNull()?.let { it > 0 } == true ->
+            "content://media/external/audio/albumart/$raw"
+        else -> imageModel
+    }
+}
+
+data class MpxArtworkResourceKey(
     val namespace: String,
     val sourceId: String,
     val branch: MpxArtworkBranch,
     val model: String,
+    /** Accredited immutable version of this exact resource, or null when absent. */
     val revision: String?,
 ) {
     val versioned: Boolean get() = !revision.isNullOrBlank()
@@ -377,40 +389,52 @@ internal data class MpxArtworkResourceKey(
 }
 
 internal data class MpxArtworkKeys(
-    val identity: String,
+    val songId: String,
+    val occurrenceId: String?,
     val principal: MpxArtworkResourceKey?,
     val embedded: MpxArtworkResourceKey?,
-)
+) {
+    /** Logical artwork identity only; display metadata and playback occurrence never enter it. */
+    val artworkIdentity: String
+        get() = listOf(principal?.cacheKey.orEmpty(), embedded?.cacheKey.orEmpty())
+            .joinToString("\u0001")
+    override fun toString(): String = "MpxArtworkKeys(redacted)"
+}
 
-internal fun mpxArtworkKeys(track: Track?): MpxArtworkKeys? {
+/**
+ * Separate song occurrence from artwork resources.
+ *
+ * A principal cover (MediaStore id, local URI or remote URL) has no accredited
+ * independent content version in the current Track owner: its id/URL/audio hash
+ * must never become a permanent colour-cache hit. Embedded artwork lives inside
+ * the local/synced audio file whose canonical contentHash is the only available
+ * version evidence, so only that branch may be versioned by it.
+ */
+internal fun mpxArtworkKeys(track: Track?, occurrenceId: String? = null): MpxArtworkKeys? {
     if (track == null) return null
-    val principalModel = aeroTrackArtworkCoverModel(track.source, track.coverId, track.sourceId)
-    val embeddedModel = aeroTrackArtworkFallbackUri(track.source, track.filepath)
     val namespace = track.source.name
     val sourceId = track.sourceId
-    fun revision(branch: MpxArtworkBranch, model: String): String? {
-        val hash = track.contentHash.takeIf { it.isNotBlank() }
-        if (hash != null) return "hash:$hash"
-        if (branch == MpxArtworkBranch.PRINCIPAL) {
-            val normalized = model.substringAfter("/albumart/", "").takeIf { model.contains("/albumart/") }
-            if (normalized != null && normalized.toLongOrNull()?.let { it > 0 } == true) return "albumart:$normalized"
-            if (track.source == TrackSource.LOCAL && track.coverId.toLongOrNull()?.let { it > 0 } == true) {
-                return "albumart:${track.coverId}"
-            }
-        }
-        return null
-    }
+    val principalModel = aeroTrackArtworkCoverModel(track.source, track.coverId, track.sourceId)
+        ?.let { mpxNormalizedArtworkModel(it)?.toString() }
+        ?.takeIf { it.isNotBlank() }
+    val embeddedModel = aeroTrackArtworkFallbackUri(track.source, track.filepath)
+        ?.takeIf { it.isNotBlank() }
+    val embeddedRevision = track.contentHash.trim().takeIf { hash ->
+        hash.isNotEmpty() && embeddedModel != null &&
+            (track.source == TrackSource.LOCAL || track.source == TrackSource.SYNCED)
+    }?.let { "content:$it" }
     val principal = principalModel?.let {
-        MpxArtworkResourceKey(namespace, sourceId, MpxArtworkBranch.PRINCIPAL, it, revision(MpxArtworkBranch.PRINCIPAL, it))
+        MpxArtworkResourceKey(namespace, sourceId, MpxArtworkBranch.PRINCIPAL, it, revision = null)
     }
     val embedded = embeddedModel?.let {
-        MpxArtworkResourceKey(namespace, sourceId, MpxArtworkBranch.EMBEDDED, it, revision(MpxArtworkBranch.EMBEDDED, it))
+        MpxArtworkResourceKey(namespace, sourceId, MpxArtworkBranch.EMBEDDED, it, embeddedRevision)
     }
-    val identity = listOf(
-        track.id, namespace, sourceId, track.coverId, track.contentHash, track.filepath, track.dateAdded.toString(),
-        principal?.model.orEmpty(), embedded?.model.orEmpty(),
-    ).joinToString("\u0000")
-    return MpxArtworkKeys(identity, principal, embedded)
+    return MpxArtworkKeys(
+        songId = track.id,
+        occurrenceId = occurrenceId,
+        principal = principal,
+        embedded = embedded,
+    )
 }
 
 /** Bounded 32-entry LRU of colour evidence only; never bitmaps or URIs in logs. */
@@ -429,6 +453,10 @@ internal class MpxPaletteCache(private val maxEntries: Int = 32) {
         if (!key.versioned || evidence.status != MpxPaletteStatus.VALID_CHROMATIC &&
             evidence.status != MpxPaletteStatus.VALID_ACHROMATIC) return
         entries[key.cacheKey] = evidence
+    }
+
+    @Synchronized fun remove(key: MpxArtworkResourceKey) {
+        if (key.versioned) entries.remove(key.cacheKey)
     }
 
     @Synchronized fun clear() = entries.clear()

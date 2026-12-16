@@ -40,6 +40,8 @@ fun resolvePlaybackPresentation(
     localState: PlayerState?,
     selectionPending: Boolean = false,
     sessionEpoch: Long? = null,
+    queueIntent: String? = null,
+    validateQueueIntent: Boolean = false,
 ): ActivePlaybackPresentation {
     val activeEp = sessionState.activeEndpoint
     val isStream = sessionState.isRemoteActive && !activeEp.isLocal &&
@@ -84,6 +86,7 @@ fun resolvePlaybackPresentation(
                 localOutcome = null,
                 lastRemoteCommand = sessionState.lastRemoteCommand,
                 currentEpoch = sessionEpoch,
+                targetAccredited = sessionState.currentTrack?.id?.isNotBlank() == true,
             ),
         )
     }
@@ -132,6 +135,11 @@ fun resolvePlaybackPresentation(
             localOutcome = sessionState.ui9LocalTransportOutcome,
             lastRemoteCommand = sessionState.lastRemoteCommand,
             currentEpoch = sessionEpoch,
+            localTrackKey = ui9TrackContentKey(track),
+            currentOccurrence = occurrence,
+            currentQueueIntent = queueIntent,
+            validateQueueIntent = validateQueueIntent,
+            targetAccredited = track?.id?.isNotBlank() == true,
         ),
     )
 }

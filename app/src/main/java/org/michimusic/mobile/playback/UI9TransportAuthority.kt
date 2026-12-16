@@ -50,3 +50,20 @@ class UI9RemoteTransportStamp internal constructor(internal val target: UI9Trans
     override fun hashCode(): Int = target.hashCode()
     override fun toString(): String = "UI9RemoteTransportStamp(redacted)"
 }
+
+internal data class UI9TransportCapabilities(val canPlayPause: Boolean, val canNext: Boolean)
+
+/**
+ * Interactive availability derived from the accredited target and the real
+ * execution routes. Never infer Next from queue length/index arithmetic:
+ * shuffle/repeat/duplicate occurrences remain an engine decision.
+ */
+internal fun ui9TransportCapabilities(
+    presentation: ActivePlaybackPresentation,
+    target: UI9TransportTarget?,
+): UI9TransportCapabilities {
+    if (target == null) return UI9TransportCapabilities(false, false)
+    // Stream receiver toggle has an explicit output path; skipRelativeVerified
+    // only accepts local_phone output, so Next must not look enabled there.
+    return UI9TransportCapabilities(canPlayPause = true, canNext = !presentation.isStreamReceiver)
+}

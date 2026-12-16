@@ -177,16 +177,13 @@ fun AlbumArtView(
     onImageResult: ((Boolean) -> Unit)? = null,
     // MPX-01 opt-in receipt: reuses this same Coil/embedded request, never starts another.
     mpxReceiptGate: MpxArtworkReceiptGate? = null,
+    mpxPrincipalResourceKey: MpxArtworkResourceKey? = null,
+    mpxEmbeddedResourceKey: MpxArtworkResourceKey? = null,
+    mpxReceiptReemitToken: Any? = null,
     onMpxArtworkReceipt: ((MpxArtworkReceipt) -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
-    val raw = imageModel?.toString()?.trim().orEmpty()
-    // MediaStore album IDs such as "42" cannot be loaded as bare strings by Coil.
-    val coverModel: Any? = when {
-        raw.isBlank() -> null
-        raw.toLongOrNull()?.let { it > 0 } == true -> "content://media/external/audio/albumart/$raw"
-        else -> imageModel
-    }
+    val coverModel = mpxNormalizedArtworkModel(imageModel)
     // A principal failure survives fallback changes; a fallback change must not retry it.
     var coverFailed by remember(coverModel) { mutableStateOf(false) }
     val context = LocalContext.current.applicationContext
@@ -194,38 +191,58 @@ fun AlbumArtView(
     val receiptGate = mpxReceiptGate
     val receiptCallback = onMpxArtworkReceipt
     val principalActive = coverModel != null && !coverFailed
-    val branchOwner = remember(
-        if (principalActive) MpxArtworkBranch.PRINCIPAL else MpxArtworkBranch.EMBEDDED,
-        if (principalActive) coverModel else fallbackMediaUri,
-    ) {
+    val effectiveBranch = if (principalActive) MpxArtworkBranch.PRINCIPAL else MpxArtworkBranch.EMBEDDED
+    val effectiveModel: Any? = if (principalActive) coverModel else fallbackMediaUri
+    val effectiveResourceKey = if (principalActive) mpxPrincipalResourceKey else mpxEmbeddedResourceKey
+    // Request owner follows the effective resource/branch and its gate, never display
+    // metadata or an unused fallback while the principal request is still authoritative.
+    val branchOwner = remember(receiptGate, effectiveBranch, effectiveModel, effectiveResourceKey) {
         if (receiptCallback != null) receiptGate?.begin() ?: Any() else Any()
     }
-    fun emitReceipt(owner: Any, branch: MpxArtworkBranch, kind: MpxArtworkResultKind, bitmap: Bitmap?) {
+    val mpxLastReceipt = remember(receiptGate, effectiveBranch, effectiveModel, effectiveResourceKey) {
+        mutableStateOf<MpxArtworkReceipt?>(null)
+    }
+    fun emitReceipt(
+        owner: Any,
+        resourceKey: MpxArtworkResourceKey?,
+        branch: MpxArtworkBranch,
+        kind: MpxArtworkResultKind,
+        bitmap: Bitmap?,
+    ) {
         if (receiptCallback == null) return
         if (receiptGate != null && !receiptGate.isCurrent(owner)) return
         if (receiptGate == null && owner !== branchOwner) return
-        receiptCallback(MpxArtworkReceipt(owner, branch, kind, bitmap))
+        receiptCallback(MpxArtworkReceipt(owner, branch, kind, bitmap, resourceKey))
     }
     val decodedArtwork = if (captureDecodedArtwork) remember(coverModel, fallbackMediaUri) {
         mutableStateOf<Bitmap?>(null)
     } else null
     // produceState restarts its producer but otherwise retains its remembered value.
     // Reset the state itself synchronously when the model/file changes.
-    val embedded = key(coverModel, fallbackMediaUri, coverFailed) {
+    val embedded = key(coverModel, fallbackMediaUri, coverFailed, branchOwner) {
+        val embeddedOwner = branchOwner
+        val embeddedKey = effectiveResourceKey
         produceState<Bitmap?>(initialValue = null, key1 = fallbackMediaUri) {
             if ((coverModel == null || coverFailed) && !fallbackMediaUri.isNullOrBlank()) {
                 val loaded = withContext(Dispatchers.IO) { EmbeddedCoverCache.load(context, fallbackMediaUri) }
                 value = loaded
-                kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.let { if (!it.isActive) return@produceState }
-                emitReceipt(branchOwner, MpxArtworkBranch.EMBEDDED,
-                    if (loaded != null) MpxArtworkResultKind.SUCCESS else MpxArtworkResultKind.UNUSABLE, loaded)
+                kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.let {
+                    if (!it.isActive) return@produceState
+                }
+                val kind = if (loaded != null) MpxArtworkResultKind.SUCCESS else MpxArtworkResultKind.UNUSABLE
+                val receipt = MpxArtworkReceipt(embeddedOwner, MpxArtworkBranch.EMBEDDED, kind, loaded, embeddedKey)
+                if (receiptCallback != null && receiptGate?.isCurrent(embeddedOwner) != false) {
+                    if (loaded != null) mpxLastReceipt.value = receipt
+                    emitReceipt(embeddedOwner, embeddedKey, MpxArtworkBranch.EMBEDDED, kind, loaded)
+                }
                 if (loaded != null) currentOnImageResult?.invoke(true)
             }
         }.value
     }
-    if (receiptCallback != null && coverModel == null && fallbackMediaUri.isNullOrBlank()) {
-        LaunchedEffect(branchOwner) {
-            emitReceipt(branchOwner, MpxArtworkBranch.EMBEDDED, MpxArtworkResultKind.ABSENT, null)
+    if (receiptCallback != null && !principalActive && fallbackMediaUri.isNullOrBlank()) {
+        LaunchedEffect(branchOwner, coverModel, fallbackMediaUri) {
+            emitReceipt(branchOwner, effectiveResourceKey, MpxArtworkBranch.EMBEDDED,
+                MpxArtworkResultKind.ABSENT, null)
         }
     }
     // Re-publish a retained layer if A->B->A occurs before Crossfade disposes A.
@@ -236,6 +253,12 @@ fun AlbumArtView(
             paletteBitmap.value = actual
         }
     }
+    // Preference toggles (e.g. high contrast -> normal) re-deliver the already
+    // displayed successful receipt without starting a new Coil/file request.
+    androidx.compose.runtime.LaunchedEffect(mpxReceiptReemitToken) {
+        val last = mpxLastReceipt.value ?: return@LaunchedEffect
+        emitReceipt(last.owner, last.resourceKey, last.branch, last.resultKind, last.bitmap)
+    }
 
     Box(
         modifier = modifier
@@ -245,7 +268,10 @@ fun AlbumArtView(
     ) {
         // A changed principal model must not keep the previous painter while the next
         // decode is in flight. Fallback changes keep the live principal request intact.
-        key(coverModel, coverFailed) {
+        key(coverModel, coverFailed, branchOwner) {
+            val requestOwner = branchOwner
+            val requestKey = effectiveResourceKey
+            val requestBranch = effectiveBranch
             if (coverModel != null && !coverFailed) {
                 AsyncImage(
                     model = coverModel,
@@ -254,13 +280,20 @@ fun AlbumArtView(
                     onSuccess = { success ->
                         val bitmap = (success.result.image as? coil3.BitmapImage)?.bitmap
                         decodedArtwork?.value = bitmap
-                        emitReceipt(branchOwner, MpxArtworkBranch.PRINCIPAL,
-                            if (bitmap != null) MpxArtworkResultKind.SUCCESS else MpxArtworkResultKind.UNUSABLE, bitmap)
+                        val kind = if (bitmap != null) MpxArtworkResultKind.SUCCESS else MpxArtworkResultKind.UNUSABLE
+                        val receipt = MpxArtworkReceipt(requestOwner, MpxArtworkBranch.PRINCIPAL, kind, bitmap, requestKey)
+                        if (receiptCallback != null && receiptGate?.isCurrent(requestOwner) != false) {
+                            if (bitmap != null) mpxLastReceipt.value = receipt
+                            else mpxLastReceipt.value = null
+                            emitReceipt(requestOwner, requestKey, MpxArtworkBranch.PRINCIPAL, kind, bitmap)
+                        }
                         currentOnImageResult?.invoke(true)
                     },
                     onError = {
                         decodedArtwork?.value = null
-                        emitReceipt(branchOwner, MpxArtworkBranch.PRINCIPAL, MpxArtworkResultKind.ERROR, null)
+                        mpxLastReceipt.value = null
+                        emitReceipt(requestOwner, requestKey, MpxArtworkBranch.PRINCIPAL,
+                            MpxArtworkResultKind.ERROR, null)
                         coverFailed = true
                         currentOnImageResult?.invoke(false)
                     },

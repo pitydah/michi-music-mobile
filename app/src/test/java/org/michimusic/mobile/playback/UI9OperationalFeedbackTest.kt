@@ -2,9 +2,15 @@ package org.michimusic.mobile.playback
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.michimusic.core.models.QueueEntry
+import org.michimusic.mobile.ui.components.miniPlayerStableModel
+import org.michimusic.mobile.ui.components.mpxProgressFraction
 import org.michimusic.core.models.Track
+import org.michimusic.link.dto.UI9QueueRevision
 import org.michimusic.player.PlaybackStatus
 import org.michimusic.player.PlayerState
 
@@ -12,6 +18,22 @@ class UI9OperationalFeedbackTest {
     private val track = Track("t1", "Song", "Artist", duration = 200_000L)
     private val remoteConnected = PlaybackEndpoint("host", "Host", EndpointType.SERVER, isConnected = true)
     private val stateWithTrack = PlaybackSessionState(currentTrack = track, isPlaying = true, position = 10_000, duration = 200_000)
+    private val trackKey = ui9TrackContentKey(track)
+    private fun localState(occurrence: String? = "occ") = PlayerState(
+        currentTrack = track, duration = 200_000, queue = listOf(track), queueIndex = 0,
+        queueEntries = listOf(org.michimusic.core.models.QueueEntry(entryId = occurrence.orEmpty(), track = track)),
+    )
+    private fun localOutcome(
+        epoch: Long = 1,
+        endpointId: String = "local_phone",
+        operation: UI9TransportAction = UI9TransportAction.NEXT,
+        sequence: Long = 4,
+        queueIntent: String? = "q",
+        occurrence: String? = "occ",
+        result: UI9CommandObservation = UI9CommandObservation.REJECTED,
+        eventKey: String = "k",
+    ) = UI9LocalTransportOutcome(epoch, endpointId, operation, sequence, queueIntent, occurrence,
+        result, eventKey, trackKey = trackKey)
 
     @Test fun disconnectedWinsOnlyWithRealDisconnectEvidence() {
         val disconnected = PlaybackEndpoint("host", "Host", EndpointType.SERVER, isConnected = false)
@@ -42,9 +64,8 @@ class UI9OperationalFeedbackTest {
         assertEquals(UI9OperationalKind.COMMAND_PENDING, buffering.operationalState.kind)
 
         val rejected = resolvePlaybackPresentation(
-            stateWithTrack.copy(ui9LocalTransportOutcome = UI9LocalTransportOutcome(
-                1, "local_phone", UI9TransportAction.NEXT, 4, "q", "occ", UI9CommandObservation.REJECTED, "k")),
-            PlayerState(currentTrack = track, duration = 200_000), sessionEpoch = 1,
+            stateWithTrack.copy(ui9LocalTransportOutcome = localOutcome()),
+            localState(), sessionEpoch = 1,
         )
         assertEquals(UI9OperationalKind.COMMAND_REJECTED, rejected.operationalState.kind)
         assertEquals(UI9OperationalGlyph.ALERT, rejected.operationalState.glyph)
@@ -52,18 +73,16 @@ class UI9OperationalFeedbackTest {
 
         // Pending dominates an older rejected outcome.
         val pendingDominates = resolvePlaybackPresentation(
-            stateWithTrack.copy(ui9LocalTransportOutcome = UI9LocalTransportOutcome(
-                1, "local_phone", UI9TransportAction.NEXT, 4, "q", "occ", UI9CommandObservation.REJECTED, "k")),
-            PlayerState(currentTrack = track, duration = 200_000, playbackStatus = PlaybackStatus.Preparing),
+            stateWithTrack.copy(ui9LocalTransportOutcome = localOutcome()),
+            localState().copy(playbackStatus = PlaybackStatus.Preparing),
             sessionEpoch = 1,
         )
         assertEquals(UI9OperationalKind.BUFFERING, pendingDominates.operationalState.kind)
 
         // A stale epoch outcome is not presented as the current failure.
         val staleEpoch = resolvePlaybackPresentation(
-            stateWithTrack.copy(ui9LocalTransportOutcome = UI9LocalTransportOutcome(
-                9, "local_phone", UI9TransportAction.NEXT, 4, "q", "occ", UI9CommandObservation.REJECTED, "k")),
-            PlayerState(currentTrack = track, duration = 200_000), sessionEpoch = 1,
+            stateWithTrack.copy(ui9LocalTransportOutcome = localOutcome(epoch = 9)),
+            localState(), sessionEpoch = 1,
         )
         assertTrue(staleEpoch.operationalState.kind == UI9OperationalKind.NONE)
     }
@@ -135,4 +154,194 @@ class UI9OperationalFeedbackTest {
         val localCapture = ui9BuildPlaybackCapture(1, local, resolvePlaybackPresentation(local, PlayerState(currentTrack = track, position = 1000, duration = 200_000), sessionEpoch = 1))
         assertTrue(localCapture.temporalValid)
     }
+
+    private fun remoteState(
+        queue: List<Track> = listOf(track, track.copy(id = "t2")),
+        index: Int = 0,
+        itemIds: List<String> = listOf("item-a", "item-b"),
+        versionKnown: Boolean = true,
+        version: Long = 0L,
+        boot: String = "boot",
+        queueId: String = "q1",
+        generation: Long = 3L,
+        revision: UI9QueueRevision? = null,
+        current: Track = track,
+    ) = PlaybackSessionState(
+        activeEndpoint = remoteConnected, isRemoteActive = true, currentTrack = current,
+        isPlaying = true, position = 42_000, duration = 200_000,
+        queue = queue, queueIndex = index, queueItemIds = itemIds,
+        remoteQueueId = queueId, remoteServerBootId = boot,
+        remoteQueueVersionKnown = versionKnown, remoteQueueVersion = version,
+        remotePlaybackGeneration = generation, ui9QueueRevision = revision,
+    )
+
+    private fun captureOf(state: PlaybackSessionState, epoch: Long = 7): UI9PlaybackCapture {
+        val presentation = resolvePlaybackPresentation(state, null, sessionEpoch = epoch)
+        return ui9BuildPlaybackCapture(epoch, state, presentation)
+    }
+
+    @Test fun remoteTemporalEvidenceRequiresCoherentQueueOccurrenceAndKeepsZeroVersion() {
+        val valid = captureOf(remoteState())
+        assertTrue(valid.temporalValid)
+        assertTrue(valid.identityKey.contains("versionKnown=true"))
+        assertTrue(valid.identityKey.contains("version=0"))
+        assertTrue(valid.identityKey.contains("occurrence=item-a"))
+        assertTrue(valid.identityKey.contains("boot=boot"))
+        assertEquals("item-a", ui9TemporalEvidence(7, remoteState(), resolvePlaybackPresentation(remoteState(), null, sessionEpoch = 7)).occurrence)
+
+        // Empty queue, duplicate ids and out-of-range index never accredit time.
+        assertFalse(captureOf(remoteState(queue = emptyList(), index = 0, itemIds = emptyList())).temporalValid)
+        assertFalse(captureOf(remoteState(itemIds = listOf("item-a", "item-a"))).temporalValid)
+        assertFalse(captureOf(remoteState(index = 4)).temporalValid)
+        assertFalse(captureOf(remoteState(itemIds = listOf("item-a"))).temporalValid)
+        assertFalse(captureOf(remoteState(itemIds = listOf("item-a", ""))).temporalValid)
+
+        // Known zero version stays distinct from unknown version.
+        val unknownVersion = captureOf(remoteState(versionKnown = false, version = 0L))
+        assertTrue(unknownVersion.temporalValid)
+        assertTrue(unknownVersion.identityKey.contains("versionKnown=false"))
+        assertTrue(unknownVersion.identityKey != valid.identityKey)
+
+        // Owner, boot, generation and occurrence changes create new identities.
+        val boot2 = captureOf(remoteState(boot = "boot-2"))
+        assertTrue(boot2.identityKey != valid.identityKey)
+        val gen2 = captureOf(remoteState(generation = 4L))
+        assertTrue(gen2.identityKey != valid.identityKey)
+        val otherOccurrence = captureOf(remoteState(
+            queue = listOf(track, track), itemIds = listOf("item-a", "item-b"), index = 1, current = track,
+        ))
+        assertTrue(otherOccurrence.temporalValid)
+        assertTrue(otherOccurrence.identityKey != valid.identityKey)
+        assertTrue(otherOccurrence.identityKey.contains("occurrence=item-b"))
+
+        // A producer revision is authoritative when aligned; contradictory
+        // revision evidence degrades instead of borrowing stale ids.
+        val rev = UI9QueueRevision("boot", "q1", 0, listOf("item-a", "item-b"), listOf("t1", "t2"))
+        val withRevision = captureOf(remoteState(revision = rev))
+        assertTrue(withRevision.temporalValid)
+        assertTrue(withRevision.identityKey.contains("revision=boot:q1:0:2"))
+        val contradiction = UI9QueueRevision("boot", "q1", 0, listOf("item-a"), listOf("t1"))
+        assertFalse(captureOf(remoteState(revision = contradiction)).temporalValid)
+        assertFalse(captureOf(remoteState(queue = emptyList(), current = track, index = 0)).temporalValid)
+    }
+
+    @Test fun streamReceiverUsesPhoneClockWithoutRemoteQueueEvidence() {
+        val streamEndpoint = PlaybackEndpoint("receiver", "Stream", EndpointType.STREAM_RECEIVER, isConnected = true)
+        val localState = PlayerState(
+            currentTrack = track, queue = listOf(track), queueIndex = 0,
+            queueEntries = listOf(QueueEntry("stream-occ", track)),
+            isPlaying = true, position = 12_000L, duration = 200_000L, playbackStatus = PlaybackStatus.Playing,
+        )
+        val session = PlaybackSessionState(
+            activeEndpoint = streamEndpoint, isRemoteActive = true, currentTrack = track,
+            queue = emptyList(), queueIndex = 0, queueItemIds = emptyList(),
+            position = 12_000L, duration = 200_000L,
+        )
+        val presentation = resolvePlaybackPresentation(session, localState, sessionEpoch = 3)
+        assertTrue(presentation.isStreamReceiver)
+        val capture = ui9BuildPlaybackCapture(3, session, presentation)
+        assertTrue(capture.temporalValid)
+        assertTrue(capture.identityKey.contains("authority=STREAM_RECEIVER"))
+        assertTrue(capture.identityKey.contains("occurrence=stream-occ"))
+        assertFalse(capture.identityKey.contains("queueAligned"))
+
+        // Same track on a different local occurrence must invalidate the identity.
+        val secondEntry = localState.copy(queueEntries = listOf(QueueEntry("stream-occ-2", track)))
+        val second = ui9BuildPlaybackCapture(3, session,
+            resolvePlaybackPresentation(session, secondEntry, sessionEpoch = 3))
+        assertTrue(second.temporalValid)
+        assertTrue(second.identityKey != capture.identityKey)
+    }
+
+    @Test fun localOutcomeIsInvalidatedByOccurrenceQueueIntentOwnerAndConfirmation() {
+        val outcome = localOutcome(queueIntent = "q", occurrence = "occ")
+        val live = stateWithTrack
+        val shown = resolvePlaybackPresentation(live.copy(ui9LocalTransportOutcome = outcome), localState(),
+            sessionEpoch = 1, queueIntent = "q", validateQueueIntent = true)
+        assertEquals(UI9OperationalKind.COMMAND_REJECTED, shown.operationalState.kind)
+
+        // Same endpoint+epoch but different occurrence/track/queue intent is stale.
+        val otherOccurrence = localState().copy(
+            queueEntries = listOf(QueueEntry("other", track)), queue = listOf(track), queueIndex = 0)
+        assertTrue(resolvePlaybackPresentation(live.copy(ui9LocalTransportOutcome = outcome), otherOccurrence,
+            sessionEpoch = 1, queueIntent = "q", validateQueueIntent = true).operationalState.kind == UI9OperationalKind.NONE)
+        val otherTrack = localState().copy(currentTrack = track.copy(id = "t2"),
+            queue = listOf(track.copy(id = "t2")), queueEntries = listOf(QueueEntry("occ", track.copy(id = "t2"))))
+        assertTrue(resolvePlaybackPresentation(live.copy(ui9LocalTransportOutcome = outcome), otherTrack,
+            sessionEpoch = 1, queueIntent = "q", validateQueueIntent = true).operationalState.kind == UI9OperationalKind.NONE)
+        assertTrue(resolvePlaybackPresentation(live.copy(ui9LocalTransportOutcome = outcome), localState(),
+            sessionEpoch = 1, queueIntent = "q-new", validateQueueIntent = true).operationalState.kind == UI9OperationalKind.NONE)
+        assertTrue(resolvePlaybackPresentation(live.copy(ui9LocalTransportOutcome = outcome), localState(),
+            sessionEpoch = 2, queueIntent = "q", validateQueueIntent = true).operationalState.kind == UI9OperationalKind.NONE)
+        assertTrue(resolvePlaybackPresentation(live.copy(ui9LocalTransportOutcome = outcome), localState(),
+            sessionEpoch = 1, queueIntent = "q", validateQueueIntent = true,
+        ).operationalState.eventKey == outcome.eventKey)
+    }
+
+    @Test fun invalidTrackIdDisablesTransportWithNeutralAuthorityState() {
+        val invalid = Track("", "No id", "Artist", duration = 1000L)
+        val local = PlayerState(currentTrack = invalid, queue = listOf(invalid), queueIndex = 0,
+            queueEntries = listOf(QueueEntry("e", invalid)), position = 100L, duration = 1000L)
+        val presentation = resolvePlaybackPresentation(PlaybackSessionState(), local, sessionEpoch = 1)
+        assertNotNull(presentation.currentTrack)
+        assertTrue(presentation.canControlTransport)
+        assertNull(ui9TransportTarget(1, presentation))
+        assertEquals(UI9OperationalKind.AUTHORITY_UNAVAILABLE, presentation.operationalState.kind)
+        assertEquals(UI9OperationalGlyph.ALERT, presentation.operationalState.glyph)
+    }
+
+
+    @Test fun repeatedRemoteOccurrenceAndDisconnectedSampleStayHonest() {
+        val repeat = remoteState(
+            queue = listOf(track), index = 0, itemIds = listOf("only-item"), version = 0L,
+        )
+        val capture = captureOf(repeat)
+        assertTrue(capture.temporalValid)
+        assertTrue(capture.identityKey.contains("occurrence=only-item"))
+        val presentationZero = resolvePlaybackPresentation(
+            repeat.copy(position = 0L), null, sessionEpoch = 7,
+        )
+        assertEquals(0f, mpxProgressFraction(0L, 200_000L))
+        assertTrue(ui9BuildPlaybackCapture(7, repeat.copy(position = 0L), presentationZero).temporalValid)
+
+        // Disconnection keeps the accredited sample frozen and marks it stale.
+        val disconnected = PlaybackEndpoint("host", "Host", EndpointType.SERVER, isConnected = false)
+        val off = repeat.copy(activeEndpoint = disconnected)
+        val offPresentation = resolvePlaybackPresentation(off, null, sessionEpoch = 7)
+        val offCapture = ui9BuildPlaybackCapture(7, off, offPresentation)
+        assertTrue(offCapture.temporalValid)
+        assertTrue(offCapture.stale)
+        assertEquals(UI9OperationalKind.DISCONNECTED, offPresentation.operationalState.kind)
+
+        // Incoherent capture never exposes temporal data nor transport capability.
+        val incoherent = ui9BuildPlaybackCapture(7, repeat, resolvePlaybackPresentation(repeat, null, sessionEpoch = 7),
+            forceTemporalInvalid = true, coherent = false)
+        assertFalse(incoherent.temporalValid)
+        val model = miniPlayerStableModel(incoherent)
+        assertNull(model.transportTarget)
+        assertFalse(model.canPlayPause)
+        assertFalse(model.canNext)
+        assertEquals(UI9OperationalKind.AUTHORITY_UNAVAILABLE, model.operational.kind)
+        assertEquals(UI9OperationalGlyph.ALERT, model.operational.glyph)
+    }
+
+    @Test fun localDuplicateTrackOccurrencesHaveDistinctTemporalIdentity() {
+        val same = Track("dup", "Same", "Artist", duration = 100_000L)
+        val session = PlaybackSessionState()
+        val local0 = PlayerState(
+            currentTrack = same, queue = listOf(same, same), queueIndex = 0,
+            queueEntries = listOf(QueueEntry("e1", same), QueueEntry("e2", same)),
+            position = 1_000L, duration = 100_000L,
+        )
+        val local1 = local0.copy(queueIndex = 1)
+        val p0 = resolvePlaybackPresentation(session, local0, sessionEpoch = 2)
+        val p1 = resolvePlaybackPresentation(session, local1, sessionEpoch = 2)
+        val c0 = ui9BuildPlaybackCapture(2, session, p0)
+        val c1 = ui9BuildPlaybackCapture(2, session, p1)
+        assertTrue(c0.temporalValid && c1.temporalValid)
+        assertTrue(c0.identityKey != c1.identityKey)
+        assertTrue(c0.identityKey.contains("occurrence=e1"))
+        assertTrue(c1.identityKey.contains("occurrence=e2"))
+    }
+
 }
