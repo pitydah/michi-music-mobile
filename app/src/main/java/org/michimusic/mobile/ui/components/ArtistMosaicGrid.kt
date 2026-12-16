@@ -108,7 +108,9 @@ fun ArtistMosaicGrid(
     var profileRevision by remember(store, libraryScopeKey, refreshToken) { mutableStateOf<Long?>(null) }
     LaunchedEffect(store, libraryScopeKey, refreshToken) {
         try {
-            store.observePresentationInvalidations().collect { profileRevision = (profileRevision ?: 0L) + 1L }
+            store.observePresentationInvalidations().collect {
+                profileRevision = (profileRevision ?: 0L) + 1L
+            }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { profileRevision = null }
     }
@@ -155,12 +157,13 @@ fun ArtistMosaicGrid(
                     artist.entryKey, artist.credit, artist.albumIds, artist.trackCount,
                     artist.identityMbid, scopes, artist.suppressArtwork)
             }
-            val profileKey = listOf(store, identity, libraryScopeKey, profileRevision, refreshToken)
+            val requestedProfileRevision = profileRevision
+            val profileKey = listOf(store, identity, libraryScopeKey, requestedProfileRevision, refreshToken)
             var consensus by remember(profileKey) {
                 mutableStateOf<org.michimusic.mobile.artist.ArtistProfileConsensus?>(null)
             }
             LaunchedEffect(profileKey) {
-                if (artist.suppressArtwork || scopes.isEmpty() || profileRevision == null) return@LaunchedEffect
+                if (artist.suppressArtwork || identity.scopes.isEmpty() || requestedProfileRevision == null) return@LaunchedEffect
                 try {
                     val result = org.michimusic.mobile.artist.artistPresentationReadGate.read {
                         resolveArtistProfileConsensus(identity.scopes, store)
@@ -174,13 +177,15 @@ fun ArtistMosaicGrid(
                 }
             }
             val portrait = if (artworkStore == null) consensus?.portrait else null
-            val artworkKey = listOf(profileKey, consensus, artworkStore, artworkRevision, artworkSignal != null)
+            val confirmedConsensus = consensus
+            val artworkSignalAtComposition = artworkSignal
+            val artworkKey = listOf(profileKey, confirmedConsensus, artworkStore, artworkRevision, artworkSignalAtComposition != null)
             var artworkState by remember(artworkKey) {
                 mutableStateOf(org.michimusic.mobile.artist.ArtistArtworkPresentationState())
             }
-            LaunchedEffect(artworkKey, artworkSignal) {
-                val confirmed = consensus ?: return@LaunchedEffect
-                if (artworkStore == null || artworkSignal == null) return@LaunchedEffect
+            LaunchedEffect(artworkKey, artworkSignalAtComposition) {
+                val confirmed = confirmedConsensus ?: return@LaunchedEffect
+                if (artworkStore == null || artworkSignalAtComposition == null) return@LaunchedEffect
                 artworkState = org.michimusic.mobile.artist.refreshArtistArtworkPresentation(
                     confirmed, artworkStore, ArtworkSlot.ARTIST_THUMB, artworkState,
                     onInvalidated = { artworkState = org.michimusic.mobile.artist.ArtistArtworkPresentationState() },
