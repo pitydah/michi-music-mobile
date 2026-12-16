@@ -67,13 +67,16 @@ class ArtistEnrichmentOrchestrator(
     private val gateway: ArtistEnrichmentGateway = ArtistEnrichmentService.repository,
     private val artwork: ArtistArtworkCoordinator,
     private val store: ArtistEnrichmentSelectionStore,
+    private val validateContext: suspend () -> Unit = {},
 ) {
     private data class LockRef(val mutex: Mutex, var holders: Int)
 
     private val locks = HashMap<String, LockRef>()
 
-    suspend fun discover(artistCredit: String): List<ArtistLookupCandidate> =
-        gateway.findCandidates(artistCredit)
+    suspend fun discover(artistCredit: String): List<ArtistLookupCandidate> {
+        validateContext()
+        return gateway.findCandidates(artistCredit)
+    }
 
     /**
      * Resolves one confirmed MBID. A cached profile is returned even when the refresh
@@ -138,6 +141,7 @@ class ArtistEnrichmentOrchestrator(
                 message = "Selecciona una biblioteca local antes de confirmar la identidad.",
             )
         }
+        validateContext()
         val persistedIdentity = try {
             ArtistEnrichmentDiagnostics.event("AE_IDENTITY_SAVE_ATTEMPT")
             store.saveIdentityFirst(
@@ -162,6 +166,16 @@ class ArtistEnrichmentOrchestrator(
             ?: associationGroupKey
         val identityProfile = cached?.takeIf { canonicalArtistMbid(it.mbid) == mbid }
             ?: persistedIdentity.profile
+        validateContext()
+        val contextualTicket = try {
+            (store as? ArtistContextualSelectionStore)?.prepareContextProfileRefresh(persistedIdentity)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            return ArtistEnrichmentResult(phase = ArtistEnrichmentPhase.ERROR,
+                persistenceStatus = ArtistPersistenceStatus.FAILED,
+                persistenceError = error.message, message = "Vuelve a verificar el contexto antes de actualizar.")
+        }
         val profile = try {
             val fetched = if (forceRefresh) gateway.refreshProfile(mbid) else gateway.confirmedProfile(mbid)
             if (canonicalArtistMbid(fetched.mbid) != mbid) {
@@ -175,7 +189,26 @@ class ArtistEnrichmentOrchestrator(
                 )
             }
             ArtistEnrichmentDiagnostics.event("AE_PROFILE_FETCHED")
-            fetched
+            val issue = artistProfileRefreshIssue(persistedIdentity.profile, fetched)
+            val partial = if (contextualTicket != null && issue == ArtistProfileRefreshIssue.TRANSIENT_STAGE)
+                artistPartialProfileReplacement(persistedIdentity.profile, fetched) else null
+            if (issue != null && partial == null) {
+                validateContext()
+                val retained = try { store.load(libraryId, artistCredit, albumIds) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                validateContext()
+                if (retained != persistedIdentity) return ArtistEnrichmentResult(
+                    phase = ArtistEnrichmentPhase.ERROR, persistenceStatus = ArtistPersistenceStatus.FAILED,
+                    message = "El perfil guardado cambió. Comprueba nuevamente antes de continuar.")
+                return ArtistEnrichmentResult(phase = ArtistEnrichmentPhase.PARTIAL,
+                    profile = persistedIdentity.profile, persisted = true,
+                    persistenceStatus = if (persistedIdentity.profilePersisted) ArtistPersistenceStatus.PROFILE_PERSISTED
+                        else ArtistPersistenceStatus.IDENTITY_PERSISTED,
+                    stale = persistedIdentity.stale, associationGroupKey = effectiveAssociationGroupKey,
+                    message = "Respuesta incompleta del proveedor. Se conserva el perfil guardado; reintenta la actualización.")
+            }
+            partial ?: fetched
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -183,7 +216,7 @@ class ArtistEnrichmentOrchestrator(
             // carries a verified QID, a MusicBrainz outage must not block Commons from
             // repairing a missing or corrupt slot. Only the profile refresh is reported
             // as pending; the stored identity is never discarded.
-            if (identityProfile.wikidataQid != null
+            if (contextualTicket == null && identityProfile.wikidataQid != null
             ) {
                 val repaired = finish(
                     artistCredit = artistCredit,
@@ -212,7 +245,28 @@ class ArtistEnrichmentOrchestrator(
 
         var persistenceStatus = ArtistPersistenceStatus.PROFILE_PERSISTED
         var persistenceError: String? = null
+        validateContext()
         ArtistEnrichmentDiagnostics.event("AE_SAVE_ATTEMPT")
+        if (contextualTicket != null) {
+            return try {
+                contextualTicket.commit(profile)
+                ArtistEnrichmentDiagnostics.event("AE_SAVE_COMMITTED")
+                ArtistEnrichmentResult(phase = ArtistEnrichmentPhase.PARTIAL, profile = profile,
+                    persisted = true, persistenceStatus = ArtistPersistenceStatus.PROFILE_PERSISTED,
+                    associationGroupKey = effectiveAssociationGroupKey,
+                    stale = artistProfileReplacementPartial(profile),
+                    message = if (artistProfileReplacementPartial(profile)) "Se guardaron los campos verificados; queda pendiente la etapa que falló."
+                        else "Perfil verificado. Las fotografías se gestionan por separado.")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                ArtistEnrichmentDiagnostics.event("AE_PROFILE_SAVE_FAILED", error.message.orEmpty())
+                ArtistEnrichmentResult(phase = ArtistEnrichmentPhase.ERROR,
+                    persistenceStatus = ArtistPersistenceStatus.FAILED,
+                    persistenceError = error.message,
+                    message = "Resultado no verificado. Comprueba nuevamente antes de continuar.")
+            }
+        }
         try {
             store.refreshPersistedProfile(
                 libraryId = libraryId,
@@ -270,6 +324,7 @@ class ArtistEnrichmentOrchestrator(
         persistenceError: String?,
         associationGroupKey: String?,
     ): ArtistEnrichmentResult {
+        validateContext()
         val anchor = artistIdentityAnchor(
             libraryId, artistCredit, albumIds, profile, associationGroupKey,
         )
@@ -278,7 +333,7 @@ class ArtistEnrichmentOrchestrator(
         // that cannot succeed; the legacy portrait remains a separate adapter.
         val report = if (anchor?.verifiedQid != null) {
             try {
-                artwork.resolve(anchor, forceRefresh = forceRefresh)
+                artwork.resolve(anchor, forceRefresh = forceRefresh, validateContext = validateContext)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -337,6 +392,7 @@ class ArtistEnrichmentOrchestrator(
         associationGroupKey: String?,
         query: String,
     ): ArtistPortraitSearchResult {
+        validateContext()
         val anchor = artistIdentityAnchor(
             libraryId, artistCredit, albumIds, profile, associationGroupKey,
         ) ?: return ArtistPortraitSearchResult.IdentityUnverified

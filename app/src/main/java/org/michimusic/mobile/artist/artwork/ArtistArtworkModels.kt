@@ -146,6 +146,7 @@ data class ArtworkResolutionReport(
     val selections: Map<ArtworkSlot, ArtistArtworkSelection> = emptyMap(),
     val message: String? = null,
     val fromCache: Boolean = false,
+    val slotIssues: Map<ArtworkSlot, ArtworkRecoveryIssue> = emptyMap(),
 )
 
 sealed interface ProviderArtworkResult {

@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -110,6 +113,9 @@ fun MichiNavHost(
     val transportTarget = org.michimusic.mobile.playback.ui9TransportTarget(sessionManager.currentSessionEpoch, presentation)
     val reducedMotion = LocalVisualPreferences.current.reducedMotion || LocalVisualPreferences.current.highContrast
     val rootAuthority: MusicRootAuthority = koinInject()
+    val rootStamp by rootAuthority.reviewStamp.collectAsStateWithLifecycle()
+    val catalogRevision by rootAuthority.revision.collectAsStateWithLifecycle()
+    val reviewRootGuard = ArtistReviewRootGuard(rootStamp, catalogRevision)
     UI9MetadataHandoffLifecycle(navController)
 
     Scaffold(
@@ -212,6 +218,21 @@ fun MichiNavHost(
                             onNavigateToPlaylists = { lease.navigate("playlist") },
                             onNavigateToAlbum = { id -> lease.navigate("album/${android.net.Uri.encode(id)}") },
                             onNavigateToArtist = { credit -> lease.navigate("artist/${encodeArtistCredit(credit)}?enrich=false") },
+                            onNavigateToArtistEnrichment = { credit ->
+                                lease.navigate("artist/${encodeArtistCredit(credit)}?enrich=true")
+                            },
+                            onNavigateToArtistExact = { ticket ->
+                                lease.navigate("artist-membership/$ticket")
+                            },
+                            onNavigateToArtistReview = { choice ->
+                                // A review target must never be reduced to a credit-string URL.
+                                // Read the authoritative snapshot at click time.
+                                ArtistReviewTickets.issue(choice, ArtistReviewRootGuard(
+                                    rootAuthority.currentReviewStamp(), rootAuthority.revision.value,
+                                ))?.let { ticket ->
+                                    lease.navigate("artist-review/$ticket")
+                                }
+                            },
                             sessionManager = sessionManager,
                         )
                     }
@@ -274,6 +295,74 @@ fun MichiNavHost(
                             onNavigateToAlbum = { id -> lease.navigate("album/${android.net.Uri.encode(id)}") },
                             initialEnrichment = entry.arguments?.getBoolean("enrich") ?: false,
                             sessionManager = sessionManager,
+                        )
+                    }
+                }
+                composable(
+                    route = "artist-membership/{ticketId}",
+                    arguments = listOf(navArgument("ticketId") { type = NavType.StringType }),
+                ) { entry ->
+                    val id = entry.arguments?.getString("ticketId").orEmpty()
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    val ticket = remember(id, reviewRootGuard) {
+                        ArtistExactMembershipTickets.preview(id, reviewRootGuard)
+                    }
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        if (ticket == null) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                TextButton(onClick = { lease.pop() }) {
+                                    Text("La ficha exacta expiró o cambió de biblioteca. Volver a Biblioteca")
+                                }
+                            }
+                        } else {
+                            ArtistDetailScreen(
+                                artistCredit = ticket.displayCredit,
+                                exactMembershipTicketId = id,
+                                initialEnrichment = false,
+                                onBack = { lease.pop() },
+                                onNavigateToAlbum = { albumId ->
+                                    lease.navigate("album/${android.net.Uri.encode(albumId)}")
+                                },
+                                sessionManager = sessionManager,
+                            )
+                        }
+                    }
+                }
+                composable(
+                    route = "artist-review/{ticketId}",
+                    arguments = listOf(navArgument("ticketId") { type = NavType.StringType }),
+                ) { entry ->
+                    val id = entry.arguments?.getString("ticketId").orEmpty()
+                    val lease = rememberUI9NavigationLease(navController, entry)
+                    CompositionLocalProvider(LocalMetadataEditorLauncher provides ui9MetadataLauncher(navController, entry, rootAuthority)) {
+                        ArtistReviewRoute(
+                            ticketId = id,
+                            root = reviewRootGuard,
+                            content = { review, onClose ->
+                                ArtistDetailScreen(
+                                    artistCredit = review.credit,
+                                    reviewContext = review,
+                                    initialEnrichment = true,
+                                    onBack = {
+                                        onClose()
+                                        lease.pop()
+                                    },
+                                    onNavigateToAlbum = { albumId ->
+                                        lease.navigate("album/${android.net.Uri.encode(albumId)}")
+                                    },
+                                    sessionManager = sessionManager,
+                                )
+                            },
+                            expired = { onClose ->
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    TextButton(onClick = {
+                                        onClose()
+                                        lease.pop()
+                                    }) {
+                                        Text("La revisión expiró o cambió de sesión. Volver a Biblioteca")
+                                    }
+                                }
+                            },
                         )
                     }
                 }

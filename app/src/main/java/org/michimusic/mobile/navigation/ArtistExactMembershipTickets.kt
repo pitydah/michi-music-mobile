@@ -27,6 +27,8 @@ internal class ArtistExactMembershipTicketStore(
         val issuedAtMs: Long,
         val expiresAtMs: Long,
         val proofs: List<ArtistTrackSessionProof>,
+        val projectionLibraryId: String?,
+        val aggregateScopeEpoch: Long?,
     )
     private val tickets = LinkedHashMap<String, Entry>()
     private val changes = MutableStateFlow(0L)
@@ -39,26 +41,32 @@ internal class ArtistExactMembershipTicketStore(
     @Synchronized
     fun issue(
         root: ArtistReviewRootGuard,
-        libraryId: String,
+        libraryId: String?,
         entry: ArtistPresentationEntry,
         occurrences: List<ArtistMembershipOccurrence>,
         sessionProofs: Collection<ArtistTrackSessionProof> = emptyList(),
+        aggregateScopeEpoch: Long? = null,
     ): String? {
         // Issue only from a verified local projection, never from a caller-created snapshot.
-        val snapshot = (ArtistExactMembershipProjection.prepare(entry, occurrences, libraryId)
-            as? ArtistExactMembershipResult.Ready)?.snapshot ?: return null
+        if (entry.libraryId != libraryId || (aggregateScopeEpoch != null && aggregateScopeEpoch < 0)) return null
+        val result = if (aggregateScopeEpoch != null) {
+            ArtistExactMembershipProjection.prepareAggregateRead(entry, occurrences)
+        } else {
+            ArtistExactMembershipProjection.prepare(entry, occurrences, libraryId ?: return null)
+        }
+        val snapshot = (result as? ArtistExactMembershipResult.Ready)?.snapshot ?: return null
         val now = clockMs()
         if (now < 0 || now > Long.MAX_VALUE - TTL_MS) return null
         evictExpired(now)
         // Same-credit partitions can require sibling proofs to reconstruct the exact grid.
         // Do not transport unrelated credits, libraries, or unbounded input.
-        val authority = ArtistTrackChoiceAuthority(libraryId, root.rootStamp.sourceId,
-            root.rootStamp.epoch, root.catalogRevision)
+        val authority = libraryId?.let { ArtistTrackChoiceAuthority(it, root.rootStamp.sourceId,
+            root.rootStamp.epoch, root.catalogRevision) }
         val exact = occurrences.filter { it.libraryId == libraryId &&
             it.literalCredit in snapshot.mergedCredits }.groupBy { it.albumId to it.trackIdentity }
         val proofs = sessionProofs.asSequence().filter { proof ->
             val row = exact[proof.claim.albumId to proof.claim.trackIdentity]?.singleOrNull()
-            proof.authority == authority && proof.claim.libraryId == libraryId &&
+            authority != null && proof.authority == authority && proof.claim.libraryId == libraryId &&
                 row?.literalCredit == proof.claim.literalCredit && row.exactTrackConfirmed &&
                 row.verifiedMbid == proof.confirmedMbid
         }.distinct().take(ArtistTrackSessionProofBudget.MAX_PROOFS + 1).toList()
@@ -73,7 +81,7 @@ internal class ArtistExactMembershipTicketStore(
             remove(tickets.keys.first())
         }
         val token = UUID.randomUUID().toString()
-        tickets[token] = Entry(snapshot, root, now, now + TTL_MS, proofs)
+        tickets[token] = Entry(snapshot, root, now, now + TTL_MS, proofs, libraryId, aggregateScopeEpoch)
         return token
     }
 
@@ -85,19 +93,25 @@ internal class ArtistExactMembershipTicketStore(
     fun resolve(
         token: String,
         root: ArtistReviewRootGuard,
-        libraryId: String,
+        libraryId: String?,
         entry: ArtistPresentationEntry,
         occurrences: List<ArtistMembershipOccurrence>,
+        aggregateScopeEpoch: Long? = null,
     ): ArtistExactMembershipSnapshot? {
         if (!TOKEN.matches(token)) return null
         val now = clockMs()
         evictExpired(now)
         val ticket = tickets[token] ?: return null
-        if (now < ticket.issuedAtMs || root != ticket.root || libraryId != ticket.snapshot.libraryId) {
+        if (now < ticket.issuedAtMs || root != ticket.root || libraryId != ticket.projectionLibraryId ||
+            aggregateScopeEpoch != ticket.aggregateScopeEpoch || entry.libraryId != libraryId) {
             remove(token)
             return null
         }
-        val current = ArtistExactMembershipProjection.prepare(entry, occurrences, libraryId)
+        val current = if (aggregateScopeEpoch != null) {
+            ArtistExactMembershipProjection.prepareAggregateRead(entry, occurrences)
+        } else {
+            ArtistExactMembershipProjection.prepare(entry, occurrences, libraryId ?: return null)
+        }
         if (current != ArtistExactMembershipResult.Ready(ticket.snapshot)) {
             remove(token)
             return null
@@ -121,10 +135,21 @@ internal class ArtistExactMembershipTicketStore(
 
     /** Only a current opaque ticket can supply candidates for fresh Room revalidation. */
     @Synchronized
-    fun sessionProofs(token: String, root: ArtistReviewRootGuard, libraryId: String): List<ArtistTrackSessionProof> {
-        val snapshot = preview(token, root) ?: return emptyList()
-        if (snapshot.libraryId != libraryId) return emptyList()
-        return tickets[token]?.proofs.orEmpty().toList()
+    fun sessionProofs(token: String, root: ArtistReviewRootGuard, libraryId: String,
+        aggregateScopeEpoch: Long? = null): List<ArtistTrackSessionProof> {
+        if (preview(token, root) == null) return emptyList()
+        val ticket = tickets[token] ?: return emptyList()
+        if (ticket.projectionLibraryId != libraryId || ticket.aggregateScopeEpoch != aggregateScopeEpoch) return emptyList()
+        return ticket.proofs.toList()
+    }
+
+    /** The selection epoch is checked again on arrival and on playback; All->One->All
+     * cannot resurrect a ticket. This is only a read context check, not write authority. */
+    @Synchronized
+    fun aggregateContextCurrent(token: String, root: ArtistReviewRootGuard, selectionEpoch: Long): Boolean {
+        if (preview(token, root)?.libraryId != null) return false
+        val ticket = tickets[token] ?: return false
+        return ticket.aggregateScopeEpoch == selectionEpoch
     }
 
     /** Rebuild from the CURRENT grid algorithm and validate exactly once against the ticket. */
@@ -132,11 +157,17 @@ internal class ArtistExactMembershipTicketStore(
     fun resolveAgainstCatalog(
         token: String,
         root: ArtistReviewRootGuard,
-        libraryId: String,
+        libraryId: String?,
         entries: List<ArtistPresentationEntry>,
         occurrences: List<ArtistMembershipOccurrence>,
+        aggregateScopeEpoch: Long? = null,
     ): ArtistExactMembershipSnapshot? {
         val display = preview(token, root) ?: return null
+        val ticket = tickets[token] ?: return null
+        if (ticket.projectionLibraryId != libraryId || ticket.aggregateScopeEpoch != aggregateScopeEpoch) {
+            remove(token)
+            return null
+        }
         val matches = entries.filter {
             it.libraryId == libraryId && it.credit == display.displayCredit &&
                 it.mergedCredits.toSet() == display.mergedCredits.toSet() &&
@@ -146,7 +177,7 @@ internal class ArtistExactMembershipTicketStore(
             remove(token)
             return null
         }
-        return resolve(token, root, libraryId, matches.single(), occurrences)
+        return resolve(token, root, libraryId, matches.single(), occurrences, aggregateScopeEpoch)
     }
 
     /** Monotonic remaining lifetime for an open screen, not an authorization. */

@@ -432,6 +432,42 @@ interface ArtistEnrichmentDao {
         creditKey: String,
     ): List<ArtistAssociationResolutionRecord>
 
+    /** A03 create-only check also sees orphan bindings outside the reviewed album set. */
+    @Query("SELECT EXISTS(SELECT 1 FROM artist_album_credit_binding WHERE libraryId = :libraryId AND creditKey = :creditKey)")
+    suspend fun hasAlbumCreditBindingsForCredit(libraryId: String, creditKey: String): Boolean
+
+    @Query("""SELECT EXISTS(SELECT 1 FROM artist_enrichment WHERE libraryId = :libraryId AND creditKey = :creditKey)
+        OR EXISTS(SELECT 1 FROM durable_artist_association WHERE libraryId = :libraryId AND creditKey = :creditKey)
+        OR EXISTS(SELECT 1 FROM artist_album_credit_binding WHERE libraryId = :libraryId AND creditKey = :creditKey)
+        OR EXISTS(SELECT 1 FROM artist_association_resolution WHERE libraryId = :libraryId AND creditKey = :creditKey)""")
+    suspend fun hasArtistResearchCreditEvidence(libraryId: String, creditKey: String): Boolean
+
+    @Query("SELECT * FROM artist_association_resolution WHERE libraryId = :libraryId AND creditKey = :creditKey ORDER BY membershipFingerprint LIMIT :limit")
+    suspend fun getBoundedAssociationResolutionsForCredit(libraryId: String, creditKey: String, limit: Int): List<ArtistAssociationResolutionRecord>
+
+    @Query("SELECT * FROM durable_artist_association WHERE libraryId = :libraryId AND creditKey = :creditKey ORDER BY associationId LIMIT :limit")
+    suspend fun getContextDeleteAssociations(libraryId: String, creditKey: String, limit: Int): List<DurableArtistAssociationRecord>
+
+    @Query("SELECT * FROM artist_album_credit_binding WHERE libraryId = :libraryId AND creditKey = :creditKey AND associationId = :associationId ORDER BY albumKey LIMIT :limit")
+    suspend fun getContextDeleteBindings(libraryId: String, creditKey: String, associationId: String, limit: Int): List<ArtistAlbumCreditBindingRecord>
+
+    @Query("SELECT * FROM artist_artwork_selection WHERE libraryId = :libraryId AND creditKey = :creditKey AND albumGroupKey = :associationId ORDER BY slot LIMIT 3")
+    suspend fun getContextDeleteSelections(libraryId: String, creditKey: String, associationId: String): List<ArtistArtworkSelectionRecord>
+
+    @Query("SELECT * FROM artist_artwork_link WHERE libraryId = :libraryId AND creditKey = :creditKey AND albumGroupKey = :associationId ORDER BY slot, confirmedMbid LIMIT 3")
+    suspend fun getContextDeleteLinks(libraryId: String, creditKey: String, associationId: String): List<ArtistArtworkLinkRecord>
+
+    @Query("SELECT * FROM artist_artwork_cleanup WHERE cleanupId = :cleanupId ORDER BY assetId LIMIT 5")
+    suspend fun getContextDeleteJournal(cleanupId: String): List<ArtistArtworkCleanupRecord>
+
+    /** Bounded batch proof: the aggregate and singleton exact-view decisions only. */
+    @Query("SELECT * FROM artist_association_resolution WHERE libraryId = :libraryId AND creditKey = :creditKey AND membershipFingerprint IN (:fingerprints)")
+    suspend fun getAssociationResolutionsForMemberships(
+        libraryId: String,
+        creditKey: String,
+        fingerprints: List<String>,
+    ): List<ArtistAssociationResolutionRecord>
+
     @Query("DELETE FROM artist_association_resolution WHERE libraryId = :libraryId AND creditKey = :creditKey AND membershipFingerprint = :membershipFingerprint")
     suspend fun deleteAssociationResolution(
         libraryId: String,

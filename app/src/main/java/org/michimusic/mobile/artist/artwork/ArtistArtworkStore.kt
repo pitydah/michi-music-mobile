@@ -1,6 +1,10 @@
 package org.michimusic.mobile.artist.artwork
 
 import android.content.Context
+import androidx.room.withTransaction
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -31,6 +35,29 @@ interface ArtistArtworkStore {
         focus: ArtworkFocus,
         manuallyChosen: Boolean,
     ): ArtistArtworkSelection
+
+    /** One surface-level observation, including selection/link/asset changes. */
+    fun observePresentationArtworkInvalidations(libraryIds: List<String>): Flow<Unit> =
+        observeLegacyArtworkInvalidations(libraryIds, ::observeLibraryRevision)
+
+    /** null means the store cannot prove an exact snapshot; never reuse an old image then. */
+    suspend fun readPresentationArtworkStamps(anchors: List<ArtistIdentityAnchor>, slot: ArtworkSlot):
+        List<ArtistArtworkSlotStamp>? = null
+
+    /** Both slots in one local snapshot. null is the legacy/unsupported contract. */
+    suspend fun readBatchArtworkStamps(anchor: ArtistIdentityAnchor): List<ArtistArtworkSlotStamp>? = null
+
+    /** Optional local reuse path; unsupported stores must not write through generic save. */
+    suspend fun saveBatchReusedArtwork(anchor: ArtistIdentityAnchor, source: ArtistArtworkSlotStamp,
+        target: ArtworkSlot, albumIds: List<String>, expectedRootStamp: MusicRootStamp): ArtistArtworkSelection? = null
+
+    /** Foreground batch writes are a separate purpose; no generic-save fallback. */
+    fun supportsBatchWrites(): Boolean = false
+    suspend fun saveBatchGuarded(
+        anchor: ArtistIdentityAnchor, candidate: ArtistArtworkCandidate, slot: ArtworkSlot,
+        downloaded: DownloadedArtwork, focus: ArtworkFocus, albumIds: List<String>,
+        expected: ArtistManualArtworkSnapshot, expectedRootStamp: MusicRootStamp,
+    ): ArtistArtworkSelection = error("El almacén no admite CAS de lote")
 
     /** D15: manual replacement CAS; all non-Room stores fail closed by default. */
     suspend fun saveManualGuarded(
@@ -157,6 +184,85 @@ class RoomArtistArtworkStore(
         expectedSourceId = expectedSourceId, expectedRootEpoch = expectedRootEpoch,
     )
 
+    override fun observePresentationArtworkInvalidations(libraryIds: List<String>): Flow<Unit> =
+        kotlinx.coroutines.flow.callbackFlow {
+            val tracker = database.invalidationTracker
+            val observer = object : androidx.room.InvalidationTracker.Observer(
+                "artist_artwork_selection", "artist_artwork_asset", "artist_artwork_link", "artist_artwork_revision",
+            ) {
+                override fun onInvalidated(tables: Set<String>) { trySend(Unit) }
+            }
+            tracker.addObserver(observer)
+            trySend(Unit)
+            awaitClose { tracker.removeObserver(observer) }
+        }.buffer(kotlinx.coroutines.channels.Channel.CONFLATED).flowOn(Dispatchers.IO)
+
+    override suspend fun readPresentationArtworkStamps(
+        anchors: List<ArtistIdentityAnchor>, slot: ArtworkSlot,
+    ): List<ArtistArtworkSlotStamp>? {
+        // Bound the optimized path; larger/legacy groups retain the uncached resolver.
+        if (anchors.isEmpty() || anchors.size > 32 || anchors.distinct().size != anchors.size) return null
+        return readArtworkStamps(anchors.map { it to slot })
+    }
+
+    override suspend fun readBatchArtworkStamps(anchor: ArtistIdentityAnchor): List<ArtistArtworkSlotStamp> =
+        readArtworkStamps(ArtworkSlot.entries.map { anchor to it })
+
+    private suspend fun readArtworkStamps(requests: List<Pair<ArtistIdentityAnchor, ArtworkSlot>>):
+        List<ArtistArtworkSlotStamp> {
+        val rows = database.withTransaction {
+            requests.map { (anchor, slot) ->
+                // Read ALL MBIDs for this exact slot, so a foreign replacement cannot look absent.
+                val row = dao.artworkSelectionForExactSlot(anchor.libraryId, anchor.creditKey,
+                    anchor.albumGroupKey, slot.name)
+                val asset = row?.let { dao.getArtworkAsset(it.assetId) }
+                val link = row?.let { dao.getArtworkLink(anchor.libraryId, anchor.creditKey,
+                    anchor.albumGroupKey, slot.name, anchor.confirmedMbid) }
+                ArtistArtworkSlotStamp(anchor, slot, row, asset, link)
+            }
+        }
+        // No file access while holding the Room transaction. Check cheap file metadata only;
+        // the existing verifier must still validate bytes before publishing a changed resource.
+        return withContext(Dispatchers.IO) {
+            val directory = File(context.filesDir, ArtworkDownloader.DIRECTORY).canonicalFile
+            rows.map { row ->
+                val path = row.asset?.localRelativePath?.let { File(context.filesDir, it).canonicalFile }
+                val stat = path?.takeIf { it.parentFile == directory && it.isFile }
+                    ?.let { ArtistArtworkFileStamp(it.length(), it.lastModified()) }
+                // Foreign identity/provenance is rejected by the scoped resolver. Never
+                // turn a path outside the private artwork directory into a candidate.
+                val candidate = row.row?.takeIf { row.matchesIdentity() &&
+                    (path == null || path.parentFile == directory) }?.toSelection(row.asset, row.link)
+                row.copy(file = stat, presentation = candidate)
+            }
+        }
+    }
+
+    override fun supportsBatchWrites(): Boolean = true
+
+    private data class BatchExpected(val albumIds: List<String>, val slot: ArtistManualArtworkSnapshot,
+        val root: MusicRootStamp, val reuseSource: ArtistArtworkSlotStamp? = null)
+
+    override suspend fun saveBatchReusedArtwork(anchor: ArtistIdentityAnchor, source: ArtistArtworkSlotStamp,
+        target: ArtworkSlot, albumIds: List<String>, expectedRootStamp: MusicRootStamp): ArtistArtworkSelection? {
+        val stamps = readBatchArtworkStamps(anchor)
+        val plan = planArtistLocalArtworkReuse(anchor, stamps, target) ?: return null
+        check(plan.source == source) { "La fotografía de origen cambió" }
+        return persistSelection(anchor, plan.candidate, target, plan.downloaded, plan.focus,
+            manuallyChosen = false, expectedSourceId = null, expectedRootEpoch = null,
+            batchExpected = BatchExpected(albumIds.toList(), ArtistManualArtworkSnapshot(null, null), expectedRootStamp, source))
+    }
+
+    override suspend fun saveBatchGuarded(
+        anchor: ArtistIdentityAnchor, candidate: ArtistArtworkCandidate, slot: ArtworkSlot,
+        downloaded: DownloadedArtwork, focus: ArtworkFocus, albumIds: List<String>,
+        expected: ArtistManualArtworkSnapshot, expectedRootStamp: MusicRootStamp,
+    ): ArtistArtworkSelection = persistSelection(
+        anchor, candidate, slot, downloaded, focus, manuallyChosen = false,
+        expectedSourceId = null, expectedRootEpoch = null,
+        batchExpected = BatchExpected(albumIds.toList(), expected, expectedRootStamp),
+    )
+
     private suspend fun persistSelection(
         anchor: ArtistIdentityAnchor,
         candidate: ArtistArtworkCandidate,
@@ -169,6 +275,7 @@ class RoomArtistArtworkStore(
         expectedManualSnapshot: ArtistManualArtworkSnapshot? = null,
         replaceManualAuthorized: Boolean = false,
         expectedManualRootStamp: MusicRootStamp? = null,
+        batchExpected: BatchExpected? = null,
     ): ArtistArtworkSelection {
         val hash = downloaded.sha256.lowercase()
         require(hash.matches(Regex("^[0-9a-f]{64}$"))) { "SHA-256 de artwork no válido" }
@@ -223,7 +330,63 @@ class RoomArtistArtworkStore(
             evidence = candidate.evidence.name,
             linkedAtMs = now,
         )
-        val persistedRevision = if (expectedManualSnapshot != null) {
+        val persistedRevision = if (batchExpected != null) {
+            // The download is outside both locks. This guard covers the root and the
+            // artist DB only; the foreground host still needs a musical catalogue lease.
+            org.michimusic.mobile.artist.requireArtistBatchCommitTarget(org.michimusic.mobile.artist.ArtistBatchCommitPurpose.ARTWORK, anchor.libraryId, anchor.creditKey, batchExpected.albumIds,
+                batchExpected.root.sourceId, batchExpected.root.epoch)
+            require(!manuallyChosen && expectedSourceId == null && expectedManualSnapshot == null)
+            require(anchor.libraryId.isNotBlank() && anchor.libraryId != "SCOPE_ALL" &&
+                batchExpected.albumIds.size in 1..512 && batchExpected.albumIds.none(String::isBlank) &&
+                batchExpected.albumIds.distinct().size == batchExpected.albumIds.size &&
+                validWikidataQid(anchor.verifiedQid) && candidate.verifiedQid == anchor.verifiedQid &&
+                candidate.rights == ArtworkRights.VERIFIED_ALLOWED && candidate.source in setOf(
+                    ArtworkSource.COMMONS_P18, ArtworkSource.COMMONS_P180, ArtworkSource.WIKIPEDIA_PAGEIMAGE,
+                    ArtworkSource.COMMONS_CATEGORY, ArtworkSource.COMMONS_GALLERY) && allowedArtworkCandidate(candidate, anchor))
+            ArtistArtworkWriteGate.guarding {
+                suspend fun checkRoot() {
+                    org.michimusic.mobile.artist.requireArtistBatchCommitTarget(org.michimusic.mobile.artist.ArtistBatchCommitPurpose.ARTWORK, anchor.libraryId, anchor.creditKey, batchExpected.albumIds,
+                        batchExpected.root.sourceId, batchExpected.root.epoch)
+                    check(isArtistArtworkRootCurrent(batchExpected.root, musicRootPreferences.currentRootStamp()))
+                }
+                checkRoot()
+                database.withTransaction {
+                    checkRoot()
+                    val bindings = dao.getAlbumCreditBindings(anchor.libraryId, anchor.creditKey, batchExpected.albumIds)
+                    check(org.michimusic.mobile.artist.artistBatchDirectBindingsMatch(batchExpected.albumIds,
+                        bindings.map { it.albumKey to it.associationId }, anchor.albumGroupKey))
+                    val association = requireNotNull(dao.getDurableAssociation(anchor.libraryId, anchor.creditKey, anchor.albumGroupKey))
+                    val identity = requireNotNull(dao.get(anchor.libraryId, anchor.creditKey, association.identityAssociationId))
+                    check(identity.confirmedMbid == anchor.confirmedMbid &&
+                        identity.source != "musicbrainz-manual-selection-pending" &&
+                        org.json.JSONObject(identity.profileJson).optString("wikidataQid") == anchor.verifiedQid &&
+                        asset.confirmedMbid == anchor.confirmedMbid && asset.verifiedQid == anchor.verifiedQid &&
+                        link.verifiedQid == anchor.verifiedQid)
+                    check(dao.countForeignArtworkSelections(anchor.libraryId, anchor.creditKey, anchor.albumGroupKey, anchor.confirmedMbid) == 0 &&
+                        dao.countForeignArtworkLinks(anchor.libraryId, anchor.creditKey, anchor.albumGroupKey, anchor.confirmedMbid) == 0)
+                    val current = dao.artworkSelectionForExactSlot(anchor.libraryId, anchor.creditKey, anchor.albumGroupKey, slot.name)
+                    val oldLink = dao.getArtworkLink(anchor.libraryId, anchor.creditKey, anchor.albumGroupKey, slot.name, anchor.confirmedMbid)
+                    check(artistBatchArtworkSlotMatches(batchExpected.slot, current?.assetId, current?.revision,
+                        current?.confirmedMbid, current?.manuallyChosen == true, anchor.confirmedMbid, oldLink?.assetId)) {
+                        "La fotografía cambió durante la consulta; vuelve a comprobarla"
+                    }
+                    batchExpected.reuseSource?.let { source ->
+                        val original = requireNotNull(source.row)
+                        check(artistLocalReuseCommitMatches(source, anchor, slot,
+                            dao.artworkSelectionForExactSlot(anchor.libraryId, anchor.creditKey,
+                                anchor.albumGroupKey, source.slot.name),
+                            dao.getArtworkAsset(original.assetId),
+                            dao.getArtworkLink(anchor.libraryId, anchor.creditKey, anchor.albumGroupKey,
+                                source.slot.name, anchor.confirmedMbid), current, oldLink)) {
+                            "El recurso local o su destino cambió antes de guardar"
+                        }
+                    }
+                    checkRoot()
+                    // The nested DAO transaction executes within this same Room transaction.
+                    dao.persistArtwork(asset, link, selection).also { checkRoot() }
+                }
+            }
+        } else if (expectedManualSnapshot != null) {
             // D15: the checked snapshot and the actual write are in the SAME Room transaction.
             // A consent checkbox alone cannot authorize a post-download race.
             require(manuallyChosen && expectedSourceId == null)

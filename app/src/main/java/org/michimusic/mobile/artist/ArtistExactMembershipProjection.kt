@@ -16,7 +16,8 @@ data class ArtistExactTrackMember(
 )
 
 data class ArtistExactMembershipSnapshot(
-    val libraryId: String,
+    // Null is a read-only aggregate projection; never an owner or write key.
+    val libraryId: String?,
     val displayCredit: String,
     val mergedCredits: List<String>,
     val verifiedMbid: String?,
@@ -64,12 +65,35 @@ object ArtistExactMembershipProjection {
         occurrences: List<ArtistMembershipOccurrence>,
         exactLibraryId: String,
     ): ArtistExactMembershipResult {
+        if (exactLibraryId.isBlank() || exactLibraryId != exactLibraryId.trim()) {
+            return ArtistExactMembershipResult.Blocked(ArtistExactMembershipResult.Reason.MISSING_EXACT_LIBRARY)
+        }
+        return prepareProjection(entry, occurrences, exactLibraryId)
+    }
+
+    /** All is only a projection of the visible catalogue, never an identity owner.
+     * Preserve the same occurrence/partition checks as One without minting a library ID.
+     * Do not silently drop rows from a differently scoped projection.
+     */
+    fun prepareAggregateRead(
+        entry: ArtistPresentationEntry,
+        occurrences: List<ArtistMembershipOccurrence>,
+    ): ArtistExactMembershipResult {
+        if (occurrences.any { it.libraryId != entry.libraryId }) {
+            return ArtistExactMembershipResult.Blocked(ArtistExactMembershipResult.Reason.WRONG_LIBRARY)
+        }
+        val selected = occurrences.asSequence().filter { it.literalCredit in entry.mergedCredits }
+            .map { it.copy(libraryId = null) }.toList()
+        return prepareProjection(entry.copy(libraryId = null), selected, null)
+    }
+
+    private fun prepareProjection(
+        entry: ArtistPresentationEntry,
+        occurrences: List<ArtistMembershipOccurrence>,
+        lib: String?,
+    ): ArtistExactMembershipResult {
         fun blocked(reason: ArtistExactMembershipResult.Reason) =
             ArtistExactMembershipResult.Blocked(reason)
-        val lib = exactLibraryId.trim()
-        if (lib.isEmpty() || lib != exactLibraryId) {
-            return blocked(ArtistExactMembershipResult.Reason.MISSING_EXACT_LIBRARY)
-        }
         if (entry.libraryId != lib) return blocked(ArtistExactMembershipResult.Reason.WRONG_LIBRARY)
         val credits = entry.mergedCredits
         if (credits.isEmpty() || credits.size > MAX_CREDITS || credits.distinct().size != credits.size ||
@@ -141,7 +165,7 @@ object ArtistExactMembershipProjection {
     }
 
     private fun digest(
-        libraryId: String, displayCredit: String, credits: List<String>,
+        libraryId: String?, displayCredit: String, credits: List<String>,
         mbid: String?, members: List<ArtistExactTrackMember>,
     ): String {
         val hash = MessageDigest.getInstance("SHA-256")
@@ -153,8 +177,9 @@ object ArtistExactMembershipProjection {
                 (size ushr 8).toByte(), size.toByte()))
             hash.update(bytes)
         }
-        feed("michi.artist.exact-membership.v1")
-        feed(libraryId)
+        // Preserve the existing One digest; aggregate snapshots live in a distinct namespace.
+        feed(if (libraryId == null) "michi.artist.aggregate-read.v1" else "michi.artist.exact-membership.v1")
+        feed(libraryId.orEmpty())
         feed(displayCredit)
         feed(mbid ?: "")
         feed(credits.size.toString())

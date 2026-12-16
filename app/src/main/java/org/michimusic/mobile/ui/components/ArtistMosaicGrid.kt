@@ -57,7 +57,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.collect
 import org.michimusic.mobile.artist.ArtistEnrichmentPersistence
 import org.michimusic.mobile.artist.ArtistEnrichmentSelectionStore
 import org.michimusic.mobile.artist.CommonsPortrait
@@ -105,9 +105,29 @@ fun ArtistMosaicGrid(
     }
     val minimumCellSize = artistMosaicMinCellWidthDp(LocalDensity.current.fontScale).dp
     val orderedArtists = remember(artists) { orderedArtistMosaicEntries(artists) }
-    // Only locally verified artwork may be retained. Scope and revision invalidate all hints.
-    val recentArtwork = remember(libraryId, libraryScopeKey, artworkRevision, refreshToken) {
-        MichiArtworkMemory<ArtistMosaicEntry, ArtistArtworkSelection>(24)
+    var profileRevision by remember(store, libraryScopeKey, refreshToken) { mutableStateOf<Long?>(null) }
+    LaunchedEffect(store, libraryScopeKey, refreshToken) {
+        try {
+            store.observePresentationInvalidations().collect { profileRevision = (profileRevision ?: 0L) + 1L }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { profileRevision = null }
+    }
+    val watchedLibraries = remember(artists, libraryId) {
+        (if (libraryId != null) listOf(libraryId) else artists.flatMap { it.profileScopes.map { scope -> scope.libraryId } })
+            .distinct().sorted()
+    }
+    var artworkSignal by remember(artworkStore, watchedLibraries, libraryScopeKey, refreshToken, artworkRevision) {
+        mutableStateOf<Long?>(null)
+    }
+    LaunchedEffect(artworkStore, watchedLibraries, libraryScopeKey, refreshToken, artworkRevision) {
+        if (artworkStore != null && watchedLibraries.isNotEmpty()) {
+            try {
+                artworkStore.observePresentationArtworkInvalidations(watchedLibraries).collect {
+                    artworkSignal = (artworkSignal ?: 0L) + 1L
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { artworkSignal = null }
+        }
     }
     // Reconcile artist card selection using scoped credit, never an unstable list position.
     val canonicalArtistCard = remember(orderedArtists, selectedArtistCredit) {
@@ -120,115 +140,57 @@ fun ArtistMosaicGrid(
     }
     // Single cache-aware tile renderer for both layouts: never fetch images over the network.
     val renderArtist: @Composable (ArtistMosaicEntry, Modifier, Boolean) -> Unit = { artist, tileModifier, isFront ->
-            val albumIds = artist.albumIds
-            // Structural domain identity prevents accidental cross-credit artwork reuse.
-            val artworkMemoryKey = artist
-            // ALL-scoped identities must be revalidated against *current* membership
-            // revisions before any photo is shown: never seed them from a previous hint.
-            val allowArtworkHint = !artist.suppressArtwork && michiArtworkHintAllowed(libraryId, artworkStore != null)
-            // Every lazy item owns only its own state and Room request. On library/group
-            // change, clear the previous portrait before reading the new scoped key.
-            var portrait by remember(artist.entryKey, libraryId, albumIds, artist.profileScopes) {
-                mutableStateOf<CommonsPortrait?>(null)
+            val scopes = if (libraryId != null) {
+                if (artist.profileScopes.isNotEmpty()) artist.profileScopes.takeIf { list ->
+                    list.size == 1 && list.single().libraryId == libraryId &&
+                        list.single().albumIds.sorted() == artist.albumIds.sorted()
+                }.orEmpty() else listOf(org.michimusic.mobile.artist.ArtistProfileScope(
+                    libraryId, artist.credit, artist.albumIds))
+            } else artist.profileScopes
+            // Identity/table invalidation and scope changes remain immediately fail-closed.
+            // Artwork-only changes must not restart this profile read.
+            val identity = remember(artist.entryKey, artist.credit, artist.albumIds, artist.trackCount,
+                artist.identityMbid, scopes, artist.suppressArtwork) {
+                org.michimusic.mobile.artist.ArtistPresentationReadIdentity.create(
+                    artist.entryKey, artist.credit, artist.albumIds, artist.trackCount,
+                    artist.identityMbid, scopes, artist.suppressArtwork)
             }
-            var artwork by remember(artist.entryKey, libraryId, albumIds, artist.profileScopes, artworkRevision) {
-                mutableStateOf<ArtistArtworkSelection?>(if (allowArtworkHint) recentArtwork[artworkMemoryKey] else null)
+            val profileKey = listOf(store, identity, libraryScopeKey, profileRevision, refreshToken)
+            var consensus by remember(profileKey) {
+                mutableStateOf<org.michimusic.mobile.artist.ArtistProfileConsensus?>(null)
             }
-            var aggregateRevisions by remember(
-                artworkStore, artist.credit, libraryId, artist.profileScopes,
-            ) { mutableStateOf<List<Long>>(emptyList()) }
-            LaunchedEffect(artworkStore, libraryId, artist.profileScopes) {
-                aggregateRevisions = emptyList()
-                if (artworkStore != null && libraryId == null) {
-                    val revisionFlows = artist.profileScopes
-                        .map { it.libraryId }
-                        .distinct()
-                        .map(artworkStore::observeLibraryRevision)
-                    if (revisionFlows.isNotEmpty()) {
-                        combine(revisionFlows) { revisions -> revisions.toList() }
-                            .drop(1) // Initial hydration is already owned by the load effect.
-                            .collect { latest ->
-                                recentArtwork.remove(artworkMemoryKey)
-                                aggregateRevisions = latest
-                            }
-                    }
-                }
-            }
-            LaunchedEffect(store, artworkStore, artist.entryKey, artist.suppressArtwork, artist.credit, libraryId, albumIds,
-                artist.profileScopes, refreshToken, artworkRevision, aggregateRevisions) {
-                // A cached portrait is only a hint: clear it before reading the scoped key so
-                // a library or album-fingerprint change can never keep a stale face.
-                portrait = null
-                artwork = if (allowArtworkHint && aggregateRevisions.isEmpty()) recentArtwork[artworkMemoryKey] else null
-                if (artist.suppressArtwork) {
-                    // Same literal name + different MBID: credit-only lookup leaks the other face.
-                    // Never load or cache a photo until a separate exact-association API exists.
-                    recentArtwork.remove(artworkMemoryKey)
-                    return@LaunchedEffect
-                }
+            LaunchedEffect(profileKey) {
+                if (artist.suppressArtwork || scopes.isEmpty() || profileRevision == null) return@LaunchedEffect
                 try {
-                    var savedProfile: org.michimusic.mobile.artist.ArtistExternalProfile? = null
-                    var savedAssociationGroupKey: String? = null
-                    if (libraryId == null) {
-                        val result = resolveArtistProfileConsensus(artist.profileScopes, store)
-                        currentCoroutineContext().ensureActive()
-                        if (artworkStore == null) {
-                            // ALL: only paint a photo if EVERY participating library has the same
-                            // explicitly confirmed MBID. Unassigned/ambiguous credits fail closed.
-                            portrait = result.portrait
-                            savedProfile = result.saved?.profile
-                            savedAssociationGroupKey = result.saved?.associationGroupKey
-                        } else {
-                            artwork = resolveArtistArtworkConsensus(result, artworkStore)
-                            currentCoroutineContext().ensureActive()
-                        }
-                    } else if (artworkStore == null) {
-                        if (scopedArtistCreditKey(libraryId, artist.credit, albumIds) != null) {
-                            val saved = store.load(libraryId, artist.credit, albumIds)
-                            currentCoroutineContext().ensureActive()
-                            portrait = saved?.profile?.portrait?.takeIf(::allowedCommonsPortrait)
-                            savedProfile = saved?.profile
-                            savedAssociationGroupKey = saved?.associationGroupKey
-                        }
-                    } else if (scopedArtistCreditKey(libraryId, artist.credit, albumIds) != null) {
-                        // Production mosaic never lets a legacy portrait URL reach Coil:
-                        // only the persisted, decoded artwork file may paint a tile. Recovery
-                        // lives in Enriquecer, not in a network request while scrolling.
-                        val saved = store.load(libraryId, artist.credit, albumIds)
-                        currentCoroutineContext().ensureActive()
-                        savedProfile = saved?.profile
-                        savedAssociationGroupKey = saved?.associationGroupKey
-                    }
-                    if (artworkStore != null && libraryId != null) {
-                        val anchor = artistIdentityAnchor(
-                            libraryId, artist.credit, albumIds, savedProfile,
-                            savedAssociationGroupKey,
-                        )
-                        if (anchor != null) {
-                            artwork = artworkStore.load(anchor).firstOrNull {
-                                it.slot == ArtworkSlot.ARTIST_THUMB &&
-                                    it.status == ArtworkLoadStatus.READY &&
-                                    it.confirmedMbid == anchor.confirmedMbid
-                            }
-                        }
+                    val result = org.michimusic.mobile.artist.artistPresentationReadGate.read {
+                        resolveArtistProfileConsensus(identity.scopes, store)
                     }
                     currentCoroutineContext().ensureActive()
-                    val readyArtwork = artwork?.takeIf {
-                        it.status == ArtworkLoadStatus.READY && it.localImagePath?.isNotBlank() == true
-                    }
-                    if (allowArtworkHint && readyArtwork != null) {
-                        recentArtwork.put(artworkMemoryKey, readyArtwork)
-                    } else recentArtwork.remove(artworkMemoryKey)
+                    consensus = result
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
-                    // A failed cache read is a missing photo, never an invented identity.
-                    // Retrying lives in the enrichment surface, not under the portrait.
-                    recentArtwork.remove(artworkMemoryKey)
-                    portrait = null
-                    artwork = null
+                    consensus = null
                 }
             }
+            val portrait = if (artworkStore == null) consensus?.portrait else null
+            val artworkKey = listOf(profileKey, consensus, artworkStore, artworkRevision, artworkSignal != null)
+            var artworkState by remember(artworkKey) {
+                mutableStateOf(org.michimusic.mobile.artist.ArtistArtworkPresentationState())
+            }
+            LaunchedEffect(artworkKey, artworkSignal) {
+                val confirmed = consensus ?: return@LaunchedEffect
+                if (artworkStore == null || artworkSignal == null) return@LaunchedEffect
+                artworkState = org.michimusic.mobile.artist.refreshArtistArtworkPresentation(
+                    confirmed, artworkStore, ArtworkSlot.ARTIST_THUMB, artworkState,
+                    onInvalidated = { artworkState = org.michimusic.mobile.artist.ArtistArtworkPresentationState() },
+                    verifySelection = { selection ->
+                        if (selectionStore == null) org.michimusic.mobile.artist.artwork.verifyCachedArtwork(context, selection)
+                        else selection // Explicit test store owns its fake files.
+                    },
+                )
+            }
+            val artwork = artworkState.read.selection
             ArtistMosaicTile(
                 artist = artist,
                 portrait = portrait,

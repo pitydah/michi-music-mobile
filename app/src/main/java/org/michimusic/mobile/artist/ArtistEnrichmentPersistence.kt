@@ -4,6 +4,15 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
+import androidx.room.InvalidationTracker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -31,13 +40,13 @@ import java.util.Locale
 fun scopedArtistCreditKey(libraryId: String?, credit: String, albumIds: List<String>): Pair<String, String>? {
     if (libraryId.isNullOrBlank() || libraryId.trim() == "SCOPE_ALL") return null
     val text = credit.trim().lowercase(Locale.ROOT).takeIf(String::isNotBlank) ?: return null
-    if (albumIds.isEmpty() || albumIds.any(String::isBlank)) return null
+    if (albumIds.isEmpty() || albumIds.any { it.isBlank() || '\u0000' in it }) return null
     val fingerprint = albumMembershipFingerprint(albumIds) ?: return null
     return text to fingerprint
 }
 
 private fun albumMembershipFingerprint(albumIds: Collection<String>): String? {
-    if (albumIds.isEmpty() || albumIds.any(String::isBlank)) return null
+    if (albumIds.isEmpty() || albumIds.any { it.isBlank() || '\u0000' in it }) return null
     val group = albumIds.toSortedSet().joinToString("\u0000")
     return MessageDigest.getInstance("SHA-256")
         .digest(group.toByteArray(Charsets.UTF_8))
@@ -103,6 +112,10 @@ interface ArtistAssociationResolutionStore {
 
 /** Small seam for independently testable UI, with no lifecycle-independent coroutine owner. */
 interface ArtistEnrichmentSelectionStore {
+    /** Local invalidation, including identity-only writes and removals. Never fetches providers. */
+    fun observePresentationInvalidations(): Flow<Unit> = flowOf(Unit)
+    /** Variant union reads must prove direct bindings; test/legacy stores fail closed by default. */
+    suspend fun loadConfirmedVariantPresentation(scope: ArtistProfileScope): PersistedArtistProfile? = null
     suspend fun load(libraryId: String, credit: String, albumIds: List<String>): PersistedArtistProfile?
     suspend fun save(libraryId: String, credit: String, albumIds: List<String>, profile: ArtistExternalProfile)
 
@@ -257,9 +270,102 @@ class RoomArtistEnrichmentSelectionStore(
     ArtistMembershipReplacementStore,
     ArtistProfileRefreshStore,
     ArtistAssociationResolutionStore,
+    ArtistBatchProfileCommitStore,
+    ArtistContextProfileCommitStore,
+    ArtistContextMembershipCommitStore,
+    ArtistContextAssociationCommitStore,
+    ArtistContextDeleteCommitStore,
+    ArtistBatchDirectReadStore,
+    ArtistResearchAbsenceStore,
+    ArtistPresentationProfileSnapshotStore,
+    ArtistVariantIdentityCommitStore,
+    ArtistIndividualIdentityCommitStore,
     ArtistAtomicEnrichmentRemovalStore {
     private val json = Json { ignoreUnknownKeys = true }
     private val dao get() = database.artistEnrichmentDao()
+
+    override suspend fun isResearchCreditUnconfirmed(libraryId: String, credit: String, albumIds: List<String>): Boolean {
+        if (albumIds.size !in 1..512 || albumIds.distinct().size != albumIds.size) return false
+        val (creditKey, _) = scopedArtistCreditKey(libraryId, credit, albumIds) ?: return false
+        // Credit-wide absence also excludes orphan, invisible and legacy rows. A
+        // single bounded EXISTS statement reads one SQLite snapshot, no JSON or file IO.
+        return !dao.hasArtistResearchCreditEvidence(libraryId, creditKey)
+    }
+
+    override suspend fun loadPresentationProfileSnapshot(scopes: List<ArtistProfileScope>): List<Pair<ArtistProfileScope, PersistedArtistProfile?>>? {
+        if (!artistPresentationProfileScopesValid(scopes)) return null
+        return database.withTransaction {
+            scopes.map { scope ->
+                val saved = if (scope.expectedMbid != null) {
+                    if (scope.albumIds.size < 2) null else loadConfirmedDirectPresentation(scope, checkExactResolutions = true)
+                } else {
+                    val loaded = load(scope.libraryId, scope.credit, scope.albumIds)
+                    if (loaded == null || loaded.needsConfirmation || loaded.unboundAlbumIds.isNotEmpty()) loaded
+                    else {
+                        // A legacy mixed-view display decision cannot authorize a whole-card portrait.
+                        val direct = loadConfirmedDirectPresentation(scope.copy(expectedMbid = loaded.profile.mbid), checkExactResolutions = true)
+                        if (direct != loaded) throw ArtistAssociationAmbiguousException()
+                        direct
+                    }
+                }
+                scope to saved
+            }
+        }
+    }
+
+    override suspend fun loadConfirmedVariantPresentation(scope: ArtistProfileScope): PersistedArtistProfile? =
+        loadConfirmedDirectPresentation(scope, checkExactResolutions = false)
+
+    override suspend fun loadDirectBatchProfile(scope: ArtistProfileScope): PersistedArtistProfile? =
+        loadConfirmedDirectPresentation(scope, checkExactResolutions = true)
+
+    private suspend fun loadConfirmedDirectPresentation(scope: ArtistProfileScope,
+        checkExactResolutions: Boolean): PersistedArtistProfile? {
+        val expected = scope.expectedMbid ?: return null
+        if (scope.libraryId == "SCOPE_ALL" || canonicalArtistMbid(expected) != expected ||
+            scope.albumIds.size !in (if (checkExactResolutions) 1 else 2)..512 || scope.albumIds.distinct().size != scope.albumIds.size) return null
+        val (creditKey, _) = scopedArtistCreditKey(scope.libraryId, scope.credit, scope.albumIds) ?: return null
+        // Read all direct bindings and identity in the same Room snapshot. A mixed-view
+        // resolution must never substitute an identity for a conflicting album binding.
+        return database.withTransaction {
+            val bindings = dao.getAlbumCreditBindings(scope.libraryId, creditKey, scope.albumIds)
+            if (bindings.isEmpty()) return@withTransaction null
+            val associationId = bindings.map { it.associationId }.distinct().singleOrNull()
+                ?: throw ArtistAssociationAmbiguousException()
+            if (!artistBatchDirectBindingsMatch(scope.albumIds, bindings.map { it.albumKey to it.associationId }, associationId))
+                return@withTransaction null
+            val association = dao.getDurableAssociation(scope.libraryId, creditKey, associationId)
+                ?: throw ArtistAssociationAmbiguousException()
+            val record = dao.get(scope.libraryId, creditKey, association.identityAssociationId)
+                ?: throw ArtistAssociationAmbiguousException()
+            if (record.confirmedMbid != expected) throw ArtistAssociationAmbiguousException()
+            if (checkExactResolutions) {
+                // Preserve the aggregate and singleton exact-view conflict checks of the
+                // old batch reader, but fetch their bounded fingerprints in one query.
+                val fingerprints = (scope.albumIds.map { albumMembershipFingerprint(listOf(it)) }
+                    + albumMembershipFingerprint(scope.albumIds)).filterNotNull().distinct()
+                if (fingerprints.isEmpty() || fingerprints.size > 513) return@withTransaction null
+                val resolutions = dao.getAssociationResolutionsForMemberships(scope.libraryId, creditKey, fingerprints)
+                if (!artistBatchExactResolutionsMatch(fingerprints, resolutions.map {
+                        Triple(it.membershipFingerprint, it.chosenAlbumGroupKey, it.chosenMbid)
+                    }, associationId, record.albumGroupKey, expected)) throw ArtistAssociationAmbiguousException()
+            }
+            decodePersisted(record, recovered = false)
+        }
+    }
+
+    override fun observePresentationInvalidations(): Flow<Unit> = callbackFlow {
+        val tracker = database.invalidationTracker
+        val observer = object : InvalidationTracker.Observer(
+            "artist_enrichment", "durable_artist_association", "artist_album_credit_binding",
+            "artist_association_resolution",
+        ) {
+            override fun onInvalidated(tables: Set<String>) { trySend(Unit) }
+        }
+        tracker.addObserver(observer)
+        trySend(Unit) // Register first; no initial-read/observer race.
+        awaitClose { tracker.removeObserver(observer) }
+    }.buffer(Channel.CONFLATED).flowOn(Dispatchers.IO)
 
     /** Best-effort post-COMMIT signal: no provider/network work inside Room transactions. */
     private suspend fun signalVerifiedAssociation(
@@ -602,6 +708,454 @@ class RoomArtistEnrichmentSelectionStore(
             }
         }
         requireNotNull(decodePersisted(identity, recovered = false))
+    }
+
+    override suspend fun confirmReviewedVariantIdentity(
+        libraryId: String, creditKey: String, albumIds: List<String>,
+        expectedRootSource: String, expectedRootEpoch: Long, mbid: String,
+    ): PersistedArtistProfile = confirmReviewedIdentityLocked(libraryId, creditKey, albumIds,
+        expectedRootSource, expectedRootEpoch, mbid, individual = false)
+
+    override suspend fun confirmReviewedIndividualIdentity(
+        libraryId: String, creditKey: String, albumIds: List<String>,
+        expectedRootSource: String, expectedRootEpoch: Long, mbid: String,
+    ): PersistedArtistProfile = confirmReviewedIdentityLocked(libraryId, creditKey, albumIds,
+        expectedRootSource, expectedRootEpoch, mbid, individual = true)
+
+    override suspend fun confirmContextIdentity(scope: ArtistProfileScope, root: String, epoch: Long): PersistedArtistProfile =
+        confirmReviewedIdentityLocked(scope.libraryId, normalizedCreditKey(scope.credit), scope.albumIds,
+            root, epoch, requireNotNull(scope.expectedMbid), individual = true, contextual = true)
+
+    private suspend fun confirmReviewedIdentityLocked(
+        libraryId: String, creditKey: String, albumIds: List<String>,
+        expectedRootSource: String, expectedRootEpoch: Long, mbid: String, individual: Boolean, contextual: Boolean = false,
+    ): PersistedArtistProfile {
+        require(creditKey == normalizedCreditKey(creditKey) && (contextual || creditKey.all { it.code in 32..126 }))
+        // Different coroutine authority for a new single-credit identity and a variant union.
+        suspend fun checkTarget() {
+            if (contextual) requireArtistContextIdentityCommitTarget(libraryId, creditKey, albumIds, expectedRootSource, expectedRootEpoch, mbid)
+            else if (individual) requireArtistIndividualCommitTarget(libraryId, creditKey, albumIds, expectedRootSource, expectedRootEpoch, mbid)
+            else requireArtistVariantCommitTarget(libraryId, creditKey, albumIds, expectedRootSource, expectedRootEpoch, mbid)
+        }
+        checkTarget()
+        return org.michimusic.mobile.artist.artwork.ArtistArtworkWriteGate.guarding {
+            suspend fun checkRoot() {
+                checkTarget()
+                val root = rootStampProvider()
+                check(root != null && root.sourceId == expectedRootSource && root.epoch == expectedRootEpoch)
+            }
+            checkRoot()
+            database.withTransaction {
+                checkRoot()
+                val (_, groupKey) = requireNotNull(scopedArtistCreditKey(libraryId, creditKey, albumIds))
+                val identities = dao.getAllForCredit(libraryId, creditKey)
+                val associations = dao.getDurableAssociationsForCredit(libraryId, creditKey)
+                val snapshots = associations.map { a ->
+                    val identity = identities.singleOrNull { it.albumGroupKey == a.identityAssociationId }
+                        ?: error("Asociación sin identidad")
+                    ArtistVariantBindingSnapshot(identity.albumGroupKey, a.associationId, identity.confirmedMbid,
+                        dao.bindingsForAssociation(libraryId, creditKey, a.associationId).map { it.albumKey })
+                }
+                val direct = dao.getAlbumCreditBindings(libraryId, creditKey, albumIds).map { it.albumKey to it.associationId }
+                val hasResolution = dao.getAssociationResolutionsForCredit(libraryId, creditKey).isNotEmpty()
+                val decision = if (contextual) {
+                    if (artistContextIdentityCreationAllowed(albumIds, mbid, identities.isNotEmpty(), associations.isNotEmpty(),
+                            dao.hasAlbumCreditBindingsForCredit(libraryId, creditKey), hasResolution)) ArtistVariantBindingDecision.Create
+                    else ArtistVariantBindingDecision.Blocked
+                } else if (individual) artistIndividualBindingDecision(albumIds, mbid,
+                    identities.map { it.albumGroupKey }, snapshots,
+                    dao.hasAlbumCreditBindingsForCredit(libraryId, creditKey), hasResolution)
+                else artistVariantBindingDecision(albumIds, mbid, identities.map { it.albumGroupKey }, snapshots,
+                    direct, hasResolution)
+                val now = clock()
+                checkRoot()
+                val identity = when (decision) {
+                    ArtistVariantBindingDecision.Blocked -> error("La clave artística tiene asociaciones incompatibles; revisa las fichas")
+                    ArtistVariantBindingDecision.Create -> {
+                        val created = ArtistEnrichmentRecord(
+                            libraryId = libraryId, creditKey = creditKey, albumGroupKey = groupKey,
+                            confirmedMbid = mbid,
+                            profileJson = json.encodeToString(ArtistExternalProfile(mbid = mbid, name = creditKey)),
+                            savedAtMs = now, staleAfterMs = Long.MAX_VALUE, source = "musicbrainz-manual-selection-pending",
+                            biographySourceUrl = null, portraitSourceUrl = null, portraitLicense = null,
+                            portraitLicenseUrl = null, portraitAttribution = null,
+                            albumIdsJson = json.encodeToString(albumIds.sorted()), membershipFingerprint = groupKey,
+                        )
+                        dao.put(created)
+                        dao.putDurableAssociation(DurableArtistAssociationRecord(libraryId, creditKey, groupKey, groupKey, now, now))
+                        bindAlbumsLocked(libraryId, creditKey, albumIds.sorted(), groupKey, mbid,
+                            ArtistMembershipEvidenceType.USER_EXPLICIT_IDENTITY_CONFIRMATION, now)
+                        created
+                    }
+                    is ArtistVariantBindingDecision.Attach -> {
+                        check(!individual) // A03 may create only; it cannot attach or replace.
+                        val association = associations.single { it.associationId == decision.associationId }
+                        val existing = identities.single { it.albumGroupKey == association.identityAssociationId }
+                        // Never re-confirm or replace already bound albums; keep their evidence and art.
+                        if (decision.missing.isNotEmpty()) bindAlbumsLocked(libraryId, creditKey, decision.missing,
+                            association.associationId, mbid, ArtistMembershipEvidenceType.USER_EXPLICIT_BINDING, now)
+                        existing
+                    }
+                }
+                checkRoot()
+                requireNotNull(decodePersisted(identity, recovered = false))
+            }
+        }
+        // No post-commit scheduler signal: consent here is for identity only.
+    }
+
+    override suspend fun readContextProfile(scope: ArtistProfileScope): ArtistContextProfileSnapshot? =
+        database.withTransaction { readContextProfileLocked(scope) }
+
+    /** Read in the artist DB transaction. Reuse the direct/exact-view checks, then keep
+     * the full persisted rows (including timestamps and provenance) for the later CAS. */
+    private suspend fun readContextProfileLocked(scope: ArtistProfileScope): ArtistContextProfileSnapshot? {
+        val saved = loadConfirmedDirectPresentation(scope, checkExactResolutions = true) ?: return null
+        val creditKey = normalizedCreditKey(scope.credit)
+        val bindings = dao.getAlbumCreditBindings(scope.libraryId, creditKey, scope.albumIds).sortedBy { it.albumKey }
+        val durableId = bindings.map { it.associationId }.distinct().singleOrNull() ?: return null
+        if (!artistBatchDirectBindingsMatch(scope.albumIds, bindings.map { it.albumKey to it.associationId }, durableId)) return null
+        val association = dao.getDurableAssociation(scope.libraryId, creditKey, durableId) ?: return null
+        val identity = dao.get(scope.libraryId, creditKey, association.identityAssociationId) ?: return null
+        if (identity.albumGroupKey != saved.associationGroupKey || identity.confirmedMbid != scope.expectedMbid) return null
+        val fingerprints = (scope.albumIds.map { albumMembershipFingerprint(listOf(it)) } +
+            albumMembershipFingerprint(scope.albumIds)).filterNotNull().distinct()
+        if (fingerprints.isEmpty() || fingerprints.size > 513) return null
+        val resolutions = dao.getAssociationResolutionsForMemberships(scope.libraryId, creditKey, fingerprints)
+            .sortedBy { it.membershipFingerprint }
+        if (!artistBatchExactResolutionsMatch(fingerprints, resolutions.map {
+                Triple(it.membershipFingerprint, it.chosenAlbumGroupKey, it.chosenMbid)
+            }, durableId, identity.albumGroupKey, identity.confirmedMbid)) return null
+        return ArtistContextProfileSnapshot(saved, identity, association, bindings, resolutions)
+    }
+
+    override suspend fun commitContextProfile(scope: ArtistProfileScope, root: String, epoch: Long,
+        expected: ArtistContextProfileSnapshot, replacement: ArtistExternalProfile): ArtistContextProfileSnapshot =
+        commitExactProfileSnapshot(scope, root, epoch, expected, replacement, ArtistBatchCommitPurpose.CONTEXT_PROFILE)
+
+    override suspend fun commitBatchProfileSnapshot(scope: ArtistProfileScope, root: String, epoch: Long,
+        expected: ArtistContextProfileSnapshot, replacement: ArtistExternalProfile): ArtistContextProfileSnapshot =
+        commitExactProfileSnapshot(scope, root, epoch, expected, replacement, ArtistBatchCommitPurpose.PROFILE)
+
+    private suspend fun commitExactProfileSnapshot(scope: ArtistProfileScope, root: String, epoch: Long,
+        expected: ArtistContextProfileSnapshot, replacement: ArtistExternalProfile,
+        purpose: ArtistBatchCommitPurpose): ArtistContextProfileSnapshot {
+        suspend fun checkRoot() {
+            requireArtistBatchCommitTarget(purpose,
+                scope.libraryId, scope.credit, scope.albumIds, root, epoch)
+            val stamp = rootStampProvider()
+            check(stamp != null && stamp.sourceId == root && stamp.epoch == epoch) {
+                "La raíz musical cambió antes de guardar el perfil"
+            }
+        }
+        checkRoot()
+        require(scope.expectedMbid == replacement.mbid && artistBatchProfileCommitAllowed(
+            scope.libraryId, scope.credit, scope.albumIds, expected.saved, replacement))
+        require(artistExactProfileReplacementAllowed(expected.saved.profile, replacement)) {
+            "El proveedor no entregó un perfil concluyente. Se conserva el perfil anterior."
+        }
+        return org.michimusic.mobile.artist.artwork.ArtistArtworkWriteGate.guarding {
+            checkRoot()
+            database.withTransaction {
+                checkRoot()
+                val before = readContextProfileLocked(scope) ?: error("La asociación dejó de ser verificable")
+                check(before == expected) { "La asociación o el perfil cambió durante la consulta." }
+                checkRoot()
+                persistProfile(before.identity, replacement)
+                if (artistProfileReplacementPartial(replacement)) {
+                    // Same transaction: preserve the prior expiry or make it stale now.
+                    // The newly written successful field is durable, not a fully fresh profile.
+                    val written = dao.get(scope.libraryId, before.identity.creditKey, before.identity.albumGroupKey)
+                        ?: error("No se pudo releer el perfil parcial")
+                    dao.put(written.copy(staleAfterMs = minOf(before.identity.staleAfterMs, written.savedAtMs)))
+                }
+                val committed = readContextProfileLocked(scope) ?: error("No se pudo leer el perfil guardado")
+                check(artistContextProfileReadbackMatches(before, committed, committed, replacement))
+                checkRoot()
+                committed
+            }
+        }
+        // No scheduling, file operations or provider callbacks under the catalogue lease.
+    }
+
+    override suspend fun readContextMembership(request: ArtistContextMembershipRequest): ArtistContextMembershipSnapshot? =
+        database.withTransaction { readContextMembershipLocked(request) }
+
+    private suspend fun readContextMembershipLocked(r: ArtistContextMembershipRequest): ArtistContextMembershipSnapshot? {
+        if (!artistContextMembershipRequestValid(r)) return null
+        val key = normalizedCreditKey(r.credit)
+        val association = dao.getDurableAssociation(r.libraryId, key, r.associationId) ?: return null
+        val identity = dao.get(r.libraryId, key, association.identityAssociationId) ?: return null
+        if (decodePersisted(identity, recovered = false) == null) return null
+        val bindings = dao.getAlbumCreditBindings(r.libraryId, key, r.visibleAlbums).sortedBy { it.albumKey }
+        val fingerprints = (r.visibleAlbums.map { albumMembershipFingerprint(listOf(it)) } +
+            albumMembershipFingerprint(r.visibleAlbums) + albumMembershipFingerprint(r.selectedAlbums)).filterNotNull().distinct()
+        if (fingerprints.isEmpty() || fingerprints.size > 514) return null
+        val resolutions = dao.getAssociationResolutionsForMemberships(r.libraryId, key, fingerprints).sortedBy { it.membershipFingerprint }
+        return ArtistContextMembershipSnapshot(identity, association, bindings, resolutions)
+            .takeIf { artistContextMembershipSnapshotValid(r, it) }
+    }
+
+    override suspend fun commitContextMembership(request: ArtistContextMembershipRequest, root: String, epoch: Long,
+        expected: ArtistContextMembershipSnapshot): ArtistContextMembershipResult {
+        val r = request
+        suspend fun checkRoot() {
+            requireArtistBatchCommitTarget(ArtistBatchCommitPurpose.CONTEXT_MEMBERSHIP, r.libraryId, r.credit, r.visibleAlbums, root, epoch)
+            val stamp = rootStampProvider()
+            check(stamp != null && stamp.sourceId == root && stamp.epoch == epoch) { "La raíz musical cambió." }
+        }
+        checkRoot()
+        check(artistContextMembershipBeforeAllowed(r, expected))
+        return org.michimusic.mobile.artist.artwork.ArtistArtworkWriteGate.guarding {
+            checkRoot()
+            database.withTransaction {
+                checkRoot()
+                val before = readContextMembershipLocked(r) ?: error("La asociación dejó de ser verificable.")
+                check(before == expected) { "Las pertenencias cambiaron antes del commit." }
+                val now = clock()
+                check(now >= 0 && before.bindings.filter { it.albumKey in r.selectedAlbums }.all { now > it.confirmedAtMs })
+                checkRoot()
+                bindAlbumsLocked(r.libraryId, normalizedCreditKey(r.credit), r.selectedAlbums.sorted(), r.associationId,
+                    r.mbid, ArtistMembershipEvidenceType.USER_EXPLICIT_BINDING, now)
+                val after = readContextMembershipLocked(r) ?: error("No se pudo leer la vinculación guardada.")
+                check(artistContextMembershipAfterAllowed(r, before, after))
+                val remaining = r.visibleAlbums.filterNot { album -> after.bindings.any { it.albumKey == album } }.sorted()
+                val saved = requireNotNull(decodePersisted(after.identity, recovered = remaining.isNotEmpty(), unboundAlbumIds = remaining))
+                checkRoot()
+                ArtistContextMembershipResult(after, saved)
+            }
+        }
+        // No scheduling, source-proof capture, provider calls or file operations under the lease.
+    }
+
+    override suspend fun readContextAssociation(request: ArtistContextAssociationRequest): ArtistContextAssociationSnapshot? =
+        database.withTransaction { readContextAssociationLocked(request) }
+
+    private suspend fun readContextAssociationLocked(r: ArtistContextAssociationRequest): ArtistContextAssociationSnapshot? {
+        if (!artistContextAssociationRequestValid(r)) return null
+        val key = normalizedCreditKey(r.credit)
+        val bindings = dao.getAlbumCreditBindings(r.libraryId, key, r.visibleAlbums).sortedBy { it.albumKey }
+        val ids = (bindings.map { it.associationId } + listOfNotNull(r.sourceId, r.targetId)).distinct().sorted()
+        if (ids.size !in 1..32) return null
+        val identities = linkedMapOf<String, ArtistContextAssociationRows>()
+        for (id in ids) {
+            val association = dao.getDurableAssociation(r.libraryId, key, id) ?: return null
+            val identity = dao.get(r.libraryId, key, association.identityAssociationId) ?: return null
+            if (decodePersisted(identity, recovered = false) == null) return null
+            identities[id] = ArtistContextAssociationRows(association, identity)
+        }
+        // Read a sentinel extra row, never truncate and treat the prefix as full evidence.
+        val rows = dao.getBoundedAssociationResolutionsForCredit(r.libraryId, key, ARTIST_CONTEXT_DECISION_LIMIT + 1)
+        if (rows.size > ARTIST_CONTEXT_DECISION_LIMIT) return null
+        val decisions = rows.map { row ->
+            // Legacy or malformed scope is negative evidence; do not silently delete it.
+            val raw = row.contextAlbumKeysJson ?: return null
+            if (raw.length > 262144) return null
+            val albums = decodeAlbumIds(raw)
+            ArtistContextExactDecision(row, albums)
+        }
+        return ArtistContextAssociationSnapshot(identities, bindings, decisions)
+            .takeIf { artistContextAssociationSnapshotValid(r, it) }
+    }
+
+    override suspend fun commitContextAssociation(request: ArtistContextAssociationRequest, root: String, epoch: Long,
+        expected: ArtistContextAssociationSnapshot): ArtistContextAssociationResult {
+        val r = request
+        suspend fun checkRoot() {
+            requireArtistBatchCommitTarget(r.purpose(), r.libraryId, r.credit, r.visibleAlbums, root, epoch)
+            val stamp = rootStampProvider()
+            check(stamp != null && stamp.sourceId == root && stamp.epoch == epoch) { "La raíz musical cambió." }
+        }
+        checkRoot()
+        check(artistContextAssociationBeforeAllowed(r, expected))
+        return org.michimusic.mobile.artist.artwork.ArtistArtworkWriteGate.guarding {
+            checkRoot()
+            database.withTransaction {
+                checkRoot()
+                val before = readContextAssociationLocked(r) ?: error("Asociación no verificable.")
+                check(before == expected) { "La evidencia de asociaciones cambió antes del commit." }
+                val key = normalizedCreditKey(r.credit)
+                val now = clock()
+                check(now >= 0)
+                when (r.mode) {
+                    ArtistContextAssociationMode.REPLACE -> {
+                        val source = requireNotNull(r.sourceId)
+                        check(before.bindings.filter { it.albumKey in r.selectedAlbums }.all { now > it.confirmedAtMs })
+                        checkRoot()
+                        for (album in r.selectedAlbums.sorted()) {
+                            dao.supersedeConfirmedMembershipEvidence(r.libraryId, album, key, source)
+                            val evidence = ArtistMembershipEvidenceType.USER_EXPLICIT_REPLACEMENT.name
+                            dao.putAlbumCreditBinding(ArtistAlbumCreditBindingRecord(
+                                libraryId = r.libraryId, albumKey = album, creditKey = key, associationId = r.targetId,
+                                evidenceType = evidence, confirmedAtMs = now))
+                            dao.putMembershipEvidence(ArtistMembershipEvidenceRecord(
+                                libraryId = r.libraryId, albumKey = album, creditKey = key, associationId = r.targetId,
+                                evidenceType = evidence, evidenceKey = album, status = "CONFIRMED", source = evidence,
+                                observedAtMs = now, confirmedAtMs = now))
+                        }
+                        val selected = r.selectedAlbums.toSet()
+                        before.decisions.filter { d -> d.albums.any { it in selected } }.forEach { d ->
+                            dao.deleteAssociationResolution(r.libraryId, key, d.row.membershipFingerprint)
+                        }
+                    }
+                    ArtistContextAssociationMode.RESOLVE_VIEW -> {
+                        val fingerprint = requireNotNull(albumMembershipFingerprint(r.visibleAlbums))
+                        check(fingerprint == artistContextAssociationFingerprint(r.visibleAlbums))
+                        check(before.decisions.filter { it.row.membershipFingerprint == fingerprint }.all { now > it.row.confirmedAtMs })
+                        checkRoot()
+                        dao.putAssociationResolution(ArtistAssociationResolutionRecord(
+                            libraryId = r.libraryId, creditKey = key, membershipFingerprint = fingerprint,
+                            chosenAlbumGroupKey = r.targetId, chosenMbid = r.targetMbid, evidence = "USER_EXPLICIT_CHOICE",
+                            confirmedAtMs = now, contextAlbumKeysJson = json.encodeToString(r.visibleAlbums.sorted())))
+                    }
+                }
+                val after = readContextAssociationLocked(r) ?: error("No se pudo leer el resultado.")
+                check(artistContextAssociationAfterAllowed(r, before, after))
+                // A view choice does not bind foreign albums or grant profile/artwork permission.
+                val mixed = after.bindings.any { it.associationId != r.targetId }
+                val saved = requireNotNull(decodePersisted(after.identities.getValue(r.targetId).identity, recovered = mixed))
+                checkRoot()
+                ArtistContextAssociationResult(after, saved)
+            }
+        }
+        // No scheduling, source proof, provider calls, artwork or file deletion under this lease.
+    }
+
+    override suspend fun readContextDeletion(request: ArtistContextDeleteRequest): ArtistContextDeleteSnapshot? =
+        database.withTransaction { readContextDeletionLocked(request) }
+
+    private suspend fun readContextDeletionLocked(r: ArtistContextDeleteRequest): ArtistContextDeleteSnapshot? {
+        if (!artistContextDeleteRequestValid(r)) return null
+        val key = normalizedCreditKey(r.credit)
+        val associations = dao.getContextDeleteAssociations(r.libraryId, key, ARTIST_CONTEXT_DELETE_ASSOCIATION_LIMIT + 1)
+        if (associations.size > ARTIST_CONTEXT_DELETE_ASSOCIATION_LIMIT) return null
+        val identity = dao.get(r.libraryId, key, r.associationId)
+        if (identity != null && decodePersisted(identity, recovered = false) == null) return null
+        val owned = dao.getContextDeleteBindings(r.libraryId, key, r.associationId, 513)
+        if (owned.size > 512) return null
+        val visible = dao.getAlbumCreditBindings(r.libraryId, key, r.albums).sortedBy { it.albumKey }
+        val rows = dao.getBoundedAssociationResolutionsForCredit(r.libraryId, key, ARTIST_CONTEXT_DECISION_LIMIT + 1)
+        if (rows.size > ARTIST_CONTEXT_DECISION_LIMIT) return null
+        val decisions = rows.map { row ->
+            val raw = row.contextAlbumKeysJson ?: return null
+            if (raw.length > 262144) return null
+            ArtistContextExactDecision(row, decodeAlbumIds(raw))
+        }
+        // Include foreign MBIDs and orphan links; the policy rejects inconsistent evidence.
+        val selections = dao.getContextDeleteSelections(r.libraryId, key, r.associationId)
+        val links = dao.getContextDeleteLinks(r.libraryId, key, r.associationId)
+        if (selections.size > 2 || links.size > 2) return null
+        val assets = (selections.map { it.assetId } + links.map { it.assetId }).distinct().sorted().map { id ->
+            dao.getArtworkAsset(id) ?: return null
+        }
+        return ArtistContextDeleteSnapshot(identity, associations, visible, owned, decisions, selections, links, assets)
+    }
+
+    override suspend fun readContextDeletionResult(request: ArtistContextDeleteRequest, cleanupId: String): ArtistContextDeleteResult? =
+        database.withTransaction {
+            val snapshot = readContextDeletionLocked(request) ?: return@withTransaction null
+            ArtistContextDeleteResult(snapshot, cleanupId, dao.getContextDeleteJournal(cleanupId))
+        }
+
+    override suspend fun requestContextDeletionCleanup() {
+        // Scheduling is expressly outside the catalogue transaction and the artwork gate.
+        check(kotlinx.coroutines.currentCoroutineContext()[ArtistBatchCommitAuthority] == null)
+        afterDeletionCommitted()
+    }
+
+    override suspend fun commitContextDeletion(request: ArtistContextDeleteRequest, root: String, epoch: Long,
+        expected: ArtistContextDeleteSnapshot): ArtistContextDeleteResult {
+        val r = request
+        suspend fun checkRoot() {
+            requireArtistBatchCommitTarget(ArtistBatchCommitPurpose.CONTEXT_DELETE, r.libraryId, r.credit, r.albums, root, epoch)
+            val stamp = rootStampProvider()
+            check(stamp != null && stamp.sourceId == root && stamp.epoch == epoch) { "La raíz musical cambió." }
+        }
+        checkRoot()
+        check(artistContextDeleteBeforeAllowed(r, expected))
+        return org.michimusic.mobile.artist.artwork.ArtistArtworkWriteGate.guarding {
+            checkRoot()
+            database.withTransaction {
+                checkRoot()
+                val before = readContextDeletionLocked(r) ?: error("La asociación dejó de ser verificable.")
+                check(before == expected) { "Cambió el alcance del borrado. Vuelve a confirmar." }
+                val key = normalizedCreditKey(r.credit)
+                val cleanupId = java.util.UUID.randomUUID().toString()
+                val now = clock()
+                check(now >= 0)
+                checkRoot()
+                // The exact asset set is journalled before removing any reference.
+                // Never delete physical bytes or shared global assets in this transaction.
+                for (asset in before.assets) {
+                    check(dao.insertArtworkCleanup(ArtistArtworkCleanupRecord(
+                        cleanupId = cleanupId, libraryId = r.libraryId, creditKey = key,
+                        associationId = r.associationId, assetId = asset.assetId,
+                        localRelativePath = asset.localRelativePath, sha256 = asset.sha256,
+                        createdAtMs = now, state = "PENDING")) != -1L)
+                }
+                dao.clearArtworkSelections(r.libraryId, key, r.associationId, r.mbid)
+                dao.clearArtworkLinks(r.libraryId, key, r.associationId, r.mbid)
+                dao.deleteAutoArtworkForAssociation(r.libraryId, key, r.associationId)
+                dao.deleteSourceBindingProofsForAssociation(r.libraryId, key, r.associationId)
+                before.decisions.filter { artistContextDeleteAffected(r, it) }.forEach { decision ->
+                    dao.deleteAssociationResolution(r.libraryId, key, decision.row.membershipFingerprint)
+                }
+                check(dao.deleteDurableAssociation(r.libraryId, key, r.associationId) == 1)
+                val sharedIdentity = before.associations.any { it.associationId != r.associationId && it.identityAssociationId == r.associationId }
+                if (!sharedIdentity) check(dao.delete(r.libraryId, key, r.associationId) == 1)
+                dao.bumpArtworkRevision(r.libraryId, now)
+                val after = readContextDeletionLocked(r) ?: error("No se pudo verificar el borrado.")
+                val result = ArtistContextDeleteResult(after, cleanupId, dao.getContextDeleteJournal(cleanupId))
+                check(artistContextDeleteAfterAllowed(r, before, result, requirePending = true))
+                // No change to global asset rows, even if a sibling library uses the same bytes.
+                check(before.assets.all { dao.getArtworkAsset(it.assetId) == it })
+                checkRoot()
+                result
+            }
+        }
+    }
+
+    override suspend fun refreshConfirmedBatchProfile(
+        libraryId: String, credit: String, albumIds: List<String>,
+        expectedRootSource: String, expectedRootEpoch: Long,
+        expected: PersistedArtistProfile, replacement: ArtistExternalProfile,
+    ) {
+        requireArtistBatchCommitTarget(ArtistBatchCommitPurpose.PROFILE, libraryId, credit, albumIds, expectedRootSource, expectedRootEpoch)
+        require(artistBatchProfileCommitAllowed(libraryId, credit, albumIds, expected, replacement))
+        val associationId = requireNotNull(expected.associationGroupKey)
+        // Serialize confirmed SAF root changes with the short Room commit. No HTTP or
+        // callbacks under the gate. This is not a transaction over the separate music DB.
+        org.michimusic.mobile.artist.artwork.ArtistArtworkWriteGate.guarding {
+            suspend fun checkRoot() {
+                requireArtistBatchCommitTarget(ArtistBatchCommitPurpose.PROFILE, libraryId, credit, albumIds, expectedRootSource, expectedRootEpoch)
+                val root = rootStampProvider()
+                check(root != null && root.sourceId == expectedRootSource && root.epoch == expectedRootEpoch) {
+                    "La raíz musical cambió antes de guardar el perfil"
+                }
+            }
+            checkRoot()
+            database.withTransaction {
+                checkRoot()
+                val creditKey = normalizedCreditKey(credit)
+                val bindings = dao.getAlbumCreditBindings(libraryId, creditKey, albumIds)
+                // Direct binding authority: exact-view resolution cannot override this check.
+                val durableId = bindings.map { it.associationId }.distinct().singleOrNull()
+                    ?: error("Los álbumes ya no comparten una asociación")
+                check(artistBatchDirectBindingsMatch(albumIds, bindings.map { it.albumKey to it.associationId }, durableId))
+                val association = dao.getDurableAssociation(libraryId, creditKey, durableId)
+                    ?: error("La asociación dejó de existir")
+                check(association.identityAssociationId == associationId)
+                val existing = dao.get(libraryId, creditKey, associationId)
+                    ?: error("El perfil dejó de existir")
+                check(decodePersisted(existing, recovered = false) == expected) {
+                    "El perfil cambió durante la consulta; vuelve a comprobarlo"
+                }
+                checkRoot()
+                persistProfile(existing, replacement)
+                checkRoot()
+            }
+        }
+        // Deliberately no auto-backfill signal: the foreground session owns provider consent.
     }
 
     override suspend fun refreshProfile(

@@ -98,6 +98,7 @@ fun ArtistEnrichmentPanel(
     /** K47-ART-05: human album labels; raw MediaStore ids never become a visible CTA. */
     albumLabels: Map<String, String> = emptyMap(),
     tagProbe: ArtistTagProbe? = null,
+    validateContext: suspend () -> Unit = {},
 ) {
     val context = LocalContext.current
     val store = remember(context, selectionStore) { selectionStore ?: ArtistEnrichmentPersistence.from(context) }
@@ -105,15 +106,16 @@ fun ArtistEnrichmentPanel(
     val artworkCache = remember(context, artworkStore) {
         artworkStore ?: ArtistArtworkPersistence.from(context)
     }
-    val orchestrator = remember(context, store, artworkCoordinator, gateway) {
-        ArtistEnrichmentOrchestrator(gateway = gateway, artwork = artworkCoordinator, store = store)
+    val orchestrator = remember(context, store, artworkCoordinator, gateway, validateContext) {
+        ArtistEnrichmentOrchestrator(gateway = gateway, artwork = artworkCoordinator, store = store,
+            validateContext = validateContext)
     }
     val embeddedTags = remember(context, tagProbe) { tagProbe ?: LocalArtistTagProbe(context) }
     val scope = rememberCoroutineScope()
     val stableGroup = remember(albumIds) { albumIds.toSortedSet().joinToString("\u0000") }
     val ownsController = controller == null
     val ownedController = remember(
-        context, gateway, store, artworkCoordinator, artworkCache,
+        context, gateway, store, artworkCoordinator, artworkCache, orchestrator,
     ) {
         ArtistEnrichmentController(
             orchestrator = orchestrator,
@@ -304,7 +306,9 @@ fun ArtistEnrichmentPanel(
                     tagReading = true
                     tagJob = scope.launch {
                         try {
+                            validateContext()
                             val found = embeddedTags.inspect(localAudioUris)
+                            validateContext()
                             tags = found
                             if (canPersist) {
                                 val trackByUri = localAudioUris.zip(localTrackIds).toMap()
@@ -382,11 +386,14 @@ fun ArtistEnrichmentPanel(
                                         // the request makes the durable review write fail closed.
                                         val reviewScope = reviewReceipts.scopeFor(libraryId,
                                             artistCredit, reviewAlbumKey, reviewTrackId)
+                                        validateContext()
                                         val result = gateway.corroborateStructuredCredit(claim)
+                                        validateContext()
                                         creditProof = result
                                         if (reviewScope != null && result is
                                             MusicBrainzCreditProofResult.CorroboratedForReview) {
                                             creditProofSaved = try {
+                                                validateContext()
                                                 reviewReceipts.save(reviewScope, claim, result)
                                             } catch (cancelled: CancellationException) {
                                                 throw cancelled
@@ -757,6 +764,7 @@ fun ArtistEnrichmentPanel(
                     },
                     preferredSlot = requestedPhotoSlot,
                     onViewportChanged = { pickerViewport = it },
+                    validateContext = validateContext,
                 )
             }
             if (!pickerVisible) {

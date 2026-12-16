@@ -180,10 +180,12 @@ fun planArtistMemberships(
             }
             continue
         }
-        val mergeable = group.all { it.mbidValues.size == 1 }
+        val sharedIdentity = ArtistVariantReviewEvidence.completeSharedIdentity(
+            group.flatMap { byCredit[it.libraryId to it.credit].orEmpty() },
+        )
         val reason = when {
-            mergeable && group.map { it.mbidValues.single() }.distinct().size == 1 -> null
-            group.all { it.mbidValues.isNotEmpty() } -> ArtistVariantReason.IDENTITY_CONFLICT
+            sharedIdentity != null -> null
+            group.flatMap { it.mbidValues }.distinct().size > 1 -> ArtistVariantReason.IDENTITY_CONFLICT
             group.any { it.mbidValues.isNotEmpty() } -> ArtistVariantReason.MIXED_EVIDENCE
             else -> ArtistVariantReason.IDENTITY_UNVERIFIED
         }
@@ -194,7 +196,7 @@ fun planArtistMemberships(
                 albumIds = group.flatMap { it.albumIds }.distinct().sorted(),
                 trackCount = group.flatMap { it.trackIdentities }.distinct().size,
                 libraryId = group.first().libraryId,
-                mbid = group.first().mbidValues.single(),
+                mbid = sharedIdentity,
             )
         } else {
             group.forEach { entries += it.toEntry() }
@@ -211,6 +213,7 @@ fun planArtistMemberships(
                         albumIds = credit.albumIds,
                         verifiedMbid = credit.mbidValues.singleOrNull(),
                         conflictingEvidence = credit.mbidValues.size > 1,
+                        memberCount = credit.trackIdentities.size,
                     )
                 }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.credit }),
             )

@@ -43,9 +43,33 @@ class ArtistArtworkCoordinator internal constructor(
         DisabledArtworkProvider(ArtworkSource.FANART_TV, "Sólo revisión manual: sin licencia declarada"),
     )
 
-    suspend fun resolve(anchor: ArtistIdentityAnchor, forceRefresh: Boolean = false): ArtworkResolutionReport =
-        withAnchorLock(anchor) { resolveLocked(anchor, forceRefresh,
-            expectedAutoSource = null, expectedAutoEpoch = null, protectedSlots = emptySet()) }
+    suspend fun resolve(anchor: ArtistIdentityAnchor, forceRefresh: Boolean = false,
+        validateContext: suspend () -> Unit = {},
+    ): ArtworkResolutionReport = withAnchorLock(anchor) {
+        resolveLocked(anchor, forceRefresh, expectedAutoSource = null, expectedAutoEpoch = null,
+            protectedSlots = emptySet(), validateContext = validateContext)
+    }
+
+    /** Selective foreground repair: protect every unrequested slot as well as manual choices.
+     * No additional provider path; reuse the same anchor lock and resolution stages. */
+    internal suspend fun resolveRequestedSlots(
+        anchor: ArtistIdentityAnchor, albumIds: List<String>, requestedSlots: Set<ArtworkSlot>,
+        repairExistingOnly: Boolean,
+        validateContext: suspend () -> Unit,
+        lease: org.michimusic.mobile.artist.ArtistBatchCommitLease,
+    ): ArtworkResolutionReport {
+        require(requestedSlots.isNotEmpty() && albumIds.size in 1..512 && albumIds.distinct().size == albumIds.size)
+        require(store.supportsBatchWrites()) { "El almacén no admite CAS de lote" }
+        validateContext()
+        val root = requireNotNull(store.currentRootStamp()) { "Raíz de lote no disponible" }
+        validateContext()
+        val excluded = ArtworkSlot.entries.toSet() - requestedSlots.toSet()
+        return withAnchorLock(anchor) {
+            resolveLocked(anchor, forceRefresh = false, expectedAutoSource = null, expectedAutoEpoch = null,
+                protectedSlots = excluded, validateContext = validateContext, repairExistingOnly = repairExistingOnly,
+                batchExpected = albumIds.toList() to root, batchLease = lease)
+        }
+    }
 
     /** Only WorkManager may request this path. A late download must pass Room again. */
     suspend fun resolveAutomated(
@@ -76,9 +100,15 @@ class ArtistArtworkCoordinator internal constructor(
     private suspend fun resolveLocked(
         anchor: ArtistIdentityAnchor, forceRefresh: Boolean, expectedAutoSource: String?,
         expectedAutoEpoch: Long?, protectedSlots: Set<ArtworkSlot>,
+        validateContext: suspend () -> Unit = {},
+        repairExistingOnly: Boolean = false,
+        batchExpected: Pair<List<String>, MusicRootStamp>? = null,
+        batchLease: org.michimusic.mobile.artist.ArtistBatchCommitLease? = null,
     ): ArtworkResolutionReport {
+        validateContext()
         ArtistEnrichmentDiagnostics.event("AE_RECOVERY_STARTED")
         val existingList = runCatching { store.load(anchor) }.getOrElse { error ->
+            if (error is CancellationException) throw error
             return reportFailure(anchor, ArtworkLoadStatus.CACHE_ERROR,
                 "No se pudo leer la caché de artwork: ${error.message}")
         }
@@ -99,10 +129,15 @@ class ArtistArtworkCoordinator internal constructor(
             .filter { it.status == ArtworkLoadStatus.READY }
             .associateBy { it.slot }
         // A manually chosen image is owned by the user even when its bytes are corrupt.
+        if (batchExpected != null && (verified.map { it.slot }.distinct().size != verified.size ||
+            verified.any { it.confirmedMbid != anchor.confirmedMbid })) {
+            return reportFailure(anchor, ArtworkLoadStatus.REJECTED, "Selecciones de lote inconsistentes")
+        }
         // Do not replace it silently during either automatic recovery or force refresh.
         val manualSlots = verified.asSequence()
             .filter { it.manuallyChosen }
-            .map { it.slot }.toSet() + protectedSlots
+            .map { it.slot }.toSet() + protectedSlots +
+            (if (repairExistingOnly) ArtworkSlot.entries.toSet() - verified.map { it.slot }.toSet() else emptySet())
         val needThumb = ArtworkSlot.ARTIST_THUMB !in manualSlots &&
             (ArtworkSlot.ARTIST_THUMB !in existing || forceRefresh)
         val needHero = ArtworkSlot.ARTIST_HERO !in manualSlots &&
@@ -116,6 +151,7 @@ class ArtistArtworkCoordinator internal constructor(
         val distinct = LinkedHashMap<String, ArtistArtworkCandidate>()
         val downloads = mutableMapOf<String, Result<DownloadedArtwork>>()
         suspend fun download(candidate: ArtistArtworkCandidate): Result<DownloadedArtwork> {
+            validateContext()
             downloads[candidate.stableAssetId]?.let { return it }
             val result = try {
                 Result.success(downloader.download(candidate))
@@ -130,6 +166,7 @@ class ArtistArtworkCoordinator internal constructor(
 
         val saved = existing.toMutableMap()
         var cacheError: String? = null
+        val recoveryTrace = ArtistArtworkRecoveryTrace()
         val attemptedBySlot = mutableMapOf<ArtworkSlot, MutableSet<String>>()
         // A new provider gets an independent 3-attempt budget, but every slot
         // retains one finite global cap to avoid unbounded downloads.
@@ -158,11 +195,27 @@ class ArtistArtworkCoordinator internal constructor(
                 inStage += candidate.stableAssetId
                 val downloaded = download(candidate)
                 if (downloaded.isFailure) {
+                    recoveryTrace.record(listOf(slot), ArtworkRecoveryIssue.DOWNLOAD_ERROR)
                     lastError = downloaded.exceptionOrNull()?.message ?: lastError
                     continue
                 }
+                // Use decoded dimensions, not the provider's proposed metadata.
+                val decoded = downloaded.getOrThrow()
+                if (!artistArtworkFitsSlot(slot, decoded.width, decoded.height)) {
+                    recoveryTrace.record(listOf(slot), ArtworkRecoveryIssue.INSUFFICIENT_QUALITY)
+                    continue
+                }
+                // A download can finish after the destination was revoked. Keep the existing
+                // Room write gate and recheck the caller's context before entering it.
+                validateContext()
                 val stored = try {
-                    if (expectedAutoSource == null) {
+                    if (batchExpected != null) {
+                        val expected = ArtistManualArtworkSnapshot.from(existingList.singleOrNull { it.slot == slot })
+                        requireNotNull(batchLease).commit {
+                            store.saveBatchGuarded(anchor, candidate, slot, downloaded.getOrThrow(), focus,
+                                batchExpected.first, expected, batchExpected.second)
+                        }
+                    } else if (expectedAutoSource == null) {
                         store.save(anchor, candidate, slot, downloaded.getOrThrow(), focus, manuallyChosen = false)
                     } else {
                         store.saveAutomated(anchor, candidate, slot, downloaded.getOrThrow(), focus,
@@ -171,6 +224,8 @@ class ArtistArtworkCoordinator internal constructor(
                 } catch (error: CancellationException) {
                     throw error
                 } catch (error: Exception) {
+                    if (batchExpected != null) throw error // do not retry an obsolete CAS
+                    recoveryTrace.record(listOf(slot), ArtworkRecoveryIssue.CACHE_ERROR)
                     lastError = error.message ?: lastError
                     continue
                 }
@@ -203,10 +258,40 @@ class ArtistArtworkCoordinator internal constructor(
             CommonsCategoryArtworkProvider(http, wikidata, commons),
             CommonsGalleryArtworkProvider(http, wikidata, commons),
         )
+        // Local reuse never authorizes a new owner or replaces an existing slot.
+        if (batchExpected != null && !repairExistingOnly && !forceRefresh) {
+            validateContext()
+            val stamps = store.readBatchArtworkStamps(anchor)
+            if (stamps != null) {
+                for (slot in ArtworkSlot.entries) {
+                    if (!needs(slot)) continue
+                    val reuse = planArtistLocalArtworkReuse(anchor, stamps, slot) ?: continue
+                    if (stamps.mapNotNull { it.presentation }.sortedBy { it.slot } != existingList.sortedBy { it.slot }) {
+                        error("La selección cambió durante la lectura de artwork")
+                    }
+                    val source = requireNotNull(reuse.source.presentation)
+                    val checked = try { verifySelection(source) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { continue }
+                    if (checked != source) continue
+                    validateContext()
+                    if (store.readBatchArtworkStamps(anchor) != stamps) {
+                        error("La fotografía cambió durante la comprobación local")
+                    }
+                    validateContext()
+                    val stored = requireNotNull(batchLease).commit {
+                        store.saveBatchReusedArtwork(anchor, reuse.source, slot, batchExpected.first, batchExpected.second)
+                    } ?: continue
+                    saved[slot] = stored
+                    refreshedSlots += slot
+                }
+            }
+        }
         ArtistArtworkStagePolicy.visitUntilComplete(
             stages,
             hasMissing = { needs(ArtworkSlot.ARTIST_THUMB) || needs(ArtworkSlot.ARTIST_HERO) },
         ) { provider ->
+            validateContext()
             val result = try {
                 provider.findCandidates(anchor, ArtworkSlot.ARTIST_THUMB)
             } catch (error: CancellationException) {
@@ -217,7 +302,11 @@ class ArtistArtworkCoordinator internal constructor(
             when (result) {
                 is ProviderArtworkResult.Available -> {
                     attemptedInStageBySlot.clear()
-                    val valid = result.items.filter { allowedArtworkCandidate(it, anchor) }
+                    val admitted = admitArtistArtworkProposals(distinct,
+                        result.items.filter { it.isAutoEligible() && allowedArtworkCandidate(it, anchor) })
+                    val valid = admitted.accepted
+                    if (valid.isEmpty() || admitted.rejected > 0) recoveryTrace.record(ArtworkSlot.entries.filter(::needs),
+                        if (result.items.isEmpty()) ArtworkRecoveryIssue.NO_MATCH else ArtworkRecoveryIssue.REJECTED)
                     // Canonical Commons ID is the deduplication authority across
                     // P18/P180/Wikipedia/P373/P935; a repeated URL is not new work.
                     valid.forEach { distinct.putIfAbsent(it.stableAssetId, it) }
@@ -235,10 +324,19 @@ class ArtistArtworkCoordinator internal constructor(
                             heroComparator, stageAssetIds)
                     }
                 }
-                is ProviderArtworkResult.NoMatch -> outcomes += ArtworkProviderOutcome(
-                    provider.source, ArtworkProviderStatus.NO_MATCH, "Sin coincidencias")
-                is ProviderArtworkResult.Failure -> outcomes += ArtworkProviderOutcome(
-                    provider.source, ArtworkProviderStatus.FAILURE, result.type, 0)
+                is ProviderArtworkResult.NoMatch -> {
+                    recoveryTrace.record(ArtworkSlot.entries.filter(::needs), ArtworkRecoveryIssue.NO_MATCH)
+                    outcomes += ArtworkProviderOutcome(provider.source, ArtworkProviderStatus.NO_MATCH, "Sin coincidencias")
+                }
+                is ProviderArtworkResult.Failure -> {
+                    val issue = when {
+                        result.type in REJECTION_REASONS -> ArtworkRecoveryIssue.REJECTED
+                        result.retryable -> ArtworkRecoveryIssue.PROVIDER_RETRYABLE
+                        else -> ArtworkRecoveryIssue.PROVIDER_FAILURE
+                    }
+                    recoveryTrace.record(ArtworkSlot.entries.filter(::needs), issue)
+                    outcomes += ArtworkProviderOutcome(provider.source, ArtworkProviderStatus.FAILURE, result.type, 0)
+                }
                 is ProviderArtworkResult.Disabled -> outcomes += ArtworkProviderOutcome(
                     provider.source, ArtworkProviderStatus.DISABLED, result.reason)
             }
@@ -272,6 +370,7 @@ class ArtistArtworkCoordinator internal constructor(
             selections = saved,
             message = if (status == ArtworkLoadStatus.READY) null
                 else cacheError ?: outcomes.firstOrNull { it.status == ArtworkProviderStatus.FAILURE }?.reason,
+            slotIssues = recoveryTrace.finish(ArtworkSlot.entries.filter(::needs).toSet()),
         )
     }
 
@@ -323,7 +422,9 @@ class ArtistArtworkCoordinator internal constructor(
         expected: ArtistManualArtworkSnapshot,
         replaceManualAuthorized: Boolean,
         expectedRootStamp: MusicRootStamp? = null,
+        validateContext: suspend () -> Unit = {},
     ): ArtworkResolutionReport = withAnchorLock(anchor) {
+        validateContext()
         if (expectedRootStamp == null) {
             return@withAnchorLock reportFailure(anchor, ArtworkLoadStatus.REJECTED,
                 "La sesión de biblioteca no tiene una generación de raíz verificada")
@@ -356,6 +457,7 @@ class ArtistArtworkCoordinator internal constructor(
             if (!allowedArtworkCandidate(verified, anchor)) {
                 return@withAnchorLock reportFailure(anchor, ArtworkLoadStatus.REJECTED, "El candidato no cumple las reglas de artwork")
             }
+            validateContext()
             val selection = store.saveManualGuarded(
                 anchor, verified, slot, downloaded,
                 expected = expected, replaceManualAuthorized = replaceManualAuthorized,
@@ -389,8 +491,12 @@ class ArtistArtworkCoordinator internal constructor(
         anchor: ArtistIdentityAnchor, slot: ArtworkSlot, focus: ArtworkFocus,
         expectedAssetId: String, expectedRevision: Long,
         expectedRootStamp: MusicRootStamp? = null,
-    ): Boolean = store.updateFocusGuarded(anchor, slot, focus, expectedAssetId, expectedRevision,
-        expectedRootStamp)
+        validateContext: suspend () -> Unit = {},
+    ): Boolean {
+        validateContext()
+        return store.updateFocusGuarded(anchor, slot, focus, expectedAssetId, expectedRevision,
+            expectedRootStamp)
+    }
 
     /** Re-reads persisted selections after a failed mutation; the UI never guesses saved state. */
     suspend fun loadSelections(anchor: ArtistIdentityAnchor): List<ArtistArtworkSelection> =

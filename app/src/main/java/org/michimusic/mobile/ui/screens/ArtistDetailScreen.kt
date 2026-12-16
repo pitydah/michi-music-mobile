@@ -5,6 +5,7 @@ import org.michimusic.mobile.ui.components.rememberUI9ScrollMemory
 import org.michimusic.mobile.ui.components.ui9AlbumScrollKeys
 import org.michimusic.mobile.ui.components.UI9ScrollKeys
 import org.michimusic.mobile.ui.components.rememberUI9AnchoredListState
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -55,11 +56,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
+import org.michimusic.mobile.library.presentationScopes
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import org.michimusic.core.models.TrackSource
@@ -81,6 +89,9 @@ import org.michimusic.mobile.artist.artwork.artistIdentityAnchor
 import org.michimusic.mobile.artist.artwork.verifyCachedArtwork
 import org.michimusic.mobile.artist.scopedArtistCreditKey
 import org.michimusic.mobile.library.LibraryScopeStore
+import org.michimusic.mobile.navigation.ArtistReviewContext
+import org.michimusic.mobile.navigation.ArtistReviewRootGuard
+import org.michimusic.mobile.navigation.ArtistExactMembershipTickets
 import org.michimusic.mobile.library.authority
 import org.michimusic.mobile.library.authorizedScope
 import org.michimusic.mobile.library.noAuthorizedScope
@@ -121,6 +132,9 @@ fun ArtistDetailScreen(
     sessionManager: PlaybackSessionManager = koinInject(),
     modifier: Modifier = Modifier,
     onNavigateToAlbum: (String) -> Unit = {},
+    reviewContext: ArtistReviewContext? = null,
+    /** Read-only opaque route; never grants enrich/delete authority. */
+    exactMembershipTicketId: String? = null,
 ) {
     val viewModel: AlbumsViewModel = koinViewModel()
     val albums by viewModel.albums.collectAsStateWithLifecycle()
@@ -143,27 +157,116 @@ fun ArtistDetailScreen(
     // EXACT source used by Library's artist mosaic: visible tracks, albums and
     // enrichment key all belong to the same snapshot / membership set.
     var scopeRetry by remember { mutableIntStateOf(0) }
+    val detailProjectionRoot by rootAuthority.reviewStamp.collectAsStateWithLifecycle()
+    val detailProjectionRevision by rootAuthority.revision.collectAsStateWithLifecycle()
+    val detailProjectionEpoch = scopeStore.currentSelectionEpoch()
     val scoped = if (authorizedScope != null) {
-        rememberArtistScopedCollection(
-            localAlbums = albums,
-            scope = authorizedScope,
-            libraries = availableLibraries,
-            repository = libraryRepo,
-            retryKey = scopeRetry,
-        )
+        androidx.compose.runtime.key(authorizedScope, detailProjectionRoot, detailProjectionRevision,
+            detailProjectionEpoch, scopeRetry) {
+            rememberArtistScopedCollection(
+                localAlbums = albums,
+                scope = authorizedScope,
+                libraries = availableLibraries,
+                repository = libraryRepo,
+                retryKey = scopeRetry,
+            )
+        }
     } else {
         noAuthorizedScope()
     }
     var membershipRetry by remember { mutableIntStateOf(0) }
     val memberships = rememberArtistIdentityMemberships(
         aggregate = scoped, localAlbums = albums, libraries = availableLibraries,
-        repository = libraryRepo, retryKey = membershipRetry,
+        repository = libraryRepo, rootAuthority = rootAuthority, scopeStore = scopeStore,
+        retryKey = membershipRetry,
     )
-    val profileScopes = if (scoped.identityLibraryId == null && memberships.ready && !memberships.error)
-        memberships.byCredit[artistCredit].orEmpty() else emptyList()
-    val localAlbums = remember(scoped, artistCredit) {
-        if (!scoped.ready) emptyList()
-        else scoped.albums.filter { it.album.artist == artistCredit }
+    // All is a read filter, not an owner. Re-establish the same proof at destination.
+    val contextualLibraryId = if (authorizedScope is org.michimusic.core.models.LibraryScope.All) {
+        scoped.identityLibraryId?.takeIf { id -> memberships.uniqueCollectionLibraryId(
+            org.michimusic.mobile.library.artistContextEpoch(rootAuthority, scopeStore)) == id }
+    } else scoped.identityLibraryId
+    // D34: a ticket carries only a random token; reconstruct all evidence at destination.
+    // Provider names, photos, and a representative credit can never expand membership.
+    val ticketVersion by ArtistExactMembershipTickets.validityChanges.collectAsStateWithLifecycle()
+    val ticketRootStamp by rootAuthority.reviewStamp.collectAsStateWithLifecycle()
+    val ticketCatalogRevision by rootAuthority.revision.collectAsStateWithLifecycle()
+    val ticketRoot = ArtistReviewRootGuard(ticketRootStamp, ticketCatalogRevision)
+    val ticketLifecycle = LocalLifecycleOwner.current.lifecycle
+    var ticketResumeRevision by remember(exactMembershipTicketId) { mutableIntStateOf(0) }
+    DisposableEffect(ticketLifecycle, exactMembershipTicketId) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) ticketResumeRevision++
+        }
+        if (exactMembershipTicketId != null) ticketLifecycle.addObserver(observer)
+        onDispose { ticketLifecycle.removeObserver(observer) }
+    }
+    val ticketRemaining = remember(exactMembershipTicketId, ticketRoot, ticketVersion, ticketResumeRevision) {
+        exactMembershipTicketId?.let { ArtistExactMembershipTickets.remainingLifetimeMs(it, ticketRoot) }
+    }
+    var exactTicketExpired by remember(exactMembershipTicketId, ticketRoot, ticketVersion, ticketResumeRevision) {
+        mutableStateOf(ticketRemaining == 0L)
+    }
+    LaunchedEffect(exactMembershipTicketId, ticketRoot, ticketVersion, ticketResumeRevision) {
+        val token = exactMembershipTicketId ?: return@LaunchedEffect
+        val remaining = ArtistExactMembershipTickets.remainingLifetimeMs(token, ticketRoot)
+        if (remaining > 0L) delay(remaining)
+        ArtistExactMembershipTickets.revoke(token)
+        exactTicketExpired = true
+    }
+    val ticketPreview = exactMembershipTicketId?.let { ArtistExactMembershipTickets.preview(it, ticketRoot) }
+    val aggregateTicket = ticketPreview?.let { it.libraryId == null } == true
+    val selectionEpoch = detailProjectionEpoch
+    val aggregateAllowed = aggregateTicket && authorizedScope is org.michimusic.core.models.LibraryScope.All &&
+        exactMembershipTicketId != null && ArtistExactMembershipTickets.aggregateContextCurrent(
+            exactMembershipTicketId, ticketRoot, selectionEpoch)
+    val oneAllowed = authorizedScope is org.michimusic.core.models.LibraryScope.One &&
+        scoped.identityLibraryId == authorizedScope.libraryId && !aggregateTicket
+    val exactRoute = if (exactMembershipTicketId != null && !exactTicketExpired && scoped.ready &&
+        ticketRootStamp == detailProjectionRoot && ticketCatalogRevision == detailProjectionRevision &&
+        (aggregateAllowed || oneAllowed)) {
+        val projectionLibrary = scoped.identityLibraryId
+        val baseRows = remember(scoped.albums, projectionLibrary) {
+            org.michimusic.mobile.artist.exactArtistCatalogOccurrences(scoped.albums, projectionLibrary)
+        }
+        // Rebuild exactly the current presentation, not an album-artist/name lookup.
+        // A missing One-owner proof is expected in mixed/legacy All, not a read error.
+        val hasExactEvidenceContext = oneAllowed || (aggregateAllowed && contextualLibraryId != null)
+        val evidence = org.michimusic.mobile.library.rememberArtistExactOccurrenceIdentities(
+            libraryId = projectionLibrary,
+            albums = scoped.albums,
+            rootAuthority = rootAuthority,
+            exactOneLibrary = hasExactEvidenceContext,
+            retryKey = membershipRetry,
+            sessionProofs = projectionLibrary?.let {
+                ArtistExactMembershipTickets.sessionProofs(exactMembershipTicketId, ticketRoot, it,
+                    aggregateScopeEpoch = selectionEpoch.takeIf { aggregateAllowed })
+            }.orEmpty(),
+        )
+        // A verified alias/partition ticket must wait for real evidence, never
+        // degrade into a union of literal credits if that evidence is unavailable.
+        if (!evidence.ready || (aggregateAllowed && ticketPreview?.verifiedMbid != null && !memberships.ready)) Pair(null, true)
+        else if (evidence.error && (!aggregateAllowed || ticketPreview?.verifiedMbid != null)) Pair(null, false)
+        else {
+            val verifiedRows = evidence.applyTo(baseRows)
+            val currentEntries = org.michimusic.mobile.artist.planArtistMemberships(verifiedRows).entries
+            val accepted = ArtistExactMembershipTickets.resolveAgainstCatalog(
+                exactMembershipTicketId, ticketRoot, projectionLibrary,
+                currentEntries, verifiedRows, aggregateScopeEpoch = selectionEpoch.takeIf { aggregateAllowed },
+            )
+            Pair(accepted?.let { snapshot ->
+                org.michimusic.mobile.artist.exactArtistCatalogAlbums(scoped.albums, snapshot)
+            }, false)
+        }
+    } else null
+    val exactRouteLoading = exactRoute?.second == true
+    val exactRouteBlocked = exactMembershipTicketId != null && scoped.ready &&
+        !exactRouteLoading && exactRoute?.first == null
+    val localAlbums = remember(scoped, artistCredit, exactMembershipTicketId, exactRoute) {
+        when {
+            !scoped.ready -> emptyList()
+            exactMembershipTicketId != null -> exactRoute?.first.orEmpty()
+            else -> scoped.albums.filter { it.album.artist == artistCredit }
+        }
     }
     val rawTracks = remember(localAlbums) { localAlbums.flatMap { it.tracks } }
     val tracks = remember(rawTracks) { rawTracks.distinctBy(::ui9RenderedTrackEvidence) }
@@ -187,6 +290,18 @@ fun ArtistDetailScreen(
     var artistHideRunning by remember(artistCredit, activeScope) { mutableStateOf(false) }
 
     fun playEligible(selection: org.michimusic.mobile.library.ArtistQueueSelection?) {
+        if (exactMembershipTicketId != null &&
+            (exactRouteBlocked || exactRouteLoading || ArtistExactMembershipTickets.preview(
+                exactMembershipTicketId,
+                ArtistReviewRootGuard(rootAuthority.currentReviewStamp(), rootAuthority.revision.value),
+            ) == null || scopeStore.resolution.value.authority().authorizedScope() != authorizedScope ||
+                scopeStore.currentSelectionEpoch() != detailProjectionEpoch ||
+                (aggregateTicket && !ArtistExactMembershipTickets.aggregateContextCurrent(exactMembershipTicketId,
+                    ArtistReviewRootGuard(rootAuthority.currentReviewStamp(), rootAuthority.revision.value),
+                    scopeStore.currentSelectionEpoch())))) {
+            playbackNotice = "La biblioteca cambió; vuelve a abrir la ficha desde Artistas."
+            return
+        }
         if (selection == null) {
             playbackNotice = "No hay audio accesible para esta selección. Conecta el origen o revisa los permisos."
             return
@@ -203,92 +318,161 @@ fun ArtistDetailScreen(
     val trackToAlbumTitle = remember(localAlbums) {
         localAlbums.flatMap { group -> group.tracks.map { it.id to group.album.title } }.toMap()
     }
-    val libraryId = scoped.identityLibraryId
+    val libraryId = contextualLibraryId.takeIf { exactMembershipTicketId == null }
     val albumIds = remember(localAlbums) { localAlbums.map { it.album.id } }
+    // D16: expiration and root generation are independent of album membership. A review
+    // cannot silently regain authority when the user switches A -> B -> A.
+    val currentRootReviewStamp by rootAuthority.reviewStamp.collectAsStateWithLifecycle()
+    val currentCatalogRevision by rootAuthority.revision.collectAsStateWithLifecycle()
+    val reviewRootGuard = ArtistReviewRootGuard(currentRootReviewStamp, currentCatalogRevision)
+    // D38: presentation-only credits; a ticket never grants profile or write authority.
+    val exactAttribution = remember(exactMembershipTicketId, reviewRootGuard, scoped.albums, localAlbums) {
+        if (exactMembershipTicketId == null || !scoped.ready || exactRouteBlocked) null
+        else {
+            val credits = ArtistExactMembershipTickets.preview(exactMembershipTicketId, reviewRootGuard)
+                ?.mergedCredits.orEmpty()
+            val sources = scoped.albums.groupBy { it.album.id }
+            org.michimusic.mobile.artist.ArtistDetailAttributionPolicy.summarize(
+                creditedNames = credits,
+                albums = localAlbums.map { group ->
+                    val source = sources[group.album.id]?.singleOrNull()
+                    org.michimusic.mobile.artist.ArtistDetailAlbumCreditRow(
+                        albumId = group.album.id,
+                        albumCredit = group.album.artist,
+                        visibleTrackKeys = group.tracks.map {
+                            org.michimusic.mobile.artist.exactArtistTrackIdentity(it)
+                        },
+                        sourceTrackKeys = source?.tracks?.map {
+                            org.michimusic.mobile.artist.exactArtistTrackIdentity(it)
+                        },
+                    )
+                },
+            )
+        }
+    }
+    var reviewExpired by remember(reviewContext) { mutableStateOf(false) }
+    LaunchedEffect(reviewContext) {
+        val expires = reviewContext?.expiresAtMs ?: return@LaunchedEffect
+        val remaining = (expires - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+        if (remaining > 0L) delay(remaining)
+        reviewExpired = true
+    }
+    // The ticket is a local navigation hint, never permission to assign a MBID.
+    val reviewScopeValid = reviewContext?.permits(
+        artistCredit, libraryId, albumIds, reviewRootGuard,
+    )?.let { it && !reviewExpired } ?: true
+    val reviewPending = reviewContext != null && !scoped.ready && scoped.errorMessage == null
     val albumIdentityCounts = remember(localAlbums, activeScope) { albumNavigationIdentityCounts(localAlbums, activeScope) }
     val context = LocalContext.current
     val store = remember(context) { ArtistEnrichmentPersistence.from(context) }
     val artworkStore = remember(context) { ArtistArtworkPersistence.from(context) }
-    var showEnrichment by rememberSaveable(artistCredit) { mutableStateOf(initialEnrichment) }
+    var showEnrichment by rememberSaveable(artistCredit, reviewContext?.libraryId,
+        reviewContext?.albumIds, exactMembershipTicketId) {
+        mutableStateOf(initialEnrichment && exactMembershipTicketId == null)
+    }
+    // A management session cannot follow a later global selection silently.
+    var managementEpoch by rememberSaveable(artistCredit, exactMembershipTicketId) {
+        mutableStateOf(detailProjectionEpoch)
+    }
+    var managementRootSource by rememberSaveable(artistCredit, exactMembershipTicketId) { mutableStateOf(detailProjectionRoot.sourceId) }
+    var managementRootEpoch by rememberSaveable(artistCredit, exactMembershipTicketId) { mutableStateOf(detailProjectionRoot.epoch) }
+    var managementRevision by rememberSaveable(artistCredit, exactMembershipTicketId) { mutableStateOf(detailProjectionRevision) }
+    val observedManagementStamp = org.michimusic.mobile.artist.ArtistManagementRouteStamp(detailProjectionRoot.sourceId,
+        detailProjectionRoot.epoch, detailProjectionRevision, detailProjectionEpoch)
+    fun liveManagementStamp(): org.michimusic.mobile.artist.ArtistManagementRouteStamp {
+        val root = rootAuthority.currentReviewStamp()
+        return org.michimusic.mobile.artist.ArtistManagementRouteStamp(root.sourceId, root.epoch,
+            rootAuthority.revision.value, scopeStore.currentSelectionEpoch())
+    }
+    val capturedManagementStamp = org.michimusic.mobile.artist.ArtistManagementRouteStamp(managementRootSource,
+        managementRootEpoch, managementRevision, managementEpoch)
     var cacheRevision by remember { mutableIntStateOf(0) }
-    // Keep the stale bit: a saved association is not evidence of fresh external data.
-    var savedRecord by remember(artistCredit, libraryId, albumIds, profileScopes) {
-        mutableStateOf<PersistedArtistProfile?>(null)
-    }
-    var profileStatus by remember(artistCredit, libraryId, albumIds, profileScopes) {
-        mutableStateOf(ArtistProfileStatus.UNRESOLVED)
-    }
-    var profileReadError by remember(artistCredit, libraryId, albumIds, profileScopes) {
-        mutableStateOf(false)
-    }
-    var profileReading by remember(artistCredit, libraryId, albumIds, profileScopes) {
-        mutableStateOf(true)
-    }
-    LaunchedEffect(store, artistCredit, libraryId, albumIds, profileScopes, cacheRevision) {
-        savedRecord = null
-        profileStatus = ArtistProfileStatus.UNRESOLVED
-        profileReadError = false
-        profileReading = true
-        try {
-            if (libraryId == null) {
-                val result = resolveArtistProfileConsensus(profileScopes, store)
-                currentCoroutineContext().ensureActive()
-                savedRecord = result.saved
-                profileStatus = result.status
-                profileReadError = result.status == ArtistProfileStatus.ERROR
-            } else if (scopedArtistCreditKey(libraryId, artistCredit, albumIds) != null) {
-                val loaded = store.load(libraryId, artistCredit, albumIds)
-                currentCoroutineContext().ensureActive()
-                savedRecord = loaded
-                profileStatus = if (loaded != null) ArtistProfileStatus.CONFIRMED else ArtistProfileStatus.MISSING
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // External metadata errors are explicit; local playback remains usable.
-            profileReadError = true
-        } finally {
-            profileReading = false
+    val presentationEpoch = org.michimusic.mobile.library.ArtistContextEpoch(detailProjectionRoot.sourceId,
+        detailProjectionRoot.epoch, detailProjectionRevision, detailProjectionEpoch)
+    val profileScopes = remember(authorizedScope, scoped, memberships, localAlbums, artistCredit,
+        exactMembershipTicketId, aggregateAllowed, ticketPreview, presentationEpoch, reviewScopeValid, libraryId, albumIds,
+        exactRouteBlocked, exactRouteLoading) {
+        when {
+            !reviewScopeValid || !scoped.ready -> emptyList()
+            (authorizedScope is org.michimusic.core.models.LibraryScope.One || aggregateAllowed) &&
+                exactMembershipTicketId != null && !exactRouteBlocked && !exactRouteLoading &&
+                ticketPreview?.mergedCredits?.size?.let { it > 1 } == true &&
+                ticketPreview?.albumIds == albumIds.sorted() ->
+                ticketPreview?.let { org.michimusic.mobile.library.artistVariantPresentationScope(it, scoped,
+                    memberships = memberships, epoch = presentationEpoch) }
+                    ?.let { listOf(it) }.orEmpty()
+            authorizedScope is org.michimusic.core.models.LibraryScope.All &&
+                (exactMembershipTicketId == null || (aggregateAllowed && ticketPreview?.verifiedMbid == null)) ->
+                org.michimusic.mobile.library.planArtistContextDestinations(artistCredit,
+                    exactMembershipTicketId ?: "literal:$artistCredit", scoped, localAlbums, memberships, presentationEpoch)
+                    .presentationScopes(artistCredit)
+            libraryId != null && exactMembershipTicketId == null && albumIds.isNotEmpty() &&
+                org.michimusic.mobile.library.artistCompleteLiteralAlbums(scoped)[artistCredit]?.let {
+                    org.michimusic.mobile.library.artistContextAlbumShape(it) ==
+                        org.michimusic.mobile.library.artistContextAlbumShape(localAlbums)
+                } == true -> listOf(org.michimusic.mobile.artist.ArtistProfileScope(libraryId, artistCredit, albumIds))
+            else -> emptyList()
         }
     }
-    val savedProfile = savedRecord?.profile
-    val cachedProfileIsStale = savedRecord?.stale == true
-    var heroArtwork by remember(artistCredit, libraryId, albumIds) {
-        mutableStateOf<ArtistArtworkSelection?>(null)
-    }
-    var artworkReadError by remember(artistCredit, libraryId, albumIds) { mutableStateOf(false) }
-    val artworkRevision by remember(artworkStore, libraryId) {
-        libraryId?.let(artworkStore::observeLibraryRevision) ?: flowOf(0L)
-    }.collectAsStateWithLifecycle(initialValue = 0L)
-    LaunchedEffect(artworkStore, artistCredit, libraryId, albumIds,
-        savedProfile?.mbid, savedProfile?.wikidataQid, cacheRevision, artworkRevision) {
-        heroArtwork = null
-        artworkReadError = false
-        if (libraryId == null) return@LaunchedEffect
+    var profileRevision by remember(store, cacheRevision) { mutableStateOf<Long?>(null) }
+    var profileObserverError by remember(store, cacheRevision) { mutableStateOf(false) }
+    LaunchedEffect(store, cacheRevision) {
         try {
-            val anchor = artistIdentityAnchor(
-                libraryId, artistCredit, albumIds, savedProfile,
-                savedRecord?.associationGroupKey,
-            ) ?: return@LaunchedEffect
-            val selections = artworkStore.load(anchor)
+            store.observePresentationInvalidations().collect { profileRevision = (profileRevision ?: 0L) + 1L }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { profileRevision = null; profileObserverError = true }
+    }
+    val artworkLibraries = remember(profileScopes) { profileScopes.map { it.libraryId }.distinct().sorted() }
+    var artworkRevision by remember(artworkStore, artworkLibraries, presentationEpoch, cacheRevision) { mutableStateOf<Long?>(null) }
+    var artworkObserverError by remember(artworkStore, artworkLibraries, presentationEpoch, cacheRevision) { mutableStateOf(false) }
+    LaunchedEffect(artworkStore, artworkLibraries, presentationEpoch, cacheRevision) {
+        try {
+            artworkStore.observePresentationArtworkInvalidations(artworkLibraries).collect {
+                artworkRevision = (artworkRevision ?: 0L) + 1L
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { artworkRevision = null; artworkObserverError = true }
+    }
+    val profileReadKey = listOf(store, profileScopes, presentationEpoch, profileRevision, cacheRevision, profileObserverError)
+    var consensus by remember(profileReadKey) { mutableStateOf<org.michimusic.mobile.artist.ArtistProfileConsensus?>(null) }
+    var profileStatus by remember(profileReadKey) { mutableStateOf(ArtistProfileStatus.UNRESOLVED) }
+    var profileReadError by remember(profileReadKey) { mutableStateOf(profileObserverError) }
+    var profileReading by remember(profileReadKey) { mutableStateOf(profileScopes.isNotEmpty() && !profileObserverError) }
+    LaunchedEffect(profileReadKey) {
+        if (profileScopes.isEmpty() || profileRevision == null) return@LaunchedEffect
+        try {
+            val result = org.michimusic.mobile.artist.artistPresentationReadGate.read {
+                resolveArtistProfileConsensus(profileScopes, store)
+            }
             currentCoroutineContext().ensureActive()
-            heroArtwork = selections.firstOrNull {
-                it.slot == ArtworkSlot.ARTIST_HERO &&
-                    it.status == ArtworkLoadStatus.READY &&
-                    it.confirmedMbid == anchor.confirmedMbid
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            // Artwork cache failure is independent from the verified biography and
-            // local playback; the hero falls back to the legacy portrait or monogram.
-            artworkReadError = true
-        }
+            consensus = result
+            profileStatus = result.status
+            profileReadError = result.status == ArtistProfileStatus.ERROR
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { profileReadError = true }
+        finally { profileReading = false }
     }
+    val savedProfile = consensus?.saved?.profile
+    val cachedProfileIsStale = consensus?.saved?.stale == true
+    val heroReadKey = listOf(profileReadKey, consensus, artworkRevision != null, artworkStore, artworkObserverError)
+    var heroState by remember(heroReadKey) {
+        mutableStateOf(org.michimusic.mobile.artist.ArtistArtworkPresentationState())
+    }
+    LaunchedEffect(heroReadKey, artworkRevision) {
+        if (artworkRevision == null) return@LaunchedEffect
+        val confirmed = consensus ?: return@LaunchedEffect
+        heroState = org.michimusic.mobile.artist.refreshArtistArtworkPresentation(confirmed, artworkStore,
+            ArtworkSlot.ARTIST_HERO, heroState,
+            onInvalidated = { heroState = org.michimusic.mobile.artist.ArtistArtworkPresentationState() },
+            verifySelection = { verifyCachedArtwork(context, it) })
+    }
+    val heroArtwork = heroState.read.selection
+    val artworkReadError = artworkObserverError || (heroState.read.cacheError && heroArtwork == null)
     // One controller owns identity, biography and artwork for both this ficha and
     // the Enriquecer panel. The cached profile stays visible while it refreshes.
     val controllerScope = rememberCoroutineScope()
-    val enrichmentController = remember(context, store, artworkStore) {
+    val enrichmentController = remember(context, store, artworkStore, artistCredit, libraryId,
+        albumIds, reviewRootGuard, detailProjectionEpoch, cacheRevision) {
         ArtistEnrichmentController(
             orchestrator = ArtistEnrichmentOrchestrator(
                 artwork = ArtistArtworkService.from(context),
@@ -300,21 +484,23 @@ fun ArtistDetailScreen(
             scope = controllerScope,
         )
     }
-    LaunchedEffect(enrichmentController, artistCredit, libraryId, albumIds) {
-        enrichmentController.bind(libraryId, artistCredit, albumIds)
+    LaunchedEffect(enrichmentController, artistCredit, libraryId, albumIds, reviewScopeValid,
+        exactMembershipTicketId) {
+        if (exactMembershipTicketId != null) return@LaunchedEffect
+        enrichmentController.bind(
+            if (reviewScopeValid) libraryId else null, artistCredit,
+            if (reviewScopeValid) albumIds else emptyList(),
+        )
     }
     DisposableEffect(enrichmentController) {
         onDispose { enrichmentController.release() }
     }
-    val enrichmentState by enrichmentController.state.collectAsStateWithLifecycle()
-    val effectiveProfile = enrichmentState.profile ?: savedProfile
-    val effectiveStale = enrichmentState.stale || cachedProfileIsStale
+    // The musical overview is a durable read model. A stale controller cannot resurrect
+    // a deleted/replaced association; contextual management publishes through Room too.
+    val effectiveProfile = savedProfile
+    val effectiveStale = cachedProfileIsStale
     val effectivePortrait = effectiveProfile?.portrait?.takeIf(::allowedCommonsPortrait)
-    val effectiveHeroArtwork = selectEffectiveHeroArtwork(
-        profileMbid = effectiveProfile?.mbid,
-        fromController = enrichmentState.selections[ArtworkSlot.ARTIST_HERO],
-        fromRoom = heroArtwork,
-    )
+    val effectiveHeroArtwork = heroArtwork
     // State lives above LazyColumn so every remote discography row is its own lazy item.
     fun retryLibrary() {
         scopeRetry++
@@ -326,6 +512,10 @@ fun ArtistDetailScreen(
         cacheRevision++ // A confirmed portrait or deleted association is reflected on return.
     }
     fun handleBack() {
+        if (reviewContext != null && !reviewScopeValid) {
+            onBack()
+            return
+        }
         when (artistDetailBackDestination(showEnrichment)) {
             ArtistDetailBackDestination.OVERVIEW -> returnToOverview()
             ArtistDetailBackDestination.LIBRARY -> onBack()
@@ -358,16 +548,41 @@ fun ArtistDetailScreen(
                         fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                TextButton(
-                    onClick = { if (showEnrichment) returnToOverview() else showEnrichment = true },
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("artist_detail_enrichment_toggle"),
-                ) {
-                    Text(if (showEnrichment) "Ver ficha" else "Enriquecer",
-                        color = TertiaryCyan, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                if (showEnrichment) {
+                    TextButton(onClick = ::returnToOverview,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("artist_detail_enrichment_toggle")) {
+                        Text("Ver ficha", color = TertiaryCyan, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
             if (showEnrichment) {
-                if (collectionPhase == ArtistDetailCollectionPhase.SOURCE_ERROR) {
+                if (!capturedManagementStamp.matches(observedManagementStamp, liveManagementStamp()) ||
+                    (exactMembershipTicketId != null && (!aggregateAllowed || exactRouteBlocked))) {
+                    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("La pertenencia o la selección de biblioteca cambió. Vuelve a abrir la ficha antes de continuar.",
+                            color = TextSecondary, modifier = Modifier.testTag("artist_context_route_changed"))
+                        AeroActionButton("Volver a la ficha", onClick = ::returnToOverview,
+                            testTag = "artist_context_return")
+                    }
+                } else if (exactRouteLoading) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = TertiaryCyan)
+                    }
+                } else if (reviewPending) {
+                    Box(Modifier.fillMaxSize().testTag("artist_review_waiting"),
+                        contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = TertiaryCyan)
+                    }
+                } else if (reviewContext != null && !reviewScopeValid) {
+                    Column(Modifier.fillMaxSize().padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Esta revisión expiró o cambió su raíz, biblioteca o álbumes. " +
+                            "Vuelve a elegir el artista desde Biblioteca. No se modificó ninguna identidad.",
+                            color = TextSecondary, modifier = Modifier.testTag("artist_review_scope_mismatch"))
+                        AeroActionButton("Volver a Biblioteca", onClick = onBack,
+                            testTag = "artist_review_return")
+                    }
+                } else if (collectionPhase == ArtistDetailCollectionPhase.SOURCE_ERROR) {
                     Column(Modifier.fillMaxSize().padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(scoped.errorMessage.orEmpty(), color = TextSecondary)
@@ -389,36 +604,30 @@ fun ArtistDetailScreen(
                         AeroActionButton("Reintentar carga local", onClick = ::retryLibrary,
                             testTag = "artist_media_retry")
                     }
+                } else if (authorizedScope != null && reviewContext == null && (exactMembershipTicketId == null || aggregateAllowed)) {
+                    ArtistContextManagementPanel(
+                        credit = artistCredit,
+                        entryKey = exactMembershipTicketId ?: "literal:$artistCredit",
+                        aggregate = scoped, visibleAlbums = localAlbums, sourceAlbums = albums,
+                        memberships = memberships, libraries = availableLibraries, repository = libraryRepo,
+                        rootAuthority = rootAuthority, scopeStore = scopeStore,
+                        epoch = org.michimusic.mobile.library.ArtistContextEpoch(detailProjectionRoot.sourceId,
+                            detailProjectionRoot.epoch, detailProjectionRevision, detailProjectionEpoch),
+                        readContextCurrent = {
+                            exactMembershipTicketId == null || ArtistExactMembershipTickets.aggregateContextCurrent(
+                                exactMembershipTicketId,
+                                ArtistReviewRootGuard(rootAuthority.currentReviewStamp(), rootAuthority.revision.value),
+                                scopeStore.currentSelectionEpoch(),
+                            )
+                        },
+                        onRetry = { membershipRetry++ },
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
                 } else if (libraryId == null) {
-                    Column(Modifier.fillMaxSize().padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Selecciona una biblioteca para confirmar esta identidad. " +
-                            "«Todas» no puede guardar asociaciones de artistas homónimos.",
-                            color = TextSecondary)
-                        if (!memberships.ready) {
-                            CircularProgressIndicator(color = TertiaryCyan)
-                        } else {
-                            val eligible = profileScopes.map { it.libraryId }.toSet()
-                            if (memberships.error) {
-                                Text("No se pudieron consultar todas las membresías. " +
-                                    "Puedes elegir una biblioteca individual y reintentar.",
-                                    color = TextSecondary)
-                                AeroActionButton("Reintentar membresías",
-                                    onClick = { membershipRetry++ },
-                                    testTag = "artist_memberships_retry")
-                            }
-                            availableLibraries.filter { it.id in eligible || memberships.error }.forEach { lib ->
-                                TextButton(
-                                    onClick = { scopeStore.setScope(org.michimusic.core.models.LibraryScope.One(lib.id)) },
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                        .testTag("artist_enrichment_choose_library_${lib.id}"),
-                                ) { Text("Usar ${lib.name}", color = TertiaryCyan) }
-                            }
-                            if (eligible.isEmpty() && !memberships.error) {
-                                Text("No hay una membresía verificable para este crédito. " +
-                                    "Selecciona primero una biblioteca desde Biblioteca.", color = TextSecondary)
-                            }
-                        }
+                    Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("No se pudo verificar el destino de este artista. Tu música sigue disponible.", color = TextSecondary)
+                        AeroActionButton("Reintentar pertenencias", onClick = ::retryLibrary,
+                            testTag = "artist_memberships_retry")
                     }
                 } else if (localAlbums.isEmpty()) {
                     Box(Modifier.fillMaxSize().testTag("artist_enrichment_missing_collection"),
@@ -450,6 +659,24 @@ fun ArtistDetailScreen(
                         localTrackIds = localTracks.map { it.id },
                         modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 20.dp),
                     )
+                }
+            } else if (exactRouteLoading) {
+                Box(Modifier.fillMaxSize().testTag("artist_exact_evidence_loading"),
+                    contentAlignment = Alignment.Center) { CircularProgressIndicator(color = TertiaryCyan) }
+            } else if (exactRouteBlocked) {
+                Column(Modifier.fillMaxSize().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("La pertenencia ya no corresponde a esta biblioteca o perdió su evidencia. " +
+                        "Regresa a Artistas y abre la tarjeta nuevamente.", color = TextSecondary,
+                        modifier = Modifier.testTag("artist_exact_scope_mismatch"))
+                    AeroActionButton("Volver a Artistas", onClick = onBack,
+                        testTag = "artist_exact_scope_back")
+                }
+            } else if (reviewContext != null && !reviewScopeValid) {
+                Box(Modifier.fillMaxSize().testTag("artist_review_scope_mismatch_overview"),
+                    contentAlignment = Alignment.Center) {
+                    Text("La revisión ya no coincide con la biblioteca seleccionada.",
+                        color = TextSecondary)
                 }
             } else {
                 UI9AnchoredLazyColumn(
@@ -517,68 +744,60 @@ fun ArtistDetailScreen(
                                 )
                             }
                         }
-                        if (profileStatus == ArtistProfileStatus.CONFLICT) {
-                            item("artist_profile_ambiguous") {
-                                Text("Hay identidades MusicBrainz diferentes para este crédito " +
-                                    "en las bibliotecas seleccionadas. Selecciona una biblioteca " +
-                                    "y revisa el artista antes de mostrar su fotografía.",
-                                    color = TextSecondary,
-                                    modifier = Modifier.testTag("artist_identity_conflict"))
-                            }
-                        }
-                        if (profileReadError) {
-                            item("artist_profile_cache_error") {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("No se pudieron cargar los datos enriquecidos. Tu colección está disponible.",
-                                        color = TextSecondary,
-                                        modifier = Modifier.testTag("artist_profile_cache_error"))
-                                    AeroActionButton("Reintentar datos del artista",
-                                        onClick = { cacheRevision++ },
-                                        testTag = "artist_profile_cache_retry")
-                                }
-                            }
-                        } else if (profileReading) {
-                            item("artist_profile_loading") {
-                                Text("Consultando datos guardados del artista…", color = TextSecondary,
-                                    modifier = Modifier.testTag("artist_profile_loading"))
-                            }
-                        }
-                        if (memberships.error && libraryId == null) {
-                            item("artist_memberships_error") {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("No se pudieron verificar identidades de todas las bibliotecas. " +
-                                        "Se ocultan retratos ambiguos.", color = TextSecondary)
-                                    AeroActionButton("Reintentar identidades",
-                                        onClick = { membershipRetry++ }, testTag = "artist_memberships_retry")
-                                }
-                            }
-                        }
-                        item("artist_bio") {
-                            ArtistBiographySection(
-                                artistCredit = artistCredit,
-                                profile = effectiveProfile,
-                                isStale = effectiveStale,
-                                portrait = effectivePortrait,
-                                artwork = effectiveHeroArtwork,
-                            )
-                        }
-                        if (artworkReadError) {
-                            item("artist_artwork_cache_error") {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("No se pudo leer la caché local de retratos. La biografía y tu colección siguen disponibles.",
-                                        color = TextSecondary,
-                                        modifier = Modifier.testTag("artist_artwork_cache_error"))
-                                    AeroActionButton("Reintentar retratos",
-                                        onClick = { cacheRevision++ },
-                                        testTag = "artist_artwork_cache_retry")
+                        item("artist_music_actions") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AeroActionButton(
+                                    label = "Reproducir todo",
+                                    onClick = { playEligible(artistFirstPlayableSelection(tracks, playableTrackIds)) },
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                                    icon = Icons.Filled.PlayArrow,
+                                    kind = AeroActionKind.Primary,
+                                    enabled = tracks.any { it.id in playableTrackIds },
+                                    testTag = "artist_detail_play_all",
+                                )
+                                if (exactMembershipTicketId == null ||
+                                    (aggregateAllowed && !exactRouteBlocked && !exactRouteLoading &&
+                                        ticketPreview?.mergedCredits == listOf(artistCredit))) {
+                                    TextButton(onClick = {
+                                        if (observedManagementStamp.matches(observedManagementStamp, liveManagementStamp())) {
+                                            managementEpoch = detailProjectionEpoch
+                                            managementRootSource = detailProjectionRoot.sourceId
+                                            managementRootEpoch = detailProjectionRoot.epoch
+                                            managementRevision = detailProjectionRevision
+                                            showEnrichment = true
+                                        }
+                                    }, enabled = reviewScopeValid,
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                            .testTag("artist_detail_enrichment_toggle")) {
+                                        Text("Completar información", color = TertiaryCyan,
+                                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                } else {
+                                    Text("Créditos en tu biblioteca · solo consulta", color = TextSecondary,
+                                        fontSize = 12.sp, modifier = Modifier.testTag("artist_exact_read_only"))
                                 }
                             }
                         }
                         // Discography is exactly the albums present in the local library.
                         // Catalogue-only releases are not shown here: this list must reflect
                         // the files the user actually has, not what MusicBrainz published.
+                        if (exactMembershipTicketId != null) {
+                            item("artist_exact_membership_notice") {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.testTag("artist_exact_membership_notice")) {
+                                    Text("Créditos en tu biblioteca", color = PureWhite,
+                                        fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    Text(exactAttribution?.displaySummary ?:
+                                        "No es posible distinguir los créditos; vuelve a abrir la tarjeta desde Artistas.",
+                                        color = TextSecondary, fontSize = 12.sp)
+                                    Text("Solo se muestran pistas acreditadas. " +
+                                        "Una participación no convierte el álbum completo en discografía propia.",
+                                        color = TextSecondary, fontSize = 12.sp)
+                                }
+                            }
+                        }
                         item("artist_discography_heading") {
-                            ArtistDetailSectionHeader("DISCOGRAFÍA")
+                            ArtistDetailSectionHeader(if (exactMembershipTicketId == null) "Tus álbumes" else "Álbumes acreditados")
                         }
                         item("artist_discography_row") {
                             val scrollKeys = remember(localAlbums, activeScope) { ui9AlbumScrollKeys(localAlbums, activeScope) }
@@ -603,7 +822,8 @@ fun ArtistDetailScreen(
                                             }
                                             .semantics(mergeDescendants = true) {
                                                 contentDescription = if (uniqueAlbum)
-                                                    "Abrir álbum ${group.album.title}"
+                                                    "Abrir álbum ${group.album.title}. " +
+                                                        exactAttribution?.albumLabels?.get(group.album.id)?.displayLabel.orEmpty()
                                                 else "Álbum ${group.album.title}, identidad duplicada"
                                             }
                                             .padding(bottom = 6.dp)
@@ -633,28 +853,26 @@ fun ArtistDetailScreen(
                                             if (group.album.year > 0) "${group.album.year} · $songCount" else songCount,
                                             color = TextSecondary, fontSize = 11.sp,
                                         )
+                                        exactAttribution?.albumLabels?.get(group.album.id)?.let { role ->
+                                            Text(role.displayLabel, color = TertiaryCyan,
+                                                fontSize = 11.sp, maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.testTag("artist_album_credit_${group.album.id}"))
+                                        }
                                     }
                                 }
                             }
                         }
                         item("artist_tracks_heading") {
                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                ArtistDetailSectionHeader("CANCIONES", tracks.size)
+                                ArtistDetailSectionHeader(if (exactMembershipTicketId == null)
+                                    "Tus canciones" else "Canciones acreditadas", tracks.size)
                                 if (unavailableCount > 0) {
                                     Text("$unavailableCount ${if (unavailableCount == 1) "pista no disponible" else "pistas no disponibles"}. " +
                                         "Se omitirán al reproducir.", color = TextSecondary,
                                         fontSize = 12.sp, modifier = Modifier.testTag("artist_unavailable_count"))
                                 }
-                                AeroActionButton(
-                                    label = "Reproducir todo",
-                                    onClick = { playEligible(artistFirstPlayableSelection(tracks, playableTrackIds)) },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    icon = Icons.Filled.PlayArrow,
-                                    kind = AeroActionKind.Primary,
-                                    enabled = tracks.any { it.id in playableTrackIds },
-                                    testTag = "artist_detail_play_all",
-                                )
-                                if (tracks.isNotEmpty() && tracks.all {
+                                if (exactMembershipTicketId == null && tracks.isNotEmpty() && tracks.all {
                                     it.source == TrackSource.LOCAL && it.filepath.isNotBlank()
                                 }) {
                                     org.michimusic.mobile.ui.components.UI9ModalTextAction(
@@ -691,6 +909,65 @@ fun ArtistDetailScreen(
                                     })
                                 },
                             )
+                        }
+                        if (exactMembershipTicketId == null) {
+                            if (profileStatus == ArtistProfileStatus.CONFLICT) {
+                                item("artist_profile_ambiguous") {
+                                    Text("Hay identidades MusicBrainz diferentes para este crédito " +
+                                        "en las bibliotecas seleccionadas. Revisa la identidad " +
+                                        "antes de mostrar su fotografía.",
+                                        color = TextSecondary,
+                                        modifier = Modifier.testTag("artist_identity_conflict"))
+                                }
+                            }
+                            if (profileReadError) {
+                                item("artist_profile_cache_error") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("No se pudieron cargar los datos enriquecidos. Tu colección está disponible.",
+                                            color = TextSecondary,
+                                            modifier = Modifier.testTag("artist_profile_cache_error"))
+                                        AeroActionButton("Reintentar datos del artista",
+                                            onClick = { cacheRevision++ },
+                                            testTag = "artist_profile_cache_retry")
+                                    }
+                                }
+                            } else if (profileReading) {
+                                item("artist_profile_loading") {
+                                    Text("Consultando datos guardados del artista…", color = TextSecondary,
+                                        modifier = Modifier.testTag("artist_profile_loading"))
+                                }
+                            }
+                            if (memberships.error && libraryId == null) {
+                                item("artist_memberships_error") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("No se pudieron verificar identidades de todas las bibliotecas. " +
+                                            "Se ocultan retratos ambiguos.", color = TextSecondary)
+                                        AeroActionButton("Reintentar identidades",
+                                            onClick = { membershipRetry++ }, testTag = "artist_memberships_retry")
+                                    }
+                                }
+                            }
+                            item("artist_bio") {
+                                ArtistBiographySection(
+                                    artistCredit = artistCredit,
+                                    profile = effectiveProfile,
+                                    isStale = effectiveStale,
+                                    portrait = effectivePortrait,
+                                    artwork = effectiveHeroArtwork,
+                                )
+                            }
+                            if (artworkReadError) {
+                                item("artist_artwork_cache_error") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text("No se pudo leer la caché local de retratos. La biografía y tu colección siguen disponibles.",
+                                            color = TextSecondary,
+                                            modifier = Modifier.testTag("artist_artwork_cache_error"))
+                                        AeroActionButton("Reintentar retratos",
+                                            onClick = { cacheRevision++ },
+                                            testTag = "artist_artwork_cache_retry")
+                                    }
+                                }
+                            }
                         }
                     }
                 }

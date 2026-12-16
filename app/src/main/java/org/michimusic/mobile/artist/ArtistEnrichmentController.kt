@@ -3,6 +3,8 @@ package org.michimusic.mobile.artist
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -101,10 +103,13 @@ class ArtistEnrichmentController(
     private var portraitReceipt: ArtistPortraitSearchReceipt? = null
     /** K48-R05: only the newest destructive receipt may publish a result. */
     private var deleteSequence = 0L
+    private data class PreparedContextDelete(val receipt: EnrichmentDeleteReceipt, val epoch: Int, val ticket: ArtistContextDeleteTicket)
+    private var preparedContextDelete: PreparedContextDelete? = null
 
     fun bind(libraryId: String?, artistCredit: String, albumIds: List<String>) {
         val key = bindKeyFor(libraryId, artistCredit, albumIds)
         if (key == bindKey) return
+        preparedContextDelete = null
         bindKey = key
         requestJob?.cancel()
         invalidatePortraitSearch()
@@ -475,13 +480,43 @@ class ArtistEnrichmentController(
             associationGroupKey = current.associationGroupKey,
             sequence = ++deleteSequence,
         )
-        _state.value = current.copy(delete = EnrichmentDeleteState.Confirming(receipt))
+        preparedContextDelete = null
+        val contextual = (profileStore as? ArtistContextualSelectionStore)?.takeIf { it.contextualDeletionEnabled }
+        if (contextual == null) {
+            _state.value = current.copy(delete = EnrichmentDeleteState.Confirming(receipt))
+            return
+        }
+        // Capture the exact rows BEFORE showing the confirmation. The second gesture
+        // must never silently prepare a new receipt after a concurrent change.
+        requestJob?.cancel()
+        invalidatePortraitSearch()
+        val epoch = ++requestEpoch
+        _state.value = current.copy(refreshing = true, delete = EnrichmentDeleteState.Idle,
+            message = "Verificando el alcance del borrado…")
+        requestJob = scope.launch {
+            try {
+                val ticket = contextual.prepareContextDeletion(requireNotNull(libraryId), artistCredit,
+                    receipt.albumIds, receipt.associationGroupKey, requireNotNull(receipt.mbid))
+                if (!isCurrentDelete(receipt, epoch)) return@launch
+                preparedContextDelete = PreparedContextDelete(receipt, epoch, ticket)
+                _state.value = _state.value.copy(refreshing = false, message = null,
+                    delete = EnrichmentDeleteState.Confirming(receipt))
+            } catch (cancelled: CancellationException) {
+                if (isCurrentDelete(receipt, epoch)) _state.value = _state.value.copy(refreshing = false,
+                    message = "Verificación de borrado interrumpida.")
+                throw cancelled
+            } catch (_: Exception) {
+                if (isCurrentDelete(receipt, epoch)) _state.value = _state.value.copy(refreshing = false,
+                    message = "No se pudo verificar el alcance. Vuelve a abrir la ficha.")
+            }
+        }
     }
 
     /** Cancels a pending confirmation. No store was touched, so the state stays verified. */
     fun cancelDelete() {
         val confirming = _state.value.delete as? EnrichmentDeleteState.Confirming ?: return
         if (!isCurrentDelete(confirming.receipt, requestEpoch)) return
+        preparedContextDelete = null
         _state.value = _state.value.copy(delete = EnrichmentDeleteState.Idle)
     }
 
@@ -495,6 +530,14 @@ class ArtistEnrichmentController(
         if (!receipt.targets(libraryId, artistCredit, albumIds)) return
         if (bindKeyFor(libraryId, artistCredit, albumIds) != bindKey) return
         if (receipt.sequence != deleteSequence) return
+        val prepared = preparedContextDelete
+        preparedContextDelete = null
+        val contextual = (profileStore as? ArtistContextualSelectionStore)?.contextualDeletionEnabled == true
+        if (contextual && (prepared == null || prepared.receipt != receipt || prepared.epoch != requestEpoch)) {
+            _state.value = _state.value.copy(delete = EnrichmentDeleteState.Idle,
+                message = "La confirmación perdió vigencia. Vuelve a verificar el borrado.")
+            return
+        }
         requestJob?.cancel()
         invalidatePortraitSearch()
         val epoch = ++requestEpoch
@@ -506,7 +549,7 @@ class ArtistEnrichmentController(
             delete = EnrichmentDeleteState.Deleting(receipt),
             message = "Borrando datos enriquecidos…",
         )
-        requestJob = scope.launch { runDelete(receipt, epoch, previous, anchor) }
+        requestJob = scope.launch { runDelete(receipt, epoch, previous, anchor, prepared?.ticket) }
     }
 
     /** Legacy callers can only request confirmation; they cannot bypass the receipt. */
@@ -520,6 +563,7 @@ class ArtistEnrichmentController(
         epoch: Int,
         previous: ArtistEnrichmentState,
         anchor: ArtistIdentityAnchor?,
+        contextualTicket: ArtistContextDeleteTicket? = null,
     ) {
         // S1-A: fail closed. S1-B1: Room removes the exact association and BOTH
         // artwork slots in one transaction; do not call the legacy second store.
@@ -538,7 +582,9 @@ class ArtistEnrichmentController(
         val atomicRemoval = profileStore as? ArtistAtomicEnrichmentRemovalStore
         var cleanupPending = false
         try {
-            if (atomicRemoval != null) {
+            if (contextualTicket != null) {
+                cleanupPending = contextualTicket.commit() == ArtistDeletionCleanupStatus.CLEANUP_PENDING
+            } else if (atomicRemoval != null) {
                 cleanupPending = atomicRemoval.clearWithArtwork(
                     libraryId, receipt.artistCredit, receipt.albumIds,
                     receipt.associationGroupKey,
@@ -552,10 +598,17 @@ class ArtistEnrichmentController(
                 )
             }
         } catch (cancelled: CancellationException) {
+            if (contextualTicket != null && isCurrentDelete(receipt, epoch)) {
+                _state.value = ArtistEnrichmentState(status = ArtistEnrichmentStatus.FAILED,
+                    message = "Borrado interrumpido. Vuelve a abrir la ficha y comprueba el estado guardado.")
+            }
             throw cancelled
         } catch (_: Exception) {
             if (isCurrentDelete(receipt, epoch)) {
-                _state.value = previous.copy(
+                // A failed post-commit readback is not evidence that the transaction rolled back.
+                _state.value = if (contextualTicket != null) ArtistEnrichmentState(status = ArtistEnrichmentStatus.FAILED,
+                    message = "Resultado del borrado sin verificar. Vuelve a abrir la ficha; no repitas automáticamente.")
+                else previous.copy(
                     delete = EnrichmentDeleteState.Failed(
                         receipt, EnrichmentDeleteFailure.ASSOCIATION_NOT_REMOVED,
                     ),
@@ -632,6 +685,7 @@ class ArtistEnrichmentController(
     }
 
     fun release() {
+        preparedContextDelete = null
         ++requestEpoch
         requestJob?.cancel()
         invalidatePortraitSearch()
@@ -670,6 +724,8 @@ class ArtistEnrichmentController(
                 } catch (_: Exception) {
                     emptyList()
                 }
+                currentCoroutineContext().ensureActive()
+                if (epoch != requestEpoch) return
                 _state.value = ArtistEnrichmentState(
                     status = if (choices.isEmpty()) ArtistEnrichmentStatus.FAILED
                     else ArtistEnrichmentStatus.CHOOSING,
@@ -714,6 +770,8 @@ class ArtistEnrichmentController(
         val selections = loadVerifiedSelections(
             libraryId, artistCredit, albumIds, profile, cached.associationGroupKey,
         )
+        currentCoroutineContext().ensureActive()
+        if (epoch != requestEpoch) return
         val complete = !profile.biography.isNullOrBlank() &&
             selections.keys.containsAll(ArtworkSlot.entries)
         _state.value = ArtistEnrichmentState(

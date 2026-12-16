@@ -18,7 +18,6 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.security.MessageDigest
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -214,27 +213,18 @@ suspend fun verifyCachedArtwork(context: Context, selection: ArtistArtworkSelect
             file.length() <= 0L || file.length() > ArtworkDownloader.MAX_IMAGE_BYTES) {
             return@withContext selection.copy(status = ArtworkLoadStatus.CACHE_ERROR)
         }
-        val memoKey = "${file.path}|${file.length()}|${file.lastModified()}|$expected"
-        val valid = verifiedFileCache.computeIfAbsent(memoKey) {
-            sha256OfFile(file).equals(expected, ignoreCase = true) && probeDecodeFile(file)
-        }
+        // A stat stamp cannot prove bytes. Rehash every actual verification; cache only
+        // successful decode evidence for the content digest, with a bounded LRU.
+        val length = file.length()
+        val modified = file.lastModified()
+        val hashMatches = matchesArtistArtworkBytes(file, expected, length)
+        val decoded = hashMatches && (verifiedFileCache.contains(expected) || probeDecodeFile(file))
+        val valid = decoded && file.isFile && file.length() == length && file.lastModified() == modified
+        if (valid) verifiedFileCache.remember(expected)
         selection.copy(status = if (valid) ArtworkLoadStatus.READY else ArtworkLoadStatus.CACHE_ERROR)
     }
 
-private val verifiedFileCache = ConcurrentHashMap<String, Boolean>()
-
-private fun sha256OfFile(file: File): String {
-    val digest = MessageDigest.getInstance("SHA-256")
-    file.inputStream().use { input ->
-        val buffer = ByteArray(32 * 1024)
-        while (true) {
-            val read = input.read(buffer)
-            if (read <= 0) break
-            digest.update(buffer, 0, read)
-        }
-    }
-    return digest.digest().joinToString("") { "%02x".format(it) }
-}
+private val verifiedFileCache = ArtistArtworkDecodeMemo()
 
 private fun probeDecodeFile(file: File): Boolean {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

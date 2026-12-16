@@ -73,73 +73,73 @@ internal fun ArtistDetailHero(
     modifier: Modifier = Modifier,
     artwork: ArtistArtworkSelection? = null,
 ) {
-    val shape = RoundedCornerShape(24.dp)
-    // At large font scales the 62.sp monogram and the artist name collide inside the
-    // hero. The name is the information, so the decorative monogram steps aside and the
-    // hero grows with its content instead of clipping or overlapping.
     val fontScale = LocalDensity.current.fontScale
-    val localArtwork = artwork?.localImagePath
-        ?.takeIf { artwork.status == ArtworkLoadStatus.READY && it.isNotBlank() }
-    // A confirmed portrait URL is provenance, not durable artwork. The ficha renders
-    // only a verified private file; missing/corrupt files fall back to the monogram.
-    val model: Any? = localArtwork?.let(::File)
-    // The monogram is the fallback, not wallpaper: it stays visible while the
-    // image loads and returns if Coil reports a decode/network error.
-    var photoVisible by remember(model) { mutableStateOf(false) }
-    Box(
-        modifier = modifier.fillMaxWidth().heightIn(min = 248.dp).clip(shape)
-            .background(Brush.linearGradient(listOf(Color(0xFF26364A), Color(0xFF302639))))
-            .border(0.8.dp, Color.White.copy(alpha = 0.21f), shape)
-            .testTag("artist_detail_hero"),
-    ) {
-        // Draw the monogram BELOW Coil regardless of URL availability: if the
-        // verified remote image fails/offline, the hero still has an identity.
-        if (fontScale < 1.6f && !photoVisible) {
-            Text(
-                artistMosaicMonogram(artistCredit),
-                modifier = Modifier.align(Alignment.Center).testTag("artist_detail_hero_monogram"),
-                color = PureWhite.copy(alpha = 0.72f),
-                fontSize = 62.sp,
-                fontFamily = InterFontFamily,
-            )
+    // Only the verified private hero file may populate the photographic header.
+    // CommonsPortrait metadata is provenance, never an implicit network request.
+    val model = artwork?.localImagePath
+        ?.takeIf { artwork.status == ArtworkLoadStatus.READY && it.isNotBlank() }?.let(::File)
+    var photoVisible by remember(model, artwork) { mutableStateOf(false) }
+    var photoFailed by remember(model, artwork) { mutableStateOf(false) }
+    val showPhoto = model != null && !photoFailed
+    val name = artistCredit.ifBlank { "Artista desconocido" }
+    val counts = "${if (albumCount == 1) "1 álbum" else "$albumCount álbumes"}  ·  " +
+        if (trackCount == 1) "1 canción" else "$trackCount canciones"
+    val compactTitle = name.length > 26 || fontScale >= 1.25f
+    val identityContent: @Composable (Modifier) -> Unit = { labelModifier ->
+        Column(labelModifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(name, color = PureWhite, fontFamily = InterFontFamily,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (compactTitle) 24.sp else 32.sp,
+                lineHeight = if (compactTitle) 32.sp else 40.sp)
+            Text(counts, color = TextSecondary, fontSize = 12.sp, lineHeight = 16.sp)
         }
-        if (model != null) {
-            val alignment = artwork?.focus?.let {
-                BiasAlignment(it.x * 2f - 1f, it.y * 2f - 1f)
-            } ?: Alignment.Center
-            AsyncImage(
-                model = model,
-                contentDescription = "Fotografía de $artistCredit. Créditos disponibles en Enriquecer",
-                contentScale = ContentScale.Crop,
-                alignment = alignment,
-                onSuccess = { photoVisible = true },
-                onError = { photoVisible = false },
-                modifier = Modifier.fillMaxSize()
-                    .testTag("artist_detail_hero_artwork"),
-            )
-            // Distinguishes "URL/path present" from "bytes decoded" for screenshot
-            // evidence without changing the visible layout.
-            if (photoVisible) {
-                Box(Modifier.fillMaxSize().testTag("artist_detail_hero_photo_loaded"))
+    }
+    androidx.compose.foundation.layout.BoxWithConstraints(
+        modifier = modifier.fillMaxWidth().testTag("artist_detail_hero"),
+    ) {
+        val availableWidth = maxWidth
+        val stack = availableWidth < 280.dp || fontScale >= 1.5f
+        val monogram: @Composable () -> Unit = {
+            Box(Modifier.size(80.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .background(org.michimusic.mobile.ui.theme.SurfaceContainerHigh),
+                contentAlignment = Alignment.Center) {
+                Text(artistMosaicMonogram(artistCredit), color = PureWhite,
+                    fontSize = 28.sp, fontFamily = InterFontFamily,
+                    modifier = Modifier.testTag("artist_detail_hero_monogram"))
             }
         }
-        Box(
-            modifier = Modifier.fillMaxWidth().height(132.dp).align(Alignment.BottomCenter)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE7080D15)))),
-        )
-        Column(
-            modifier = Modifier.align(Alignment.BottomStart).padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text(artistCredit.ifBlank { "Artista desconocido" }, color = PureWhite,
-                fontFamily = InterFontFamily, fontWeight = FontWeight.Bold,
-                fontSize = 27.sp, lineHeight = 32.sp, maxLines = 2,
-                overflow = TextOverflow.Ellipsis)
-            Text(
-                "${if (albumCount == 1) "1 álbum" else "$albumCount álbumes"}  ·  " +
-                    if (trackCount == 1) "1 canción" else "$trackCount canciones",
-                color = PureWhite.copy(alpha = 0.83f), fontSize = 12.sp,
-            )
+        if (showPhoto) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val alignment = artwork?.focus?.let {
+                    BiasAlignment(it.x * 2f - 1f, it.y * 2f - 1f)
+                } ?: Alignment.Center
+                Box(Modifier.fillMaxWidth().height((availableWidth * 0.58f).coerceIn(184.dp, 256.dp))
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(org.michimusic.mobile.ui.theme.SurfaceContainerLow),
+                    contentAlignment = Alignment.Center) {
+                    if (!photoVisible) monogram()
+                    AsyncImage(model = model, contentDescription = null,
+                        contentScale = ContentScale.Crop, alignment = alignment,
+                        onSuccess = { photoVisible = true },
+                        onError = { photoVisible = false; photoFailed = true },
+                        modifier = Modifier.fillMaxSize().testTag("artist_detail_hero_artwork"))
+                    if (photoVisible) Box(Modifier.fillMaxSize().testTag("artist_detail_hero_photo_loaded"))
+                }
+                identityContent(Modifier.fillMaxWidth())
+            }
+        } else if (stack) {
+            Column(Modifier.fillMaxWidth().heightIn(min = 88.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                monogram()
+                identityContent(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().heightIn(min = 88.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                monogram()
+                identityContent(Modifier.weight(1f))
+            }
         }
     }
 }

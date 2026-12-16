@@ -123,6 +123,15 @@ interface TrackLocationDao {
 
 @Dao
 interface LibraryMembershipDao {
+    // ARTFIX3 D11: direct bounded reads under the catalogue transaction; never collect a Flow here.
+    @Query("""SELECT i.* FROM track_identities i INNER JOIN library_tracks l ON i.trackId = l.trackId
+        WHERE l.libraryId = :libraryId AND (i.artist = :credit COLLATE NOCASE OR i.album COLLATE NOCASE IN (:albumTitles))
+        ORDER BY i.trackId LIMIT 8193""")
+    suspend fun artistLeaseIdentityRows(libraryId: String, credit: String, albumTitles: List<String>): List<TrackIdentityEntity>
+
+    @Query("SELECT * FROM track_locations WHERE trackId IN (:trackIds) ORDER BY locationId LIMIT 8193")
+    suspend fun artistLeaseLocations(trackIds: List<String>): List<TrackLocationEntity>
+
     // MI-17: bounded, on-demand proof of membership; no catalog Flow, scan or worker.
     @Query("SELECT trackId FROM library_tracks WHERE libraryId = :libraryId ORDER BY trackId LIMIT 256")
     suspend fun sampleIntelligenceMemberIds(libraryId: String): List<String>

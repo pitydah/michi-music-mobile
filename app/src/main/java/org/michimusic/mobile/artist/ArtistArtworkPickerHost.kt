@@ -54,6 +54,7 @@ internal fun ArtistArtworkPickerHost(
     preferredSlot: ArtworkSlot? = null,
     onViewportChanged: (ArtistS3ViewportKey) -> Unit = {},
     modifier: Modifier = Modifier,
+    validateContext: suspend () -> Unit = {},
 ) {
     if (libraryId == null) return
     val context = LocalContext.current
@@ -191,6 +192,7 @@ internal fun ArtistArtworkPickerHost(
                                     expected = expectedSlots.getValue(chosenSlot),
                                     replaceManualAuthorized = replacementAccepted,
                                     expectedRootStamp = rootAtPickerOpen,
+                                    validateContext = validateContext,
                                 )
                         },
                         anchor = startedAt, candidate = candidate, slot = slot,
@@ -248,6 +250,7 @@ internal fun ArtistArtworkPickerHost(
                     startedAt, draft.slot, ArtworkFocus(draft.x, draft.y),
                     draft.assetId, draft.revision,
                     expectedRootStamp = rootAtPickerOpen,
+                    validateContext = validateContext,
                 )
                 if (currentAnchor != startedAt) return@launch
                 // Always publish the real Room result, never the optimistic slider draft.

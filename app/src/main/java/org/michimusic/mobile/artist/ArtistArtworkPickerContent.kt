@@ -3,6 +3,8 @@ package org.michimusic.mobile.artist
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -62,6 +65,7 @@ internal fun ArtistArtworkPickerContent(
     val secondaryColors = ButtonDefaults.outlinedButtonColors(contentColor = SecondaryPurple)
     val secondaryBorder = BorderStroke(0.8.dp, SecondaryPurple.copy(alpha = 0.5f))
     val editor = uiState.focusDraft
+    var reviewSlot by remember(uiState.artistCredit, uiState.mbid) { mutableStateOf(ArtworkSlot.ARTIST_THUMB) }
     ArtistS3PickerStatus(uiState)
     if (editor != null) {
         ArtistArtworkFocusEditor(uiState, editor, onIntent)
@@ -100,8 +104,24 @@ internal fun ArtistArtworkPickerContent(
         "Solo se consultan cuando tú lo pides. La imagen elegida se descarga y se guarda para este artista.",
         color = TextSecondary, fontSize = 11.sp,
     )
-    uiState.savedSlots.forEach { saved ->
-        ArtistArtworkSavedSlot(saved = saved, busy = uiState.busy, onIntent = onIntent)
+    Text(uiState.artistCredit, color = PureWhite, fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+    Text("Vista de galería · no cambia el destino de guardado", color = TextSecondary, fontSize = 12.sp)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        ArtworkSlot.entries.forEach { slot ->
+            OutlinedButton(onClick = { reviewSlot = slot }, enabled = !uiState.busy,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("artist_artwork_review_${slot.name}"),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = if (reviewSlot == slot) TertiaryCyan else TextSecondary)) {
+                Text((if (reviewSlot == slot) "✓ " else "") + if (slot == ArtworkSlot.ARTIST_THUMB) "Retrato" else "Portada")
+            }
+        }
+    }
+    // Keep both persisted resources accessible; the gallery view does not change write authority.
+    ArtworkSlot.entries.forEach { slot ->
+        Text(if (slot == ArtworkSlot.ARTIST_THUMB) "Retrato del mosaico" else "Portada de la ficha",
+            color = PureWhite, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        val saved = uiState.savedSlots.singleOrNull { it.slot == slot }
+        if (saved != null) ArtistArtworkSavedSlot(saved = saved, busy = uiState.busy, onIntent = onIntent)
+        else Text("No hay una fotografía disponible para mostrar.", color = TextSecondary, fontSize = 12.sp)
     }
     if (uiState.canSearch) {
         OutlinedButton(
@@ -125,12 +145,17 @@ internal fun ArtistArtworkPickerContent(
             color = TextSecondary, fontSize = 12.sp,
             modifier = Modifier.testTag("artist_artwork_candidate_count"))
     }
-    uiState.candidates.chunked(2).forEach { pair ->
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            pair.forEach { candidate ->
-                ArtistArtworkGalleryTile(uiState, candidate, onIntent, Modifier.weight(1f))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val layout = artistArtworkGalleryLayout(maxWidth.value, LocalDensity.current.fontScale, reviewSlot == ArtworkSlot.ARTIST_HERO)
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            uiState.candidates.chunked(layout.columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEach { candidate ->
+                        ArtistArtworkGalleryTile(uiState, candidate, onIntent, layout.aspectRatio, Modifier.weight(1f))
+                    }
+                    repeat(layout.columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
-            if (pair.size == 1) Spacer(Modifier.weight(1f))
         }
     }
     if (uiState.hasPreviousCandidates) {
@@ -237,14 +262,14 @@ private fun ArtistArtworkFocusEditor(
             Modifier.fillMaxWidth().height(224.dp).clip(RoundedCornerShape(18.dp))
         }).testTag("artist_artwork_focus_preview"),
     )
-    Text("Horizontal", color = TextSecondary, fontSize = 13.sp)
+    Text("Horizontal · ${artistArtworkFocusPercent(draft.x)}%", color = TextSecondary, fontSize = 13.sp)
     Slider(
         value = draft.x, enabled = !uiState.busy,
         onValueChange = { onIntent(ArtistArtworkPickerIntent.AdjustFocusDraft(it, draft.y)) },
         valueRange = 0f..1f,
         modifier = Modifier.fillMaxWidth().testTag("artist_artwork_focus_x_${draft.slot.name}"),
     )
-    Text("Vertical", color = TextSecondary, fontSize = 13.sp)
+    Text("Vertical · ${artistArtworkFocusPercent(draft.y)}%", color = TextSecondary, fontSize = 13.sp)
     Slider(
         value = draft.y, enabled = !uiState.busy,
         onValueChange = { onIntent(ArtistArtworkPickerIntent.AdjustFocusDraft(draft.x, it)) },
@@ -306,6 +331,7 @@ private fun ArtistArtworkGalleryTile(
     uiState: ArtistArtworkPickerUiState,
     candidate: ArtistArtworkPickerCandidateUi,
     onIntent: (ArtistArtworkPickerIntent) -> Unit,
+    aspectRatio: Float,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -313,19 +339,19 @@ private fun ArtistArtworkGalleryTile(
             enabled = !uiState.busy, role = Role.Button,
         ) { onIntent(ArtistArtworkPickerIntent.OpenPreview(candidate.stableKey)) }
             .testTag("artist_artwork_gallery_${candidate.index}")
-            .heightIn(min = 164.dp),
+            .heightIn(min = 48.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         AsyncImage(
             model = candidate.candidate.imageUrl,
             contentDescription = "Ver foto ${candidate.index + 1} de ${uiState.artistCredit}; no guardar",
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxWidth().height(116.dp)
+            modifier = Modifier.fillMaxWidth().aspectRatio(aspectRatio)
                 .clip(RoundedCornerShape(12.dp)),
         )
-        Text(artistS3ProviderLabel(candidate.candidate.source.name), color = PureWhite, fontSize = 11.sp,
+        Text(artistS3ProviderLabel(candidate.candidate.source.name), color = PureWhite, fontSize = 12.sp,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(candidate.licenseLine, color = TextSecondary, fontSize = 10.sp,
+        Text(candidate.licenseLine, color = TextSecondary, fontSize = 12.sp,
             maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

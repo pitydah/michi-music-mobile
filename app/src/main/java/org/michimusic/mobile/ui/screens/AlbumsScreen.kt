@@ -265,6 +265,9 @@ fun AlbumsScreen(
     // Only observe the full canonical library graph when Artistas is visible.
     // This also supports synced/registered artists when MediaStore is empty.
     var artistScopeRetry by remember { mutableIntStateOf(0) }
+    val artistProjectionRoot by rootAuthority.reviewStamp.collectAsStateWithLifecycle()
+    val artistProjectionRevision by rootAuthority.revision.collectAsStateWithLifecycle()
+    val artistProjectionEpoch = libraryScopeStore.currentSelectionEpoch()
     val scopedArtistCollection = if (
         authorizedScope != null && (
             selectedTab == LibraryTab.ARTISTS ||
@@ -272,13 +275,16 @@ fun AlbumsScreen(
                 selectedTab == LibraryTab.GENRES
             )
     ) {
-        rememberArtistScopedCollection(
-            localAlbums = albums,
-            scope = authorizedScope,
-            libraries = availableLibraries,
-            repository = musicLibraryRepo,
-            retryKey = artistScopeRetry,
-        )
+        androidx.compose.runtime.key(authorizedScope, artistProjectionRoot, artistProjectionRevision,
+            artistProjectionEpoch, artistScopeRetry) {
+            rememberArtistScopedCollection(
+                localAlbums = albums,
+                scope = authorizedScope,
+                libraries = availableLibraries,
+                repository = musicLibraryRepo,
+                retryKey = artistScopeRetry,
+            )
+        }
     } else null
 
     LaunchedEffect(Unit) {
@@ -1187,6 +1193,9 @@ fun AlbumsScreen(
                                 localAlbums = albums,
                                 libraries = availableLibraries,
                                 repository = musicLibraryRepo,
+                                rootAuthority = rootAuthority,
+                                scopeStore = libraryScopeStore,
+                                retryKey = artistScopeRetry,
                             )
                             // K48-R01: presentation is built from real memberships. Every
                             // album and every distinct track identity is conserved; grouping
@@ -1232,14 +1241,19 @@ fun AlbumsScreen(
                                 mutableStateOf<Map<org.michimusic.mobile.library.ArtistExactOccurrenceKey,
                                     org.michimusic.mobile.library.ArtistTrackSessionProof>>(emptyMap())
                             }
+                            val exactCollectionLibrary = scoped.identityLibraryId?.takeIf { id ->
+                                (activeScope as? org.michimusic.core.models.LibraryScope.One)?.libraryId == id ||
+                                    (activeScope is org.michimusic.core.models.LibraryScope.All &&
+                                        multiMemberships.uniqueCollectionLibraryId(
+                                            org.michimusic.mobile.library.artistContextEpoch(rootAuthority, libraryScopeStore)) == id)
+                            }
                             // D36: bounded, durable exact album/track evidence read through its repository.
                             // Unlike legacy by-name lookup, distinct Alex MBIDs survive grouping.
                             val verifiedIdentities = org.michimusic.mobile.library.rememberArtistExactOccurrenceIdentities(
                                 libraryId = scoped.identityLibraryId,
                                 albums = scoped.albums,
                                 rootAuthority = rootAuthority,
-                                exactOneLibrary = scoped.identityLibraryId != null &&
-                                    (activeScope as? org.michimusic.core.models.LibraryScope.One)?.libraryId == scoped.identityLibraryId,
+                                exactOneLibrary = exactCollectionLibrary != null,
                                 retryKey = artistScopeRetry,
                                 sessionProofs = artistSessionProofs.values.toList(),
                             )
@@ -1255,9 +1269,32 @@ fun AlbumsScreen(
                             val presentation = remember(verifiedRows) {
                                 planArtistMemberships(verifiedRows)
                             }
-                            val artistEntries = remember(presentation, multiMemberships,
-                                verifiedIdentities.ready, verifiedIdentities.error, activeScope) {
+                            val presentationEpoch = org.michimusic.mobile.library.ArtistContextEpoch(
+                                proofRoot.sourceId, proofRoot.epoch, proofRevision, artistProjectionEpoch)
+                            val completeLiteralAlbums = remember(scoped) {
+                                org.michimusic.mobile.library.artistCompleteLiteralAlbums(scoped)
+                            }
+                            val aggregateProfileScopes = remember(scoped, multiMemberships, presentationEpoch, completeLiteralAlbums) {
+                                org.michimusic.mobile.library.artistAggregatePresentationScopes(scoped, multiMemberships,
+                                    presentationEpoch, completeLiteralAlbums)
+                            }
+                            val artistEntries = remember(presentation, aggregateProfileScopes, completeLiteralAlbums,
+                                verifiedIdentities.ready, verifiedIdentities.error, activeScope, scoped, verifiedRows,
+                                exactCollectionLibrary, multiMemberships, presentationEpoch) {
                                 presentation.entries.map { entry ->
+                                    val groups = completeLiteralAlbums[entry.credit].orEmpty()
+                                    val wholeLiteral = entry.mergedCredits == listOf(entry.credit) && !entry.identityPartitioned &&
+                                        groups.isNotEmpty() && groups.map { it.album.id }.toSet() == entry.albumIds.toSet() &&
+                                        groups.sumOf { it.tracks.size } == entry.trackCount
+                                    val variantScope = if (exactCollectionLibrary != null && verifiedIdentities.ready && !verifiedIdentities.error &&
+                                        !entry.identityPartitioned && entry.mergedCredits.size > 1) {
+                                        (org.michimusic.mobile.artist.ArtistExactMembershipProjection.prepare(
+                                            entry, verifiedRows, exactCollectionLibrary) as?
+                                            org.michimusic.mobile.artist.ArtistExactMembershipResult.Ready)?.snapshot?.let {
+                                            org.michimusic.mobile.library.artistVariantPresentationScope(it, scoped, completeLiteralAlbums,
+                                                multiMemberships, presentationEpoch)
+                                        }
+                                    } else null
                                     ArtistMosaicEntry(
                                         credit = entry.credit,
                                         albumIds = entry.albumIds,
@@ -1265,12 +1302,11 @@ fun AlbumsScreen(
                                         trackCount = entry.trackCount,
                                         entryKey = entry.presentationKey ?: entry.credit,
                                         identityMbid = if (entry.identityPartitioned) entry.mbid else null,
-                                        suppressArtwork = entry.identityPartitioned ||
+                                        suppressArtwork = (!wholeLiteral && variantScope == null) ||
                                             (activeScope is org.michimusic.core.models.LibraryScope.One &&
                                                 (!verifiedIdentities.ready || verifiedIdentities.error)),
-                                        profileScopes = if (scoped.identityLibraryId == null &&
-                                            multiMemberships.ready && !multiMemberships.error)
-                                            multiMemberships.byCredit[entry.credit].orEmpty() else emptyList(),
+                                        profileScopes = variantScope?.let { listOf(it) }
+                                            ?: if (wholeLiteral) aggregateProfileScopes[entry.credit].orEmpty() else emptyList(),
                                     )
                                 }
                             }
@@ -1284,10 +1320,6 @@ fun AlbumsScreen(
                                 val artworkStore = remember(context) {
                                     ArtistArtworkPersistence.from(context)
                                 }
-                                val artworkRevision by remember(artworkStore, scoped.identityLibraryId) {
-                                    scoped.identityLibraryId?.let(artworkStore::observeLibraryRevision)
-                                        ?: flowOf(0L)
-                                }.collectAsStateWithLifecycle(initialValue = 0L)
                                 var variantReviewWarning by remember(scoped.identityLibraryId) {
                                     mutableStateOf<String?>(null)
                                 }
@@ -1310,17 +1342,62 @@ fun AlbumsScreen(
                                         .filter { it.credits.size == 1 &&
                                             it.reason == org.michimusic.mobile.artist.ArtistVariantReason.IDENTITY_CONFLICT }
                                         .flatMap { it.credits }.toSet()
-                                    // D34: issue only for a fully revalidated ONE-library projection.
-                                    // The presentation entry, never the label alone, selects a route.
-                                    fun openExactArtist(credit: String, entryKey: String? = null) {
+                                    // D03: preserve the exact card projection, not a name-only navigation.
+                                    val observedSelectionEpoch = artistProjectionEpoch
+                                    fun openExactArtist(credit: String, entryKey: String? = null): Boolean {
                                         val lib = scoped.identityLibraryId
-                                        if (activeScope !is org.michimusic.core.models.LibraryScope.One || lib == null) {
-                                            variantReviewWarning = "Selecciona una biblioteca concreta antes de abrir una ficha exacta."
-                                            return
+                                        val isOne = activeScope is org.michimusic.core.models.LibraryScope.One
+                                        val isAll = activeScope is org.michimusic.core.models.LibraryScope.All
+                                        val contextEpoch = org.michimusic.mobile.library.artistContextEpoch(rootAuthority, libraryScopeStore)
+                                        if (libraryScopeStore.resolution.value.authority().authorizedScope() != activeScope ||
+                                            contextEpoch.selectionEpoch != observedSelectionEpoch ||
+                                            rootAuthority.currentReviewStamp() != proofRoot || rootAuthority.revision.value != proofRevision ||
+                                            proofRoot != artistProjectionRoot || proofRevision != artistProjectionRevision) {
+                                            variantReviewWarning = "La biblioteca cambió. Vuelve a abrir la tarjeta."
+                                            return false
+                                        }
+                                        if (isAll) {
+                                            val candidate = presentation.entries.singleOrNull {
+                                                it.credit == credit && it.libraryId == lib &&
+                                                    (entryKey == null || (it.presentationKey ?: it.credit) == entryKey)
+                                            }
+                                            if (candidate == null || (credit in blockedBulkCredits && !candidate.identityPartitioned)) {
+                                                variantReviewWarning = "No se pudo identificar la tarjeta. Revisa sus créditos."
+                                                return false
+                                            }
+                                            // Keep the editable D02 path only for the already proven complete owner.
+                                            val contextualOwner = (multiMemberships.resolveContext(
+                                                credit, entryKey ?: credit, contextEpoch) as? org.michimusic.mobile.artist.ArtistContextResolution.Unique)?.libraryId
+                                            val standard = lib != null && exactCollectionLibrary == lib &&
+                                                multiMemberships.uniqueCollectionLibraryId(contextEpoch) == lib && contextualOwner == lib &&
+                                                verifiedIdentities.ready && !verifiedIdentities.error && !candidate.identityPartitioned &&
+                                                org.michimusic.mobile.artist.ArtistExactNavigationPolicy.canUseStandardDetail(candidate, scoped.albums) &&
+                                                org.michimusic.mobile.artist.ArtistExactMembershipProjection.prepare(candidate, verifiedRows, lib) is
+                                                    org.michimusic.mobile.artist.ArtistExactMembershipResult.Ready
+                                            if (standard) {
+                                                variantReviewWarning = null
+                                                onNavigateToArtist(credit)
+                                                return true
+                                            }
+                                            // All is read-only here: no owner, no profile grant, no scope switch.
+                                            val ticket = org.michimusic.mobile.navigation.ArtistExactMembershipTickets.issue(
+                                                org.michimusic.mobile.navigation.ArtistReviewRootGuard(proofRoot, proofRevision),
+                                                lib, candidate, verifiedRows, artistSessionProofs.values,
+                                                aggregateScopeEpoch = contextEpoch.selectionEpoch,
+                                            )
+                                            if (ticket != null) {
+                                                variantReviewWarning = null
+                                                onNavigateToArtistExact(ticket)
+                                            } else variantReviewWarning = "No se pudo verificar esta tarjeta. Actualiza la biblioteca e inténtalo de nuevo."
+                                            return ticket != null
+                                        }
+                                        if (!isOne || lib == null || exactCollectionLibrary != lib) {
+                                            variantReviewWarning = "No se pudo verificar la pertenencia de este artista."
+                                            return false
                                         }
                                         if (!verifiedIdentities.ready || verifiedIdentities.error) {
                                             variantReviewWarning = "La identidad exacta aún no está disponible o cambió la biblioteca."
-                                            return
+                                            return false
                                         }
                                         val candidates = presentation.entries.filter {
                                             it.credit == credit && it.libraryId == lib &&
@@ -1329,11 +1406,11 @@ fun AlbumsScreen(
                                         if (credit in blockedBulkCredits &&
                                             candidates.singleOrNull()?.identityPartitioned != true) {
                                             variantReviewWarning = "Identidades contradictorias sin pertenencias separables."
-                                            return
+                                            return false
                                         }
                                         if (candidates.size != 1) {
                                             variantReviewWarning = "La tarjeta no identifica una pertenencia única."
-                                            return
+                                            return false
                                         }
                                         val observed = verifiedRows
                                         val outcome = org.michimusic.mobile.artist.ArtistExactMembershipProjection
@@ -1345,6 +1422,7 @@ fun AlbumsScreen(
                                                     candidates.single(), scoped.albums)) {
                                                 // Full exact albums keep the existing editable enrichment flow.
                                                 onNavigateToArtist(credit)
+                                                return true
                                             } else {
                                                 // Verified aliases and guest credits stay presentation-only.
                                                 val ticket = org.michimusic.mobile.navigation.ArtistExactMembershipTickets.issue(
@@ -1352,51 +1430,103 @@ fun AlbumsScreen(
                                                         rootAuthority.currentReviewStamp(), rootAuthority.revision.value),
                                                     lib, candidates.single(), observed, artistSessionProofs.values,
                                                 )
-                                                if (ticket != null) onNavigateToArtistExact(ticket)
-                                                else variantReviewWarning = "No se pudo abrir la pertenencia exacta. Vuelve a revisarla."
+                                                if (ticket != null) {
+                                                    onNavigateToArtistExact(ticket)
+                                                    return true
+                                                }
+                                                variantReviewWarning = "No se pudo abrir la pertenencia exacta. Vuelve a revisarla."
                                             }
                                         } else {
                                             variantReviewWarning = "La pertenencia de este artista cambió o presenta pruebas insuficientes. " +
                                                 "Vuelve a comprobar sus álbumes; no se transfirió ninguna identidad."
                                         }
+                                        return false
                                     }
-                                    ArtistBulkPreviewHost(
+                                    var artistVariantOpenRequest by remember(presentationEpoch, presentation.variantHints) { mutableIntStateOf(0) }
+                                    org.michimusic.mobile.ui.components.ArtistBatchCenterHost(
                                         openRequestId = artistBulkOpenRequest,
                                         onOpenRequestConsumed = { artistBulkOpenRequest = 0 },
-                                        libraryId = scoped.identityLibraryId,
-                                        occurrences = occurrences,
-                                        scopeStore = libraryScopeStore,
-                                        rootAuthority = rootAuthority,
-                                        repository = musicLibraryRepo,
+                                        scoped = scoped,
+                                        memberships = multiMemberships,
+                                        epoch = presentationEpoch,
+                                        contextCurrent = {
+                                            libraryScopeStore.resolution.value.authority().authorizedScope() == activeScope &&
+                                                libraryScopeStore.currentSelectionEpoch() == observedSelectionEpoch &&
+                                                rootAuthority.currentReviewStamp() == proofRoot &&
+                                                rootAuthority.revision.value == proofRevision &&
+                                                proofRoot == artistProjectionRoot && proofRevision == artistProjectionRevision
+                                        },
                                         selectionStore = identityStore,
-                                        onOpenArtist = { credit -> openExactArtist(credit) },
+                                        artworkStore = artworkStore,
+                                        libraryNames = availableLibraries.associate { it.id to it.name },
+                                        revalidateDestination = { receipt ->
+                                            org.michimusic.mobile.library.verifyArtistResearchDestination(receipt, albums, musicLibraryRepo)
+                                        },
+                                        onOpenArtist = { receipt ->
+                                            val currentPlan = org.michimusic.mobile.library.planArtistContextDestinations(
+                                                receipt.credit, receipt.plan.snapshot.entryKey, scoped,
+                                                scoped.albums.filter { it.album.artist == receipt.credit }, multiMemberships, presentationEpoch)
+                                            val scopeKey = (activeScope as? org.michimusic.core.models.LibraryScope.One)
+                                                ?.let { "one:${it.libraryId}" } ?: "all"
+                                            val key = org.michimusic.mobile.artist.artistBatchResultEntryKey(
+                                                receipt, currentPlan, scopeKey, presentation.entries.map {
+                                                    org.michimusic.mobile.artist.ArtistBatchNavigationCard(
+                                                        it.presentationKey ?: it.credit, it.credit, it.mergedCredits,
+                                                        it.albumIds, it.trackCount, it.libraryId, it.identityPartitioned)
+                                                })
+                                            key != null && openExactArtist(receipt.credit, key)
+                                        },
+                                        variantCount = presentation.variantHints.size,
+                                        onOpenVariants = { artistVariantOpenRequest++ },
+                                        musicDatabase = database,
+                                        sourceAlbums = albums,
+                                        musicRepository = musicLibraryRepo,
                                     )
                                     if (presentation.variantHints.isNotEmpty()) {
                                         ArtistVariantNotice(
                                             hints = presentation.variantHints,
-                                            onReviewIdentity = { choice ->
-                                                // The existing detail route only understands album.artist.
-                                                // Never pass a union of aliases or track-only membership
-                                                // as if it were an exact, single-credit identity context.
-                                                val exactAlbums = scoped.albums
-                                                    .filter { it.album.artist == choice.credit }
-                                                    .map { it.album.id }.distinct().sorted()
-                                                if (choice.libraryId != null &&
-                                                    choice.libraryId == scoped.identityLibraryId &&
-                                                    choice.albumIds == exactAlbums &&
-                                                    exactAlbums.isNotEmpty() &&
-                                                    !choice.conflictingEvidence
-                                                ) {
-                                                    variantReviewWarning = null
-                                                    onNavigateToArtistReview(choice)
-                                                } else {
-                                                    variantReviewWarning =
-                                                        "Esta variante requiere revisar sus álbumes " +
-                                                        "en un contexto exacto. No se ha cambiado su identidad."
-                                                }
+                                            openRequestId = artistVariantOpenRequest,
+                                            onOpenRequestConsumed = { artistVariantOpenRequest = 0 },
+                                            onReviewIdentity = onNavigateToArtistReview,
+                                            rows = verifiedRows,
+                                            localAlbumsForReview = scoped.albums,
+                                            confirmationContext = org.michimusic.mobile.ui.components.ArtistVariantConfirmationContext(
+                                                database, musicLibraryRepo, albums, availableLibraries.associate { it.id to it.name },
+                                                { org.michimusic.mobile.library.planArtistBatchCatalogue(scoped, multiMemberships, presentationEpoch) },
+                                                identityStore,
+                                            ),
+                                            albumLabels = remember(scoped.albums) {
+                                                scoped.albums.groupBy { it.album.id }.mapNotNull { (id, groups) ->
+                                                    groups.singleOrNull()?.let { id to it.album.title }
+                                                }.toMap()
                                             },
-                                            modifier = Modifier.padding(
-                                                start = 20.dp, end = 20.dp, top = 8.dp),
+                                            rootSource = proofRoot.sourceId,
+                                            rootEpoch = proofRoot.epoch,
+                                            scopeKey = (activeScope as? org.michimusic.core.models.LibraryScope.One)
+                                                ?.let { "one:${it.libraryId}" } ?: "all",
+                                            reviewGeneration = proofRevision to observedSelectionEpoch,
+                                            contextCurrent = {
+                                                libraryScopeStore.resolution.value.authority().authorizedScope() == activeScope &&
+                                                    libraryScopeStore.currentSelectionEpoch() == observedSelectionEpoch &&
+                                                    rootAuthority.currentReviewStamp() == proofRoot &&
+                                                    rootAuthority.revision.value == proofRevision &&
+                                                    proofRoot == artistProjectionRoot && proofRevision == artistProjectionRevision
+                                            },
+                                            contextualEntryAvailable = { choice ->
+                                                presentation.variantHints.any { choice in it.reviewChoices } &&
+                                                    org.michimusic.mobile.artist.artistReviewEntryKey(choice, presentation.entries, verifiedRows) != null
+                                            },
+                                            onOpenContextual = { choice ->
+                                                val key = org.michimusic.mobile.artist.artistReviewEntryKey(choice, presentation.entries, verifiedRows)
+                                                val admitted = key?.takeIf {
+                                                    presentation.variantHints.any { hint -> choice in hint.reviewChoices }
+                                                }
+                                                if (admitted == null) {
+                                                    variantReviewWarning = "La pertenencia cambió; vuelve a revisar esta variante."
+                                                    false
+                                                } else openExactArtist(choice.credit, admitted)
+                                            },
+                                            modifier = Modifier.padding(start = 20.dp, end = 20.dp),
                                         )
                                     }
                                     variantReviewWarning?.let { warning ->
@@ -1434,9 +1564,8 @@ fun AlbumsScreen(
                                     )
                                     ArtistMosaicGrid(
                                         artists = artistEntries,
-                                        libraryId = scoped.identityLibraryId,
+                                        libraryId = (activeScope as? org.michimusic.core.models.LibraryScope.One)?.libraryId,
                                         refreshToken = 0,
-                                        artworkRevision = artworkRevision,
                                         onOpenArtist = { credit -> openExactArtist(credit) },
                                         onOpenArtistEntry = { item -> openExactArtist(item.credit, item.entryKey) },
                                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -1444,7 +1573,8 @@ fun AlbumsScreen(
                                         cardsMode = artistCardsMode,
                                         selectedArtistCredit = selectedArtistCard,
                                         onSelectArtistCard = { selectedArtistCard = it },
-                                        libraryScopeKey = activeScope,
+                                        libraryScopeKey = Triple(activeScope, artistProjectionEpoch,
+                                            artistProjectionRoot to artistProjectionRevision),
                                     )
                                 }
                             }
