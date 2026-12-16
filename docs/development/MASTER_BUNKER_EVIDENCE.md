@@ -363,3 +363,33 @@ Directory `/tmp/opencode/mb2/apk-a9cf5b57/`; versionCode **1052**, versionName `
 - bundle `michi-music-mobile-a9cf5b57-apk-bundle.zip` 681,460,802 bytes sha256 `0abd0859c69b87b8ff40e8301720048ecbaaa4362abacf82218d22f6be012824`.
 
 APK 1050, 1048, 1042 and 1033 remain archived. Residual non-blocking interoperability debt is classified in `docs/interop/MB4_R4_INTEROP_BACKLOG.md`. This is CI/static/emulator certification, not physical H20/D5 certification; release APKs remain unsigned.
+
+## 2026-12-16 — MASTER DEVELOPMENT BUNKER: final convergence (MASTER ONLY)
+
+### Lineage, preservation and cleanup
+
+- Initial local `master`: `ae66a4f8` (`origin/master` `425a2207`). Integration lineage: `origin/master` (includes Mega Wave/UI9/MB2–MB4 and PR #35 merge `394ba4d4`) → `fix/sci-r1-unified-playback-authority` `9e6b41d8` → `integration/artfix3-atlas-k57-aero03` `fdb7fb11` (`36091bb4` ARTFIX3 D35, `5f7fa8ca` Atlas K57-AERO03, `fdb7fb11` convergence). `master` was fast-forwarded to `fdb7fb11` without conflicts.
+- Old dirty `master` WIP was backed up before convergence in `/tmp/opencode/master-wip-backup-20261216/` and `stash@{0}`; `stash@{1}` remains untouched. No stash was dropped.
+- Unpublished scientific receipt from the SCI-R3 worktree was preserved and committed as `f855f9bd`: `build/verification/michi-audio/skills-used.tsv` blob `fa696ccc` (+13 AERO-NP-01 R2 rows; verified identical to worktree).
+- Convergence commits: `f855f9bd` (receipt preservation), `71816445` (technical debt, MASTER ONLY policy/state/matrix/register), `315afa5e` (fix duplicate mosaic artwork read found by CI). Final state/evidence docs commit follows as docs-only descendant.
+- Branch/worktree retirement after preservation checks: PR #37 was already reported `MERGED`/closed by GitHub (merge commit observed `9e6b41d8`); remote and local `fix/sci-r1-unified-playback-authority` deleted; `/home/cristian/michi-mobile-sci-r3` removed. `/home/cristian/michi-mobile-artfix3-atlas` and local `integration/artfix3-atlas-k57-aero03` removed; `/tmp/opencode/artfix3-atlas/base-artfix3` removed after verifying all 154 ARTFIX3 paths present in `master` (147 identical, 7 documented reconciliations) and backing up its staged patch (`/tmp/opencode/artfix3-atlas/base-artfix3-staged-20261216.patch`, SHA-256 `9ebba30f6ed4a762cf8a2a83a6e1cfdffcb5b8ddc8e86a2e6bbae9eb4f049b4c`). Historical detached worktrees `master-16f2d63b-build` (`16f2d63b`) and `master-docs` (`043a5178`), backup tags, and other historical branches were not touched.
+- No force-push, history rewrite, release or APK publication was performed.
+
+### Local validation (gradle-run lifecycle)
+
+- Workflow `d288d31d2d5267caccf226370696a616` (broad scope, exit 0, `failed_tasks=[]`, elapsed 1899.713 s), before the CI-discovered fix:
+  - `:core:testDebugUnitTest` 1181 tests, 0 failures, 0 skipped; `:data:testDebugUnitTest` 1117 / 0 failures (Room migrations `Migration3To4Test`, `Migration10To11Test`, `Migration11To12Test` executed); `:player:testDebugUnitTest` 1403 / 0 failures, 11 skipped; `:michi-link-client:testDebugUnitTest` 371 / 0 failures, 2 skipped; `:aircat-transfer:testDebugUnitTest` 421 / 0 failures; `:app:testNormalDebugUnitTest` 5012 / 0 failures, 10 skipped; `:app:testFdroidDebugUnitTest` 5012 / 0 failures, 10 skipped.
+  - `:app:lintNormalDebug` exit 0 (152 warnings, 33 info, 0 errors), `:app:assembleNormalDebug` and `:app:assembleFdroidDebug` PASS, `:app:compileFdroidDebugAndroidTestKotlin` PASS.
+- Additional local checks: `tools/atlas` Python `test_maip_review.py test_release_preflight.py` 24/24 PASS; `tools/tests/test_sci_r3_*.py` 83/83 PASS; `scripts/verify_michi_opencode_skills.sh --check` exit 0; `tools/check_settings_architecture.py` PASS; `git diff --check` clean on convergence commits.
+- Regression audit: no files deleted (`git diff --diff-filter=D` empty vs `425a2207`/`9e6b41d8`), test annotation occurrences increased from 8865 (`9e6b41d8`) to 9888 (`HEAD`); the three modified tests strengthen/align fixtures and assertions (no test removed or skipped to force green).
+
+### CI run 1 and repair
+
+- Run `49788896957` on `718164459f58e558844ed8a5580d50cdd95a4a71`: jobs A/B/C/D/E/F/H success; Job G failed 3 tests in `ArtistMosaicGridTest` (`allLibrariesReactsToPersistedArtworkWithoutNavigation`, `artworkRevisionReloadsTheMosaicWithoutLeavingTheScreen`, `allLibrariesShowsPhotoWhenEveryLibraryConfirmsSameMbid`). Root cause: `ArtistMosaicGrid` read live Compose state inside a `LaunchedEffect` keyed on a value captured earlier, causing duplicate artwork reads (2 → 4). Fixed in `315afa5e` by capturing consensus/revision/signal values for keys and effects; no test weakened.
+- Local post-fix validation via `gradle-run` workflow `261165e4ba645463848eb094d201589c`: `ArtistMosaicGridTest` 16/16 PASS; `ArtistMosaicGridTest + ArtistPresentationInvalidationTest + ArtistScopedMosaicObservationTest` 18/18 PASS on API31 emulator; targeted artist/mosaic JVM tests PASS; `:app:lintNormalDebug`, Normal/F-Droid debug build and F-Droid androidTest compile PASS.
+
+### CI run 2 (exact code HEAD)
+
+- Run `49795803724` on `315afa5e06d1bc9e2512ed938958c07a12b3769d`: first attempt Job B failed on Maven Central HTTP 429 resolving `org.bouncycastle:bcpkix-jdk18on:1.77` (infrastructure), while Job G passed; `gh run rerun --failed` reran Job B. Final result: **SUCCESS 9/9** (Lint, Unit Normal, Unit F-Droid, Room Migrations, Build Normal, Build F-Droid, Instrumented API36, UI7 Release Gate, Quality Gate).
+- Job G artifact: `AeroMotionComposeTest` 16/16; remaining connected suite 290 tests, 0 failures, 0 errors, 46 skipped (opt-in/live-provider and opt-in capture tests). Job H classified `RELEASE_CERTIFIED_GO` for the technical release build (release signing/distribution still pending).
+- The final docs-only state/evidence commit is a descendant of `315afa5e`; its own CI run is checked in the delivery report. `master` local and `origin/master` coincide at each published step.
