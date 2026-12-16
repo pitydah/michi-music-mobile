@@ -1,55 +1,58 @@
-# Master Bunker Policy
+# Master Development Bunker — Master Only Policy
 
-Effective: 2026-12-08. This policy is permanent repository working policy.
+Effective: 2026-12-16. This policy supersedes the 2026-12-08 Master Bunker exception for sprint worktrees/branches and is permanent repository working policy until the project owner expressly states otherwise.
 
-## MB-01 — Canonical branch
+## Mandate
 
-All ordinary development happens on `master`. Do not create development branches, one-off PRs, or long-lived out-of-tree work without an exceptional technical need or an explicit owner instruction.
+**MASTER DEVELOPMENT BUNKER — MASTER ONLY**
 
-## MB-02 — Automatic commits
+`master` is the only canonical and active development branch. Any earlier instruction requiring independent development branches, integration worktrees, open pull requests, or additional authorization before merging is superseded. **Merge to `master` and normal push to `origin/master` are expressly authorized.**
 
-Every coherent verified change ends in a real commit. Do not ask whether to commit. Commit only after the applicable build/tests pass and the diff has been reviewed for secrets, foreign changes, and protected workstreams.
+## Reglas permanentes
 
-## MB-03 — Automatic push
+1. Todo nuevo desarrollo se realiza directamente en `master`.
+2. Todas las correcciones se realizan directamente en `master`.
+3. Todas las deudas técnicas se resuelven directamente en `master`.
+4. No crear nuevas ramas de desarrollo.
+5. No crear worktrees paralelos de integración.
+6. No crear pull requests como mecanismo habitual de desarrollo.
+7. Realizar commits incrementales y recuperables.
+8. Publicar mediante push normal a `origin/master`.
+9. Ejecutar y comprobar CI.
+10. Corregir regresiones directamente en `master`.
 
-After a commit or coherent commit set is verified, run `git push origin master` and confirm that `origin/master` equals the local SHA. Never force-push.
+No establecer mecanismos burocráticos, certificaciones adicionales ni supervisores artificiales que dificulten el desarrollo cotidiano.
 
-## MB-04 — Automatic CI
+## Cycle and authorization
 
-Every push must trigger the GitHub Actions workflow. Verify the exact-HEAD run with `gh`; all nine gates must pass: Lint, Unit Normal, Unit F-Droid, Room Migrations, Build Normal, Build F-Droid, Instrumented API 36, UI7 Release Gate, Quality Gate. Never weaken a gate to make a push pass. If `master` lacks a trigger, fix the workflow configuration.
+Every cycle closes with `IMPLEMENT → LOCAL TEST → COMMIT → PUSH → CI → VERIFY`. A failed CI is fixed in `master`; it is never declared done or bypassed.
 
-## MB-05 — CI recovery
+Standing authorization covers repository reads, audits, implementation, justified refactors, tests, builds through the required `gradle-run` lifecycle, authorized integrations, commits, normal pushes to `origin/master`, CI monitoring/fixes, documentation updates, and backlog continuation. Only actions outside scope, destructive operations, unavailable permissions, releases/APK distribution, or external production changes need human intervention.
 
-On failure: inspect logs, identify job and root cause, classify infrastructure versus code, implement the fix, run affected regressions, commit, push, and verify the new run. Do not stop with a red CI. Do not declare completion on a failed run.
+## Hard limits
 
-## MB-06 — Master is integration, not production release
+Never force-push, rewrite published history, reset `master` destructively, delete others' work, delete historical branches without authorization, disable branch protections, publish secrets, create releases or distribute APKs, delete phone data, or change external production services. Use authorized mechanisms; never bypass a protection. No `--ours`/`--theirs` wholesale resolution, `--reject` blind apply, or destructive cleanup without verifying content.
 
-Distinguish development HEAD, CI-approved HEAD, APK candidate, physically validated candidate, and certified release. Integrating into `master` does not certify production or H20.
+## Technical debt
 
-## MB-07 — History and data protection
+All pending technical debt is consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md`, preserving original identifiers and traceability and classifying each item as:
 
-Forbidden: force-push, rewriting published history, destructive reset of `master`, deleting others' work, deleting historical branches without authorization, disabling branch protections, publishing secrets, automatic releases, deleting phone data, or changing external production services. Use authorized mechanisms; never bypass a protection.
+- Corrección de software
+- Mejora funcional
+- Optimización
+- Validación física
+- Dependencia externa
+- Revisión humana
+- Obligación de distribución
 
-## MB-08 — Persistence
-
-Before context compaction record: state file, HEAD, last commit, last push, CI, active task, next obligation. On recovery, read `MASTER_BUNKER_STATE.md`, verify Git, and continue without asking for routine confirmation.
-
-## MB-09 — Single active writer
-
-Before editing, verify whether another agent is modifying `master`. Coordinate through checkpoints and differentiated work units. Never overwrite concurrent changes.
-
-## MB-10 — Authorized operations
-
-Standing authorization for repository reads, audits, implementation, justified refactors, tests, builds, authorized integrations, commits, pushes, CI monitoring, CI fixes, documentation updates, APK candidates, and backlog continuation. Only actions outside scope, destructive operations, unavailable permissions, or external production changes need human intervention.
-
-## Mega Wave integration (owner-authorized 2026-12-08)
-
-`feat/mega-wave-integration` (`50e046ac`), `feat/mega-wave-r28.18-baseline` (`fa1497f4`), PR #35, and the R28.18 snapshot are **authorized for integration into `master`** by explicit owner instruction dated 2026-12-08. Integrate through reviewed commits, verify complete preservation of every legitimate local change, and retire the two Mega Wave branches only after that preservation is demonstrated. Preserve the historical references (APK 990 and backup tags) and never rewrite published history.
+Do not invent or duplicate debt, and do not mark anything resolved without evidence. The existence of technical debt does not block consolidation in `master` unless it causes data loss, failed compilation, corruption, critical regression, or unsafe behavior. Do not require physical certification, licenses, signing, or external dependencies to merge development work; those obligations remain tracked for later resolution.
 
 ## Protected workstreams
 
-Metadata Editor, Artist Enrichment, Michi Intelligence, Kitty AI, UI7/UI8/UI9, Library, Playlists, Media3/local playback, Signal Truth, Michi Control, Home, AirCat, SSE, Room, and persistence. Protect legitimate existing functionality while integrating or correcting other work.
+Metadata Editor, Artist Enrichment, Michi Intelligence, Genre Fix, Kitty AI (inert until gates), UI7/UI8/UI9, Library, Playlists, Media3/local playback, Signal Truth, Michi Control, Home, AirCat, SSE, Room and persistence, Settings/Aero, and interoperability with Michi Micro Server. Protect legitimate existing functionality while integrating or correcting other work.
 
-## Required evidence
+Mega Wave was owner-authorized for integration on 2026-12-08 and is integrated in `master` (`394ba4d4`). Its sprint branches and any other sprint integration branches/worktrees are retired only after proving all exclusive content is preserved in `master`; historical references and unrelated historical branches remain untouched.
 
-Every cycle closes with `IMPLEMENT → LOCAL TEST → COMMIT → PUSH → CI → VERIFY`. Documentation must distinguish functional HEAD, build HEAD, APK candidate, automated certification, physical certification, and external blockers.
+## Evidence
+
+Every cycle closes with `IMPLEMENT → LOCAL TEST → COMMIT → PUSH → CI → VERIFY`. Documentation must distinguish functional HEAD, build HEAD, APK candidate, automated certification, physical certification, and external blockers. State is in `MASTER_BUNKER_STATE.md`; branch decisions are in `BRANCH_CONSOLIDATION_MATRIX.md`; evidence is in `MASTER_BUNKER_EVIDENCE.md`.

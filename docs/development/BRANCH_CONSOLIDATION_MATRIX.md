@@ -1,42 +1,22 @@
-# Branch Consolidation Matrix — Master Bunker 01
+# Branch Consolidation Matrix — Master Development Bunker
 
-Updated 2026-12-08. Baseline `master` = `983a28c5b446bf9eb68f965bb25f5499e6114d9a`.
+Updated 2026-12-16. Canonical branch: `master`.
 
-## Remote branches requiring reconciliation
+## Sprint branches / worktrees
 
-| Branch | SHA | Ahead | Behind | Classification | Destination |
-|---|---|---:|---:|---|---|
-| `fix/r1732-physical-pairing-recovery` | `953c178c645f86eceb1dd44b7de27656d84556c3` | 42 | 0 | MERGE_REQUIRED | merged with `--no-ff` as `be8bd6c5` |
-| `docs/killcritic-merge-closure` | `2d8c28ec74b63996ac8b71824610105f00482951` | 1 | 273 | DOCUMENTATION_ONLY | cherry-picked as `cc81b3e4` |
-| `automation/runtime-ui-capture-20260720` | `255538224f192b20af8340915a63c676026ec867` | 18 | 834 | SELECTIVE_RECOVERY_REQUIRED | capture script + manual workflow adapted; obsolete compatibility/source patches not imported |
-| `feature/playlists` | `58df2da16188daf5ca0eea7ce7f50104fdbd7f5d` | 14 | 783 | EQUIVALENT_ALREADY_INTEGRATED | playlist features and identity recovery already present in master; obsolete replay-gain patch superseded |
-| `feature/playlists-audio-import` | `3eefc938188a110e7d217f41216cfb8f2a6f581e` | 1 | 784 | SUPERSEDED | modern `PlaylistsViewModel` and context-aware replay-gain already present |
+| Ref / worktree | SHA | Relation to master | Classification | Retirement |
+|---|---:|---|---|---|
+| `fix/sci-r1-unified-playback-authority` (local/remote) + `/home/cristian/michi-mobile-sci-r3` | `9e6b41d8` | Ancestor of `master`; only exclusive worktree change (`build/verification/michi-audio/skills-used.tsv`) preserved in `master` | PRESERVED_IN_MASTER | Retire after push/CI and ancestry/content verification |
+| `integration/artfix3-atlas-k57-aero03` + `/home/cristian/michi-mobile-artfix3-atlas` | `fdb7fb11` | Tip equals pre-convergence `master` | FAST_FORWARDED_INTO_MASTER | Retire after push/CI |
+| `/tmp/opencode/artfix3-atlas/base-artfix3` (detached worktree) | `614ab7ff` + 154 staged ARTFIX3 paths | ARTFIX3 D35 content reconciled and preserved in `master` (`36091bb4`, `fdb7fb11`) | PRESERVED_IN_MASTER | Remove temporary worktree after verifying all 154 paths match/are preserved |
+| `feat/mega-wave-integration` / `feat/mega-wave-r28.18-baseline` | `50e046ac` / `fa1497f4` | Ancestors of `master` via merged `394ba4d4`; refs already absent, backup tags retained | ALREADY_INTEGRATED | No action; historical backup tags preserved |
+| PR #35 | — | Merged as `394ba4d4` | MERGED | No action |
+| PR #37 | — | Head branch `9e6b41d8` fully preserved in `master` | OBSOLETE_AFTER_CONVERGENCE | Close after master push/CI; then delete sprint branch |
 
-## Excluded
+## Preserved references and historical branches
 
-| Branch | SHA | Ahead | Behind | State |
-|---|---|---:|---:|---|
-| `feat/mega-wave-integration` | `50e046ac4915cf4ff57cbe30b312af5672e0796d` | 3 | 67 | AUTHORIZED_FOR_INTEGRATION, retire after preservation verified |
-| `feat/mega-wave-r28.18-baseline` | `fa1497f4fa197db50bd297e6cd2c93bc66a8a3c8` | 1 | 311 | AUTHORIZED_FOR_INTEGRATION, retire after preservation verified |
-| PR #35 | — | — | — | untouched |
-
-## Local branches with exclusive commits
-
-These are not necessarily unpublished remote work; they are local refs whose tips are not in `master`. They must be inspected before any branch cleanup.
-
-| Branch | Ahead | Behind | Status |
-|---|---:|---:|---|
-| `fix/mf-p1-recovery-resume` | 1 | 189 | EQUIVALENT_ALREADY_INTEGRATED (`--cherry-pick` empty) |
-| `fix/mf01-mp4-sample-integrity` | 1 | 195 | EQUIVALENT_ALREADY_INTEGRATED |
-| `fix/mf02-03-library-overlay` | 2 | 195 | EQUIVALENT_ALREADY_INTEGRATED |
-| `fix/mf04-05-profiles-publication` | 2 | 195 | EQUIVALENT_ALREADY_INTEGRATED |
-| `me11v-ux-corrective` | 1 | 278 | EQUIVALENT_ALREADY_INTEGRATED |
-| `qa/ui2-r09-base` | 1 | 614 | EQUIVALENT_ALREADY_INTEGRATED |
-
-## Already contained
-
-The remaining 36 remote branches audited on 2026-12-08 are ancestors of `master` by ancestry. Ancestry alone does not prove current feature preservation; the protected-workstream verification in `MASTER_BASELINE_MANIFEST.md` and the post-merge adversarial audit cover that.
+Backup tags `backup/mega-wave-integration-50e046ac` and `backup/mega-wave-r28.18-fa1497f4` are preserved. Existing historical branches and detached worktrees (`master-16f2d63b-build`, `master-docs`) are outside the sprint and are not deleted or rewritten. Other open PRs are not part of this sprint and are left untouched unless required by explicit owner direction.
 
 ## Deletion policy
 
-No branch is deleted by this consolidation. Mega Wave branches are owner-authorized for integration (2026-12-08) and will be retired only after full preservation is verified. Historical branches remain available for audit.
+Retire a sprint branch/worktree only after demonstrating: (1) every commit is an ancestor of `master` or has no unique patch, (2) no uncommitted/untracked exclusive work remains, and (3) the only unpublished file change was copied and verified in `master`. Never force-push, rewrite history, or run a general branch cleanup.

@@ -1,78 +1,42 @@
 # Master Bunker — Canonical State
 
-Updated: 2026-12-08 (Master Bunker 01 / MS-PH10.5 in progress)
+Updated: 2026-12-16 (MASTER DEVELOPMENT BUNKER — MASTER ONLY / final convergence)
 
 ## Canonical branch
 
-- Branch: `master`
-- Master baseline before consolidation: `983a28c5b446bf9eb68f965bb25f5499e6114d9a`
-- Non-destructive backup tag: `backup/master-before-bunker-01` (annotated, `4b0a91cb94ddb7dbc4d2077377ac8e9d5c7bf8cd`)
-- PR #36 merge commit: `be8bd6c5b4af841924f772b620dbc61c565b3de7`
-- UI8 docs cherry-pick: `cc81b3e4`
-- Master Bunker policy/automation commit: `370d4b3e`
-- KR-25/26/28/29 commit: `6fa90ddc`
-- KR-27 commit: `b423b80c`
-- KR-29 test/documentation commit: `01de1a32`
-- AirCat verified-credential and fixture commits: `fd99c807`, `8f526bc2`, `50187816`
-- Current functional HEAD `50187816`; exact-HEAD CI 9/9; canonical APK 990 built from it.
+- Branch: `master` (only canonical and active development branch).
+- Initial local master before convergence: `ae66a4f8`; `origin/master`: `425a2207`.
+- Convergence base: `fdb7fb110d4fc67ac327ba2f96a3340df24b4dea` — fast-forward of local `master` to the integration head; tree clean before preservation commit.
+- Lineage: `origin/master` `425a2207` (includes Mega Wave/UI9/MB2–MB4 and PR #35 merge `394ba4d4`) → `fix/sci-r1-unified-playback-authority` `9e6b41d8` (186 commits, includes SCI-R3 + AERO-NP-01 R1/R2) → `integration/artfix3-atlas-k57-aero03` `fdb7fb11` (3 commits: `36091bb4` ARTFIX3 D35, `5f7fa8ca` Atlas K57-AERO03, `fdb7fb11` convergence).
+- Preserved unpublished work from the SCI-R3 worktree: `build/verification/michi-audio/skills-used.tsv` (+13 AERO-NP-01 R2 rows, blob `fa696ccc`).
+- Convergence commits on `master`: pending commit of technical-debt/policy/state and preservation of `skills-used.tsv` (recorded in `MASTER_BUNKER_EVIDENCE.md` after push/CI).
 
-## Integrated
+## Integrated in master
 
 | Source | Method | Result |
 |---|---|---|
-| `fix/r1732-physical-pairing-recovery` / PR #36 | `git merge --no-ff`, 42 commits preserved | `be8bd6c5` |
-| `docs/killcritic-merge-closure` | `git cherry-pick 2d8c28ec` (docs-only) | `cc81b3e4` |
-| `automation/runtime-ui-capture-20260720` | selective recovery of capture script + workflow, adapted to Java 21 and manual dispatch | `370d4b3e` |
+| Mega Wave (`feat/mega-wave-integration` / `feat/mega-wave-r28.18-baseline`, PR #35) | Merged previously as `394ba4d4`; ancestry verified | Preserved; backup tags `backup/mega-wave-integration-50e046ac` and `backup/mega-wave-r28.18-fa1497f4` kept |
+| SCI-R3 / `fix/sci-r1-unified-playback-authority` | Fast-forward lineage; `9e6b41d8` is ancestor of `master` | UI9, Mega Wave, unified playback authority, transactional recovery, adaptive Now Playing, Aero Dynamic Mesh, Signal Truth, RTP fixes, playlists/library corrections preserved |
+| ARTFIX3 D35 | 154/154 candidate paths reconciled; commits `36091bb4`, `fdb7fb11` | Artist Enrichment/artwork/context flows integrated; 7 production gates remain `false` |
+| Michi Atlas K57-AERO03 FINAL | 40/40 candidate paths integrated; commit `5f7fa8ca`, `fdb7fb11` | Autonomous core, Genre Fix integration, contextual navigation/editorial content preserved; editorial extension/Kitty inert |
 
-## Local branch audit
+## Preserved workstreams
 
-The six local refs with exclusive commits (`fix/mf-p1-recovery-resume`, `fix/mf01-mp4-sample-integrity`, `fix/mf02-03-library-overlay`, `fix/mf04-05-profiles-publication`, `me11v-ux-corrective`, `qa/ui2-r09-base`) are **EQUIVALENT_ALREADY_INTEGRATED**: `git log --right-only --cherry-pick master...<branch>` returns no unique patch. Their work is already present in master through cherry-picks/reimplementation. No branch was deleted.
+Metadata Editor, Michi Intelligence, Genre Fix, Michi Link, AirCat, Michi Control, Michi Hub (where present), libraries/playlists, playback engine, UI9/Mega Wave, Settings/Aero, and Michi Micro Server interoperability. Historical WIP from old master was backed up before convergence in `/tmp/opencode/master-wip-backup-20261216/` and `stash@{0}`; `stash@{1}` remains untouched. No stash was dropped.
 
-## Remote branch reconciliation
+## Branch/worktree status
 
-| Branch | Ahead | Behind | Decision |
-|---|---:|---:|---|
-| `fix/r1732-physical-pairing-recovery` | 42 | 0 | MERGED via `be8bd6c5` |
-| `docs/killcritic-merge-closure` | 1 | 273 | DOCS cherry-picked `cc81b3e4` |
-| `automation/runtime-ui-capture-20260720` | 18 | 834 | SELECTIVE script/workflow recovery |
-| `feature/playlists` | 14 | 783 | EQUIVALENT_ALREADY_INTEGRATED (all features plus identity recovery present; old replay-gain superseded) |
-| `feature/playlists-audio-import` | 1 | 784 | SUPERSEDED (modern create/add and context-aware replay-gain present) |
-| `feat/mega-wave-integration` | 3 | 67 | AUTHORIZED_FOR_INTEGRATION (2026-12-08); retire after preservation verified |
-| `feat/mega-wave-r28.18-baseline` | 1 | 311 | AUTHORIZED_FOR_INTEGRATION (2026-12-08); retire after preservation verified |
+Sprint worktrees/branches are pending final verification and retirement after push/CI:
+- `/home/cristian/michi-mobile-sci-r3` + `fix/sci-r1-unified-playback-authority` (local/remote) — all commits are ancestors of `master`; only exclusive change (`skills-used.tsv`) copied to `master`.
+- `/home/cristian/michi-mobile-artfix3-atlas` + `integration/artfix3-atlas-k57-aero03` — tip equals pre-convergence `master`.
+- `/tmp/opencode/artfix3-atlas/base-artfix3` — ARTFIX3 application worktree; 154 staged paths must be verified preserved in `master` before removal.
+- Historical detached worktrees `master-16f2d63b-build` (`16f2d63b`) and `master-docs` (`043a5178`) remain untouched.
 
-## MS-PH10.5 progress
+## Technical debt
 
-| Finding | State | Evidence |
-|---|---|---|
-| KR-25 late credential revision | IMPLEMENTED | per-server `revision` + `saveDeviceIfCurrent`; canonical PIN, canonical QR, legacy PIN and legacy QR paths use it |
-| KR-26 durable SharedPreferences truth | IMPLEMENTED | failed commit never reports success; fake models memory mutation on failed commit |
-| KR-27 authorization truth | IMPLEMENTED | `getAuthorizedDevice` used by ConnectionManager, AirCat identity check and SyncWorker; historical snapshot cannot authorize new work |
-| KR-28 transport resource ownership | IMPLEMENTED (bounded) | live EventClients tracked and disconnected before transport close; injected engine never closed |
-| KR-29 truthful request observability | IMPLEMENTED | `HOME_REQUEST_REUSED` distinct from `HOME_REQUEST_SENT`; no signature reported for reuse; test asserts the event |
-| KR-30 exact-head multiversion labs | DONE for available labs | K20.1 and K20.2 real PIN + Home membership tests passed on master |
-| KR-31 reproducible lab isolation | DONE_LOCAL | isolated K20.1/K20.2 labs passed real PIN/Home; clean exact-HEAD master CI covers the broad regression without lab contamination |
-| KR-32 canonical documentation | DONE | policy, state, matrix, manifest, evidence, APK docs and final report updated for master |
+Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original IDs and the seven required categories. Open external obligations include TOUCH-64, RTP05, RTP06, QA05, physical certification, APK signing, R4-IB-03, Aero visual validation, Now Playing/Signal Truth physical validation, Artist Enrichment/Atlas residual regressions, Atlas T4/Kitty gates and the recorded legacy/interoperability items. None blocks the development merge; `RELEASE_GO` remains false.
 
-## Latest verification
+## Validation and CI
 
-- Targeted KR-25/26/28/29 suites: exit 0.
-- KR-27 registry/ConnectionManager tests: exit 0.
-- K20.1: `R1732PinLabTest` + `R1732HomeMembershipLabTest` exit 0 (real lab).
-- K20.2: `R1732PinLabTest` + `R1732HomeMembershipLabTest` exit 0 (real lab).
-- Master CI `47989359874` on `a741d974`: all nine jobs success. Earlier code-head CI `47986526020` on `50187816` was also 9/9.
-- APK 990 built from `50187816`: Normal, F-Droid, ZimaOS CA and frozen-lab CA; all share signer `ffc9339e…`, versionCode 990, package `org.michimusic.mobile.debug`; Normal/F-Droid contain no lab CA. Hashes in `docs/interop/ms-ph10-mobile/APK_DELIVERY.md`.
-
-## External dependencies
-
-Micro Server frozen `3511ecbd…`; K20.1 `9e9ca6a1…`; K20.2 `3ae87ea4…`; physical ZimaOS `9e9ca6a1…` read-only; Michi Link contract `c21692c8…` / `v1+r1.7.2+ml006-locked`.
-
-Residual external: D-002 physical Home request evidence, C05/KR-03 ambiguous PIN reconciliation (BLOCKED_CONTRACT), SB-01, physical H20. H20 remains NO-GO without hardware evidence.
-
-## Next executable action
-
-1. Commit the KR-29 test and this state/documentation update.
-2. Verify the final master CI on the exact pushed tip; fix any failure.
-3. Complete KR-31 reproducible lab runner and KR-32 WBS/docs.
-4. Run the post-merge/second adversarial audit and full regressions.
-5. Build the canonical APK after the substantial MS-PH10.5 set, preserve 945/952/967/976.
-6. Physical H20 remains NO-GO.
+- Joint-tree validation executed through the mandatory `gradle-run` lifecycle: pending recording in `MASTER_BUNKER_EVIDENCE.md`.
+- Exact-HEAD CI for the final pushed `master`: pending verification and recording.

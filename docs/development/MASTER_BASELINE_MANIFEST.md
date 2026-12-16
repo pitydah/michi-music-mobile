@@ -1,6 +1,8 @@
-# Master Baseline Manifest — Master Bunker 01
+# Master Baseline Manifest — Master Bunker 01 (historical)
 
 Captured 2026-12-08 immediately after PR #36 integration and UI8 docs recovery. Hashes are SHA-256 of the working files at this baseline; MS-PH10.5 corrections will supersede them and must be recorded in the evidence file.
+
+> **Superseded historical snapshot (2026-12-16).** This manifest records the MB-01 baseline only. Mega Wave was subsequently integrated into `master` (`394ba4d4`), and SCI-R3/ARTFIX3/Atlas converged at `fdb7fb11` and the following MASTER ONLY commits. The “Excluded” section below is historical and no longer describes current `master`.
 
 ## Repository identity
 

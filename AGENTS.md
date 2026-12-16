@@ -112,12 +112,25 @@ export JAVA_HOME=/path/to/jdk-21
 
 ---
 
-## Master Bunker policy (effective 2026-12-08)
+## MASTER DEVELOPMENT BUNKER — MASTER ONLY (effective 2026-12-16)
 
-`master` is the canonical development branch. Ordinary development, commits, pushes and CI happen directly on `master` after the applicable tests pass. Do not create development branches or one-off PRs without an exceptional technical need or explicit owner instruction. Do not ask routine confirmation for repository work, commits, pushes or CI fixes.
+`master` is the only canonical and active development branch. This mandate supersedes any earlier instruction requiring independent branches, integration worktrees, open pull requests, or waiting for additional authorization to merge. **Merge to `master` and normal push to `origin/master` are expressly authorized.** No sprint worktree or branch exception remains.
 
-**Scope of this policy:** it governs ordinary `master` development only. The SCI-R3 worktree runs on `fix/sci-r1-unified-playback-authority` (PR #37) and must not touch `master`, create another branch/PR, force-push or publish a release. In that worktree a normal push to that exact branch, and a local commit of the sprint's own files, are authorized by the SCI-R3 mandate without repeated confirmation; they are still never allowed against `master`. This resolves the conflict with the global rule that forbids unauthorized pushes: the authorization is the SCI-R3 mandate and it is limited to this branch.
+Reglas permanentes:
+
+1. Todo nuevo desarrollo se realiza directamente en `master`.
+2. Todas las correcciones se realizan directamente en `master`.
+3. Todas las deudas técnicas se resuelven directamente en `master`.
+4. No crear nuevas ramas de desarrollo.
+5. No crear worktrees paralelos de integración.
+6. No crear pull requests como mecanismo habitual de desarrollo.
+7. Realizar commits incrementales y recuperables.
+8. Publicar mediante push normal a `origin/master`.
+9. Ejecutar y comprobar CI.
+10. Corregir regresiones directamente en `master`.
+
+Estas reglas permanecen vigentes hasta que el propietario del proyecto indique expresamente lo contrario. No establecer mecanismos burocráticos, certificaciones adicionales ni supervisores artificiales que dificulten el desarrollo cotidiano. La deuda técnica consolidada vive en `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md`.
 
 The full policy is `docs/development/MASTER_BUNKER_POLICY.md`; state is `docs/development/MASTER_BUNKER_STATE.md`; branch decisions are in `BRANCH_CONSOLIDATION_MATRIX.md`; baseline hashes are in `MASTER_BASELINE_MANIFEST.md`; evidence is in `MASTER_BUNKER_EVIDENCE.md`.
 
-Mandatory properties: never force-push, rewrite published history, reset `master` destructively, publish secrets, disable protections, delete historical branches, or bypass CI gates. `master` is integration, not physical/production certification. Mega Wave (`feat/mega-wave-integration` at `50e046ac`, `feat/mega-wave-r28.18-baseline` at `fa1497f4`, PR #35) is **owner-authorized for integration into `master` as of 2026-12-08**; integrate it, verify full preservation, and retire its two branches only after that verification. Preserve the protected workstreams listed in the policy. Every cycle ends `IMPLEMENT → LOCAL TEST → COMMIT → PUSH → CI → VERIFY`; a failed CI is fixed, never declared done.
+Mandatory properties: never force-push, rewrite published history, reset `master` destructively, publish secrets, disable protections, delete historical branches, create releases/APK distribution artifacts, or bypass CI gates. `master` is integration, not physical/production certification. Preserve the protected workstreams (Metadata Editor, Michi Intelligence, Genre Fix, Michi Link, AirCat, Michi Control, Michi Hub, bibliotecas/playlists, motor de reproducción, UI9/Mega Wave, Settings/Aero e interoperabilidad con Michi Micro Server). Retire sprint branches/worktrees only after proving their content is preserved in `master`; never perform general cleanup of historical branches. Every cycle ends `IMPLEMENT → LOCAL TEST → COMMIT → PUSH → CI → VERIFY`; a failed CI is fixed, never declared done.
