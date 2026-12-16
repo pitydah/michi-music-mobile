@@ -74,6 +74,7 @@ internal fun GenreDetailHeader(
     modifier: Modifier = Modifier,
     playbackIdentity: Any = genre.id,
     playbackEnabled: Boolean = genre.tracks.isNotEmpty(),
+    onOpenAtlas: (() -> Unit)? = null,
 ) {
     val fontScale: Float = LocalConfiguration.current.fontScale
     val largeText: Boolean = fontScale >= 1.5f
@@ -212,7 +213,12 @@ internal fun GenreDetailHeader(
                 tint = PureWhite,
                 minTargetSize = MichiSpacing.minTouchTarget,
             )
-            Text("Géneros", style = MichiTypography.microLabel, color = PureWhite)
+            Text("Géneros", style = MichiTypography.microLabel, color = PureWhite,
+                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (onOpenAtlas != null) {
+                AtlasBannerAction(genre, compact = fontScale >= 1.3f,
+                    gestureIdentity = playbackIdentity, onOpenAtlas = onOpenAtlas)
+            }
         }
 
         // Opaque lower band: the real title/count replace the baked artwork text.
@@ -273,7 +279,7 @@ internal fun GenreDetailHeader(
 
 /** The approved Mosaico crop is drawn as the upper-band image, never stretched. */
 @Composable
-private fun GenreHeaderMosaicArtwork(
+internal fun GenreHeaderMosaicArtwork(
     asset: MosaicArtworkAsset,
     onImageResult: ((Boolean) -> Unit)? = null,
 ) {

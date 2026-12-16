@@ -46,6 +46,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -125,11 +126,12 @@ fun GenreLibraryPanel(
     onArtworkLoad: ((GenreViewMode, String, Boolean) -> Unit)? = null,
     onTrackArtworkLoad: ((String, Boolean) -> Unit)? = null,
 ) {
-    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedId by key(scopeKey, scopeGeneration) { rememberSaveable { mutableStateOf<String?>(null) } }
+    var atlasOpenForId by key(scopeKey, scopeGeneration) { rememberSaveable { mutableStateOf<String?>(null) } }
     // Explicit origin of the open detail. It is captured when a card is opened,
     // so the header can never infer Editorial/Mosaico from a filename or from a
     // later mode selection.
-    var detailMode by rememberSaveable { mutableStateOf<GenreViewMode?>(null) }
+    var detailMode by key(scopeKey, scopeGeneration) { rememberSaveable { mutableStateOf<GenreViewMode?>(null) } }
     // Save across detail navigation; state inside the overview branch would reset.
     var viewMode by rememberSaveable { mutableStateOf(GenreViewMode.FEATURED) }
     // Explicit user action only; nothing is built while the panel is idle.
@@ -153,23 +155,31 @@ fun GenreLibraryPanel(
     // Both views retain their independent positions when switching modes or opening details.
     val featuredGridState = rememberLazyGridState()
     val editorialListState = rememberLazyListState()
+    val detailListState = key(scopeKey, scopeGeneration, selectedId) { rememberLazyListState() }
     val openGenre: (String) -> Unit = { id ->
         detailMode = viewMode
+        atlasOpenForId = null
         selectedId = id
     }
     val selected = genres.singleOrNull { it.id == selectedId }
     // A deleted/retagged genre must never reopen from a stale saved ID.
-    LaunchedEffect(selectedId, genres) {
+    LaunchedEffect(selectedId, genres, atlasOpenForId) {
         if (selectedId != null && selected == null) {
             actionsTrack = null
             selectedId = null
             detailMode = null
+            atlasOpenForId = null
+        } else if (atlasOpenForId != null && (atlasOpenForId != selectedId ||
+                selected?.let(::atlasGenreIsEligible) != true)) {
+            atlasOpenForId = null
         }
     }
     BackHandler(enabled = selected != null && actionsTrack == null) {
-        actionsTrack = null
-        selectedId = null
-        detailMode = null
+        if (atlasOpenForId != null) atlasOpenForId = null else {
+            actionsTrack = null
+            selectedId = null
+            detailMode = null
+        }
     }
 
     // MI-26 2.5: aggregated, on-demand receipt over the already-loaded index and
@@ -309,15 +319,50 @@ fun GenreLibraryPanel(
         val lease = actionsTrack
         if (lease != null && (lease.identity.first !== menuRevision || menuRevision.row(lease.identity.second) == null) && ui9MenuCanClaim(actionsTrack, lease)) actionsTrack = null
     }
-    fun current() = selectedId == selected.id && currentRevision.value.canDispatch(revision)
+    fun routeCurrent() = selectedId == selected.id && currentRevision.value.canDispatch(revision)
+    fun current() = routeCurrent() && atlasOpenForId == null
     fun play(index: Int, shuffle: Boolean = false) {
         if (!current() || index !in revision.rows.indices) return
         currentOnPlay.value(if (shuffle) revision.rows.shuffled() else revision.rows, index)
     }
     val largeText = LocalConfiguration.current.fontScale >= 1.3f
     val originMode = detailMode ?: viewMode
+    val latestPermission = androidx.compose.runtime.rememberUpdatedState(canPlayLocally)
+    val atlasScope = "$scopeKey|$scopeGeneration"
+    if (atlasOpenForId == selected.id && atlasGenreIsEligible(selected)) {
+        // Atlas is a contextual route, not a second playback owner. The UI9
+        // revision guards the host; Atlas validates its own multi-genre snapshot.
+        val visit = remember { Any() }
+        var visitAlive by remember { mutableStateOf(true) }
+        DisposableEffect(visit) { onDispose { visitAlive = false } }
+        fun atlasCurrent() = visitAlive && routeCurrent() && atlasOpenForId == selected.id
+        MichiAtlasGenreScreen(
+            genre = selected, viewMode = originMode,
+            poster = editorialPosterForTitle(selected.title, posterCatalog.entriesOrEmpty()),
+            mosaic = mosaicArtworkForGenre(selected.id, mosaicCatalog.entriesOrEmpty()),
+            scopedGenres = genres, playableTrackIds = playableTrackIds,
+            globallyBlockedTrackIds = globallyBlockedTrackIds,
+            editorialAssets = posterCatalog.entriesOrEmpty(), mosaicAssets = mosaicCatalog.entriesOrEmpty(),
+            scopeIdentity = atlasScope,
+            onBack = { if (atlasCurrent()) atlasOpenForId = null },
+            onPlay = { tracks, index ->
+                if (atlasCurrent() && latestPermission.value() && index in tracks.indices) {
+                    currentOnPlay.value(tracks, index)
+                }
+            },
+            canPlayLocally = { atlasCurrent() && latestPermission.value() },
+            onOpenLibraryGenre = { destinationId ->
+                if (atlasCurrent() && atlasScopedGenre(destinationId, genres) != null) {
+                    atlasOpenForId = null
+                    selectedId = destinationId
+                }
+            },
+        )
+        return
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("genre_detail"),
+        state = detailListState,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -340,6 +385,12 @@ fun GenreLibraryPanel(
                 onShuffle = { play(0, shuffle = true) },
                 playbackIdentity = revision,
                 playbackEnabled = playableTracks.isNotEmpty(),
+                onOpenAtlas = if (atlasGenreIsEligible(selected)) ({
+                    if (current()) {
+                        actionsTrack = null
+                        atlasOpenForId = selected.id
+                    }
+                }) else null,
             )
             if (playableTracks.isEmpty()) {
                 Text("No hay pistas reproducibles", style = MichiTypography.microLabel,

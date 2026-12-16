@@ -1,0 +1,40 @@
+{
+  "revision": 1,
+  "records": [
+    {
+      "genreId": "ska",
+      "revision": "k30-candidate-r1",
+      "overview": "El ska forma parte de la historia de la música popular jamaicana anterior al reggae. La evolución descrita en la documentación de la UNESCO incluye una etapa intermedia de rocksteady y aportes de otras tradiciones musicales.",
+      "source": {
+        "title": "UNESCO — Decision 13.COM 10.B.18 (2018)",
+        "url": "https://ich.unesco.org/en/decisions/13.COM/10.B.18"
+      },
+      "reviews": [
+        {
+          "approvalId": "k30-ska-overview-r1",
+          "licenseRef": "k30-ska-original-paraphrase-review"
+        },
+        {
+          "approvalId": "k30-ska-reggae-r1",
+          "licenseRef": "k30-ska-relation-review"
+        }
+      ],
+      "milestones": [],
+      "scenes": [],
+      "relations": [
+        {
+          "toGenreId": "reggae",
+          "kind": "INFLUENCES",
+          "targetDisplayName": "Reggae",
+          "explanation": "El ska es un antecedente del reggae a través de una evolución musical que incluye el rocksteady; no se trata de una filiación directa y exclusiva.",
+          "sources": [
+            {
+              "title": "UNESCO — Decision 13.COM 10.B.18 (2018)",
+              "url": "https://ich.unesco.org/en/decisions/13.COM/10.B.18"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
