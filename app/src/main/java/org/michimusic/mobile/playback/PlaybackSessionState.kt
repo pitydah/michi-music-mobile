@@ -105,4 +105,6 @@ data class PlaybackSessionState(
     val rtpMetrics: RtpMetrics? = null,
     val lastRemoteCommand: RemoteCommandRecord? = null,
     val ui9QueueRevision: org.michimusic.link.dto.UI9QueueRevision? = null,
+    /** MPX-01: correlated result of the last admitted local command, cleared by the owner. */
+    val ui9LocalTransportOutcome: UI9LocalTransportOutcome? = null,
 )

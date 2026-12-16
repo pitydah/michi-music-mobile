@@ -18,7 +18,11 @@ internal object AeroArtworkPaletteLoader {
     private val cache = LruCache<String, AeroPaletteCacheEntry>(64)
 
     /** Borrow Coil's already-decoded image; never recycle the caller's bitmap. */
-    suspend fun resolveVisibleBitmap(bitmap: Bitmap): AeroDynamicPalette? = withContext(Dispatchers.Default) {
+    suspend fun resolveVisibleBitmap(bitmap: Bitmap): AeroDynamicPalette? =
+        resolveVisibleBitmapSample(bitmap)?.palette
+
+    /** Opt-in MPX receipt sampling: returns palette plus opaque-pixel evidence from one pass. */
+    suspend fun resolveVisibleBitmapSample(bitmap: Bitmap): AeroDynamicPaletteSample? = withContext(Dispatchers.Default) {
         if (bitmap.isRecycled || !aeroPaletteBitmapWithinBudget(bitmap.width, bitmap.height)) return@withContext null
         var ownedCopy: Bitmap? = null
         try {
@@ -38,7 +42,7 @@ internal object AeroArtworkPaletteLoader {
         }
     }
 
-    private fun sample(bitmap: Bitmap): AeroDynamicPalette {
+    private fun sample(bitmap: Bitmap): AeroDynamicPaletteSample {
         val columns = 20
         val rows = 20
         val pixels = IntArray(columns * rows) { index ->
@@ -46,7 +50,7 @@ internal object AeroArtworkPaletteLoader {
             val y = ((index / columns) * bitmap.height.toLong() / rows).toInt().coerceIn(0, bitmap.height - 1)
             bitmap.getPixel(x, y)
         }
-        return aeroDynamicPaletteFromPixels(pixels)
+        return aeroDynamicPaletteSampleFromPixels(pixels)
     }
 
     suspend fun resolve(context: Context, coverId: String?, mediaUri: String?): AeroDynamicPalette =
@@ -73,7 +77,7 @@ internal object AeroArtworkPaletteLoader {
             val (result, decodedArtwork) = if (bitmap == null) {
                 AeroDefaultDynamicPalette to false
             } else try {
-                sample(bitmap) to true
+                sample(bitmap).palette to true
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: RuntimeException) {

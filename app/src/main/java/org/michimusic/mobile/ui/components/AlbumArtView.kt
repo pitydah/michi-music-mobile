@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -168,11 +169,15 @@ fun AlbumArtView(
     borderWidth: Dp = 0.dp,
     borderColor: Color = GlassBorderLow,
     fallbackMediaUri: String? = null,
+    contentDescription: String? = "Carátula del álbum",
     // Optional read-only load receipt for Android UI evidence/tests.
     // Only the Now Playing transition opts in. Never start another image request.
     captureDecodedArtwork: Boolean = false,
     paletteBitmap: androidx.compose.runtime.MutableState<Bitmap?>? = null,
     onImageResult: ((Boolean) -> Unit)? = null,
+    // MPX-01 opt-in receipt: reuses this same Coil/embedded request, never starts another.
+    mpxReceiptGate: MpxArtworkReceiptGate? = null,
+    onMpxArtworkReceipt: ((MpxArtworkReceipt) -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(cornerRadius)
     val raw = imageModel?.toString()?.trim().orEmpty()
@@ -182,9 +187,25 @@ fun AlbumArtView(
         raw.toLongOrNull()?.let { it > 0 } == true -> "content://media/external/audio/albumart/$raw"
         else -> imageModel
     }
-    var coverFailed by remember(coverModel, fallbackMediaUri) { mutableStateOf(false) }
+    // A principal failure survives fallback changes; a fallback change must not retry it.
+    var coverFailed by remember(coverModel) { mutableStateOf(false) }
     val context = LocalContext.current.applicationContext
     val currentOnImageResult by rememberUpdatedState(onImageResult)
+    val receiptGate = mpxReceiptGate
+    val receiptCallback = onMpxArtworkReceipt
+    val principalActive = coverModel != null && !coverFailed
+    val branchOwner = remember(
+        if (principalActive) MpxArtworkBranch.PRINCIPAL else MpxArtworkBranch.EMBEDDED,
+        if (principalActive) coverModel else fallbackMediaUri,
+    ) {
+        if (receiptCallback != null) receiptGate?.begin() ?: Any() else Any()
+    }
+    fun emitReceipt(owner: Any, branch: MpxArtworkBranch, kind: MpxArtworkResultKind, bitmap: Bitmap?) {
+        if (receiptCallback == null) return
+        if (receiptGate != null && !receiptGate.isCurrent(owner)) return
+        if (receiptGate == null && owner !== branchOwner) return
+        receiptCallback(MpxArtworkReceipt(owner, branch, kind, bitmap))
+    }
     val decodedArtwork = if (captureDecodedArtwork) remember(coverModel, fallbackMediaUri) {
         mutableStateOf<Bitmap?>(null)
     } else null
@@ -193,11 +214,19 @@ fun AlbumArtView(
     val embedded = key(coverModel, fallbackMediaUri, coverFailed) {
         produceState<Bitmap?>(initialValue = null, key1 = fallbackMediaUri) {
             if ((coverModel == null || coverFailed) && !fallbackMediaUri.isNullOrBlank()) {
-                value = withContext(Dispatchers.IO) { EmbeddedCoverCache.load(context, fallbackMediaUri) }
+                val loaded = withContext(Dispatchers.IO) { EmbeddedCoverCache.load(context, fallbackMediaUri) }
+                value = loaded
                 kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.let { if (!it.isActive) return@produceState }
-                if (value != null) currentOnImageResult?.invoke(true)
+                emitReceipt(branchOwner, MpxArtworkBranch.EMBEDDED,
+                    if (loaded != null) MpxArtworkResultKind.SUCCESS else MpxArtworkResultKind.UNUSABLE, loaded)
+                if (loaded != null) currentOnImageResult?.invoke(true)
             }
         }.value
+    }
+    if (receiptCallback != null && coverModel == null && fallbackMediaUri.isNullOrBlank()) {
+        LaunchedEffect(branchOwner) {
+            emitReceipt(branchOwner, MpxArtworkBranch.EMBEDDED, MpxArtworkResultKind.ABSENT, null)
+        }
     }
     // Re-publish a retained layer if A->B->A occurs before Crossfade disposes A.
     // An outgoing layer has no receiver; a retired effect can only touch its old receiver.
@@ -214,20 +243,24 @@ fun AlbumArtView(
             .background(SurfaceObsidian)
             .border(borderWidth, borderColor, shape),
     ) {
-        // A changed model must not keep the previous painter while the next
-        // decode is in flight (rapid track changes in the action sheet/rows).
-        key(coverModel, fallbackMediaUri) {
+        // A changed principal model must not keep the previous painter while the next
+        // decode is in flight. Fallback changes keep the live principal request intact.
+        key(coverModel, coverFailed) {
             if (coverModel != null && !coverFailed) {
                 AsyncImage(
                     model = coverModel,
-                    contentDescription = "Carátula del álbum",
+                    contentDescription = contentDescription,
                     contentScale = ContentScale.Crop,
                     onSuccess = { success ->
-                        decodedArtwork?.value = (success.result.image as? coil3.BitmapImage)?.bitmap
+                        val bitmap = (success.result.image as? coil3.BitmapImage)?.bitmap
+                        decodedArtwork?.value = bitmap
+                        emitReceipt(branchOwner, MpxArtworkBranch.PRINCIPAL,
+                            if (bitmap != null) MpxArtworkResultKind.SUCCESS else MpxArtworkResultKind.UNUSABLE, bitmap)
                         currentOnImageResult?.invoke(true)
                     },
                     onError = {
                         decodedArtwork?.value = null
+                        emitReceipt(branchOwner, MpxArtworkBranch.PRINCIPAL, MpxArtworkResultKind.ERROR, null)
                         coverFailed = true
                         currentOnImageResult?.invoke(false)
                     },
@@ -236,12 +269,12 @@ fun AlbumArtView(
             } else if (embedded != null) {
                 Image(
                     bitmap = embedded!!.asImageBitmap(),
-                    contentDescription = "Carátula del álbum",
+                    contentDescription = contentDescription,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
             } else {
-                MissingAlbumArtwork()
+                MissingAlbumArtwork(contentDescription = contentDescription)
             }
         }
     }
@@ -249,10 +282,11 @@ fun AlbumArtView(
 
 /** A neutral placeholder, unmistakably not a real album cover. */
 @Composable
-private fun MissingAlbumArtwork(modifier: Modifier = Modifier) {
+private fun MissingAlbumArtwork(modifier: Modifier = Modifier, contentDescription: String? = "Carátula no disponible") {
+    val fallbackDescription = if (contentDescription != null) "Carátula no disponible" else null
     Canvas(
         modifier = modifier.fillMaxSize()
-            .semantics { contentDescription = "Carátula no disponible" }
+            .semantics { if (fallbackDescription != null) this.contentDescription = fallbackDescription }
             .testTag("album_artwork_unavailable"),
     ) {
         drawRect(brush = Brush.verticalGradient(

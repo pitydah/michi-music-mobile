@@ -22,6 +22,8 @@ data class ActivePlaybackPresentation(
     val occurrenceId: String? = null,
     val transportAuthorityReady: Boolean = true,
     val transportNotice: String? = null,
+    /** MPX-01 typed operational state; priority is visual only, never authorization. */
+    val operationalState: UI9OperationalState = UI9OperationalState(),
 ) {
     val hasActiveTrack: Boolean get() = currentTrack != null
     val canControlTransport: Boolean get() = hasActiveTrack && transportAuthorityReady &&
@@ -37,6 +39,7 @@ fun resolvePlaybackPresentation(
     sessionState: PlaybackSessionState,
     localState: PlayerState?,
     selectionPending: Boolean = false,
+    sessionEpoch: Long? = null,
 ): ActivePlaybackPresentation {
     val activeEp = sessionState.activeEndpoint
     val isStream = sessionState.isRemoteActive && !activeEp.isLocal &&
@@ -48,6 +51,9 @@ fun resolvePlaybackPresentation(
     val handoffPending = sessionState.handoffState == HandoffState.REMOTE_PREPARING ||
         sessionState.handoffState == HandoffState.REMOTE_READY
     if (remoteHost) {
+        val authorityReady = !activeEp.isLocal &&
+            (activeEp.type in setOf(EndpointType.SERVER, EndpointType.DESKTOP_PLAYER) ||
+                activeEp.capabilities.contains("REMOTE_CONTROL"))
         return ActivePlaybackPresentation(
             currentTrack = sessionState.currentTrack,
             isPlaying = sessionState.isPlaying && sessionState.currentTrack != null,
@@ -64,9 +70,21 @@ fun resolvePlaybackPresentation(
             statusMessage = sessionState.statusMessage ?: "Controlando ${activeEp.name}",
             transportNotice = ui9TransportNotice(false, handoffPending, false, commandPending, sessionState.statusMessage),
             transportLoading = remotePending || handoffPending,
-            transportAuthorityReady = !activeEp.isLocal &&
-                (activeEp.type in setOf(EndpointType.SERVER, EndpointType.DESKTOP_PLAYER) ||
-                    activeEp.capabilities.contains("REMOTE_CONTROL")),
+            transportAuthorityReady = authorityReady,
+            operationalState = ui9ResolveOperationalState(
+                hasTrack = sessionState.currentTrack != null,
+                activeEndpoint = activeEp,
+                isRemoteActive = true,
+                handoffPending = handoffPending,
+                selectionPending = false,
+                commandPending = commandPending,
+                buffering = false,
+                localError = false,
+                transportAuthorityReady = authorityReady,
+                localOutcome = null,
+                lastRemoteCommand = sessionState.lastRemoteCommand,
+                currentEpoch = sessionEpoch,
+            ),
         )
     }
     // When an engine snapshot exists, even its empty queue, null track and 0:00
@@ -78,6 +96,9 @@ fun resolvePlaybackPresentation(
     val occurrence = entry?.takeIf { track != null && ui9ActionFileEvidence(it.track) == ui9ActionFileEvidence(track) }?.entryId
     val buffering = localState?.playbackStatus == PlaybackStatus.Buffering || localState?.playbackStatus == PlaybackStatus.Preparing
     val loading = selectionPending || remotePending || handoffPending || buffering
+    val localError = localState?.playbackStatus is PlaybackStatus.Error
+    val authorityReady = localState != null && (isStream || activeEp.isLocal)
+    val endpoint = if (isStream) activeEp else PlaybackEndpoint.LocalPhone
     return ActivePlaybackPresentation(
         currentTrack = track,
         isPlaying = track != null && (localState?.isPlaying ?: sessionState.isPlaying),
@@ -87,7 +108,7 @@ fun resolvePlaybackPresentation(
         queueIndex = index,
         repeatMode = localState?.repeatMode ?: sessionState.repeatMode,
         shuffleMode = localState?.let { if (it.shuffleMode) 1 else 0 } ?: sessionState.shuffleMode,
-        endpoint = if (isStream) activeEp else PlaybackEndpoint.LocalPhone,
+        endpoint = endpoint,
         isRemoteActive = isStream,
         isStreamReceiver = isStream,
         endpointDescription = if (isStream) activeEp.name else "Este teléfono",
@@ -97,6 +118,20 @@ fun resolvePlaybackPresentation(
             "Transmitiendo a ${activeEp.name} (altavoz local silenciado)" else null,
         transportLoading = loading,
         occurrenceId = occurrence,
-        transportAuthorityReady = localState != null && (isStream || activeEp.isLocal),
+        transportAuthorityReady = authorityReady,
+        operationalState = ui9ResolveOperationalState(
+            hasTrack = track != null,
+            activeEndpoint = endpoint,
+            isRemoteActive = isStream,
+            handoffPending = handoffPending,
+            selectionPending = selectionPending,
+            commandPending = commandPending,
+            buffering = buffering,
+            localError = localError,
+            transportAuthorityReady = authorityReady,
+            localOutcome = sessionState.ui9LocalTransportOutcome,
+            lastRemoteCommand = sessionState.lastRemoteCommand,
+            currentEpoch = sessionEpoch,
+        ),
     )
 }

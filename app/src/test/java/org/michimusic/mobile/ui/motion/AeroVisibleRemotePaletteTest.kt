@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -75,4 +76,21 @@ class AeroVisibleRemotePaletteTest {
         assertFalse(aeroShouldLoadDynamicPalette(true, false, true, "content://cover", null))
         assertFalse(aeroShouldLoadDynamicPalette(true, false, false, "https://x/cover", null))
     }
+
+    @Test fun visibleBitmapSampleReportsOpaqueEvidenceWithoutResampling() = runBlocking {
+        val image = bitmap(20, 20)
+        for (y in 0 until 20) for (x in 0 until 20) image.setPixel(x, y, 0xFF5A2040.toInt())
+        val sample = AeroArtworkPaletteLoader.resolveVisibleBitmapSample(image)
+        assertNotNull(sample)
+        assertEquals(400, sample!!.opaqueCount)
+        assertEquals(AeroArtworkPaletteLoader.resolveVisibleBitmap(image), sample.palette)
+        val transparent = bitmap(20, 20)
+        val empty = AeroArtworkPaletteLoader.resolveVisibleBitmapSample(transparent)
+        assertNotNull(empty)
+        assertEquals(0, empty!!.opaqueCount)
+        assertEquals(AeroDefaultDynamicPalette, empty.palette)
+        assertFalse(image.isRecycled)
+        assertFalse(transparent.isRecycled)
+    }
+
 }

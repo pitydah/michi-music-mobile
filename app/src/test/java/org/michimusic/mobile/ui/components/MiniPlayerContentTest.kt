@@ -6,26 +6,42 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import kotlin.math.ceil
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,8 +49,10 @@ import org.michimusic.core.models.Track
 import org.michimusic.mobile.playback.ActivePlaybackPresentation
 import org.michimusic.mobile.playback.PlaybackEndpoint
 import org.michimusic.mobile.ui.theme.MichiTheme
+import org.michimusic.mobile.ui.theme.VisualPreferences
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The mini player used to resolve Koin, both playback authorities and the
@@ -43,6 +61,7 @@ import org.robolectric.annotation.Config
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = android.app.Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MiniPlayerContentTest {
     @get:Rule val compose = createComposeRule()
 
@@ -78,7 +97,7 @@ class MiniPlayerContentTest {
     fun `content renders the track, the endpoint and one accessible opening target`() {
         compose.setContent {
             MichiTheme {
-                MiniPlayerContent(presentation = presentation())
+                MiniPlayerContent(presentation = presentation(), onClick = {})
             }
         }
 
@@ -86,7 +105,7 @@ class MiniPlayerContentTest {
         compose.onNodeWithText("Baby, Come to Me").assertIsDisplayed()
         compose.onNodeWithText("Patti Austin").assertIsDisplayed()
         compose.onNodeWithText("Este teléfono").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Abrir reproductor: Baby, Come to Me, Patti Austin")
+        compose.onNodeWithContentDescription("Abrir reproductor: Baby, Come to Me, Patti Austin, Este teléfono")
             .assertIsDisplayed()
     }
 
@@ -107,7 +126,7 @@ class MiniPlayerContentTest {
             }
         }
 
-        compose.onNodeWithContentDescription("Abrir reproductor: Baby, Come to Me, Patti Austin").performClick()
+        compose.onNodeWithContentDescription("Abrir reproductor: Baby, Come to Me, Patti Austin, Este teléfono").performClick()
         assertEquals(listOf("open"), opened)
         assertEquals(emptyList<String>(), played)
 
@@ -122,7 +141,7 @@ class MiniPlayerContentTest {
     fun `play pause describes the action it will perform`() {
         compose.setContent {
             MichiTheme {
-                MiniPlayerContent(presentation = presentation(playing = true))
+                MiniPlayerContent(presentation = presentation(playing = true), onClick = {})
             }
         }
         compose.onNodeWithTag("mini_player_play_pause").assertContentDescriptionEquals("Pausar")
@@ -132,7 +151,7 @@ class MiniPlayerContentTest {
     fun `paused playback advertises play`() {
         compose.setContent {
             MichiTheme {
-                MiniPlayerContent(presentation = presentation(playing = false))
+                MiniPlayerContent(presentation = presentation(playing = false), onClick = {})
             }
         }
         compose.onNodeWithTag("mini_player_play_pause").assertContentDescriptionEquals("Reproducir")
@@ -142,7 +161,7 @@ class MiniPlayerContentTest {
     fun `nothing is rendered without a track`() {
         compose.setContent {
             MichiTheme {
-                MiniPlayerContent(presentation = presentation(current = null))
+                MiniPlayerContent(presentation = presentation(current = null), onClick = {})
             }
         }
         compose.onNodeWithTag("mini_player_bar").assertDoesNotExist()
@@ -152,7 +171,7 @@ class MiniPlayerContentTest {
     fun `nothing is rendered when hidden`() {
         compose.setContent {
             MichiTheme {
-                MiniPlayerContent(presentation = presentation(), visible = false)
+                MiniPlayerContent(presentation = presentation(), visible = false, onClick = {})
             }
         }
         compose.onNodeWithTag("mini_player_bar").assertDoesNotExist()
@@ -166,7 +185,7 @@ class MiniPlayerContentTest {
         compose.setContent {
             MichiTheme {
                 Box(Modifier.width(280.dp)) {
-                    MiniPlayerContent(presentation = presentation(current = longTrack))
+                    MiniPlayerContent(presentation = presentation(current = longTrack), onClick = {})
                 }
             }
         }
@@ -182,7 +201,7 @@ class MiniPlayerContentTest {
             CompositionLocalProvider(LocalDensity provides Density(density = 1f, fontScale = 2f)) {
                 MichiTheme {
                     Box(Modifier.width(320.dp)) {
-                        MiniPlayerContent(presentation = presentation())
+                        MiniPlayerContent(presentation = presentation(), onClick = {})
                     }
                 }
             }
@@ -197,7 +216,7 @@ class MiniPlayerContentTest {
     fun `device changes without changing track keep every metadata slot`() {
         val state = mutableStateOf(presentation())
         compose.setContent {
-            MichiTheme { MiniPlayerContent(presentation = state.value) }
+            MichiTheme { MiniPlayerContent(presentation = state.value, onClick = {}) }
         }
 
         compose.runOnIdle {
@@ -221,7 +240,7 @@ class MiniPlayerContentTest {
     fun `stable track does not rebuild metadata slots for playback progress`() {
         val state = mutableStateOf(presentation())
         compose.setContent {
-            MichiTheme { MiniPlayerContent(presentation = state.value) }
+            MichiTheme { MiniPlayerContent(presentation = state.value, onClick = {}) }
         }
 
         compose.runOnIdle {
@@ -237,7 +256,7 @@ class MiniPlayerContentTest {
         val state = mutableStateOf(presentation().copy(transportLoading = true))
         var clicks = 0
         compose.setContent {
-            MichiTheme { MiniPlayerContent(state.value, onPlayPause = { clicks++ }, onNext = { clicks++ }) }
+            MichiTheme { MiniPlayerContent(state.value, onClick = {}, onPlayPause = { clicks++ }, onNext = { clicks++ }) }
         }
         compose.onNodeWithTag("mini_player_play_pause").assertIsNotEnabled()
         compose.onNodeWithTag("mini_player_next").assertIsNotEnabled().performTouchInput { click() }
@@ -287,7 +306,7 @@ class MiniPlayerContentTest {
                 Box(Modifier.size(width = 320.dp, height = 400.dp)) {
                     Column(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f).fillMaxWidth().testTag("ui9_weighted_content"))
-                        MiniPlayerContent(presentation = state.value)
+                        MiniPlayerContent(presentation = state.value, onClick = {})
                     }
                 }
             }
@@ -307,7 +326,7 @@ class MiniPlayerContentTest {
             CompositionLocalProvider(LocalDensity provides androidx.compose.ui.unit.Density(0.5f)) {
                 MichiTheme {
                     Box(Modifier.width(640.dp).testTag("ui9_expanded_mini_parent")) {
-                        MiniPlayerContent(presentation = presentation())
+                        MiniPlayerContent(presentation = presentation(), onClick = {})
                     }
                 }
             }
@@ -321,4 +340,330 @@ class MiniPlayerContentTest {
             org.junit.Assert.assertTrue(bounds.width >= 24f && bounds.height >= 24f)
         }
     }
+
+    @Test fun aeroSignatureGeometryMatchesNormativeCoordinatesAtW328() {
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                MichiTheme {
+                    Box(Modifier.requiredWidth(360.dp)) {
+                        MiniPlayerContent(presentation = presentation(position = 43_000, duration = 100_000), onClick = {})
+                    }
+                }
+            }
+        }
+        val bar = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
+        assertEquals(328f, bar.width, 1.5f)
+        assertEquals(66f, bar.height, 2f)
+        val occupancy = compose.onNodeWithTag("mini_player_occupancy").fetchSemanticsNode().boundsInRoot
+        assertEquals(74f, occupancy.height, 1.5f)
+        val open = compose.onNodeWithTag("mini_player_open").fetchSemanticsNode().boundsInRoot
+        assertEquals(12f, open.left - bar.left, 1.5f)
+        assertEquals(6f, open.top - bar.top, 1.5f)
+        assertEquals(202f, open.width, 1.5f)
+        assertEquals(52f, open.height, 1.5f)
+        val play = compose.onNodeWithTag("mini_player_play_pause").fetchSemanticsNode().boundsInRoot
+        val next = compose.onNodeWithTag("mini_player_next").fetchSemanticsNode().boundsInRoot
+        assertEquals(220f, play.left - bar.left, 1.5f)
+        assertEquals(8f, play.top - bar.top, 1.5f)
+        assertEquals(48f, play.width, 1.5f)
+        assertEquals(48f, play.height, 1.5f)
+        assertEquals(268f, next.left - bar.left, 1.5f)
+        assertEquals(48f, next.width, 1.5f)
+        val pulse = compose.onNodeWithTag("mini_player_pulse").fetchSemanticsNode().boundsInRoot
+        assertEquals(17f, pulse.left - bar.left, 1.5f)
+        assertEquals(294f, pulse.width, 1.5f)
+        assertEquals(58f, pulse.top - bar.top, 1.5f)
+        assertEquals(8f, pulse.height, 1.5f)
+        // Only opening, Play/Pause and Next are clickable actions.
+        assertEquals(3, compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size)
+        compose.onNodeWithTag("mini_player_open")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsActions.SetProgress))
+        compose.onNodeWithTag("mini_player_open").assertContentDescriptionContains("Este teléfono", substring = true)
+        compose.onNodeWithTag("mini_player_endpoint_status", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("mini_player_operational_status", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("mini_player_pulse").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.SetProgress))
+        compose.onNodeWithTag("mini_player_pulse")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
+                ProgressBarRangeInfo(0.43f, 0f..1f)))
+    }
+
+    @Test fun operationalStateNeverChangesHeightOrTargetBounds() {
+        val state = mutableStateOf(presentation())
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                MichiTheme { MiniPlayerContent(presentation = state.value, onClick = {}) }
+            }
+        }
+        val baseBar = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
+        val basePlay = compose.onNodeWithTag("mini_player_play_pause").fetchSemanticsNode().boundsInRoot
+        val baseOpen = compose.onNodeWithTag("mini_player_open").fetchSemanticsNode().boundsInRoot
+        val states = listOf(
+            presentation(duration = 0L),
+            presentation().copy(transportLoading = true),
+            presentation().copy(operationalState = org.michimusic.mobile.playback.UI9OperationalState(
+                org.michimusic.mobile.playback.UI9OperationalKind.COMMAND_UNKNOWN,
+                org.michimusic.mobile.playback.UI9OperationalGlyph.ALERT,
+                org.michimusic.mobile.playback.UI9TransportAction.NEXT)),
+            presentation().copy(operationalState = org.michimusic.mobile.playback.UI9OperationalState(
+                org.michimusic.mobile.playback.UI9OperationalKind.DISCONNECTED,
+                org.michimusic.mobile.playback.UI9OperationalGlyph.DISCONNECTED)),
+        )
+        for (next in states) {
+            compose.runOnIdle { state.value = next }
+            compose.waitForIdle()
+            val bar = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
+            val play = compose.onNodeWithTag("mini_player_play_pause").fetchSemanticsNode().boundsInRoot
+            val open = compose.onNodeWithTag("mini_player_open").fetchSemanticsNode().boundsInRoot
+            assertEquals(baseBar, bar)
+            assertEquals(basePlay, play)
+            assertEquals(baseOpen, open)
+            compose.onNodeWithTag("mini_player_pulse").fetchSemanticsNode()
+            compose.onNodeWithTag("mini_player_operational_status", useUnmergedTree = true).assertIsDisplayed()
+        }
+        // Alert has a reserved 12 dp glyph and explicit state description, no extra row.
+        compose.onNodeWithTag("mini_player_transport_notice", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("mini_player_open")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+                "Se perdió la conexión con el reproductor."))
+        compose.onNodeWithText("No se pudo confirmar el salto. Comprueba la reproducción.").assertDoesNotExist()
+    }
+
+    @Test fun unknownDurationUsesIndeterminateStaticSemanticsWithoutExtraHeight() {
+        val key = miniPlayerStableModel(presentation(duration = 0L)).identityKey
+        val sample = mutableStateOf(MpxTemporalSample(key, null, 0L, valid = false))
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                MichiTheme {
+                    Box(Modifier.requiredWidth(360.dp)) {
+                        MiniPlayerContent(
+                            presentation = presentation(duration = 0L),
+                            onClick = {},
+                            temporalSample = sample,
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot.let {
+            assertEquals(66f, it.height, 2f)
+        }
+        compose.onNodeWithTag("mini_player_pulse").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
+                ProgressBarRangeInfo.Indeterminate),
+        )
+        compose.onNodeWithTag("mini_player_pulse")
+            .assertContentDescriptionEquals("Duración no disponible")
+
+        val stale = mpxTemporalSample(key, 50L, 100L, stale = true)
+        compose.runOnIdle { sample.value = stale }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_pulse").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Última posición conocida"),
+        )
+        compose.onNodeWithTag("mini_player_open")
+            .assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.StateDescription))
+    }
+
+    @Test fun openingContactSurvivesTrackTransportAndLoadingChanges() {
+        val state = mutableStateOf(presentation())
+        var opens = 0
+        var transports = 0
+        compose.setContent {
+            MichiTheme {
+                MiniPlayerContent(
+                    presentation = state.value,
+                    onClick = { opens++ },
+                    onPlayPause = { transports++ },
+                    onNext = { transports++ },
+                )
+            }
+        }
+        compose.onNodeWithTag("mini_player_open").performTouchInput { down(center) }
+        compose.runOnIdle {
+            state.value = presentation(
+                current = track.copy(id = "track-2", title = "New Song", artist = "New Artist"),
+                playing = false,
+                position = 180_000,
+            ).copy(transportLoading = true)
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_open").performTouchInput { up() }
+        assertEquals(1, opens)
+        assertEquals(0, transports)
+    }
+
+    @Test fun transportContactIsCancelledByNewTargetOrPlayingState() {
+        val playingState = mutableStateOf(presentation())
+        val identity = mutableStateOf(Any())
+        var nexts = 0
+        compose.setContent {
+            MichiTheme {
+                MiniPlayerContent(
+                    presentation = playingState.value,
+                    onClick = {},
+                    onNext = { nexts++ },
+                    gestureIdentity = identity.value,
+                )
+            }
+        }
+        compose.onNodeWithTag("mini_player_next").performTouchInput { down(center) }
+        compose.runOnIdle {
+            identity.value = Any()
+            playingState.value = presentation(playing = false, position = 44_000)
+        }
+        compose.waitForIdle()
+        compose.onRoot().performTouchInput { up() }
+        assertEquals(0, nexts)
+    }
+
+    @Test fun gapAndPulseBandNeverOpenOrDispatchTransport() {
+        var opens = 0
+        var transports = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                MichiTheme {
+                    Box(Modifier.requiredWidth(360.dp)) {
+                        MiniPlayerContent(
+                            presentation = presentation(),
+                            onClick = { opens++ },
+                            onPlayPause = { transports++ },
+                            onNext = { transports++ },
+                        )
+                    }
+                }
+            }
+        }
+        val bar = compose.onNodeWithTag("mini_player_bar")
+        bar.performTouchInput { click(Offset(217f, 32f)) }
+        bar.performTouchInput { click(Offset(164f, 62f)) }
+        compose.waitForIdle()
+        assertEquals(0, opens)
+        assertEquals(0, transports)
+    }
+
+    @Test fun destinationLabelPreservesRealEndpointNameAndRoleGlyph() {
+        val endpoint = org.michimusic.mobile.playback.PlaybackEndpoint(
+            id = "receiver-2",
+            name = "Sala 50%",
+            type = org.michimusic.mobile.playback.EndpointType.STREAM_RECEIVER,
+            isLocal = false,
+            isConnected = true,
+        )
+        val blankArtist = track.copy(artist = "")
+        compose.setContent {
+            MichiTheme {
+                Box(Modifier.requiredWidth(360.dp)) {
+                    MiniPlayerContent(presentation = presentation(current = blankArtist, endpoint = endpoint), onClick = {})
+                }
+            }
+        }
+        compose.onNodeWithTag("mini_player_endpoint", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Sala 50%").assertIsDisplayed()
+        compose.onNodeWithText("Artista desconocido").assertIsDisplayed()
+        compose.onNodeWithTag("mini_player_open")
+            .assertContentDescriptionContains("Sala 50%", substring = true)
+        compose.onNodeWithTag("mini_player_endpoint_status", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+
+    @Test fun fractionalDensitiesPreserveCeil48dpTargets() {
+        val density = mutableStateOf(1f)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density.value)) {
+                MichiTheme {
+                    Box(Modifier.requiredWidth(360.dp)) {
+                        MiniPlayerContent(presentation = presentation(), onClick = {})
+                    }
+                }
+            }
+        }
+        for (d in listOf(1f, 1.5f, 2.3f, 2.625f, 3f)) {
+            compose.runOnIdle { density.value = d }
+            compose.waitForIdle()
+            val targetPx = ceil(48.0 * d).toFloat()
+            for (tag in listOf("mini_player_play_pause", "mini_player_next")) {
+                val bounds = compose.onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+                org.junit.Assert.assertTrue("d=$d tag=$tag bounds=$bounds target=$targetPx",
+                    bounds.width >= targetPx - 0.5f && bounds.height >= targetPx - 0.5f)
+            }
+            val open = compose.onNodeWithTag("mini_player_open").fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertTrue("d=$d open=$open target=$targetPx",
+                open.width >= targetPx - 0.5f && open.height >= targetPx - 0.5f)
+            val pulse = compose.onNodeWithTag("mini_player_pulse").fetchSemanticsNode().boundsInRoot
+            org.junit.Assert.assertTrue("d=$d pulse=$pulse", pulse.height >= 8f * d - 1f)
+        }
+    }
+
+
+    @Test fun rapidTrackAbAKeepsOneCardAndStableBounds() {
+        val a = presentation()
+        val b = presentation(current = track.copy(id = "track-b", title = "Track B", artist = "Artist B"))
+        val state = mutableStateOf(a)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                MichiTheme {
+                    Box(Modifier.requiredWidth(360.dp)) {
+                        MiniPlayerContent(presentation = state.value, onClick = {})
+                    }
+                }
+            }
+        }
+        val base = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
+        repeat(10) {
+            compose.runOnIdle { state.value = b }
+            compose.waitForIdle()
+            assertEquals(1, compose.onAllNodesWithText("Track B").fetchSemanticsNodes().size)
+            assertEquals(1, compose.onAllNodesWithTag("mini_player_open").fetchSemanticsNodes().size)
+            compose.runOnIdle { state.value = a }
+            compose.waitForIdle()
+            assertEquals(1, compose.onAllNodesWithText("Baby, Come to Me").fetchSemanticsNodes().size)
+            assertEquals(1, compose.onAllNodesWithTag("mini_player_open").fetchSemanticsNodes().size)
+        }
+        assertEquals(base, compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test fun rtlMirrorsOpeningAndTransportOrderWithoutChangingTemporalMeaning() {
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(1f),
+                LocalLayoutDirection provides LayoutDirection.Rtl,
+            ) {
+                MichiTheme {
+                    Box(Modifier.requiredWidth(360.dp)) {
+                        MiniPlayerContent(presentation = presentation(position = 43_000, duration = 100_000), onClick = {})
+                    }
+                }
+            }
+        }
+        val bar = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
+        val open = compose.onNodeWithTag("mini_player_open").fetchSemanticsNode().boundsInRoot
+        val play = compose.onNodeWithTag("mini_player_play_pause").fetchSemanticsNode().boundsInRoot
+        val next = compose.onNodeWithTag("mini_player_next").fetchSemanticsNode().boundsInRoot
+        assertTrue("RTL places transport before opening", open.left > play.right)
+        assertTrue("RTL keeps Play/Pause before Next in reading order", play.left >= next.right - 1f)
+        assertEquals(328f, bar.width, 2f)
+        compose.onNodeWithTag("mini_player_pulse").assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
+                ProgressBarRangeInfo(0.43f, 0f..1f)),
+        )
+    }
+
+    @Test fun reducedMotionAndHighContrastPreserveLayoutAndActions() {
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                MichiTheme(visualPreferences = VisualPreferences(reducedMotion = true, highContrast = true)) {
+                    Box(Modifier.requiredWidth(360.dp)) {
+                        MiniPlayerContent(presentation = presentation(), onClick = {})
+                    }
+                }
+            }
+        }
+        val bar = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
+        assertEquals(66f, bar.height, 2f)
+        assertEquals(3, compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size)
+        compose.onNodeWithTag("mini_player_pulse").assertIsDisplayed()
+        compose.onNodeWithTag("mini_player_operational_status", useUnmergedTree = true).assertIsDisplayed()
+    }
+
 }

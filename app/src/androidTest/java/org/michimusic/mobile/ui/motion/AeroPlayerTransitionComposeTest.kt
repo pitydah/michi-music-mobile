@@ -94,7 +94,7 @@ class AeroPlayerTransitionComposeTest {
 
         repeat(20) {
             rule.onNodeWithContentDescription(
-                "Abrir reproductor: Transition Track, Michi Artist",
+                "Abrir reproductor: Transition Track, Michi Artist, Este teléfono",
             ).performClick()
             waitForNode("transition_now_playing", expected = true)
             rule.onNodeWithTag(
@@ -128,6 +128,7 @@ class AeroPlayerTransitionComposeTest {
                     MiniPlayerContent(
                         presentation = presentation(currentTrack.value, playing.value),
                         visible = !nowPlaying.value,
+                        onClick = {},
                     )
                     if (nowPlaying.value) {
                         AeroTrackArtworkMotion(

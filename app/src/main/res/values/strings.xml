@@ -49,4 +49,29 @@
         <item quantity="one">%1$d pista procesada · total desconocido</item>
         <item quantity="other">%1$d pistas procesadas · total desconocido</item>
     </plurals>
+    <!-- MPX-01 MiniPlayer Aero Signature / Aero Pulse -->
+    <string name="mpx_open_description">Abrir reproductor: %1$s, %2$s, %3$s</string>
+    <string name="mpx_play">Reproducir</string>
+    <string name="mpx_pause">Pausar</string>
+    <string name="mpx_next">Siguiente canción</string>
+    <string name="mpx_local_phone">Este teléfono</string>
+    <string name="mpx_unknown_title">Título desconocido</string>
+    <string name="mpx_unknown_artist">Artista desconocido</string>
+    <string name="mpx_unknown_destination">Destino desconocido</string>
+    <string name="mpx_wait_handoff">Preparando destino de reproducción</string>
+    <string name="mpx_wait_selection">Preparando la canción seleccionada</string>
+    <string name="mpx_wait_command">Orden en curso</string>
+    <string name="mpx_wait_buffering">Preparando reproducción</string>
+    <string name="mpx_unverified_next">No se pudo confirmar el salto. Comprueba la reproducción.</string>
+    <string name="mpx_rejected_next">No se pudo cambiar de canción.</string>
+    <string name="mpx_unverified_toggle">No se pudo confirmar el cambio de reproducción.</string>
+    <string name="mpx_rejected_toggle">No se pudo cambiar el estado de reproducción.</string>
+    <string name="mpx_unverified_remote">No se pudo confirmar la orden en el reproductor.</string>
+    <string name="mpx_rejected_remote">El reproductor no pudo ejecutar la orden.</string>
+    <string name="mpx_disconnected">Se perdió la conexión con el reproductor.</string>
+    <string name="mpx_authority_unavailable">Control de reproducción no disponible.</string>
+    <string name="mpx_progress">Progreso de reproducción</string>
+    <string name="mpx_duration_unknown">Duración no disponible</string>
+    <string name="mpx_position_unknown">Posición no disponible</string>
+    <string name="mpx_progress_stale">Última posición conocida</string>
 </resources>

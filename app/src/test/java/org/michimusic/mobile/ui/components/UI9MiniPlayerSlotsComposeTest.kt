@@ -41,17 +41,19 @@ class UI9MiniPlayerSlotsComposeTest {
             }
         }
         val tags = listOf("open", "play", "next")
-        for (w in listOf(320, 240, 180, 80)) for (s in listOf(1f, 2f)) {
+        val cases = listOf(320 to 1f, 320 to 2f, 240 to 1f, 240 to 2f, 180 to 1f, 180 to 2f, 80 to 1f, 80 to 2f,
+            210 to 1f, 239 to 1f, 269 to 1f, 270 to 1f, 315 to 1f, 316 to 1f, 210 to 1.3f, 316 to 1.3f)
+        for ((w, s) in cases) {
             compose.runOnIdle { width.value = w.dp; scale.value = s }
             val bounds = tags.map { tag -> compose.onNodeWithTag(tag)
                 .assertWidthIsAtLeast(48.dp).assertHeightIsAtLeast(48.dp)
                 .fetchSemanticsNode().boundsInRoot }
             for (i in bounds.indices) for (j in i+1 until bounds.size) {
                 val a = bounds[i]; val b = bounds[j]
-                assertFalse(a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)
+                assertFalse("w=$w s=$s tags=${tags[i]}/${tags[j]}", a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)
             }
             tags.forEach { compose.onNodeWithTag(it).performClick() }
         }
-        assertEquals(List(8) { tags }.flatten(), calls)
+        assertEquals(List(cases.size) { tags }.flatten(), calls)
     }
 }

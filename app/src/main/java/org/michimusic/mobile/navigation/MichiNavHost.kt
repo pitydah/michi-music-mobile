@@ -8,8 +8,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.only
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,14 +21,30 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import android.view.ViewTreeObserver
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -33,8 +52,23 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import org.michimusic.mobile.ui.components.AeroSurface
 import org.michimusic.mobile.ui.components.BottomNavBar
-import org.michimusic.mobile.ui.components.MiniPlayerContent
+import org.michimusic.mobile.ui.components.DockLayout
+import org.michimusic.mobile.ui.components.aeroDockHeightDp
+import org.michimusic.mobile.ui.components.defaultNavTabs
+import org.michimusic.mobile.ui.components.dockLayoutForTabCount
+import org.michimusic.mobile.ui.components.mpxSurfaceWidthDp
+import org.michimusic.mobile.ui.components.ui9DockGeometry
+import org.michimusic.mobile.ui.components.ui9DockWindowWidth
+import org.michimusic.mobile.ui.components.ui9LiveStatusModifier
+import org.michimusic.mobile.playback.UI9VisualNoticeKind
+import org.michimusic.mobile.playback.UI9VisualNoticeEvent
+import org.michimusic.mobile.ui.theme.AeroFinish
+import org.michimusic.mobile.ui.theme.AeroSurfaceRole
+import org.michimusic.mobile.ui.theme.MichiShapes
+import org.michimusic.mobile.ui.theme.MichiTypography
+import org.michimusic.mobile.ui.theme.PureWhite
 import org.michimusic.mobile.ui.motion.LocalAeroAlbumShareEnabled
 import org.michimusic.mobile.ui.motion.LocalAeroAnimatedVisibilityScope
 import org.michimusic.mobile.ui.motion.LocalAeroSharedTransitionScope
@@ -70,6 +104,23 @@ import org.michimusic.player.AudioController
 import org.koin.compose.koinInject
 import org.michimusic.mobile.library.MusicRootAuthority
 
+/** These destinations own a SnackbarHost without an exposed busy state; glyph/state remain. */
+internal fun mpxRouteHasCompetingSnackbarHost(route: String?): Boolean =
+    route == "home" || route == "devices" || route == "playlist/{playlistId}" ||
+        route?.startsWith("playlist/") == true
+
+@Composable
+private fun mpxVisualNoticeText(kind: UI9VisualNoticeKind): String = when (kind) {
+    UI9VisualNoticeKind.UNVERIFIED_NEXT -> stringResource(org.michimusic.mobile.R.string.mpx_unverified_next)
+    UI9VisualNoticeKind.REJECTED_NEXT -> stringResource(org.michimusic.mobile.R.string.mpx_rejected_next)
+    UI9VisualNoticeKind.UNVERIFIED_TOGGLE -> stringResource(org.michimusic.mobile.R.string.mpx_unverified_toggle)
+    UI9VisualNoticeKind.REJECTED_TOGGLE -> stringResource(org.michimusic.mobile.R.string.mpx_rejected_toggle)
+    UI9VisualNoticeKind.UNVERIFIED_REMOTE -> stringResource(org.michimusic.mobile.R.string.mpx_unverified_remote)
+    UI9VisualNoticeKind.REJECTED_REMOTE -> stringResource(org.michimusic.mobile.R.string.mpx_rejected_remote)
+    UI9VisualNoticeKind.DISCONNECTED -> stringResource(org.michimusic.mobile.R.string.mpx_disconnected)
+    UI9VisualNoticeKind.AUTHORITY_UNAVAILABLE -> stringResource(org.michimusic.mobile.R.string.mpx_authority_unavailable)
+}
+
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun MichiNavHost(
@@ -103,14 +154,38 @@ fun MichiNavHost(
     val immersive = chrome.level == MichiScreenLevel.IMMERSIVE
     val miniPlayerVisible = chrome.showMiniPlayer
     val sessionManager: PlaybackSessionManager = koinInject()
-    val sessionState by sessionManager.sessionState.collectAsStateWithLifecycle()
     val pendingConfirmation by sessionManager.pendingQueueConfirmation.collectAsStateWithLifecycle()
     val audioController: AudioController = koinInject()
-    val localState by audioController.state.collectAsStateWithLifecycle()
     org.michimusic.mobile.ui.components.UI9RemoteOutcomeFeedback(sessionManager, backStackEntry)
-    val selectionPending by audioController.selectionPending.collectAsStateWithLifecycle()
-    val presentation = resolvePlaybackPresentation(sessionState, localState, selectionPending)
-    val transportTarget = org.michimusic.mobile.playback.ui9TransportTarget(sessionManager.currentSessionEpoch, presentation)
+    val noticeController = remember { MpxTransientNoticeController() }
+    val mpxNotice = noticeController.current
+    var mpxChromeHeightPx by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val rootView = LocalView.current
+    DisposableEffect(lifecycleOwner, rootView) {
+        fun retireNotice() { noticeController.clearActivation() }
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) retireNotice()
+        }
+        val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+            if (!focused) retireNotice()
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        rootView.viewTreeObserver.addOnWindowFocusChangeListener(focusListener)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            if (rootView.viewTreeObserver.isAlive) {
+                rootView.viewTreeObserver.removeOnWindowFocusChangeListener(focusListener)
+            }
+        }
+    }
+    LaunchedEffect(backStackEntry) { noticeController.clearActivation() }
+    LaunchedEffect(pendingConfirmation) { if (pendingConfirmation != null) noticeController.clearActivation() }
+    LaunchedEffect(mpxNotice?.eventKey) {
+        val active = mpxNotice ?: return@LaunchedEffect
+        delay(4_000L)
+        noticeController.dismiss(active.eventKey)
+    }
     val reducedMotion = LocalVisualPreferences.current.reducedMotion || LocalVisualPreferences.current.highContrast
     val rootAuthority: MusicRootAuthority = koinInject()
     val rootStamp by rootAuthority.reviewStamp.collectAsStateWithLifecycle()
@@ -155,6 +230,21 @@ fun MichiNavHost(
                 .fillMaxSize()
                 .padding(if (isFullBleed) androidx.compose.foundation.layout.PaddingValues(0.dp) else innerPadding),
         ) {
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                val availableWidthDp = if (maxWidth.value.isFinite()) maxWidth.value else 360f
+                val availableHeightDp = if (maxHeight.value.isFinite()) maxHeight.value else null
+                val configuration = LocalConfiguration.current
+                val density = LocalDensity.current
+                val dockSurfaceWidthDp: Float? = if (chrome.showDock) {
+                    val dockWindowWidth = ui9DockWindowWidth(
+                        availableWidthDp, configuration.screenWidthDp, configuration.fontScale,
+                    )
+                    val preferred = dockLayoutForTabCount(dockWindowWidth, configuration.fontScale, defaultNavTabs.size)
+                    ui9DockGeometry(
+                        dockWindowWidth, 0f, configuration.fontScale, defaultNavTabs.size,
+                        preferred == DockLayout.TWO_BY_TWO, aeroDockHeightDp(configuration.fontScale),
+                    ).surfaceWidth.toFloat()
+                } else null
             // A single shared coordinate space includes the NavHost and the
             // persistent MiniPlayer chrome. Album transitions keep their existing scope.
             SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
@@ -538,39 +628,78 @@ fun MichiNavHost(
                     if (miniPlayerVisible) {
                         val originEntry = backStackEntry
                         val chromeLease = rememberUI9NavigationLease(navController, originEntry)
-                        val emptyNotice = org.michimusic.mobile.playback.ui9EmptyPlaybackNotice(
-                            presentation.hasActiveTrack, presentation.isRemoteActive, selectionPending,
-                            (localState.playbackStatus as? org.michimusic.player.PlaybackStatus.Error)?.message)
-                        if (emptyNotice != null) {
-                            androidx.compose.material3.Text(
-                                text = emptyNotice,
-                                color = org.michimusic.mobile.ui.theme.TextSecondary,
-                                style = org.michimusic.mobile.ui.theme.MichiTypography.microLabel,
-                                modifier = Modifier.then(org.michimusic.mobile.ui.components.ui9LiveStatusModifier())
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                        Box(
+                            modifier = Modifier.fillMaxWidth().onSizeChanged { coordinates ->
+                                if (coordinates.height != mpxChromeHeightPx) mpxChromeHeightPx = coordinates.height
+                            },
+                        ) {
+                            MichiMiniPlayerChrome(
+                                originEntry = originEntry,
+                                chromeLease = chromeLease,
+                                sessionManager = sessionManager,
+                                audioController = audioController,
+                                availableWidthDp = availableWidthDp,
+                                availableHeightDp = availableHeightDp,
+                                dockSurfaceWidthDp = dockSurfaceWidthDp,
+                                dockVisible = chrome.showDock,
+                                onOpen = {
+                                    val liveEntry = navController.currentBackStackEntry
+                                    if (ui9MayOpenNowPlaying(
+                                            originEntry, liveEntry, liveEntry?.destination?.route,
+                                            sessionManager.currentTransportPresentation().hasActiveTrack,
+                                        )
+                                    ) {
+                                        chromeLease.navigate("nowplaying", singleTop = true)
+                                    }
+                                },
+                                onVisualNotice = { event ->
+                                    val current = sessionManager.currentTransportPresentation()
+                                    val operationalKind = current.operationalState.kind
+                                    val eligible = event.epoch == sessionManager.currentSessionEpoch &&
+                                        event.endpointId == current.endpoint.id &&
+                                        operationalKind in setOf(
+                                            org.michimusic.mobile.playback.UI9OperationalKind.COMMAND_UNKNOWN,
+                                            org.michimusic.mobile.playback.UI9OperationalKind.COMMAND_REJECTED,
+                                            org.michimusic.mobile.playback.UI9OperationalKind.DISCONNECTED,
+                                            org.michimusic.mobile.playback.UI9OperationalKind.AUTHORITY_UNAVAILABLE,
+                                        )
+                                    noticeController.offer(
+                                        event,
+                                        eligible = eligible && originEntry != null,
+                                        channelAvailable = miniPlayerVisible && pendingConfirmation == null &&
+                                            !mpxRouteHasCompetingSnackbarHost(currentRoute),
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
-                        MiniPlayerContent(
-                            presentation = presentation,
-                            visible = presentation.hasActiveTrack,
-                            onClick = {
-                                val liveEntry = navController.currentBackStackEntry
-                                if (ui9MayOpenNowPlaying(originEntry, liveEntry, liveEntry?.destination?.route,
-                                        sessionManager.currentTransportPresentation().hasActiveTrack)) {
-                                    chromeLease.navigate("nowplaying", singleTop = true)
-                                }
-                            },
-                            onPlayPause = {
-                                if (chromeLease.current())
-                                    sessionManager.dispatchTransportIfCurrent(transportTarget,
-                                        org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE, presentation.isPlaying)
-                            },
-                            onNext = {
-                                if (chromeLease.current())
-                                    sessionManager.dispatchTransportIfCurrent(transportTarget,
-                                        org.michimusic.mobile.playback.UI9TransportAction.NEXT)
-                            },
-                            gestureIdentity = transportTarget,
+                    }
+                }
+            }
+                val notice = mpxNotice
+                if (notice != null && miniPlayerVisible && pendingConfirmation == null &&
+                    mpxChromeHeightPx > 0 && !isFullBleed) {
+                    val noticeMaxWidth = mpxSurfaceWidthDp(availableWidthDp, dockSurfaceWidthDp, chrome.showDock)
+                    val bottomPadding = with(density) { mpxChromeHeightPx.toDp() } + 8.dp
+                    AeroSurface(
+                        role = AeroSurfaceRole.Floating,
+                        finish = AeroFinish.Smoked,
+                        shape = MichiShapes.md,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = bottomPadding)
+                            .widthIn(max = noticeMaxWidth.dp)
+                            .testTag("mini_player_transient_notice"),
+                    ) {
+                        Text(
+                            text = mpxVisualNoticeText(notice.kind),
+                            color = PureWhite,
+                            style = MichiTypography.metadata,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .then(ui9LiveStatusModifier()),
                         )
                     }
                 }

@@ -165,6 +165,20 @@ class PlaybackSessionManager(
     internal val ui9SelectionFeedback: kotlinx.coroutines.flow.SharedFlow<UI9SelectionFeedbackEvent> = _ui9SelectionFeedback
     private val _ui9LocalModeFeedback = kotlinx.coroutines.flow.MutableSharedFlow<UI9LocalModeFeedbackEvent>(extraBufferCapacity = 8)
     internal val ui9LocalModeFeedback: kotlinx.coroutines.flow.SharedFlow<UI9LocalModeFeedbackEvent> = _ui9LocalModeFeedback
+    private val _ui9VisualNotice = kotlinx.coroutines.flow.MutableSharedFlow<UI9VisualNoticeEvent>(extraBufferCapacity = 8)
+    internal val ui9VisualNotice: kotlinx.coroutines.flow.SharedFlow<UI9VisualNoticeEvent> = _ui9VisualNotice
+    private val _presentationInvalidation = MutableStateFlow(0L)
+    internal val presentationInvalidation: StateFlow<Long> = _presentationInvalidation
+    private data class PendingLocalObservation(
+        val expected: UI9TransportTarget,
+        val operation: UI9TransportAction,
+        val sequence: Long,
+        val queueIntent: String?,
+        val origin: UI9TransportOrigin,
+        val expectedPlayWhenReady: Boolean? = null,
+        val destinationOccurrence: String? = null,
+    )
+    private var pendingLocalObservation: PendingLocalObservation? = null
     private val hostTransportFence = java.util.concurrent.atomic.AtomicLong()
     private val remoteObservationGeneration = java.util.concurrent.atomic.AtomicLong()
     private var ui9RemoteCommandGeneration = 0L
@@ -222,8 +236,11 @@ class PlaybackSessionManager(
         pendingRemoteSeek = null
         val live = _sessionState.value
         val old = live.lastRemoteCommand
+        pendingLocalObservation = null
         _sessionState.value = live.copy(lastRemoteCommand = old?.copy(
-            status = RemoteCommandStatus.OBSOLETE, resultMessage = null), statusMessage = null, ui9QueueRevision = null)
+            status = RemoteCommandStatus.OBSOLETE, resultMessage = null), statusMessage = null,
+            ui9QueueRevision = null, ui9LocalTransportOutcome = null)
+        _presentationInvalidation.value = _presentationInvalidation.value + 1L
         return epoch
     }
 
@@ -295,6 +312,7 @@ class PlaybackSessionManager(
                         isRemoteActive = false,
                     )
                 }
+                if (pendingLocalObservation != null) ui9ReconcilePendingLocalOutcome()
             }
         }
 
@@ -927,8 +945,12 @@ class PlaybackSessionManager(
         ui9QueueEditNoticeJob?.cancel()
         ui9QueueEditNoticeJob = null
         val live = _sessionState.value
-        if (live.statusMessage == UI9_LOCAL_QUEUE_EDIT_WAITING)
-            _sessionState.value = live.copy(statusMessage = null)
+        val clearWaiting = live.statusMessage == UI9_LOCAL_QUEUE_EDIT_WAITING
+        if (clearWaiting || live.ui9LocalTransportOutcome != null)
+            _sessionState.value = live.copy(
+                statusMessage = if (clearWaiting) null else live.statusMessage,
+                ui9LocalTransportOutcome = null,
+            )
     }
 
     private fun ui9LocalQueueEdit(run: ((org.michimusic.player.UI9QueueEditReceipt) -> Unit) -> Unit) {
@@ -2194,7 +2216,25 @@ class PlaybackSessionManager(
         playing = dto.ui9Fields?.playing, shuffle = dto.ui9Fields?.shuffle, repeat = dto.ui9Fields?.repeat,
     )
 
-    private fun enqueueHostTransport(action: UI9HostAction, value: Int? = null, feedbackTicket: UI9FeedbackTicket? = null): Boolean {
+    private fun ui9EmitRemoteVisualNotice(origin: UI9TransportOrigin, record: RemoteCommandRecord,
+        status: RemoteCommandStatus, action: UI9TransportAction?) {
+        if (origin != UI9TransportOrigin.MINI_PLAYER) return
+        val kind = when (status) {
+            RemoteCommandStatus.REJECTED, RemoteCommandStatus.FAILED,
+            RemoteCommandStatus.UNSUPPORTED, RemoteCommandStatus.DISCONNECTED -> UI9VisualNoticeKind.REJECTED_REMOTE
+            RemoteCommandStatus.ACCEPTED, RemoteCommandStatus.UNKNOWN_OUTCOME,
+            RemoteCommandStatus.TIMED_OUT, RemoteCommandStatus.CONFLICT -> UI9VisualNoticeKind.UNVERIFIED_REMOTE
+            else -> return
+        }
+        val eventKey = "remote:${record.epoch}:${record.endpointId}:${record.commandId}:${status.name}"
+        _ui9VisualNotice.tryEmit(UI9VisualNoticeEvent(eventKey, sessionOwner = record.epoch,
+            epoch = record.epoch, endpointId = record.endpointId, kind = kind, action = action,
+            sequence = localModeSequence))
+    }
+
+    private fun enqueueHostTransport(action: UI9HostAction, value: Int? = null, feedbackTicket: UI9FeedbackTicket? = null,
+                                     origin: UI9TransportOrigin = UI9TransportOrigin.OTHER,
+                                     transportAction: UI9TransportAction? = null): Boolean {
         val endpointId = _sessionState.value.activeEndpoint.id
         val client = currentClient(endpointId)
         val stamp = UI9HostStamp(_sessionEpoch.get(), endpointId, client)
@@ -2215,7 +2255,8 @@ class PlaybackSessionManager(
         val admitted = hostTransportLane.submit(onAdmitted = ::ui9RemoteCommandAdmitted) { batch ->
             if (ui9TransportLeaseCurrent(stamp, _sessionEpoch.get(), _sessionState.value.activeEndpoint.id,
                     currentClient(endpointId), queueIntent, _activeQueuePlaybackOp.get()))
-                executeHostTransport(stamp, action, value, batch, feedbackTicket, queueIntent, client)
+                executeHostTransport(stamp, action, value, batch, feedbackTicket, queueIntent, client,
+                    origin, transportAction)
             else if (hostTransportCurrent(stamp) && queueIntent == _activeQueuePlaybackOp.get()) {
                 _sessionState.value = _sessionState.value.copy(statusMessage = "La conexión cambió; orden no enviada")
             }
@@ -2226,7 +2267,8 @@ class PlaybackSessionManager(
         return admitted
     }
 
-    private suspend fun executeHostTransport(stamp: UI9HostStamp, action: UI9HostAction, value: Int?, batch: UI9HostBatch, feedbackTicket: UI9FeedbackTicket?, queueIntent: String?, client: LinkClient) {
+    private suspend fun executeHostTransport(stamp: UI9HostStamp, action: UI9HostAction, value: Int?, batch: UI9HostBatch, feedbackTicket: UI9FeedbackTicket?, queueIntent: String?, client: LinkClient,
+        origin: UI9TransportOrigin = UI9TransportOrigin.OTHER, transportAction: UI9TransportAction? = null) {
         if (!hostTransportCurrent(stamp) || !ui9TransportLeaseCurrent(stamp, _sessionEpoch.get(),
                 _sessionState.value.activeEndpoint.id, currentClient(stamp.endpointId),
                 queueIntent, _activeQueuePlaybackOp.get())) return
@@ -2259,6 +2301,7 @@ class PlaybackSessionManager(
                                 (definiteRejection || remoteObservationGeneration.get() == observation)
                         }))
                 }
+                ui9EmitRemoteVisualNotice(origin, record, status, transportAction)
                 org.michimusic.player.UI9LocalDiagnostics.record(when (status) {
                     RemoteCommandStatus.CONFIRMED -> org.michimusic.player.UI9DiagnosticEvent.REMOTE_CONFIRMED
                     RemoteCommandStatus.ACCEPTED -> org.michimusic.player.UI9DiagnosticEvent.REMOTE_ACCEPTED
@@ -2359,7 +2402,8 @@ class PlaybackSessionManager(
         receiverCommandStamp(), activeReceiverSessionId.orEmpty(), _activeQueuePlaybackOp.get(),
     )
 
-    private fun enqueueReceiverTransport(action: UI9ReceiverAction, feedbackTicket: UI9FeedbackTicket? = null): Boolean {
+    private fun enqueueReceiverTransport(action: UI9ReceiverAction, feedbackTicket: UI9FeedbackTicket? = null,
+                                         origin: UI9TransportOrigin = UI9TransportOrigin.OTHER): Boolean {
         receiverControlGeneration++
         // A command cannot be applied to a token being replaced. Even a rejected
         // press revokes automatic resume from the earlier format negotiation.
@@ -2387,7 +2431,7 @@ class PlaybackSessionManager(
             withContext(Dispatchers.Main.immediate) {
                 receiverTransportMutex.lock()
                 try {
-                    executeReceiverTransport(intent, client, feedbackTicket, queueIntent)
+                    executeReceiverTransport(intent, client, feedbackTicket, queueIntent, origin)
                 } finally {
                     receiverIntents.finish(intent)
                     receiverTransportMutex.unlock()
@@ -2400,7 +2444,8 @@ class PlaybackSessionManager(
     }
 
     private suspend fun executeReceiverTransport(intent: UI9ReceiverIntent, client: LinkClient?,
-        feedbackTicket: UI9FeedbackTicket?, queueIntent: String?) {
+        feedbackTicket: UI9FeedbackTicket?, queueIntent: String?,
+        origin: UI9TransportOrigin = UI9TransportOrigin.OTHER) {
         val authority = intent.authority
         fun ownerCurrent() = isStreamReceiver && authority == receiverAuthority() &&
             isReceiverCommandCurrent(authority.stamp) && currentClient(authority.stamp.endpointId) === client
@@ -2435,6 +2480,7 @@ class PlaybackSessionManager(
                         feedbackTicket, queueIntent, proof = { ownerCurrent() && occurrenceCurrent() &&
                             audioController?.verifiedPlayWhenReady(intent.occurrence) == !intent.paused }))
                 }
+                ui9EmitRemoteVisualNotice(origin, record, status, UI9TransportAction.PLAY_PAUSE)
             }
         }
         try {
@@ -2558,10 +2604,42 @@ class PlaybackSessionManager(
 
     internal fun currentTransportPresentation(): ActivePlaybackPresentation = resolvePlaybackPresentation(
         _sessionState.value, audioController?.state?.value, runCatching { audioController?.selectionPending?.value }.getOrNull() == true,
+        currentSessionEpoch,
     )
 
+    /**
+     * One coherent publication point for MPX chrome/wrapper. Reads epoch before
+     * and after the snapshot; a capture crossing a rotation is discarded.
+     */
+    internal fun ui9CapturePlaybackPresentation(): UI9PlaybackCapture {
+        repeat(3) {
+            val before = currentSessionEpoch
+            val state = _sessionState.value
+            val local = audioController?.state?.value
+            val pending = runCatching { audioController?.selectionPending?.value }.getOrNull() == true
+            val after = currentSessionEpoch
+            if (before == after) {
+                val presentation = resolvePlaybackPresentation(state, local, pending, after)
+                val emptyNotice = ui9EmptyPlaybackNotice(presentation.hasActiveTrack, presentation.isRemoteActive,
+                    pending, (local?.playbackStatus as? org.michimusic.player.PlaybackStatus.Error)?.message)
+                return ui9BuildPlaybackCapture(after, state, presentation, emptyNotice = emptyNotice,
+                    queueIntent = _activeQueuePlaybackOp.get())
+            }
+        }
+        val epoch = currentSessionEpoch
+        val state = _sessionState.value
+        val local = audioController?.state?.value
+        val pending = runCatching { audioController?.selectionPending?.value }.getOrNull() == true
+        val presentation = resolvePlaybackPresentation(state, local, pending, epoch)
+        val emptyNotice = ui9EmptyPlaybackNotice(presentation.hasActiveTrack, presentation.isRemoteActive,
+            pending, (local?.playbackStatus as? org.michimusic.player.PlaybackStatus.Error)?.message)
+        return ui9BuildPlaybackCapture(epoch, state, presentation, forceTemporalInvalid = true,
+            emptyNotice = emptyNotice, queueIntent = _activeQueuePlaybackOp.get())
+    }
+
     internal fun dispatchTransportIfCurrent(expected: UI9TransportTarget?, action: UI9TransportAction,
-                                            displayedPlaying: Boolean? = null): Boolean {
+                                            displayedPlaying: Boolean? = null,
+                                            origin: UI9TransportOrigin = UI9TransportOrigin.OTHER): Boolean {
         val live = currentTransportPresentation()
         if (!ui9TransportAllowed(expected, currentSessionEpoch, live,
                 if (action == UI9TransportAction.PLAY_PAUSE) displayedPlaying else null)) {
@@ -2573,6 +2651,7 @@ class PlaybackSessionManager(
             return false
         }
         ui9RetireLocalQueueNotice()
+        pendingLocalObservation = null
         val feedbackTicket = ui9FeedbackAuthority.reserve()
         if (isRemotePlaybackHost) return enqueueHostTransport(when (action) {
             UI9TransportAction.PLAY_PAUSE -> UI9HostAction.TOGGLE_PLAY
@@ -2580,9 +2659,9 @@ class PlaybackSessionManager(
             UI9TransportAction.PREVIOUS -> UI9HostAction.PREVIOUS
             UI9TransportAction.SHUFFLE -> UI9HostAction.TOGGLE_SHUFFLE
             UI9TransportAction.REPEAT -> UI9HostAction.CYCLE_REPEAT
-        }, feedbackTicket = feedbackTicket)
+        }, feedbackTicket = feedbackTicket, origin = origin, transportAction = action)
         if (isStreamReceiver && action == UI9TransportAction.PLAY_PAUSE)
-            return enqueueReceiverTransport(UI9ReceiverAction.TOGGLE, feedbackTicket = feedbackTicket)
+            return enqueueReceiverTransport(UI9ReceiverAction.TOGGLE, feedbackTicket = feedbackTicket, origin = origin)
         if (action == UI9TransportAction.SHUFFLE || action == UI9TransportAction.REPEAT) {
             val repeat = action == UI9TransportAction.REPEAT
             val queueIntent = _activeQueuePlaybackOp.get()
@@ -2603,55 +2682,176 @@ class PlaybackSessionManager(
             }
             return result != org.michimusic.player.UI9LocalControlResult.REJECTED
         }
+        val queueIntent = _activeQueuePlaybackOp.get()
         if (action == UI9TransportAction.PLAY_PAUSE) {
-            val queueIntent = _activeQueuePlaybackOp.get()
+            val occurrence = live.occurrenceId
+            val requestedPlaying = !live.isPlaying
             val sequence = localModeSequence + 1L
-            val result = ui9ToggleLocalPlayback(live.occurrenceId)
-            if (sequence != localModeSequence || queueIntent != _activeQueuePlaybackOp.get() ||
-                expected != ui9TransportTarget(currentSessionEpoch, currentTransportPresentation())) return false
-            ui9ReportLocalControl(result, playIntent = true)
-            val effect = when (result) {
-                org.michimusic.player.UI9LocalControlResult.CONFIRMED -> UI9ResultFeedback.CONFIRMED
-                org.michimusic.player.UI9LocalControlResult.REJECTED -> UI9ResultFeedback.REJECTED
-                else -> null
+            val result = ui9ToggleLocalPlayback(occurrence)
+            if (sequence != localModeSequence || queueIntent != _activeQueuePlaybackOp.get()) {
+                // Superseded by another local operation: never publish a late result for the older one.
+                return result != org.michimusic.player.UI9LocalControlResult.REJECTED
             }
-            if (effect != null && expected != null && ui9FeedbackAuthority.current(feedbackTicket)) {
-                val observed = audioController?.verifiedPlayWhenReady(live.occurrenceId)
-                if (observed != null || effect == UI9ResultFeedback.REJECTED)
-                    _ui9LocalModeFeedback.tryEmit(UI9LocalModeFeedbackEvent(sequence,
-                        expected, queueIntent, false, observed?.let { if (it) 1 else 0 }, effect,
-                        playIntent = true, ticket = feedbackTicket))
+            val observed = currentTransportPresentation()
+            if (expected == null || expected.epoch != currentSessionEpoch ||
+                expected.endpointId != observed.endpoint.id) {
+                return result != org.michimusic.player.UI9LocalControlResult.REJECTED
+            }
+            val observation = ui9TransportObservation(currentSessionEpoch, observed)
+            val sameOccurrence = occurrence != null && observation?.occurrence == occurrence &&
+                observation.endpointId == expected.endpointId
+            if (!sameOccurrence) {
+                // Queue/occurrence authority moved while the toggle ran; superseded without a false result.
+                return result != org.michimusic.player.UI9LocalControlResult.REJECTED
+            }
+            val verified = audioController?.verifiedPlayWhenReady(occurrence)
+            val outcome = when (result) {
+                org.michimusic.player.UI9LocalControlResult.CONFIRMED -> when {
+                    verified == null -> UI9CommandObservation.UNKNOWN
+                    verified == requestedPlaying -> null // confirmed, no persistent alert
+                    else -> UI9CommandObservation.UNKNOWN
+                }
+                org.michimusic.player.UI9LocalControlResult.REJECTED -> UI9CommandObservation.REJECTED
+                org.michimusic.player.UI9LocalControlResult.ACCEPTED -> UI9CommandObservation.UNKNOWN
+            }
+            if (outcome == null) {
+                ui9ReportLocalControl(result, playIntent = true)
+                val liveState = _sessionState.value
+                _sessionState.value = liveState.copy(ui9LocalTransportOutcome = null)
+            } else {
+                val status = if (outcome == UI9CommandObservation.REJECTED)
+                    "El motor no autorizó el cambio de reproducción"
+                else "No se pudo confirmar el cambio de reproducción"
+                ui9PublishLocalOutcome(expected, action, sequence, queueIntent, occurrence, outcome, origin, status)
+                if (result == org.michimusic.player.UI9LocalControlResult.CONFIRMED && verified == null)
+                    pendingLocalObservation = PendingLocalObservation(expected, action, sequence, queueIntent,
+                        origin, expectedPlayWhenReady = requestedPlaying)
+            }
+            if ((outcome == null || outcome == UI9CommandObservation.REJECTED) &&
+                ui9FeedbackAuthority.current(feedbackTicket)) {
+                val after = ui9TransportTarget(currentSessionEpoch, currentTransportPresentation())
+                val effect = if (outcome == null) UI9ResultFeedback.CONFIRMED else UI9ResultFeedback.REJECTED
+                if (after != null && (effect == UI9ResultFeedback.REJECTED || verified == requestedPlaying)) {
+                    _ui9LocalModeFeedback.tryEmit(UI9LocalModeFeedbackEvent(sequence, after, queueIntent, false,
+                        verified?.let { if (it) 1 else 0 }, effect, playIntent = true, ticket = feedbackTicket))
+                }
             }
             return result != org.michimusic.player.UI9LocalControlResult.REJECTED
         }
         // Relative navigation is confirmed against the service's exact destination,
         // not against the ID or index captured before the jump.
-        val queueIntent = _activeQueuePlaybackOp.get()
         val sequence = ++localModeSequence
         val receipt = live.occurrenceId?.let { occurrence ->
             audioController?.skipRelativeVerified(occurrence, action == UI9TransportAction.NEXT)
         } ?: org.michimusic.player.UI9RelativeControlReceipt(org.michimusic.player.UI9LocalControlResult.REJECTED)
-        if (sequence != localModeSequence || queueIntent != _activeQueuePlaybackOp.get()) return false
+        if (sequence != localModeSequence || queueIntent != _activeQueuePlaybackOp.get()) {
+            return receipt.result != org.michimusic.player.UI9LocalControlResult.REJECTED
+        }
         val observed = currentTransportPresentation()
-        val after = ui9TransportTarget(currentSessionEpoch, observed)
-        if (expected == null || expected.epoch != currentSessionEpoch || expected.endpointId != observed.endpoint.id) return false
+        if (expected == null || expected.epoch != currentSessionEpoch ||
+            expected.endpointId != observed.endpoint.id) {
+            return receipt.result != org.michimusic.player.UI9LocalControlResult.REJECTED
+        }
+        val observation = ui9TransportObservation(currentSessionEpoch, observed)
+        val sameExpected = expected.matchesObservation(observation)
         val outcome = when (receipt.result) {
             org.michimusic.player.UI9LocalControlResult.CONFIRMED ->
-                if (after != null && receipt.occurrence == after.occurrence) UI9ResultFeedback.CONFIRMED else null
+                if (receipt.occurrence != null && observation?.occurrence == receipt.occurrence)
+                    null // confirmed with exact destination occurrence, even if buffering blocks new controls
+                else UI9CommandObservation.UNKNOWN
             org.michimusic.player.UI9LocalControlResult.REJECTED ->
-                if (after == expected) UI9ResultFeedback.REJECTED else null
-            else -> null
+                if (sameExpected) UI9CommandObservation.REJECTED else null
+            else -> UI9CommandObservation.UNKNOWN
         }
-        _sessionState.value = _sessionState.value.copy(statusMessage = when (outcome) {
-            UI9ResultFeedback.CONFIRMED -> "Destino del salto verificado"
-            UI9ResultFeedback.REJECTED -> "El motor no autorizó el salto solicitado"
-            null -> "Salto aún no verificado"
-        })
-        if (outcome != null && after != null && ui9FeedbackAuthority.current(feedbackTicket)) {
-            _ui9LocalModeFeedback.tryEmit(UI9LocalModeFeedbackEvent(sequence, after, queueIntent, false, null,
-                outcome, ticket = feedbackTicket, relative = true))
+        if (outcome == null && receipt.result == org.michimusic.player.UI9LocalControlResult.CONFIRMED) {
+            val liveState = _sessionState.value
+            _sessionState.value = liveState.copy(statusMessage = "Destino del salto verificado",
+                ui9LocalTransportOutcome = null)
+        } else if (outcome != null) {
+            val status = when (outcome) {
+                UI9CommandObservation.REJECTED -> "El motor no autorizó el salto solicitado"
+                UI9CommandObservation.UNKNOWN -> "Salto aún no verificado"
+            }
+            ui9PublishLocalOutcome(expected, action, sequence, queueIntent, expected.occurrence,
+                outcome, origin, status)
+            if (outcome == UI9CommandObservation.UNKNOWN &&
+                receipt.result == org.michimusic.player.UI9LocalControlResult.CONFIRMED &&
+                receipt.occurrence != null) {
+                pendingLocalObservation = PendingLocalObservation(expected, action, sequence, queueIntent,
+                    origin, destinationOccurrence = receipt.occurrence)
+            }
+        }
+        if ((outcome == null || outcome == UI9CommandObservation.REJECTED) &&
+            receipt.result != org.michimusic.player.UI9LocalControlResult.ACCEPTED &&
+            ui9FeedbackAuthority.current(feedbackTicket)) {
+            val after = ui9TransportTarget(currentSessionEpoch, currentTransportPresentation())
+            val effect = if (outcome == null) UI9ResultFeedback.CONFIRMED else UI9ResultFeedback.REJECTED
+            if (after != null && (effect == UI9ResultFeedback.REJECTED || receipt.occurrence == after.occurrence)) {
+                _ui9LocalModeFeedback.tryEmit(UI9LocalModeFeedbackEvent(sequence, after, queueIntent, false, null,
+                    effect, ticket = feedbackTicket, relative = true))
+            }
         }
         return receipt.result != org.michimusic.player.UI9LocalControlResult.REJECTED
+    }
+
+    private fun ui9PublishLocalOutcome(expected: UI9TransportTarget, action: UI9TransportAction,
+        sequence: Long, queueIntent: String?, occurrence: String?, result: UI9CommandObservation,
+        origin: UI9TransportOrigin, statusMessage: String) {
+        val epoch = currentSessionEpoch
+        if (expected.epoch != epoch || expected.endpointId != _sessionState.value.activeEndpoint.id) return
+        val eventKey = "local:$epoch:${expected.endpointId}:$sequence:${action.name}:${result.name}"
+        val outcome = UI9LocalTransportOutcome(epoch, expected.endpointId, action, sequence, queueIntent,
+            occurrence, result, eventKey, origin)
+        _sessionState.value = _sessionState.value.copy(ui9LocalTransportOutcome = outcome, statusMessage = statusMessage)
+        if (origin == UI9TransportOrigin.MINI_PLAYER) {
+            _ui9VisualNotice.tryEmit(UI9VisualNoticeEvent(eventKey, sessionOwner = epoch, epoch = epoch,
+                endpointId = expected.endpointId, kind = ui9VisualNoticeKind(origin, action, result),
+                action = action, sequence = sequence))
+        }
+    }
+
+    /** Reconciles a lagging local snapshot without re-executing or creating a late haptic/toast. */
+    private fun ui9ReconcilePendingLocalOutcome() {
+        val pending = pendingLocalObservation ?: return
+        if (pending.sequence != localModeSequence || pending.queueIntent != _activeQueuePlaybackOp.get() ||
+            pending.expected.epoch != currentSessionEpoch ||
+            pending.expected.endpointId != _sessionState.value.activeEndpoint.id) {
+            pendingLocalObservation = null
+            return
+        }
+        val observed = currentTransportPresentation()
+        val observation = ui9TransportObservation(currentSessionEpoch, observed) ?: return
+        if (observation.endpointId != pending.expected.endpointId) {
+            pendingLocalObservation = null
+            return
+        }
+        fun clearOutcome(message: String?) {
+            val live = _sessionState.value
+            if (live.ui9LocalTransportOutcome?.sequence == pending.sequence) {
+                _sessionState.value = live.copy(ui9LocalTransportOutcome = null,
+                    statusMessage = message ?: live.statusMessage)
+            }
+        }
+        val destination = pending.destinationOccurrence
+        if (destination != null) {
+            if (observation.occurrence == destination) {
+                pendingLocalObservation = null
+                clearOutcome("Destino del salto verificado")
+            } else if (observation.occurrence != null && observation.occurrence != pending.expected.occurrence) {
+                pendingLocalObservation = null
+                clearOutcome(null)
+            }
+            return
+        }
+        val expectedPlaying = pending.expectedPlayWhenReady ?: return
+        if (observation.occurrence != pending.expected.occurrence) {
+            pendingLocalObservation = null
+            clearOutcome(null)
+            return
+        }
+        val verified = audioController?.verifiedPlayWhenReady(pending.expected.occurrence) ?: return
+        pendingLocalObservation = null
+        if (verified == expectedPlaying) clearOutcome("Intención de reproducción verificada")
     }
 
     private fun ui9ToggleLocalPlayback(occurrence: String?): org.michimusic.player.UI9LocalControlResult {

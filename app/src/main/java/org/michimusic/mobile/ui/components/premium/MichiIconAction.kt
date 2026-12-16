@@ -66,6 +66,8 @@ fun MichiIconAction(
     enableHaptic: Boolean = false,
     gestureIdentity: Any? = null,
     metadataFocusKey: org.michimusic.mobile.navigation.UI9MetadataFocusKey? = null,
+    /** MPX-01 opt-in: swap Play/Pause immediately without outgoing Crossfade layer. */
+    directGlyph: Boolean = false,
 ) {
     validateIconActionDescription(contentDescription)
 
@@ -145,6 +147,13 @@ fun MichiIconAction(
                     modifier = Modifier.size(iconSize),
                     color = effectiveTint,
                     strokeWidth = 2.dp,
+                )
+            } else if (directGlyph) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = effectiveTint,
+                    modifier = Modifier.size(iconSize),
                 )
             } else {
                 AeroAnimatedGlyph(

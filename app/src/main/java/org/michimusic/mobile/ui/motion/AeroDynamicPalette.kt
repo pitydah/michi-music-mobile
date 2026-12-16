@@ -264,13 +264,22 @@ private data class SampleBucket(
     )
 }
 
+/** Palette plus the opaque-pixel evidence from the same single sampling pass. */
+data class AeroDynamicPaletteSample(
+    val palette: AeroDynamicPalette,
+    val opaqueCount: Int,
+)
+
 /**
  * Extract subdued colors from a bounded, already-sampled pixel array.
  * Achromatic artwork keeps a neutral atmosphere; absent/transparent art uses Aero fallback.
  * No androidx.palette, bitmap allocation, network access or global background tinting.
  */
-fun aeroDynamicPaletteFromPixels(pixels: IntArray): AeroDynamicPalette {
-    if (pixels.isEmpty()) return AeroDefaultDynamicPalette
+fun aeroDynamicPaletteFromPixels(pixels: IntArray): AeroDynamicPalette =
+    aeroDynamicPaletteSampleFromPixels(pixels).palette
+
+internal fun aeroDynamicPaletteSampleFromPixels(pixels: IntArray): AeroDynamicPaletteSample {
+    if (pixels.isEmpty()) return AeroDynamicPaletteSample(AeroDefaultDynamicPalette, 0)
     val buckets = mutableMapOf<Int, SampleBucket>()
     var opaqueCount = 0
     var brightnessSum = 0L
@@ -290,7 +299,7 @@ fun aeroDynamicPaletteFromPixels(pixels: IntArray): AeroDynamicPalette {
         val key = (r shr 4 shl 8) or (g shr 4 shl 4) or (b shr 4)
         buckets.getOrPut(key) { SampleBucket() }.add(r, g, b)
     }
-    if (opaqueCount == 0) return AeroDefaultDynamicPalette
+    if (opaqueCount == 0) return AeroDynamicPaletteSample(AeroDefaultDynamicPalette, 0)
     if (buckets.isEmpty() || chromaticCount < maxOf(1, (opaqueCount + 49) / 50)) {
         // Ignore isolated colored noise in otherwise neutral cover art.
         val brightness = brightnessSum.toFloat() / opaqueCount
@@ -298,7 +307,10 @@ fun aeroDynamicPaletteFromPixels(pixels: IntArray): AeroDynamicPalette {
             val channel = (base + brightness * strength).coerceIn(0f, 78f) / 255f
             return Color(channel, channel, channel)
         }
-        return AeroDynamicPalette(neutral(18f, 0.23f), neutral(14f, 0.18f), neutral(9f, 0.10f))
+        return AeroDynamicPaletteSample(
+            AeroDynamicPalette(neutral(18f, 0.23f), neutral(14f, 0.18f), neutral(9f, 0.10f)),
+            opaqueCount,
+        )
     }
 
     val ranked = buckets.values.sortedWith(
@@ -324,9 +336,12 @@ fun aeroDynamicPaletteFromPixels(pixels: IntArray): AeroDynamicPalette {
             blue = (20f + source.third * strength).coerceIn(0f, 95f) / 255f,
         )
     }
-    return AeroDynamicPalette(
-        upper = shade(first, 0.33f),
-        center = shade(second, 0.30f),
-        lower = shade(second, 0.17f),
+    return AeroDynamicPaletteSample(
+        AeroDynamicPalette(
+            upper = shade(first, 0.33f),
+            center = shade(second, 0.30f),
+            lower = shade(second, 0.17f),
+        ),
+        opaqueCount,
     )
 }
