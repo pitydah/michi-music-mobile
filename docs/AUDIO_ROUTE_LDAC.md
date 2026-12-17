@@ -1,80 +1,48 @@
 # Audio Route & LDAC Support
 
-## Design Principle
+LDAC is a Bluetooth system output negotiated by Android, not a codec implemented by Michi Music Mobile. The app never sets LDAC mode or claims that a Bluetooth link is lossless.
 
-LDAC is treated as a **Bluetooth system output**, not an internal codec. Michi Music Mobile does not implement LDAC encoding/decoding itself — it relies on the Android Bluetooth stack to negotiate the appropriate codec with the connected device.
+## Current implementation
 
-## What Michi Can Do
+| Capability | Implementation and limit |
+|---|---|
+| Detect output route | `AudioManager.getDevices(GET_DEVICES_OUTPUTS)` and the existing route/authority observers. |
+| Observe Bluetooth connection and activity | `Wave2PublicBluetoothProfileQuery` opens a short-lived, permission-gated public A2DP or LE Audio profile proxy and reports connection state plus `isA2dpPlaying` for an exact route peer. It does not query the negotiated codec. |
+| Observe a codec negotiation event | `Wave2BluetoothCodecTruthPolicy` can project Android 13+ public `CODEC_CONFIG_CHANGED` broadcast samples if a caller observes them. These broadcasts are non-sticky, may be unavailable, and do not prove the instantaneous bitrate or physical negotiation time. |
+| Show negotiated codec when unobserved | `Wave2WirelessSignalPolicy` reports `Códec negociado no observable` or `DESCONOCIDO`. A device name, a Bluetooth route, or user preference never implies LDAC, AAC, SBC or LC3. |
+| Lossless badge | Never claimed. `canClaimLosslessBadge` is always `false`, including for nominal lossless Bluetooth codecs. |
 
-| Feature | Implementation |
-|---------|---------------|
-| Detect active output route | `AudioManager.getDevices(GET_DEVICES_OUTPUTS)` |
-| Query Bluetooth codec (API 31+) | `BluetoothCodecStatus` via `BluetoothA2dp` |
-| Show Hi-Res recommendations | Informational UI, no control |
-| Warn about SBC/AAC fallback | Comparison text with LDAC capability info |
-| Guide user to enable LDAC | Link to Developer Options in Settings |
+## Route detection
 
-## Audio Route Detection
+The app distinguishes Android route types; it does not infer a codec from the route:
 
-The app detects and displays the current audio path:
-
-```
-AudioRoute:
-├── Speaker             → AudioDevices.TYPE_BUILTIN_SPEAKER
-├── Wired Headphones    → AudioDevices.TYPE_WIRED_HEADPHONES
-├── Bluetooth (SBC)     → AudioDevices.TYPE_BLUETOOTH_A2DP + codec query
-├── Bluetooth (AAC)     → (same, different codec)
-├── Bluetooth (LDAC)    → (same, different codec)
-├── Bluetooth (aptX)    → (same, different codec)
-├── USB DAC             → AudioDevices.TYPE_USB_DEVICE
-└── Unknown             → Fallback message
+```text
+AudioDeviceInfo.type
+├── TYPE_BUILTIN_SPEAKER
+├── TYPE_WIRED_HEADPHONES
+├── TYPE_BLUETOOTH_A2DP        → A2DP route; codec UNKNOWN unless an authorized event exists
+├── TYPE_BLE_HEADSET           → LE Audio route (API 33+); codec UNKNOWN unless an authorized event exists
+├── TYPE_BLE_SPEAKER           → LE Audio route (API 33+); codec UNKNOWN unless an authorized event exists
+├── TYPE_USB_DEVICE            → USB audio route
+└── other / unavailable        → explicit unknown or unavailable state
 ```
 
-## LDAC Technical Limitations
+API 36 can report multiple simultaneous routes. In that case the app reports `MULTIRUTA_DESCONOCIDO` or an unverifiable state instead of assigning one codec to the wrong device.
 
-1. **LDAC is not lossless.** Even with FLAC source files, LDAC re-compresses for Bluetooth transmission.
-2. **Three factors must align:** phone supports LDAC, headphones support LDAC, Android negotiates LDAC.
-3. **No guaranteed API:** `BluetoothCodecStatus` is available from API 31, but some manufacturers do not report it correctly.
-4. **User control only:** LDAC mode (quality/adaptive/connection) can only be set via Developer Options or manufacturer settings.
+## Why codec status is usually unknown
 
-## AudioRouteScreen Display
+1. `BluetoothA2dp` codec status is not a public framework API for third-party apps on the supported API range. The app does not use hidden APIs or reflection to bypass that.
+2. Public `CODEC_CONFIG_CHANGED` broadcasts are not sticky. If the app starts after the headset connected, no event may arrive, so the codec remains `DESCONOCIDO`.
+3. `LDAC` codec-specific mode values can be ambiguous across devices; `Wave2BluetoothCodecTruthPolicy` labels the ambiguity instead of guessing a bitrate.
+4. A codec configuration event is software-reported state. It does not verify the instantaneous RF bitrate, the headset DSP, or a bit-perfect path.
 
-```
-┌─────────────────────────────┐
-│      Ruta de audio          │
-├─────────────────────────────┤
-│ Archivo:   FLAC 24/96 kHz   │
-│ Motor:     Media3 ExoPlayer │
-│ Proces.:   ReplayGain: ON   │
-│            EQ: OFF          │
-├─────────────────────────────┤
-│ Salida:                     │
-│ Bluetooth > Sony WH-1000XM5 │
-│ Códec activo:    LDAC       │
-│ Calidad estimada:           │
-│ Alta (comprimida por BT)    │
-├─────────────────────────────┤
-│ Recomendación:              │
-│ Para máxima fidelidad,      │
-│ usa un DAC USB-C.           │
-└─────────────────────────────┘
-```
+## Permissions and lifecycle
 
-## USB-C DAC Support
+- Reading a profile requires `BLUETOOTH_CONNECT`. Without it, the app shows an explicit unavailable state and playback continues normally; the app does not request the permission just to populate diagnostics.
+- The profile proxy is read-only, bounded in time, closed on every path, and revalidates route identity, permission and read consistency before publishing a snapshot.
+- Route loss, permission loss, route-generation change or service teardown revokes the stored codec observation.
+- LDAC quality modes remain controlled by the system or headset vendor settings, not by this app.
 
-- Detected via `AudioManager.getDevices(TYPE_USB_DEVICE)`
-- No custom driver needed — Android handles USB Audio Class natively
-- When USB DAC is detected, app recommends it as the best fidelity path
+## USB audio
 
-## Development Notes
-
-- `BluetoothCodecStatus` requires `BLUETOOTH_CONNECT` permission (runtime, API 31+)
-- On API < 31, codec info is unavailable — show fallback message
-- LDAC is a Sony-developed codec included in AOSP
-- Bitrate modes: 990 kbps (quality), 660 kbps (adaptive), 330 kbps (stable)
-
-## References
-
-- [Android BluetoothCodecStatus](https://developer.android.com/reference/android/bluetooth/BluetoothCodecStatus)
-- [Android Developer Options — Bluetooth codec](https://source.android.com/docs/core/bluetooth/ldac)
-- [Sony LDAC official site](https://www.sony.com/electronics/ldac)
+A USB DAC is detected through the Android audio route APIs. Android owns USB Audio Class enumeration and routing; detecting a DAC does not by itself prove bit-perfect playback or a specific hardware format.
