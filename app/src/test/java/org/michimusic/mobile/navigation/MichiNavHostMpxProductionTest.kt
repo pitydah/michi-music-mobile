@@ -123,6 +123,7 @@ class MichiNavHostMpxProductionTest {
     private val getClientCalls = AtomicInteger()
     private val probes = mutableMapOf<String, Int>()
     private val stableModels = mutableListOf<Pair<MiniPlayerStableModel?, MpxTemporalSample>>()
+    private var hostTouchScope: org.michimusic.mobile.ui.components.UI9TouchScopeState? = null
     private val trackA = Track(
         id = "mpx-t1", title = "Michi Track One", artist = "Michi Artist",
         album = "Michi Album", duration = 200_000L,
@@ -296,6 +297,7 @@ class MichiNavHostMpxProductionTest {
                         org.michimusic.mobile.ui.components.UI9TouchScope(
                             modifier = Modifier.fillMaxSize(),
                         ) {
+                            hostTouchScope = org.michimusic.mobile.ui.components.LocalUI9TouchScope.current
                             MichiNavHost()
                         }
                     }
@@ -661,6 +663,26 @@ class MichiNavHostMpxProductionTest {
         compose.onNodeWithTag("mini_player_transport_notice", useUnmergedTree = true).assertDoesNotExist()
         assertEquals(barBefore, compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot)
         compose.onNodeWithText("Confirmed Next Track").assertIsDisplayed()
+    }
+
+    @Test
+    fun modalTouchScopeClosureRetiresTransientNoticeInProductionHost() {
+        every { controller.skipRelativeVerified("entry-a", true) } returns
+            UI9RelativeControlReceipt(UI9LocalControlResult.CONFIRMED, "entry-b")
+        mount(VisualPreferences(reducedMotion = true))
+        waitForInitialArtwork()
+        compose.onNodeWithTag("nav_tab_library").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_next").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_transient_notice").assertIsDisplayed()
+        val modal = org.michimusic.mobile.ui.components.UI9TouchScopeState()
+        compose.runOnIdle { hostTouchScope?.childOpened(modal) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_transient_notice").assertDoesNotExist()
+        compose.runOnIdle { hostTouchScope?.childClosed(modal) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_transient_notice").assertDoesNotExist()
     }
 
 }
