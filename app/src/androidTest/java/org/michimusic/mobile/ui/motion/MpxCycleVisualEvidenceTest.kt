@@ -17,6 +17,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -140,5 +141,91 @@ class MpxCycleVisualEvidenceTest {
         val finalClosed = rule.onNodeWithTag("mini_player_bar", useUnmergedTree = true)
             .fetchSemanticsNode().boundsInRoot
         assertEquals(baselineBar, finalClosed)
+    }
+
+    @Test
+    fun immersiveReturnAfterTrackChangeShowsFreshTrackWithoutGhost() {
+        val trackB = Track(
+            id = "mpx-cycle-b", title = "Aero Return B", artist = "Michi Artist B", duration = 180_000L,
+        )
+        var nowPlaying by mutableStateOf(false)
+        var current by mutableStateOf(track)
+        rule.setContent {
+            MichiTheme(visualPreferences = VisualPreferences(reducedMotion = true)) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                    Box(
+                        modifier = Modifier.width(360.dp).fillMaxWidth().testTag("mpx_cycle_root"),
+                    ) {
+                        MiniPlayerContent(
+                            presentation = presentation(current),
+                            visible = !nowPlaying,
+                            onClick = { nowPlaying = true },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (nowPlaying) {
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .testTag("mpx_cycle_nowplaying")
+                                    .clickable { nowPlaying = false },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AeroTrackArtworkMotion(
+                                    track = current,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag("mpx_cycle_nowplaying_art"),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rule.waitForIdle()
+        val manifest = File(outRoot, "return-b-manifest.tsv").also {
+            it.writeText("phase\ttrackId\ttitle\tbarPresence\tbarWpx\tbarHpx\tnowPlayingNodes\tartNodes\n")
+        }
+        val baselineBar = rule.onNodeWithTag("mini_player_bar", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val baselineOccupancy = rule.onNodeWithTag("mini_player_occupancy", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        rule.onNodeWithText("Aero Cycle", useUnmergedTree = true).assertExists()
+        save("return-a-closed", rule.onNodeWithTag("mpx_cycle_root").captureToImage().asAndroidBitmap())
+        manifest.appendText(
+            "a-closed\t${track.id}\t${track.title}\t1\t${baselineOccupancy.width.toInt()}\t" +
+                "${baselineOccupancy.height.toInt()}\t0\t0\n",
+        )
+
+        rule.onNodeWithTag("mini_player_open").performClick()
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithTag("mini_player_bar", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithTag("mpx_cycle_nowplaying").fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithTag("mpx_cycle_nowplaying_art", useUnmergedTree = true).fetchSemanticsNodes().size)
+        save("return-a-open", rule.onNodeWithTag("mpx_cycle_root").captureToImage().asAndroidBitmap())
+        manifest.appendText("a-open\t${track.id}\t${track.title}\t0\t-\t-\t1\t1\n")
+
+        rule.runOnIdle { current = trackB }
+        rule.waitForIdle()
+        assertEquals(0, rule.onAllNodesWithTag("mini_player_bar", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(1, rule.onAllNodesWithTag("mpx_cycle_nowplaying").fetchSemanticsNodes().size)
+
+        rule.onNodeWithTag("mpx_cycle_nowplaying").performClick()
+        rule.waitForIdle()
+        assertEquals(1, rule.onAllNodesWithTag("mini_player_bar", useUnmergedTree = true).fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithTag("mpx_cycle_nowplaying").fetchSemanticsNodes().size)
+        rule.onNodeWithText("Aero Return B", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("Aero Cycle", useUnmergedTree = true).assertDoesNotExist()
+        val afterBar = rule.onNodeWithTag("mini_player_bar", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(baselineBar, afterBar)
+        val afterOccupancy = rule.onNodeWithTag("mini_player_occupancy", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        assertEquals(baselineOccupancy, afterOccupancy)
+        save("return-b-closed", rule.onNodeWithTag("mpx_cycle_root").captureToImage().asAndroidBitmap())
+        manifest.appendText(
+            "b-closed\t${trackB.id}\t${trackB.title}\t1\t${afterOccupancy.width.toInt()}\t" +
+                "${afterOccupancy.height.toInt()}\t0\t0\n",
+        )
     }
 }
