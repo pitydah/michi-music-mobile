@@ -1,9 +1,13 @@
 package org.michimusic.mobile.ui.motion
 
+import android.app.Activity
 import android.app.ActivityManager
+import android.app.Application
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Bundle
 import android.os.PowerManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.height
@@ -424,9 +428,9 @@ class AeroMotionComposeTest {
     }
 
     private fun waitUntil(timeoutMillis: Long, condition: () -> Boolean) {
-        val deadline = android.os.SystemClock.uptimeMillis() + timeoutMillis
+        val deadline = android.os.SystemClock.elapsedRealtime() + timeoutMillis
         while (!condition()) {
-            if (android.os.SystemClock.uptimeMillis() >= deadline) {
+            if (android.os.SystemClock.elapsedRealtime() >= deadline) {
                 throw AssertionError("condition not met within ${timeoutMillis}ms")
             }
             Thread.sleep(50)
@@ -443,6 +447,24 @@ class AeroMotionComposeTest {
         val phase = java.util.concurrent.atomic.AtomicReference(0f)
         val playing = androidx.compose.runtime.mutableStateOf(true)
         var contentSet = false
+        val application = context.applicationContext as Application
+        val originalActivity = rule.activity
+        val replacementActivity =
+            java.util.concurrent.atomic.AtomicReference<ComponentActivity?>(null)
+        val lifecycleCallbacks = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) {
+                if (activity is ComponentActivity && activity !== originalActivity) {
+                    replacementActivity.set(activity)
+                }
+            }
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        }
+        application.registerActivityLifecycleCallbacks(lifecycleCallbacks)
         try {
             // Force the real PowerManager state instead of stubbing isPowerSaveMode.
             // BatteryService needs both the frozen unplugged state and a battery-change
@@ -481,6 +503,24 @@ class AeroMotionComposeTest {
                 }
             }
 
+            // API 31+ forces night uiMode while battery saver is active, which makes
+            // ActivityScenario recreate the host ComponentActivity. Wait for that
+            // replacement (when expected) to reach RESUMED before installing content:
+            // calling setContent during the relaunch race can attach to a destroyed
+            // Activity and hang Compose idling on slower CI emulators.
+            val originalNightMode = originalActivity.resources.configuration.uiMode and
+                Configuration.UI_MODE_NIGHT_MASK
+            if (originalNightMode != Configuration.UI_MODE_NIGHT_YES) {
+                runCatching {
+                    waitUntil(5_000) {
+                        val candidate = replacementActivity.get()
+                        candidate != null && !candidate.isDestroyed &&
+                            candidate.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                            runCatching { rule.activity === candidate }.getOrDefault(false)
+                    }
+                }
+            }
+
             rule.mainClock.autoAdvance = false
             rule.setContent {
                 AeroTheme(VisualPreferences()) {
@@ -493,6 +533,7 @@ class AeroMotionComposeTest {
                 }
             }
             contentSet = true
+            rule.onNodeWithTag("aero_dynamic_mesh_background").assertExists()
             rule.mainClock.advanceTimeByFrame()
             val savingStart = currentPhase(phase)
             rule.mainClock.advanceTimeBy(1_000)
@@ -502,6 +543,7 @@ class AeroMotionComposeTest {
                 currentPhase(phase),
             )
         } finally {
+            application.unregisterActivityLifecycleCallbacks(lifecycleCallbacks)
             // Stop the infinite frame job before Compose's auto-advance resumes;
             // otherwise the test rule can wait forever for an idle clock.
             if (contentSet) {
