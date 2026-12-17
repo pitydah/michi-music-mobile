@@ -48,10 +48,11 @@ print('MEGA_WAVE_R1_EPOCH_WIRING_STATIC=7/7_PASS (source only)')
 manager=read('app/src/main/java/org/michimusic/mobile/playback/PlaybackSessionManager.kt')
 audio=read('player/src/main/java/org/michimusic/player/AudioController.kt')
 handoff=manager[manager.index('fun handoffTo('):manager.index('fun intelligenceQueueTicket(')]
+handoff_receipts=read('app/src/main/java/org/michimusic/mobile/playback/UI9HandoffReceipt.kt')
 mi_checks={
-    'mi15RevocationBeforeSignalTruthEpoch': handoff.index('MichiPlaybackIntentFence.beginTransfer()') < handoff.index('val handoffEpoch = nextSessionEpoch()'),
-    'mi15CompletionPreserved': 'MichiPlaybackIntentFence.completeTransfer(' in handoff and 'originalResult(success, message)' in handoff,
-    'signalTruthRejectsStaleHandoffs': 'SignalTruthReceiverEpochPolicy.isCurrent(' in handoff and handoff.count('handoffCurrent()') >= 8,
+    'mi15RevocationBeforeSignalTruthEpoch': handoff.index('MichiPlaybackIntentFence.beginTransfer()') < handoff.index('nextSessionEpoch()'),
+    'mi15CompletionPreserved': 'MichiPlaybackIntentFence.completeTransfer(intentTicket, localReady)' in handoff and 'onReceipt(receipt)' in handoff,
+    'signalTruthRejectsStaleHandoffs': 'expectedEpoch != actualEpoch' in handoff_receipts and 'latest !== attempt' in handoff_receipts and 'ui9HandoffReceipts.finish(' in handoff and 'ui9HandoffReceipts.current(' in manager,
     'mi16QueueTicketAndCancellationPreserved': 'MichiIntelligenceQueueTicketLedger()' in manager and 'intelligenceTickets.cancel()' in manager,
     'mi03SingleMedia3ListenerPreserved': 'private val listener = object : Player.Listener' in audio and 'intelligenceBridge.onTransition(' in audio,
     'mi03SeekAndErrorAccountingPreserved': 'intelligenceBridge.onSeekWithinTrack()' in audio and 'intelligenceBridge.onError()' in audio,
@@ -65,7 +66,9 @@ print(f'MEGA_WAVE_R2_MI_UPSTREAM_WIRING_STATIC={len(mi_checks)}/{len(mi_checks)}
 player_controller=read('player/src/main/java/org/michimusic/player/PlayerController.kt')
 runner=read('player/src/main/java/org/michimusic/player/UsbHotplugRendererRecovery.kt')
 recovery_tests=read('player/src/test/java/org/michimusic/player/UsbHotplugRendererRecoveryTest.kt')
-assert 'controllerReleased || speakerRecoveryRearming' in player_controller
+sensitive_play = player_controller[player_controller.index('internal fun onAuthorizedSensitivePlayResult('):]
+assert 'if (controllerReleased) return SensitivePlayOutcome.Revoked' in sensitive_play
+assert 'halQualificationBlocked() || speakerRecoveryRearming' in sensitive_play
 assert 'onPerformSensitivePlay = controller::onAuthorizedSensitivePlay' in service
 assert player_controller.index('speakerRecoveryRearming = true', player_controller.index('internal fun onAuthorizedSensitivePlay')) < player_controller.index('manager.recoverToSpeakerAfterManualPlay()')
 assert 'UsbHotplugRendererRecovery.reinitializePaused(' in player_controller
@@ -114,7 +117,8 @@ r5_checks={
     'cueLocalOwnerFenceAtApp': 'fun playCueProgram(' in manager and
         'MichiLocalPlaybackGate.permits(' in manager[manager.index('fun playCueProgram('):manager.index('fun playQueue(')],
     'cueNeverRemoteStreamDispatch': 'isRemoteSelected' in manager[manager.index('fun playCueProgram('):manager.index('fun playQueue(')],
-    'cueSessionReceiptsRechecked': 'resolveVerifiedCueClip(item)' in provider and
+    'cueSessionReceiptsRechecked': 'resolveVerifiedCueClip(' in provider and
+        'resolveVerifiedCueClip(requested, inspectedM4a)' in provider and
         'Wave2CueSessionReceipt.authorized(' in provider and
         'matches.size != 1' in provider,
     'cueMedia3ClipPreserved': 'item.buildUpon()' in provider and
@@ -125,13 +129,14 @@ r5_checks={
         'putString(EXTRA_QUEUE_ENTRY_ID, queueEntryId)' in metadata,
     'cuePhysicalIdentityInMetadata': 'EXTRA_CUE_PHYSICAL_TRACK_ID' in metadata and
         'EXTRA_CUE_FILE' in metadata,
-    'cueCannotCollectMichiIntelligenceVirtualListening': 'physicalListeningTrack' in audio and
-        'if (!Wave2CueProgram.isCueMediaId(track.id)) recordPlayback(track)' in audio,
+    'cueCannotCollectMichiIntelligenceVirtualListening': 'Wave2CueProgram.isCueMediaId(it.id)' in audio and
+        'if (isCueVirtual) null else mediaItem?.mediaId' in audio and
+        'if (isCueVirtual) null else track' in audio,
     'cueCannotBorrowRemoteHandoffAuthority': 'MichiPlaybackIntentFence.permits()' in provider and
         'MichiPlaybackIntentFence.permits()' in player_controller,
     'cueFilesystemNotDerivedFromFilename': 'uriForOwnedPath(physical.filepath)' in cue_factory and
         'No FILE path is opened' in cue_factory,
-    'cueAdversarialTestInventories': cue_factory_tests.count('@Test fun ') == 15 and
+    'cueAdversarialTestInventories': cue_factory_tests.count('@Test fun ') == 18 and
         cue_receipt_tests.count('@Test fun ') == 17 and cue_tests.count('@Test fun ') == 11,
     'cueSessionStubRunner': 'Wave2CueSessionFactory.kt' in read('scripts/verify_mega_wave_cue_session_jvm.sh'),
 }
@@ -144,6 +149,7 @@ print(f'MEGA_WAVE_R5_WIRING_STATIC={len(r5_checks)}/{len(r5_checks)}_PASS (sourc
 # scoped to the currently authorized single physical file, and bounded in IO.
 r6_ui=read('app/src/main/java/org/michimusic/mobile/ui/components/wave2/Wave2CueImportAction.kt')
 r6_policy=read('player/src/main/java/org/michimusic/player/wave2/Wave2CueImportPolicy.kt')
+r6_decoder=read('player/src/main/java/org/michimusic/player/wave2/Wave2CueTextDecoder.kt')
 r6_tests=read('player/src/test/java/org/michimusic/player/wave2/Wave2CueImportPolicyTest.kt')
 r6_checks={
     'cueNowPlayingHasVisibleEntry': 'Wave2CueImportAction(' in now,
@@ -151,7 +157,7 @@ r6_checks={
     'cueRejectsNonCuePickerResult': 'endsWith(".cue", ignoreCase = true)' in r6_ui,
     'cueReadsDocumentOffMain': 'withContext(Dispatchers.IO) { readCuePreview(' in r6_ui,
     'cueReadHasByteCap': 'output.size() + n > Wave2CueImportPolicy.MAX_CUE_BYTES' in r6_ui,
-    'cueRejectsMalformedUtf8': 'CodingErrorAction.REPORT' in r6_ui,
+    'cueRejectsMalformedUtf8': 'CodingErrorAction.REPORT' in r6_decoder and 'onMalformedInput' in r6_decoder and 'Wave2CueTextDecoder.decodeStrict(bytes)' in r6_ui,
     'cueObservedAudioNameNotCueFilename': 'physicalDisplayName(context, track.filepath)' in r6_ui,
     'cuePreflightExactName': 'fileNames.single() == physicalDisplayName' in r6_policy,
     'legacySingleFilePreflightRemainsStrict': 'require(fileNames.size == 1' in r6_policy,
@@ -178,7 +184,7 @@ r7_checks = {
     'controllerSqliteNeverPersistsCue': 'containsTransientId(s.queue.map { it.id })' in audio and 'trackIds = if (transient) ""' in audio,
     'controllerClearsAllVirtualColumns': 'entryIds = if (transient) ""' in audio and 'locationIds = if (transient) ""' in audio,
     'controllerSerializesAsyncQueueWrites': 'queueSaveMutex.withLock' in audio and 'saveEpoch != queueSaveEpoch.get()' in audio,
-    'controllerExplicitlyInvalidatesOldQueue': 'saveCurrentQueueToDb()' in audio[audio.index('fun playCueProgram('):audio.index('private fun executePendingPlayQueue()')],
+    'controllerExplicitlyInvalidatesOldQueue': 'saveCurrentQueueToDb()' in audio[audio.index('fun playCueProgram('):audio.index('suspend fun requestVerifiedQueue(')],
     'controllerPublishesCueBeforeSetMediaItems': audio.index('        _state.value = PlayerState(\n', audio.index('fun playCueProgram(')) < audio.index('            ctrl.setMediaItems(projected.items', audio.index('fun playCueProgram(')),
     'controllerColdRestoreBlocksVirtual': 'containsTransientId(tracks.map { it.id })' in audio,
     'cuePendingDispatchCannotPersistOldQueue': 'cueQueueNonDurable = true' in audio and
@@ -207,7 +213,7 @@ r8_checks={
     'cueNoDuplicateQueueTokens': 'it.queueEntryId }.distinct().size != verified.size' in r8_policy,
     'cueNoClippedGapsOrOverlaps': 'clip.startMs != earlier.endMs' in r8_policy,
     'cueRejectsNoncontiguousReappearingFile': 'if (!seenUris.add(clip.sourceUri)) return false' in r8_policy,
-    'cueNoAppendThroughMediaSession': 'Wave2CueBatchPolicy.containsReservedCue(mediaItems.map { it.mediaId })' in r8_callback and 'return Futures.immediateFuture(emptyList())' in r8_callback,
+    'cueNoAppendThroughMediaSession': 'Wave2CueQueueMutationPolicy.mayAppend(' in r8_callback and 'Wave2CueBatchPolicy.containsReservedCue(ids)' in r8_callback and 'return Futures.immediateFuture(emptyList())' in r8_callback,
     'cueJVMPolicyRunnerPresent': 'Wave2CueBatchPolicy.kt' in read('scripts/verify_mega_wave_cue_atomic_jvm.sh'),
     'cueAdversarialCasesExecuted': r8_tests.count('@Test fun ') == 20,
 }
