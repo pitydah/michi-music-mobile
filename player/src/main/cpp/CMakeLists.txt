@@ -1,17 +1,13 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(michi_wave2_usbfs LANGUAGES CXX)
-# Android 15+ supports 16 KiB memory pages. Every 64-bit PT_LOAD segment must
-# be aligned to at least 16 KiB; 32-bit ABIs retain the 4 KiB platform floor.
-function(michi_wave2_align_64bit_pages target)
-  if(ANDROID AND (ANDROID_ABI STREQUAL "arm64-v8a" OR ANDROID_ABI STREQUAL "x86_64"))
-    target_link_options(${target} PRIVATE "-Wl,-z,max-page-size=16384")
-  endif()
-endfunction()
-
 add_library(michi_wave2_usbfs SHARED wave2_usbfs_ring.cpp wave2_usbfs_jni.cpp)
+# 16 KB page-size ELF alignment (required for 16 KB devices):
+# https://developer.android.com/guide/practices/page-sizes
+target_link_options(michi_wave2_usbfs PRIVATE
+    "-Wl,-z,max-page-size=16384"
+    "-Wl,-z,common-page-size=16384")
 target_compile_features(michi_wave2_usbfs PRIVATE cxx_std_17)
 target_compile_options(michi_wave2_usbfs PRIVATE -Wall -Wextra -Werror -fvisibility=hidden)
-michi_wave2_align_64bit_pages(michi_wave2_usbfs)
 
 # Explicit locally provisioned experimental dependencies, never fetched by normal builds.
 if(DEFINED WAVE2_NATIVE_LOSSLESS_ROOT AND NOT WAVE2_NATIVE_LOSSLESS_ROOT STREQUAL "")
@@ -87,10 +83,14 @@ if(DEFINED WAVE2_NATIVE_LOSSLESS_ROOT AND NOT WAVE2_NATIVE_LOSSLESS_ROOT STREQUA
     wave2_verify_native_archive("${lossless_prefix}/lib/${archive}" "${ANDROID_ABI}")
   endforeach()
   add_library(michi_wave2_lossless SHARED wave2_lossless_jni.cpp)
+  # 16 KB page-size ELF alignment (required for 16 KB devices):
+  # https://developer.android.com/guide/practices/page-sizes
+  target_link_options(michi_wave2_lossless PRIVATE
+      "-Wl,-z,max-page-size=16384"
+      "-Wl,-z,common-page-size=16384")
   target_compile_features(michi_wave2_lossless PRIVATE cxx_std_17)
   target_include_directories(michi_wave2_lossless PRIVATE "${lossless_prefix}/include")
   target_compile_options(michi_wave2_lossless PRIVATE -Wall -Wextra -fvisibility=hidden)
-  michi_wave2_align_64bit_pages(michi_wave2_lossless)
   target_link_libraries(michi_wave2_lossless PRIVATE
     "${lossless_prefix}/lib/libFLAC.a" "${lossless_prefix}/lib/libavcodec.a"
     "${lossless_prefix}/lib/libavutil.a" m z log)
