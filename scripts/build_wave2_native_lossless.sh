@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Explicit offline candidate build. Inputs must be independently reviewed source checkouts.
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 : "${ANDROID_NDK_HOME:?Set Android NDK root}"
 : "${WAVE2_FLAC_SOURCE:?Set clean libFLAC >=1.4 source checkout}"
 : "${WAVE2_FFMPEG_SOURCE:?Set clean FFmpeg 7.1+ source checkout}"
@@ -27,6 +28,8 @@ for abi in "${abis[@]}"; do
 done
 [[ ! -e $WAVE2_LOSSLESS_OUT ]] || { echo 'Output must not exist' >&2; exit 2; }
 mkdir -p "$WAVE2_LOSSLESS_OUT"; out=$(realpath "$WAVE2_LOSSLESS_OUT")
+# Record the exact committed archive digests before materializing scratch trees.
+python3 "$SCRIPT_DIR/wave2_native_provenance.py" --flac "$flac" --ffmpeg "$ffmpeg" > "$out/source-archive-provenance.json"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 # Ignored generated files are not detected by git status; never compile them.
 # Materialize exact pinned tracked trees in scratch, without touching source checkouts.
