@@ -167,10 +167,23 @@ internal class MpxTemporalProjection {
             if (previous != null && previous.valid && previous.identityKey == identityKey) {
                 return previous.copy(stale = true).also { last = it }
             }
+            // Stale freezes the last accredited sample of this same identity; it
+            // never becomes the first valid sample for a new/revoked identity.
+            val unknown = MpxTemporalSample(
+                identityKey = identityKey,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                valid = false,
+                stale = true,
+            )
+            last = unknown
+            return unknown
         }
         last = fresh
         return fresh
     }
+
+    fun peek(): MpxTemporalSample? = last
 
     fun reset() {
         last = null

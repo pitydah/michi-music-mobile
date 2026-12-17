@@ -2659,4 +2659,149 @@ class PlaybackSessionManagerTest {
         assertNull(manager.sessionState.value.ui9LocalTransportOutcome)
     }
 
+    @Test
+    fun localMissingOccurrenceOrFileEvidenceExecutesNoEngineCommandAndRecovers() {
+        val t1 = Track("t1", "One", "A", duration = 100_000L)
+        val t2 = Track("t2", "Two", "A", duration = 100_000L)
+        val entries = listOf(QueueEntry("e1", t1), QueueEntry("e2", t2))
+        val flow = MutableStateFlow(PlayerState(
+            currentTrack = t1, queue = listOf(t1, t2), queueEntries = entries,
+            queueIndex = 0, isPlaying = true, position = 1_000L, duration = 100_000L,
+            playbackStatus = PlaybackStatus.Playing,
+        ))
+        val controller = localController(flow)
+        var toggles = 0
+        var skips = 0
+        every { controller.togglePlaybackVerified(any()) } answers {
+            toggles++
+            UI9LocalControlResult.CONFIRMED
+        }
+        every { controller.skipRelativeVerified(any(), any()) } answers {
+            skips++
+            UI9RelativeControlReceipt(UI9LocalControlResult.REJECTED)
+        }
+        val manager = localDispatchManager(controller)
+        testDispatcher.scheduler.runCurrent()
+        val epoch = manager.currentSessionEpoch
+        val stale = ui9TransportTarget(epoch, manager.currentTransportPresentation())!!
+        assertEquals("e1", stale.occurrence)
+
+        flow.value = flow.value.copy(queueEntries = emptyList())
+        testDispatcher.scheduler.runCurrent()
+        assertNull(manager.currentTransportPresentation().occurrenceId)
+        assertNull(ui9TransportTarget(epoch, manager.currentTransportPresentation()))
+        assertFalse(manager.dispatchTransportIfCurrent(stale, UI9TransportAction.NEXT,
+            origin = UI9TransportOrigin.MINI_PLAYER))
+        assertFalse(manager.dispatchTransportIfCurrent(stale, UI9TransportAction.PLAY_PAUSE,
+            displayedPlaying = true, origin = UI9TransportOrigin.MINI_PLAYER))
+        assertFalse(manager.dispatchTransportIfCurrent(null, UI9TransportAction.NEXT,
+            origin = UI9TransportOrigin.MINI_PLAYER))
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(0, toggles)
+        assertEquals(0, skips)
+
+        // Same ID with different file evidence is a misaligned entry, never an occurrence.
+        flow.value = flow.value.copy(queueEntries = listOf(
+            QueueEntry("e1", t1.copy(size = 999L)), QueueEntry("e2", t2),
+        ))
+        testDispatcher.scheduler.runCurrent()
+        assertNull(manager.currentTransportPresentation().occurrenceId)
+        assertNull(ui9TransportTarget(epoch, manager.currentTransportPresentation()))
+
+        flow.value = flow.value.copy(queueEntries = entries)
+        testDispatcher.scheduler.runCurrent()
+        val fresh = ui9TransportTarget(epoch, manager.currentTransportPresentation())!!
+        assertTrue(manager.dispatchTransportIfCurrent(fresh, UI9TransportAction.PLAY_PAUSE,
+            displayedPlaying = true, origin = UI9TransportOrigin.MINI_PLAYER))
+        testDispatcher.scheduler.runCurrent()
+        assertEquals(1, toggles)
+        assertEquals(0, skips)
+    }
+
+    @Test
+    fun streamReceiverNextAndMissingOccurrenceNeverReachEngine() {
+        val t1 = Track("t1", "One", "A", duration = 100_000L)
+        val flow = MutableStateFlow(PlayerState(
+            currentTrack = t1, queue = listOf(t1),
+            queueEntries = listOf(QueueEntry("e1", t1)), queueIndex = 0,
+            isPlaying = true, position = 1_000L, duration = 100_000L,
+            playbackStatus = PlaybackStatus.Playing,
+        ))
+        val controller = localController(flow)
+        val manager = localDispatchManager(controller)
+        testDispatcher.scheduler.runCurrent()
+        PlaybackSessionManager::class.java.getDeclaredField("isRemoteSelected")
+            .apply { isAccessible = true }.setBoolean(manager, true)
+        @Suppress("UNCHECKED_CAST")
+        val state = PlaybackSessionManager::class.java.getDeclaredField("_sessionState")
+            .apply { isAccessible = true }.get(manager) as MutableStateFlow<PlaybackSessionState>
+        val receiver = PlaybackEndpoint(
+            "receiver", "Michi Stream", EndpointType.STREAM_RECEIVER,
+            isConnected = true, capabilities = setOf("PLAYBACK", "AUDIO_OUTPUT"),
+        )
+        state.value = state.value.copy(
+            activeEndpoint = receiver, isRemoteActive = true,
+            currentTrack = t1, isPlaying = true, position = 1_000L, duration = 100_000L,
+            queue = listOf(t1), queueIndex = 0,
+        )
+        testDispatcher.scheduler.runCurrent()
+        val shown = manager.currentTransportPresentation()
+        assertTrue(shown.isStreamReceiver)
+        val target = ui9TransportTarget(manager.currentSessionEpoch, shown)!!
+        assertTrue(ui9TransportCapabilities(shown, target).canPlayPause)
+        assertFalse(ui9TransportCapabilities(shown, target).canNext)
+        assertFalse(manager.dispatchTransportIfCurrent(target, UI9TransportAction.NEXT,
+            origin = UI9TransportOrigin.MINI_PLAYER))
+        verify(exactly = 0) { controller.skipRelativeVerified(any(), any()) }
+
+        flow.value = flow.value.copy(queueEntries = emptyList())
+        testDispatcher.scheduler.runCurrent()
+        assertNull(manager.currentTransportPresentation().occurrenceId)
+        assertNull(ui9TransportTarget(manager.currentSessionEpoch, manager.currentTransportPresentation()))
+        assertFalse(manager.dispatchTransportIfCurrent(target, UI9TransportAction.PLAY_PAUSE,
+            displayedPlaying = true, origin = UI9TransportOrigin.MINI_PLAYER))
+        verify(exactly = 0) { controller.togglePlaybackVerified(any()) }
+        verify(exactly = 0) { controller.skipRelativeVerified(any(), any()) }
+    }
+
+    @Test
+    fun remoteOccurrenceChangeRejectsOldTargetBeforeAnyHostCommand() {
+        val remote = PlaybackEndpoint(
+            "host", "Host", EndpointType.SERVER,
+            isConnected = true, capabilities = setOf("PLAYBACK", "REMOTE_CONTROL"),
+        )
+        val remoteTrack = Track(
+            "remote-1", "Remote", "Artist", duration = 100_000L,
+            source = TrackSource.STREAMING, sourceId = "host",
+            filepath = "https://host/api/v1/stream/remote-1",
+        )
+        val flow = MutableStateFlow(PlayerState())
+        val controller = localController(flow)
+        val manager = localDispatchManager(controller)
+        testDispatcher.scheduler.runCurrent()
+        @Suppress("UNCHECKED_CAST")
+        val state = PlaybackSessionManager::class.java.getDeclaredField("_sessionState")
+            .apply { isAccessible = true }.get(manager) as MutableStateFlow<PlaybackSessionState>
+        state.value = state.value.copy(
+            activeEndpoint = remote, isRemoteActive = true,
+            currentTrack = remoteTrack, isPlaying = true, position = 42_000L, duration = 100_000L,
+            queue = listOf(remoteTrack), queueIndex = 0,
+            queueItemIds = listOf("remote-occ-a"), remoteQueueId = "q1",
+            remoteServerBootId = "boot", remotePlaybackGeneration = 1L,
+        )
+        testDispatcher.scheduler.runCurrent()
+        val epoch = manager.currentSessionEpoch
+        val oldTarget = ui9TransportTarget(epoch, manager.currentTransportPresentation())!!
+        assertEquals("remote-occ-a", oldTarget.occurrence)
+
+        state.value = state.value.copy(queueItemIds = listOf("remote-occ-b"))
+        testDispatcher.scheduler.runCurrent()
+        val newShown = manager.currentTransportPresentation()
+        assertEquals("remote-occ-b", newShown.occurrenceId)
+        assertFalse(manager.dispatchTransportIfCurrent(oldTarget, UI9TransportAction.NEXT,
+            origin = UI9TransportOrigin.MINI_PLAYER))
+        assertNull(manager.sessionState.value.lastRemoteCommand)
+        verify(exactly = 0) { controller.skipRelativeVerified(any(), any()) }
+    }
+
 }

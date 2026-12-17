@@ -54,6 +54,7 @@ class AeroPlayerTransitionComposeTest {
         isRemoteActive = false,
         isStreamReceiver = false,
         endpointDescription = "Este teléfono",
+        occurrenceId = if (current == null) null else "entry-a",
     )
 
     @Test

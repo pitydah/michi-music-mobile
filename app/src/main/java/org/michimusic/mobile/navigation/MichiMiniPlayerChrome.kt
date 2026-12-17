@@ -11,9 +11,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.SideEffect
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -36,13 +40,17 @@ import org.michimusic.mobile.playback.UI9TransportAction
 import org.michimusic.mobile.playback.UI9TransportOrigin
 import org.michimusic.mobile.ui.components.LocalUI9TouchScope
 import org.michimusic.mobile.ui.components.LocalMpxRecompositionProbe
+import org.michimusic.mobile.ui.components.LocalMpxStableModelProbe
 import org.michimusic.mobile.ui.components.MiniPlayerCard
 import org.michimusic.mobile.ui.components.MiniPlayerChromeState
 import org.michimusic.mobile.ui.components.MpxArtistStyle
 import org.michimusic.mobile.ui.components.MpxDestinationStyle
+import org.michimusic.mobile.ui.components.MpxTemporalSample
 import org.michimusic.mobile.ui.components.MpxTitleStyle
+import org.michimusic.mobile.ui.components.miniPlayerStableModel
 import org.michimusic.mobile.ui.components.mpxMiniPlayerPlan
 import org.michimusic.mobile.ui.components.mpxMiniPlayerTexts
+import org.michimusic.mobile.ui.components.mpxTemporalSample
 import org.michimusic.mobile.ui.components.ui9LiveStatusModifier
 import org.michimusic.mobile.ui.theme.MichiTypography
 import org.michimusic.mobile.ui.theme.TextSecondary
@@ -76,10 +84,72 @@ internal fun MichiMiniPlayerChrome(
     val latestOrigin = rememberUpdatedState(originEntry)
     val latestOnNotice = rememberUpdatedState(onVisualNotice)
     val latestOnActiveNoticeKey = rememberUpdatedState(onActiveNoticeKey)
+    // Activation boundary capture: the host retains chrome state across immersive
+    // routes, so a remount or START must not paint the retired snapshot while the
+    // collector is still starting. This reads the owner once per chrome activation,
+    // never subscribes to high-frequency flows and never writes state from composition.
+    var lifecycleState by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState)
+    }
+    val wasStarted = remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    var activationGeneration by remember(lifecycleOwner) { mutableStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, _ ->
+            val next = lifecycleOwner.lifecycle.currentState
+            lifecycleState = next
+            val started = next.isAtLeast(Lifecycle.State.STARTED)
+            if (started && !wasStarted.value) activationGeneration += 1
+            wasStarted.value = started
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val lifecycleStarted = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
+    val activationCapture = remember(sessionManager, audioController, activationGeneration) {
+        if (lifecycleStarted) sessionManager.ui9CapturePlaybackPresentation() else null
+    }
+    val activationModel = remember(activationCapture) { activationCapture?.let(::miniPlayerStableModel) }
+    val activationTemporal = remember(activationCapture) {
+        val capture = activationCapture ?: return@remember MpxTemporalSample()
+        when {
+            capture.stale -> {
+                val previous = state.peekTemporalSample()
+                if (previous != null && previous.valid && previous.identityKey == capture.identityKey) {
+                    previous.copy(stale = true)
+                } else {
+                    MpxTemporalSample(
+                        identityKey = capture.identityKey,
+                        positionMs = capture.positionMs,
+                        durationMs = capture.durationMs,
+                        valid = false,
+                        stale = true,
+                    )
+                }
+            }
+            capture.temporalValid -> mpxTemporalSample(
+                capture.identityKey,
+                capture.positionMs,
+                capture.durationMs,
+                capture.stale,
+            )
+            else -> MpxTemporalSample(
+                identityKey = capture.identityKey,
+                positionMs = capture.positionMs,
+                durationMs = capture.durationMs,
+                valid = false,
+                stale = capture.stale,
+            )
+        }
+    }
+    val fallbackTemporal = rememberUpdatedState(activationTemporal)
+    var activationPublished by remember { mutableStateOf(false) }
 
     LaunchedEffect(sessionManager, audioController, lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             state.publish(sessionManager.ui9CapturePlaybackPresentation())
+            activationPublished = true
             try {
                 coroutineScope {
                     launch {
@@ -128,14 +198,20 @@ internal fun MichiMiniPlayerChrome(
                 // started; keep the owner state for the next route. A real lifecycle
                 // stop/destroy still retires the prior activation snapshot.
                 if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    activationPublished = false
                     state.deactivate()
                 }
             }
         }
     }
 
-    val model = state.stable.value
-    val temporal = state.temporal
+    val model = when {
+        !lifecycleStarted -> null
+        activationPublished -> state.stable.value
+        else -> activationModel
+    }
+    val temporal = if (activationPublished) state.temporal else fallbackTemporal
+    LocalMpxStableModelProbe.current?.let { probe -> SideEffect { probe(model, temporal.value) } }
     val activeNoticeKey = model?.operational?.eventKey
     LaunchedEffect(activeNoticeKey) {
         latestOnActiveNoticeKey.value(activeNoticeKey)
@@ -199,8 +275,28 @@ internal fun MichiMiniPlayerChrome(
                 // composition. Never read a fresher target when a gesture releases.
                 val boundTarget = model.transportTarget
                 val boundPlaying = model.isPlaying
+                val boundRevision = model.transportRevision
+                val boundFromPublishedState = activationPublished
+                fun mayInteract(): Boolean =
+                    lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+                        view.isAttachedToWindow && view.hasWindowFocus()
+                fun mayDispatch(): Boolean {
+                    if (!mayInteract() || !latestLease.value.current()) return false
+                    if (boundFromPublishedState) {
+                        val live = state.stable.value ?: return false
+                        if (live.transportRevision != boundRevision ||
+                            live.transportTarget != boundTarget ||
+                            live.isPlaying != boundPlaying) {
+                            return false
+                        }
+                    }
+                    return true
+                }
+                val onOpenGated: () -> Unit = {
+                    if (mayInteract()) onOpen()
+                }
                 val onPlayPause: () -> Unit = {
-                    if (boundTarget != null && latestLease.value.current()) {
+                    if (boundTarget != null && mayDispatch()) {
                         sessionManager.dispatchTransportIfCurrent(
                             boundTarget, UI9TransportAction.PLAY_PAUSE, boundPlaying,
                             UI9TransportOrigin.MINI_PLAYER,
@@ -208,7 +304,7 @@ internal fun MichiMiniPlayerChrome(
                     }
                 }
                 val onNext: () -> Unit = {
-                    if (boundTarget != null && latestLease.value.current()) {
+                    if (boundTarget != null && mayDispatch()) {
                         sessionManager.dispatchTransportIfCurrent(
                             boundTarget, UI9TransportAction.NEXT,
                             origin = UI9TransportOrigin.MINI_PLAYER,
@@ -238,7 +334,7 @@ internal fun MichiMiniPlayerChrome(
                                 paletteCache = state.paletteCache,
                                 modifier = Modifier.fillMaxWidth(),
                                 visible = true,
-                                onClick = onOpen,
+                                onClick = onOpenGated,
                                 onPlayPause = onPlayPause,
                                 onNext = onNext,
                                 openingScope = originEntry,
@@ -252,7 +348,7 @@ internal fun MichiMiniPlayerChrome(
                             paletteCache = state.paletteCache,
                             modifier = Modifier.fillMaxWidth(),
                             visible = true,
-                            onClick = onOpen,
+                            onClick = onOpenGated,
                             onPlayPause = onPlayPause,
                             onNext = onNext,
                             openingScope = originEntry,

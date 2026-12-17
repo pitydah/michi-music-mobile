@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.net.Uri
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -70,6 +71,10 @@ import org.michimusic.mobile.screens.AlbumsViewModel
 import org.michimusic.mobile.screens.GenreLibraryViewModel
 import org.michimusic.mobile.screens.MediaLibraryState
 import org.michimusic.mobile.ui.components.LocalMpxRecompositionProbe
+import org.michimusic.mobile.ui.components.LocalMpxStableModelProbe
+import org.michimusic.mobile.ui.components.MiniPlayerStableModel
+import org.michimusic.mobile.ui.components.MpxTemporalSample
+import org.michimusic.mobile.ui.components.mpxProgressFraction
 import org.michimusic.mobile.ui.motion.AeroArtworkPaletteLoader
 import org.michimusic.mobile.ui.theme.MichiTheme
 import org.michimusic.mobile.ui.theme.VisualPreferences
@@ -117,6 +122,7 @@ class MichiNavHostMpxProductionTest {
     private val toggles = AtomicInteger()
     private val getClientCalls = AtomicInteger()
     private val probes = mutableMapOf<String, Int>()
+    private val stableModels = mutableListOf<Pair<MiniPlayerStableModel?, MpxTemporalSample>>()
     private val trackA = Track(
         id = "mpx-t1", title = "Michi Track One", artist = "Michi Artist",
         album = "Michi Album", duration = 200_000L,
@@ -275,14 +281,18 @@ class MichiNavHostMpxProductionTest {
         return file
     }
 
-    private fun mount(preferences: VisualPreferences = VisualPreferences()) {
+    private fun mount(
+        preferences: VisualPreferences = VisualPreferences(),
+        preferencesState: androidx.compose.runtime.MutableState<VisualPreferences>? = null,
+    ) {
         compose.setContent {
             KoinIsolatedContext(koinApp) {
                 CompositionLocalProvider(
                     LocalMpxRecompositionProbe provides { tag -> probes[tag] = (probes[tag] ?: 0) + 1 },
+                    LocalMpxStableModelProbe provides { model, sample -> stableModels += model to sample },
                     LocalDensity provides Density(1f, 1f),
                 ) {
-                    MichiTheme(visualPreferences = preferences) {
+                    MichiTheme(visualPreferences = preferencesState?.value ?: preferences) {
                         org.michimusic.mobile.ui.components.UI9TouchScope(
                             modifier = Modifier.fillMaxSize(),
                         ) {
@@ -419,6 +429,115 @@ class MichiNavHostMpxProductionTest {
     }
 
     @Test
+    fun productionHostSamePrincipalReusesReceiptAcrossMetadataFallbackAndOccurrence() {
+        mount(VisualPreferences(reducedMotion = true))
+        waitForInitialArtwork()
+        val baselineRequests = requests.get()
+        val baselineDecodes = decodes.get()
+        val baselineSamples = samples.get()
+        val original = localFlow.value.currentTrack!!
+        val renamed = original.copy(
+            title = "Renamed Same Cover",
+            filepath = Uri.fromFile(coverB).toString(),
+        )
+        compose.runOnIdle {
+            localFlow.value = localFlow.value.copy(
+                currentTrack = renamed,
+                queue = listOf(renamed),
+                queueEntries = listOf(QueueEntry("entry-same-principal", renamed)),
+                queueIndex = 0,
+            )
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Renamed Same Cover").assertIsDisplayed()
+        assertEquals(baselineRequests, requests.get())
+        assertEquals(baselineDecodes, decodes.get())
+        assertEquals(baselineSamples, samples.get())
+
+        // Positive control: a changed effective cover still requests/decodes/samples.
+        val changedCover = renamed.copy(
+            id = "mpx-cover-c",
+            title = "New Cover C",
+            coverId = Uri.fromFile(coverB).toString(),
+        )
+        compose.runOnIdle {
+            localFlow.value = localFlow.value.copy(
+                currentTrack = changedCover,
+                queue = listOf(changedCover),
+                queueEntries = listOf(QueueEntry("entry-cover-c", changedCover)),
+                queueIndex = 0,
+            )
+        }
+        compose.waitForIdle()
+        waitForCount(samples, baselineSamples + 1, "changed cover")
+        compose.waitForIdle()
+        assertTrue(requests.get() > baselineRequests)
+        assertTrue(decodes.get() > baselineDecodes)
+        assertTrue(samples.get() > baselineSamples)
+    }
+
+    @Test
+    fun productionHostHighContrastReusesAvailableReceiptWithoutNewImageWork() {
+        val prefs = mutableStateOf(VisualPreferences(reducedMotion = true, highContrast = true))
+        mount(preferencesState = prefs)
+        compose.waitUntil(15_000L) { requests.get() >= 1 && decodes.get() >= 1 }
+        compose.waitForIdle()
+        assertEquals("high contrast suppresses color extraction", 0, samples.get())
+        val requestsBefore = requests.get()
+        val decodesBefore = decodes.get()
+        // Receipt was already available from the principal decode; leaving high
+        // contrast reemits it and samples without another Coil request/decode.
+        compose.runOnIdle {
+            prefs.value = VisualPreferences(reducedMotion = true, highContrast = false)
+        }
+        compose.waitForIdle()
+        waitForCount(samples, 1, "palette after high contrast")
+        compose.waitForIdle()
+        assertEquals(requestsBefore, requests.get())
+        assertEquals(decodesBefore, decodes.get())
+    }
+
+    @Test
+    fun productionHostImmersiveReturnFirstCompositionShowsFreshPausedTrack() {
+        mount(VisualPreferences(reducedMotion = true))
+        waitForInitialArtwork()
+        val tA = localFlow.value.currentTrack!!
+        val tB = tA.copy(id = "mpx-return-b", title = "Returned B", artist = "Artist B")
+        compose.onNodeWithTag("mini_player_open").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_bar").assertDoesNotExist()
+        compose.runOnIdle {
+            localFlow.value = localFlow.value.copy(
+                currentTrack = tB, isPlaying = false,
+                queue = listOf(tB), queueIndex = 0,
+                queueEntries = listOf(QueueEntry("entry-b", tB)),
+                position = 50_000L, duration = 100_000L,
+            )
+        }
+        compose.waitForIdle()
+        compose.waitUntil(5_000L) { sessionManager.sessionState.value.currentTrack?.id == "mpx-return-b" }
+        stableModels.clear()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        val first = stableModels.firstOrNull()
+        assertNotNull(first?.first)
+        assertEquals("mpx-return-b", first?.first?.track?.id)
+        assertEquals("Returned B", first?.first?.track?.title)
+        assertTrue(first?.first?.isPlaying == false)
+        assertTrue(first?.first?.canPlayPause == true)
+        assertTrue(first?.first?.canNext == true)
+        assertEquals("entry-b", first?.first?.transportTarget?.occurrence)
+        assertTrue("fresh temporal sample expected", first?.second?.valid == true)
+        assertEquals(0.5f, mpxProgressFraction(first?.second?.positionMs, first?.second?.durationMs) ?: -1f, 0.0001f)
+        compose.onNodeWithText("Returned B").assertIsDisplayed()
+        compose.onNodeWithText("Michi Track One").assertDoesNotExist()
+        val beforeToggles = toggles.get()
+        compose.onNodeWithTag("mini_player_play_pause").performClick()
+        compose.waitForIdle()
+        assertEquals(beforeToggles + 1, toggles.get())
+    }
+
+    @Test
     fun productionHostOpensNowPlayingViaChromeAndRestoresHomeAfterTwentyCycles() {
         mount(VisualPreferences(reducedMotion = true))
         waitForInitialArtwork()
@@ -515,12 +634,18 @@ class MichiNavHostMpxProductionTest {
         waitForInitialArtwork()
         compose.onNodeWithTag("nav_tab_library").performClick()
         compose.waitForIdle()
+        val barBefore = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
         compose.onNodeWithTag("mini_player_next").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("mini_player_transient_notice").assertIsDisplayed()
         compose.onNodeWithTag("mini_player_transport_notice", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("No se pudo confirmar el salto. Comprueba la reproducción.")
             .assertIsDisplayed()
+        val noticeBounds = compose.onNodeWithTag("mini_player_transient_notice").fetchSemanticsNode().boundsInRoot
+        val barDuring = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
+        assertEquals(barBefore, barDuring)
+        assertTrue("notice must stay above chrome", noticeBounds.bottom <= barBefore.top + 1f)
+        assertTrue("notice must not exceed surface width", noticeBounds.width <= barBefore.width + 1f)
 
         // The authoritative snapshot later proves the exact destination occurrence;
         // the old transient retires immediately (not after the 4 s display cap).
@@ -534,6 +659,7 @@ class MichiNavHostMpxProductionTest {
         compose.waitForIdle()
         compose.onNodeWithTag("mini_player_transient_notice").assertDoesNotExist()
         compose.onNodeWithTag("mini_player_transport_notice", useUnmergedTree = true).assertDoesNotExist()
+        assertEquals(barBefore, compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot)
         compose.onNodeWithText("Confirmed Next Track").assertIsDisplayed()
     }
 

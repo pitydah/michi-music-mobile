@@ -92,6 +92,7 @@ class MiniPlayerContentTest {
         isRemoteActive = false,
         isStreamReceiver = false,
         endpointDescription = "Este teléfono",
+        occurrenceId = if (current == null) null else "entry-1",
     )
 
     @Test
@@ -745,6 +746,51 @@ class MiniPlayerContentTest {
         }
         compose.onNodeWithTag("mini_player_play_pause").assertIsEnabled()
         compose.onNodeWithTag("mini_player_next").assertIsEnabled().performClick()
+        assertEquals(1, nexts)
+    }
+
+    @Test fun missingOrBlankOccurrenceDisablesTransportsUntilEvidenceReturns() {
+        val state = mutableStateOf(presentation().copy(occurrenceId = null))
+        var opens = 0
+        var plays = 0
+        var nexts = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f)) {
+                MichiTheme {
+                    Box(Modifier.requiredWidth(360.dp)) {
+                        MiniPlayerContent(
+                            presentation = state.value,
+                            onClick = { opens++ },
+                            onPlayPause = { plays++ },
+                            onNext = { nexts++ },
+                        )
+                    }
+                }
+            }
+        }
+        compose.onNodeWithTag("mini_player_bar").assertIsDisplayed()
+        compose.onNodeWithTag("mini_player_play_pause").assertIsNotEnabled()
+        compose.onNodeWithTag("mini_player_next").assertIsNotEnabled()
+        compose.onNodeWithTag("mini_player_transport_notice", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithTag("mini_player_open")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription,
+                "Control de reproducción no disponible."))
+        compose.onNodeWithTag("mini_player_play_pause").performTouchInput { click() }
+        compose.onNodeWithTag("mini_player_next").performTouchInput { click() }
+        compose.onNodeWithTag("mini_player_open").performClick()
+        assertEquals(1, opens)
+        assertEquals(0, plays + nexts)
+
+        compose.runOnIdle { state.value = state.value.copy(occurrenceId = "   ") }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_play_pause").assertIsNotEnabled()
+        compose.onNodeWithTag("mini_player_next").assertIsNotEnabled()
+
+        compose.runOnIdle { state.value = state.value.copy(occurrenceId = "entry-recovered") }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_play_pause").assertIsEnabled().performClick()
+        compose.onNodeWithTag("mini_player_next").assertIsEnabled().performClick()
+        assertEquals(1, plays)
         assertEquals(1, nexts)
     }
 

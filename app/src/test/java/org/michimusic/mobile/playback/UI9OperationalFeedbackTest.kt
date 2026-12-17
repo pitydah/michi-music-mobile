@@ -3,6 +3,7 @@ package org.michimusic.mobile.playback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -151,7 +152,12 @@ class UI9OperationalFeedbackTest {
         assertFalse(bad.temporalValid)
 
         val local = PlaybackSessionState(currentTrack = track, position = 1000, duration = 200_000)
-        val localCapture = ui9BuildPlaybackCapture(1, local, resolvePlaybackPresentation(local, PlayerState(currentTrack = track, position = 1000, duration = 200_000), sessionEpoch = 1))
+        val localPlayer = PlayerState(
+            currentTrack = track, queue = listOf(track),
+            queueEntries = listOf(QueueEntry("local-occ", track)), queueIndex = 0,
+            position = 1000, duration = 200_000,
+        )
+        val localCapture = ui9BuildPlaybackCapture(1, local, resolvePlaybackPresentation(local, localPlayer, sessionEpoch = 1))
         assertTrue(localCapture.temporalValid)
     }
 
@@ -166,10 +172,12 @@ class UI9OperationalFeedbackTest {
         generation: Long = 3L,
         revision: UI9QueueRevision? = null,
         current: Track = track,
+        degraded: Boolean = false,
     ) = PlaybackSessionState(
         activeEndpoint = remoteConnected, isRemoteActive = true, currentTrack = current,
         isPlaying = true, position = 42_000, duration = 200_000,
         queue = queue, queueIndex = index, queueItemIds = itemIds,
+        queueDegraded = degraded,
         remoteQueueId = queueId, remoteServerBootId = boot,
         remoteQueueVersionKnown = versionKnown, remoteQueueVersion = version,
         remotePlaybackGeneration = generation, ui9QueueRevision = revision,
@@ -323,6 +331,111 @@ class UI9OperationalFeedbackTest {
         assertFalse(model.canNext)
         assertEquals(UI9OperationalKind.AUTHORITY_UNAVAILABLE, model.operational.kind)
         assertEquals(UI9OperationalGlyph.ALERT, model.operational.glyph)
+    }
+
+    @Test fun remoteRevisionAndItemVectorMustAgreeInExactOrder() {
+        val revision = UI9QueueRevision(
+            "boot", "q1", 0L,
+            listOf("item-a", "item-b"), listOf("t1", "t2"),
+        )
+        val both = captureOf(remoteState(revision = revision))
+        assertTrue(both.temporalValid)
+        assertTrue(both.identityKey.contains("occurrence=item-a"))
+        assertTrue(both.identityKey.contains("revision=boot:q1:0:2"))
+        val revisionOnly = captureOf(remoteState(revision = revision, itemIds = emptyList()))
+        assertTrue(revisionOnly.temporalValid)
+        assertTrue(revisionOnly.identityKey.contains("occurrence=item-a"))
+
+        // Neighbor mismatch, order mismatch, length mismatch, duplicates and blank
+        // entries are contradictions even when the current item still matches.
+        for (conflicting in listOf(
+            listOf("item-a", "item-c"),
+            listOf("item-b", "item-a"),
+            listOf("item-a"),
+            listOf("item-a", "item-a"),
+            listOf("item-a", ""),
+        )) {
+            val bad = captureOf(remoteState(revision = revision, itemIds = conflicting))
+            assertFalse("conflict must degrade: $conflicting", bad.temporalValid)
+            assertTrue(bad.identityKey.contains("accredited=false"))
+            assertTrue(bad.identityKey.contains("conflict=true"))
+        }
+
+        val invalidRevision = captureOf(remoteState(
+            revision = revision.copy(itemIds = listOf("item-a", "item-a")),
+            itemIds = listOf("item-a", "item-b"),
+        ))
+        assertFalse(invalidRevision.temporalValid)
+        assertFalse(captureOf(remoteState(revision = revision, queueId = "q2")).temporalValid)
+        assertFalse(captureOf(remoteState(revision = revision, boot = "boot-2")).temporalValid)
+        assertFalse(captureOf(remoteState(revision = revision, version = 1L)).temporalValid)
+        assertFalse(captureOf(remoteState(revision = revision, degraded = true)).temporalValid)
+    }
+
+    @Test fun remoteFileEvidenceMismatchDegradesOccurrenceInsteadOfBorrowingIdentity() {
+        val changedFile = track.copy(size = 999L)
+        val state = PlaybackSessionState(
+            activeEndpoint = remoteConnected, isRemoteActive = true, currentTrack = track,
+            isPlaying = true, position = 42_000L, duration = 200_000L,
+            queue = listOf(changedFile), queueIndex = 0,
+            queueItemIds = listOf("item-a"), remoteQueueId = "q1", remoteServerBootId = "boot",
+            remotePlaybackGeneration = 3L,
+        )
+        val presentation = resolvePlaybackPresentation(state, null, sessionEpoch = 7)
+        assertNull(presentation.occurrenceId)
+        val capture = ui9BuildPlaybackCapture(7, state, presentation)
+        assertFalse(capture.temporalValid)
+        assertFalse(capture.identityKey.contains("occurrence=item-a"))
+    }
+
+    @Test fun remoteTargetIsInvalidatedByOccurrenceRevisionGenerationAndFileEvidence() {
+        val revision = UI9QueueRevision(
+            "boot", "q1", 0L,
+            listOf("item-a", "item-b"), listOf("t1", "t2"),
+        )
+        val base = remoteState(revision = revision)
+        val epoch = 7L
+        val shown = resolvePlaybackPresentation(base, null, sessionEpoch = epoch)
+        val target = ui9TransportTarget(epoch, shown)
+        assertNotNull(target)
+        assertEquals("item-a", target?.occurrence)
+        assertTrue(ui9TransportAllowed(target, epoch,
+            resolvePlaybackPresentation(base.copy(position = 60_000L), null, sessionEpoch = epoch)))
+
+        val reorderedRevision = revision.copy(itemIds = listOf("item-b", "item-a"))
+        val reordered = base.copy(
+            ui9QueueRevision = reorderedRevision,
+            queueItemIds = listOf("item-b", "item-a"),
+        )
+        val reorderedShown = resolvePlaybackPresentation(reordered, null, sessionEpoch = epoch)
+        assertNotEquals(target, ui9TransportTarget(epoch, reorderedShown))
+        assertFalse(ui9TransportAllowed(target, epoch, reorderedShown))
+
+        val nextVersion = revision.copy(version = 1L)
+        val versioned = base.copy(ui9QueueRevision = nextVersion, remoteQueueVersion = 1L)
+        val versionedShown = resolvePlaybackPresentation(versioned, null, sessionEpoch = epoch)
+        assertNotEquals(target, ui9TransportTarget(epoch, versionedShown))
+        assertFalse(ui9TransportAllowed(target, epoch, versionedShown))
+
+        val nextGeneration = base.copy(remotePlaybackGeneration = 4L)
+        val generationShown = resolvePlaybackPresentation(nextGeneration, null, sessionEpoch = epoch)
+        assertNotEquals(target, ui9TransportTarget(epoch, generationShown))
+        assertFalse(ui9TransportAllowed(target, epoch, generationShown))
+
+        val changedFile = track.copy(size = 999L)
+        val fileChanged = base.copy(
+            currentTrack = changedFile,
+            queue = listOf(changedFile, changedFile.copy(id = "t2")),
+        )
+        val fileShown = resolvePlaybackPresentation(fileChanged, null, sessionEpoch = epoch)
+        assertEquals("item-a", fileShown.occurrenceId)
+        assertNotEquals(target, ui9TransportTarget(epoch, fileShown))
+        assertFalse(ui9TransportAllowed(target, epoch, fileShown))
+
+        // Positive control: a valid new occurrence can still progress.
+        val positive = captureOf(reordered)
+        assertTrue(positive.temporalValid)
+        assertTrue(positive.identityKey.contains("occurrence=item-b"))
     }
 
     @Test fun localDuplicateTrackOccurrencesHaveDistinctTemporalIdentity() {

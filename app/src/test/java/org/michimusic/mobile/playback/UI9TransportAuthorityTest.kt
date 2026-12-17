@@ -148,4 +148,145 @@ class UI9TransportAuthorityTest {
         assertTrue(remoteCaps.canPlayPause && remoteCaps.canNext)
     }
 
+    @Test fun localOccurrenceEvidenceIsRequiredForTargetCapabilitiesAndClock() {
+        val session = PlaybackSessionState()
+        val missing = resolvePlaybackPresentation(session, local().copy(queueEntries = emptyList()), sessionEpoch = 7)
+        assertNull(missing.occurrenceId)
+        assertNull(ui9TransportTarget(7, missing))
+        assertFalse(ui9TransportCapabilities(missing, null).let { it.canPlayPause || it.canNext })
+        assertEquals(UI9OperationalKind.AUTHORITY_UNAVAILABLE, missing.operationalState.kind)
+        assertFalse(ui9BuildPlaybackCapture(7, session, missing).temporalValid)
+
+        val blankEntry = local().copy(queueEntries = listOf(QueueEntry(entryId = "  ", track = a)))
+        val blankShown = resolvePlaybackPresentation(session, blankEntry, sessionEpoch = 7)
+        assertNull(blankShown.occurrenceId)
+        assertNull(ui9TransportTarget(7, blankShown))
+        assertFalse(ui9BuildPlaybackCapture(7, session, blankShown).temporalValid)
+
+        val mismatchedFile = local().copy(
+            currentTrack = a.copy(size = 999L),
+            queue = listOf(a.copy(size = 999L)),
+            queueEntries = listOf(QueueEntry(entryId = "entry-a", track = a)),
+        )
+        val mismatchShown = resolvePlaybackPresentation(session, mismatchedFile, sessionEpoch = 7)
+        assertNull(mismatchShown.occurrenceId)
+        assertNull(ui9TransportTarget(7, mismatchShown))
+        assertFalse(ui9BuildPlaybackCapture(7, session, mismatchShown).temporalValid)
+
+        val emptyQueue = local().copy(queue = emptyList(), queueEntries = emptyList(), queueIndex = 0)
+        assertNull(ui9TransportTarget(7, resolvePlaybackPresentation(session, emptyQueue, sessionEpoch = 7)))
+
+        val staleMirror = resolvePlaybackPresentation(PlaybackSessionState(currentTrack = a, queue = listOf(a), queueIndex = 0), null, sessionEpoch = 7)
+        assertNull(ui9TransportTarget(7, staleMirror))
+        assertFalse(ui9TransportCapabilities(staleMirror, null).canPlayPause)
+
+        val valid = resolvePlaybackPresentation(session, local(), sessionEpoch = 7)
+        val target = ui9TransportTarget(7, valid)
+        assertNotNull(target)
+        assertEquals("entry-a", target?.occurrence)
+        assertTrue(ui9TransportCapabilities(valid, target).let { it.canPlayPause && it.canNext })
+        assertTrue(ui9TransportActionAuthorized(valid, target, UI9TransportAction.PLAY_PAUSE))
+        assertTrue(ui9TransportActionAuthorized(valid, target, UI9TransportAction.NEXT))
+        assertTrue(ui9BuildPlaybackCapture(7, session, valid).temporalValid)
+    }
+
+    @Test fun streamReceiverToggleRequiresOccurrenceAndNeverAuthorizesNext() {
+        val streamState = PlaybackSessionState(
+            activeEndpoint = receiver, isRemoteActive = true, currentTrack = b,
+            queue = listOf(b), queueIndex = 0, position = 12_000L, duration = 2_000L,
+        )
+        val valid = resolvePlaybackPresentation(streamState, local(b), sessionEpoch = 7)
+        val target = ui9TransportTarget(7, valid)
+        assertNotNull(target)
+        assertEquals("entry-a", target?.occurrence)
+        val caps = ui9TransportCapabilities(valid, target)
+        assertTrue(caps.canPlayPause)
+        assertFalse(caps.canNext)
+        assertTrue(ui9TransportActionAuthorized(valid, target, UI9TransportAction.PLAY_PAUSE))
+        assertFalse(ui9TransportActionAuthorized(valid, target, UI9TransportAction.NEXT))
+
+        val noOccurrence = resolvePlaybackPresentation(
+            streamState, local(b).copy(queueEntries = emptyList()), sessionEpoch = 7,
+        )
+        assertNull(noOccurrence.occurrenceId)
+        assertNull(ui9TransportTarget(7, noOccurrence))
+        assertFalse(ui9TransportCapabilities(noOccurrence, null).canPlayPause)
+        assertFalse(ui9TransportActionAuthorized(noOccurrence, target, UI9TransportAction.PLAY_PAUSE))
+        assertFalse(ui9TransportActionAuthorized(valid, target, UI9TransportAction.NEXT))
+    }
+
+    @Test fun queueChangeWithSameTrackAndIndexInvalidatesTargetBinding() {
+        val session = PlaybackSessionState()
+        val shown = resolvePlaybackPresentation(session, local(), sessionEpoch = 7)
+        val target = ui9TransportTarget(7, shown)!!
+        val extra = b
+        val changedLocal = local().copy(
+            queue = listOf(a, extra),
+            queueEntries = listOf(
+                QueueEntry(entryId = "entry-a", track = a),
+                QueueEntry(entryId = "entry-b", track = extra),
+            ),
+        )
+        val changed = resolvePlaybackPresentation(session, changedLocal, sessionEpoch = 7)
+        val changedTarget = ui9TransportTarget(7, changed)!!
+        assertEquals(target.identity, changedTarget.identity)
+        assertEquals(target.index, changedTarget.index)
+        assertEquals(target.occurrence, changedTarget.occurrence)
+        assertNotEquals(target, changedTarget)
+        assertFalse(ui9TransportAllowed(target, 7, changed))
+        assertTrue(ui9TransportAllowed(changedTarget, 7, changed))
+        assertTrue(ui9TransportCapabilities(changed, changedTarget).canNext)
+    }
+
+    @Test fun remoteHostTargetBindsOccurrenceRevisionGenerationAndFileEvidence() {
+        val remoteBase = PlaybackSessionState(
+            activeEndpoint = remote, isRemoteActive = true, currentTrack = b,
+            isPlaying = true, position = 42_000L, duration = 200_000L,
+            queue = listOf(b), queueIndex = 0,
+            queueItemIds = listOf("remote-occ"), remoteQueueId = "q1",
+            remoteServerBootId = "boot", remotePlaybackGeneration = 3L,
+        )
+        val shown = resolvePlaybackPresentation(remoteBase, null, sessionEpoch = 7)
+        val target = ui9TransportTarget(7, shown)
+        assertNotNull(target)
+        assertEquals("remote-occ", target?.occurrence)
+        assertTrue(ui9TransportCapabilities(shown, target).let { it.canPlayPause && it.canNext })
+        assertTrue(ui9TransportAllowed(target, 7, shown.copy(position = 50_000L)))
+
+        val occurrenceChanged = resolvePlaybackPresentation(
+            remoteBase.copy(queueItemIds = listOf("remote-occ-2")), null, sessionEpoch = 7,
+        )
+        val occurrenceTarget = ui9TransportTarget(7, occurrenceChanged)
+        assertNotEquals(target, occurrenceTarget)
+        assertFalse(ui9TransportAllowed(target, 7, occurrenceChanged))
+
+        val generationChanged = resolvePlaybackPresentation(
+            remoteBase.copy(remotePlaybackGeneration = 4L), null, sessionEpoch = 7,
+        )
+        assertNotEquals(target, ui9TransportTarget(7, generationChanged))
+        assertFalse(ui9TransportAllowed(target, 7, generationChanged))
+
+        val revision = org.michimusic.link.dto.UI9QueueRevision(
+            "boot", "q1", 0L, listOf("remote-occ"), listOf(b.id),
+        )
+        val withRevision = remoteBase.copy(ui9QueueRevision = revision)
+        val revisionShown = resolvePlaybackPresentation(withRevision, null, sessionEpoch = 7)
+        val revisionTarget = ui9TransportTarget(7, revisionShown)
+        assertNotNull(revisionTarget)
+        val nextRevision = revision.copy(version = 1L)
+        val nextShown = resolvePlaybackPresentation(withRevision.copy(ui9QueueRevision = nextRevision), null, sessionEpoch = 7)
+        assertNotEquals(revisionTarget, ui9TransportTarget(7, nextShown))
+        assertFalse(ui9TransportAllowed(revisionTarget, 7, nextShown))
+
+        val replacedFile = remoteBase.copy(
+            currentTrack = b.copy(size = 999L),
+            queue = listOf(b.copy(size = 999L)),
+        )
+        val replacedShown = resolvePlaybackPresentation(replacedFile, null, sessionEpoch = 7)
+        val replacedTarget = ui9TransportTarget(7, replacedShown)
+        assertNotNull(replacedTarget)
+        assertNotEquals(target, replacedTarget)
+        assertFalse(ui9TransportAllowed(target, 7, replacedShown))
+    }
+
 }

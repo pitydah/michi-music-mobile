@@ -68,7 +68,7 @@ class MpxProductionHostCaptureTest {
     private var created: Uri? = null
     private var trackId = ""
     private val outRoot by lazy {
-        File(context.getExternalFilesDir(null), "mpx-r2-host").apply { mkdirs() }
+        File(context.getExternalFilesDir(null), "mpx-r3-host").apply { mkdirs() }
     }
     private val manifest by lazy {
         File(outRoot, "host-manifest.tsv").also { file ->

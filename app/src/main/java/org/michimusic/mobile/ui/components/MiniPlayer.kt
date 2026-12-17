@@ -114,6 +114,18 @@ internal data class MiniPlayerStableModel(
     override fun toString(): String = "MiniPlayerStableModel(redacted)"
 }
 
+private fun mpxOperationalPresentation(
+    presentation: ActivePlaybackPresentation,
+    target: UI9TransportTarget?,
+    coherent: Boolean = true,
+): UI9OperationalState {
+    val state = presentation.operationalState
+    return if (state.kind == UI9OperationalKind.NONE && presentation.currentTrack != null &&
+        !presentation.transportLoading && (!coherent || target == null)) {
+        UI9OperationalState(UI9OperationalKind.AUTHORITY_UNAVAILABLE, UI9OperationalGlyph.ALERT)
+    } else state
+}
+
 internal fun miniPlayerStableModel(capture: UI9PlaybackCapture): MiniPlayerStableModel {
     val presentation = capture.presentation
     val target = if (capture.coherent) ui9TransportTarget(capture.epoch, presentation) else null
@@ -128,10 +140,7 @@ internal fun miniPlayerStableModel(capture: UI9PlaybackCapture): MiniPlayerStabl
         endpointDescription = presentation.endpointDescription,
         isRemoteActive = presentation.isRemoteActive,
         isStreamReceiver = presentation.isStreamReceiver,
-        operational = if (!capture.coherent &&
-            presentation.operationalState.kind == UI9OperationalKind.NONE) {
-            UI9OperationalState(UI9OperationalKind.AUTHORITY_UNAVAILABLE, UI9OperationalGlyph.ALERT)
-        } else presentation.operationalState,
+        operational = mpxOperationalPresentation(presentation, target, capture.coherent),
         identityKey = capture.identityKey,
         transportTarget = target,
         emptyNotice = capture.emptyNotice,
@@ -154,7 +163,7 @@ internal fun miniPlayerStableModel(
         endpointDescription = presentation.endpointDescription,
         isRemoteActive = presentation.isRemoteActive,
         isStreamReceiver = presentation.isStreamReceiver,
-        operational = presentation.operationalState,
+        operational = mpxOperationalPresentation(presentation, target),
         identityKey = identityKey,
         transportTarget = target,
     )
@@ -190,6 +199,9 @@ internal class MiniPlayerChromeState {
         if (stable.value != null) stable.value = null
         if (temporal.value != MpxTemporalSample()) temporal.value = MpxTemporalSample()
     }
+
+    /** Non-snapshot read used only to freeze a matching accredited sample at activation. */
+    internal fun peekTemporalSample(): MpxTemporalSample? = projection.peek()
 }
 
 /**

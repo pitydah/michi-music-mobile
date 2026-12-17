@@ -46,7 +46,7 @@ class MpxCycleVisualEvidenceTest {
     @get:Rule val rule = createComposeRule()
 
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
-    private val outRoot by lazy { File(context.getExternalFilesDir(null), "mpx-r2-cycles").apply { mkdirs() } }
+    private val outRoot by lazy { File(context.getExternalFilesDir(null), "mpx-r3-cycles").apply { mkdirs() } }
     private val manifest by lazy {
         File(outRoot, "manifest.tsv").also { file ->
             if (!file.exists()) file.writeText("cycle\tphase\tbarWpx\tbarHpx\tbarPresence\tnowPlayingNodes\tartNodes\n")
@@ -62,6 +62,7 @@ class MpxCycleVisualEvidenceTest {
         queue = listOfNotNull(current), queueIndex = if (current == null) -1 else 0,
         repeatMode = 0, shuffleMode = 0, endpoint = PlaybackEndpoint.LocalPhone,
         isRemoteActive = false, isStreamReceiver = false, endpointDescription = "Este teléfono",
+        occurrenceId = if (current == null) null else "entry-a",
     )
 
     private fun save(name: String, bitmap: Bitmap) {

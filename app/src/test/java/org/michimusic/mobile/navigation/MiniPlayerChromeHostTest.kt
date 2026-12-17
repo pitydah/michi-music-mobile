@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -43,6 +44,9 @@ import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -62,11 +66,15 @@ import org.michimusic.mobile.playback.ui9BuildPlaybackCapture
 import org.michimusic.mobile.playback.ui9EmptyPlaybackNotice
 import org.michimusic.mobile.playback.ui9TransportTarget
 import org.michimusic.mobile.ui.components.LocalMpxRecompositionProbe
+import org.michimusic.mobile.ui.components.LocalMpxStableModelProbe
 import org.michimusic.mobile.ui.components.MiniPlayerChromeState
+import org.michimusic.mobile.ui.components.MiniPlayerStableModel
 import org.michimusic.mobile.ui.components.MpxArtworkBranch
 import org.michimusic.mobile.ui.components.MpxArtworkResourceKey
 import org.michimusic.mobile.ui.components.MpxColorEvidence
 import org.michimusic.mobile.ui.components.MpxPaletteStatus
+import org.michimusic.mobile.ui.components.MpxTemporalSample
+import org.michimusic.mobile.ui.components.mpxProgressFraction
 import org.michimusic.player.AudioController
 import androidx.compose.ui.graphics.Color
 import org.michimusic.player.PlaybackStatus
@@ -531,6 +539,9 @@ class MiniPlayerChromeHostTest {
         compose.waitForIdle()
         compose.onNodeWithTag("mini_player_bar").assertIsDisplayed()
         compose.onNodeWithTag("mini_player_title", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("Resumed Track").assertIsDisplayed()
+        assertEquals("track-resumed", h.chromeState?.stable?.value?.track?.id)
+        assertEquals("entry-r", h.chromeState?.stable?.value?.transportTarget?.occurrence)
         assertTrue(h.captures() > afterStop)
         assertEquals(emptyList<Pair<UI9TransportAction, UI9TransportOrigin>>(), h.calls.dispatches)
         compose.onNodeWithTag("mini_player_open").performClick()
@@ -715,6 +726,309 @@ class MiniPlayerChromeHostTest {
                 listOf(UI9TransportAction.NEXT to UI9TransportOrigin.MINI_PLAYER),
                 h.calls.dispatches,
             )
+        }
+    }
+
+    private fun setLocalTrack(
+        h: Harness,
+        next: Track,
+        entryId: String,
+        playing: Boolean,
+        position: Long = 50_000L,
+        duration: Long = 100_000L,
+    ) {
+        h.sessionFlow.value = h.sessionFlow.value.copy(
+            currentTrack = next, isPlaying = playing,
+            queue = listOf(next), queueIndex = 0,
+            position = position, duration = duration,
+        )
+        h.localFlow.value = h.localFlow.value.copy(
+            currentTrack = next, isPlaying = playing,
+            queue = listOf(next), queueIndex = 0,
+            queueEntries = listOf(org.michimusic.core.models.QueueEntry(
+                entryId = entryId, canonicalTrackId = next.id, track = next, position = 0,
+            )),
+            position = position, duration = duration,
+        )
+    }
+
+    @Test fun immersiveReturnFirstCompositionShowsFreshPausedTrackAndFreshTarget() {
+        val h = harness()
+        lateinit var nav: NavHostController
+        val seen = mutableListOf<Pair<MiniPlayerStableModel?, MpxTemporalSample>>()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalMpxRecompositionProbe provides null,
+                LocalMpxStableModelProbe provides { model, sample -> seen += model to sample },
+            ) {
+                Host(h, { nav = it }, {})
+            }
+        }
+        compose.waitForIdle()
+        val oldTarget = requireNotNull(h.chromeState?.stable?.value?.transportTarget)
+        compose.onNodeWithTag("mini_player_open").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_bar").assertDoesNotExist()
+
+        val fresh = track.copy(id = "track-b", title = "Fresh B", artist = "Artist B")
+        compose.runOnIdle { setLocalTrack(h, fresh, "entry-b", playing = false) }
+        compose.waitForIdle()
+        // Hidden route retains the owner state but must not paint it on return.
+        assertEquals(track.id, h.chromeState?.stable?.value?.track?.id)
+
+        seen.clear()
+        compose.runOnIdle { assertTrue(nav.popBackStack()) }
+        compose.waitForIdle()
+        val first = seen.firstOrNull()?.first
+        assertNotNull("first composed model missing", first)
+        assertEquals("track-b", first?.track?.id)
+        assertEquals("Fresh B", first?.track?.title)
+        assertFalse(first?.isPlaying ?: true)
+        assertTrue(first?.canPlayPause == true && first?.canNext == true)
+        assertEquals("entry-b", first?.transportTarget?.occurrence)
+        assertEquals("track-b", first?.transportTarget?.identity?.id)
+        assertNotEquals(oldTarget, first?.transportTarget)
+        val sample = seen.firstOrNull()?.second
+        assertTrue("fresh temporal sample expected", sample?.valid == true)
+        assertEquals(first?.identityKey, sample?.identityKey)
+        assertEquals(0.5f, mpxProgressFraction(sample?.positionMs, sample?.durationMs) ?: -1f, 0.0001f)
+        compose.onNodeWithText("Fresh B").assertIsDisplayed()
+        compose.onNodeWithText("Host Track").assertDoesNotExist()
+
+        h.calls.dispatches.clear()
+        compose.onNodeWithTag("mini_player_next").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(UI9TransportAction.NEXT to UI9TransportOrigin.MINI_PLAYER), h.calls.dispatches)
+        assertEquals("entry-b", h.calls.targets.single()?.occurrence)
+        compose.onNodeWithTag("mini_player_open").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals("nowplaying", nav.currentBackStackEntry?.destination?.route) }
+    }
+
+    @Test fun immersiveReturnWithoutTrackNeverResurrectsRetiredCard() {
+        val h = harness()
+        lateinit var nav: NavHostController
+        val seen = mutableListOf<Pair<MiniPlayerStableModel?, MpxTemporalSample>>()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalMpxRecompositionProbe provides null,
+                LocalMpxStableModelProbe provides { model, sample -> seen += model to sample },
+            ) {
+                Host(h, { nav = it }, {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_open").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle {
+            h.sessionFlow.value = h.sessionFlow.value.copy(
+                currentTrack = null, isPlaying = false, queue = emptyList(), queueIndex = -1,
+                position = 0L, duration = 0L,
+            )
+            h.localFlow.value = h.localFlow.value.copy(
+                currentTrack = null, isPlaying = false, queue = emptyList(), queueEntries = emptyList(),
+                queueIndex = -1, position = 0L, duration = 0L,
+            )
+        }
+        compose.waitForIdle()
+        seen.clear()
+        compose.runOnIdle { assertTrue(nav.popBackStack()) }
+        compose.waitForIdle()
+        assertTrue(seen.isNotEmpty())
+        assertEquals(null, seen.firstOrNull()?.first?.track)
+        compose.onNodeWithTag("mini_player_bar").assertDoesNotExist()
+        compose.onNodeWithTag("mini_player_play_pause").assertDoesNotExist()
+        compose.onNodeWithText("Host Track").assertDoesNotExist()
+        assertEquals(emptyList<Pair<UI9TransportAction, UI9TransportOrigin>>(), h.calls.dispatches)
+    }
+
+    @Test fun immersiveReturnSameTrackNewOccurrenceRebindsTargetBeforeContact() {
+        val h = harness()
+        lateinit var nav: NavHostController
+        val seen = mutableListOf<Pair<MiniPlayerStableModel?, MpxTemporalSample>>()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalMpxRecompositionProbe provides null,
+                LocalMpxStableModelProbe provides { model, sample -> seen += model to sample },
+            ) {
+                Host(h, { nav = it }, {})
+            }
+        }
+        compose.waitForIdle()
+        val oldTarget = requireNotNull(h.chromeState?.stable?.value?.transportTarget)
+        assertEquals("entry-1", oldTarget.occurrence)
+        compose.onNodeWithTag("mini_player_open").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle { setLocalTrack(h, track, "entry-2", playing = true) }
+        compose.waitForIdle()
+        seen.clear()
+        compose.runOnIdle { assertTrue(nav.popBackStack()) }
+        compose.waitForIdle()
+        val first = seen.firstOrNull()?.first
+        assertNotNull(first)
+        assertEquals("entry-2", first?.transportTarget?.occurrence)
+        assertNotEquals(oldTarget, first?.transportTarget)
+        assertEquals(track.id, h.chromeState?.stable?.value?.track?.id)
+        compose.onNodeWithTag("mini_player_next").performClick()
+        compose.waitForIdle()
+        assertEquals(1, h.calls.dispatches.size)
+        assertEquals("entry-2", h.calls.targets.single()?.occurrence)
+        assertTrue(h.calls.attempts.none { it.target?.occurrence == "entry-1" })
+    }
+
+    @Test fun immersiveReturnDisconnectedRemoteHostIsHonestAndNonActionable() {
+        val h = harness()
+        lateinit var nav: NavHostController
+        val seen = mutableListOf<Pair<MiniPlayerStableModel?, MpxTemporalSample>>()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalMpxRecompositionProbe provides null,
+                LocalMpxStableModelProbe provides { model, sample -> seen += model to sample },
+            ) {
+                Host(h, { nav = it }, {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_open").performClick()
+        compose.waitForIdle()
+        val remoteTrack = track.copy(id = "remote-b", title = "Remote B", artist = "Remote Artist")
+        compose.runOnIdle {
+            h.sessionFlow.value = h.sessionFlow.value.copy(
+                activeEndpoint = PlaybackEndpoint("peer-offline", "Offline Host", EndpointType.SERVER, isConnected = false),
+                isRemoteActive = true,
+                currentTrack = remoteTrack, isPlaying = true,
+                position = 25_000L, duration = 100_000L,
+                queue = listOf(remoteTrack), queueIndex = 0,
+                queueItemIds = listOf("remote-occ"), remoteQueueId = "q1", remoteServerBootId = "boot",
+            )
+        }
+        compose.waitForIdle()
+        seen.clear()
+        compose.runOnIdle { assertTrue(nav.popBackStack()) }
+        compose.waitForIdle()
+        val first = seen.firstOrNull()
+        assertNotNull(first?.first)
+        assertEquals("remote-b", first?.first?.track?.id)
+        assertEquals(org.michimusic.mobile.playback.UI9OperationalKind.DISCONNECTED,
+            first?.first?.operational?.kind)
+        assertEquals(null, first?.first?.transportTarget)
+        assertFalse(first?.first?.canPlayPause ?: true)
+        assertFalse(first?.first?.canNext ?: true)
+        assertFalse("disconnected first sample must stay unknown", first?.second?.valid ?: true)
+        compose.onNodeWithText("Remote B").assertIsDisplayed()
+        compose.onNodeWithText("Host Track").assertDoesNotExist()
+        compose.onNodeWithTag("mini_player_play_pause").assertIsNotEnabled()
+        compose.onNodeWithTag("mini_player_next").assertIsNotEnabled()
+        compose.onNodeWithTag("mini_player_play_pause").performTouchInput { click() }
+        compose.onNodeWithTag("mini_player_next").performTouchInput { click() }
+        compose.waitForIdle()
+        assertEquals(emptyList<Pair<UI9TransportAction, UI9TransportOrigin>>(), h.calls.dispatches)
+        compose.onNodeWithTag("mini_player_open").performClick()
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals("nowplaying", nav.currentBackStackEntry?.destination?.route) }
+    }
+
+    @Test fun sameEpochABAPublicationBeforeRecompositionRejectsOldContact() {
+        val h = harness()
+        compose.setContent {
+            CompositionLocalProvider(LocalMpxRecompositionProbe provides null) {
+                Host(h, {}, {})
+            }
+        }
+        compose.waitForIdle()
+        val state = requireNotNull(h.chromeState)
+        val originalSession = h.sessionFlow.value
+        val originalLocal = h.localFlow.value
+        val b = track.copy(id = "track-baba", title = "B ABA")
+        compose.onNodeWithTag("mini_player_next").performTouchInput { down(center) }
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle {
+                h.sessionFlow.value = originalSession.copy(
+                    currentTrack = b, queue = listOf(b), queueIndex = 0,
+                )
+                h.localFlow.value = originalLocal.copy(
+                    currentTrack = b, queue = listOf(b), queueIndex = 0,
+                    queueEntries = listOf(org.michimusic.core.models.QueueEntry("entry-b", b)),
+                )
+                state.publish(h.manager.ui9CapturePlaybackPresentation())
+                h.sessionFlow.value = originalSession
+                h.localFlow.value = originalLocal
+                state.publish(h.manager.ui9CapturePlaybackPresentation())
+            }
+            compose.onRoot().performTouchInput { up() }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(emptyList<Pair<UI9TransportAction, UI9TransportOrigin>>(), h.calls.dispatches)
+            assertTrue("old contact must not reach dispatch after A->B->A publication", h.calls.attempts.isEmpty())
+        }
+    }
+
+    @Test fun queueChangeWithSameTrackAndIndexInvalidatesDownContact() {
+        val h = harness()
+        compose.setContent {
+            CompositionLocalProvider(LocalMpxRecompositionProbe provides null) {
+                Host(h, {}, {})
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_next").performTouchInput { down(center) }
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle {
+                val extra = track.copy(id = "queued-extra", title = "Extra")
+                val queuedEntries = listOf(
+                    org.michimusic.core.models.QueueEntry("entry-1", track),
+                    org.michimusic.core.models.QueueEntry("entry-2", extra),
+                )
+                h.sessionFlow.value = h.sessionFlow.value.copy(queue = listOf(track, extra))
+                h.localFlow.value = h.localFlow.value.copy(
+                    queue = listOf(track, extra), queueEntries = queuedEntries,
+                )
+            }
+            compose.onRoot().performTouchInput { up() }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(emptyList<Pair<UI9TransportAction, UI9TransportOrigin>>(), h.calls.dispatches)
+            assertTrue(h.calls.attempts.all { it.target?.occurrence == "entry-1" })
+        }
+    }
+
+    @Test fun twentyImmersiveCyclesWithSongChangesKeepOneFreshCard() {
+        val h = harness()
+        lateinit var nav: NavHostController
+        compose.setContent {
+            CompositionLocalProvider(LocalMpxRecompositionProbe provides null) {
+                Host(h, { nav = it }, {})
+            }
+        }
+        compose.waitForIdle()
+        val baseBounds = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
+        repeat(20) { index ->
+            compose.onNodeWithTag("mini_player_open").performClick()
+            compose.waitForIdle()
+            compose.onNodeWithTag("mini_player_bar").assertDoesNotExist()
+            compose.runOnIdle {
+                val next = track.copy(id = "cycle-$index", title = "Cycle Track $index", artist = "Cycle Artist")
+                setLocalTrack(h, next, "entry-$index", playing = index % 2 == 0)
+            }
+            compose.waitForIdle()
+            compose.runOnIdle { assertTrue(nav.popBackStack()) }
+            compose.waitForIdle()
+            compose.onNodeWithText("Cycle Track $index").assertIsDisplayed()
+            compose.onNodeWithText("Host Track").assertDoesNotExist()
+            assertEquals(1, compose.onAllNodes(
+                SemanticsMatcher.expectValue(SemanticsProperties.TestTag, "mini_player_bar"),
+            ).fetchSemanticsNodes().size)
+            val bounds = compose.onNodeWithTag("mini_player_bar").fetchSemanticsNode().boundsInRoot
+            assertEquals(baseBounds.width, bounds.width, 0.5f)
+            assertEquals(baseBounds.height, bounds.height, 0.5f)
         }
     }
 

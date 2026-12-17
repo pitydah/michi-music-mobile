@@ -2694,11 +2694,13 @@ class PlaybackSessionManager(
                                             displayedPlaying: Boolean? = null,
                                             origin: UI9TransportOrigin = UI9TransportOrigin.OTHER): Boolean {
         val live = currentTransportPresentation()
-        if (!ui9TransportAllowed(expected, currentSessionEpoch, live,
-                if (action == UI9TransportAction.PLAY_PAUSE) displayedPlaying else null)) {
+        val liveTarget = ui9TransportTarget(currentSessionEpoch, live)
+        val targetCurrent = expected != null && expected == liveTarget &&
+            (if (action == UI9TransportAction.PLAY_PAUSE) displayedPlaying == live.isPlaying else true)
+        if (!targetCurrent || !ui9TransportActionAuthorized(live, liveTarget, action)) {
             org.michimusic.player.UI9LocalDiagnostics.record(org.michimusic.player.UI9DiagnosticEvent.TRANSPORT_TARGET_REJECTED)
             // Only the same live target receives a notice; stale screens cannot publish.
-            if (expected != null && expected == ui9TransportTarget(currentSessionEpoch, live)) {
+            if (expected != null && expected == liveTarget) {
                 _sessionState.value = _sessionState.value.copy(statusMessage = "El estado cambió; vuelve a pulsar el control")
             }
             return false

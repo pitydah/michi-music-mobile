@@ -500,12 +500,23 @@ fun NowPlayingScreen(
                 },
                 transport = {
                     androidx.compose.runtime.key(transportTarget) {
+                        val transportCapabilities = org.michimusic.mobile.playback.ui9TransportCapabilities(
+                            presentation, transportTarget,
+                        )
+                        val canPrevious = org.michimusic.mobile.playback.ui9TransportActionAuthorized(
+                            presentation, transportTarget,
+                            org.michimusic.mobile.playback.UI9TransportAction.PREVIOUS,
+                        )
+                        val canModes = org.michimusic.mobile.playback.ui9TransportActionAuthorized(
+                            presentation, transportTarget,
+                            org.michimusic.mobile.playback.UI9TransportAction.SHUFFLE,
+                        )
                         org.michimusic.mobile.ui.components.premium.MichiPlaybackControls(
                             state = org.michimusic.mobile.ui.components.premium.PlaybackControlUiState(
                                 isPlaying = isPlaying,
-                                canSkipPrevious = presentation.canControlTransport,
-                                canSkipNext = presentation.canControlTransport,
-                                canPlayPause = presentation.canControlTransport,
+                                canSkipPrevious = canPrevious,
+                                canSkipNext = transportCapabilities.canNext,
+                                canPlayPause = transportCapabilities.canPlayPause,
                                 isShuffleEnabled = isShuffle,
                                 repeatMode = repeatMode,
                                 isLoading = presentation.transportLoading,
@@ -526,7 +537,7 @@ fun NowPlayingScreen(
                             shuffleTestTag = "now_playing_shuffle",
                             repeatTestTag = "now_playing_repeat",
                             modifier = Modifier.fillMaxWidth(),
-                            modesEnabled = presentation.canControlTransport,
+                            modesEnabled = canModes,
                         )
                     }
                 },

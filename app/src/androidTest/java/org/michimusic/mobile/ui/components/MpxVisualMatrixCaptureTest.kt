@@ -69,7 +69,7 @@ class MpxVisualMatrixCaptureTest {
 
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
-    private val outRoot by lazy { File(context.getExternalFilesDir(null), "mpx-r2-visual").apply { mkdirs() } }
+    private val outRoot by lazy { File(context.getExternalFilesDir(null), "mpx-r3-visual").apply { mkdirs() } }
     private val manifest by lazy {
         File(outRoot, "manifest.tsv").also { file ->
             if (!file.exists()) file.writeText(
@@ -143,6 +143,7 @@ class MpxVisualMatrixCaptureTest {
         queue = listOf(track), queueIndex = 0, repeatMode = 0, shuffleMode = 0,
         endpoint = endpoint, isRemoteActive = remote, isStreamReceiver = false,
         endpointDescription = endpoint.name, transportLoading = loading,
+        occurrenceId = "entry-a",
         operationalState = operational,
     )
 

@@ -61,7 +61,118 @@ private fun ui9LocalOrStreamEvidence(
         "occurrence=${occurrence.orEmpty()}",
         "queueIntent=${queueIntent.orEmpty()}",
     ).joinToString("\u001f")
-    return UI9TemporalEvidence(accredited = content.isNotEmpty(), identityKey = key, occurrence = occurrence)
+    val accredited = track.id.isNotBlank() && content.isNotEmpty() && occurrence != null
+    return UI9TemporalEvidence(accredited = accredited, identityKey = key, occurrence = occurrence)
+}
+
+internal data class UI9RemoteQueueEvidence(
+    val queueAligned: Boolean,
+    val conflict: Boolean,
+    val occurrence: String?,
+    val queueVersion: Long?,
+    val bootId: String,
+    val queueId: String,
+    val revisionKey: String,
+    val bindingKey: String,
+    val accredited: Boolean,
+)
+
+/**
+ * One owner-evidence resolver shared by Aero Pulse identity and the remote
+ * transport binding. A revision and a queue-item vector both describe the same
+ * live queue: if both are present they must agree in exact order. Any malformed
+ * or contradictory source degrades to unaccredited instead of choosing the one
+ * that happens to allow progress.
+ */
+internal fun ui9RemoteQueueEvidence(
+    sessionState: PlaybackSessionState?,
+    track: Track?,
+    queueIndex: Int,
+    queueIntent: String? = null,
+): UI9RemoteQueueEvidence {
+    if (sessionState == null) {
+        return UI9RemoteQueueEvidence(false, false, null, null, "", "", "", "", false)
+    }
+    val queue = sessionState.queue
+    val itemIds = sessionState.queueItemIds
+    val revision = sessionState.ui9QueueRevision
+    val queueAligned = track != null && track.id.isNotBlank() &&
+        !sessionState.queueDegraded && queue.isNotEmpty() && queueIndex in queue.indices &&
+        ui9ActionFileEvidence(queue[queueIndex]) == ui9ActionFileEvidence(track)
+    val revisionAligned = revision != null && revision.valid() &&
+        queueAligned && revision.trackIds == queue.map { it.id } &&
+        revision.itemIds.size == queue.size && queueIndex in revision.itemIds.indices &&
+        revision.itemIds[queueIndex].isNotBlank() &&
+        revision.itemIds.distinct().size == revision.itemIds.size &&
+        (sessionState.remoteQueueId.isBlank() || sessionState.remoteQueueId == revision.queueId) &&
+        (sessionState.remoteServerBootId.isBlank() || sessionState.remoteServerBootId == revision.bootId) &&
+        (!sessionState.remoteQueueVersionKnown ||
+            sessionState.remoteQueueVersion == revision.version)
+    val itemVectorPresent = itemIds.isNotEmpty()
+    val itemVectorAligned = !sessionState.queueDegraded && queueAligned &&
+        itemIds.size == queue.size && queueIndex in itemIds.indices &&
+        itemIds.none { it.isBlank() } && itemIds.distinct().size == itemIds.size
+    val revisionConflict = revision != null && !revisionAligned
+    val vectorConflict = itemVectorPresent && !itemVectorAligned
+    val crossConflict = revisionAligned && itemVectorPresent &&
+        itemIds != revision?.itemIds
+    val conflict = revisionConflict || vectorConflict || crossConflict
+    val occurrence = when {
+        conflict -> null
+        revisionAligned -> revision?.itemIds?.getOrNull(queueIndex)?.takeIf { it.isNotBlank() }
+        itemVectorAligned -> itemIds.getOrNull(queueIndex)?.takeIf { it.isNotBlank() }
+        else -> null
+    }
+    val accredited = !conflict && occurrence != null
+    val queueVersion = when {
+        conflict -> null
+        revisionAligned -> revision?.version
+        itemVectorAligned && sessionState.remoteQueueVersionKnown -> sessionState.remoteQueueVersion
+        else -> null
+    }
+    val bootId = if (revisionAligned) revision?.bootId.orEmpty() else sessionState.remoteServerBootId
+    val queueId = if (revisionAligned) revision?.queueId.orEmpty() else sessionState.remoteQueueId
+    val revisionKey = if (revisionAligned) {
+        listOf(
+            revision?.bootId.orEmpty(),
+            revision?.queueId.orEmpty(),
+            revision?.version?.toString().orEmpty(),
+            revision?.itemIds?.size?.toString().orEmpty(),
+        ).joinToString(":")
+    } else ""
+    val revisionFingerprint = revision?.let { r ->
+        listOf(
+            r.bootId,
+            r.queueId,
+            r.version.toString(),
+            r.itemIds.joinToString(","),
+            r.trackIds.joinToString(","),
+        ).joinToString(":")
+    }.orEmpty()
+    val bindingKey = listOf(
+        "generation=${sessionState.remotePlaybackGeneration}",
+        "queueDegraded=${sessionState.queueDegraded}",
+        "queueId=${sessionState.remoteQueueId}",
+        "boot=${sessionState.remoteServerBootId}",
+        "versionKnown=${sessionState.remoteQueueVersionKnown}",
+        "version=${sessionState.remoteQueueVersion}",
+        "revision=$revisionFingerprint",
+        "items=${itemIds.joinToString(",")}",
+        "tracks=${queue.joinToString(",") { ui9TrackContentKey(it) }}",
+        "index=$queueIndex",
+        "content=${ui9TrackContentKey(track)}",
+    ).joinToString("\u001f")
+    return UI9RemoteQueueEvidence(
+        queueAligned = queueAligned,
+        conflict = conflict,
+        occurrence = occurrence.takeIf { accredited },
+        queueVersion = queueVersion,
+        bootId = bootId,
+        queueId = queueId,
+        revisionKey = revisionKey,
+        bindingKey = bindingKey,
+        accredited = accredited,
+    )
 }
 
 /**
@@ -86,61 +197,24 @@ internal fun ui9RemoteTemporalEvidence(
     if (sessionState == null || track == null || track.id.isBlank()) {
         return UI9TemporalEvidence(false, "$baseOwner\u001findex=${presentation.queueIndex}\u001funaccredited", null)
     }
-    val queue = sessionState.queue
     val index = presentation.queueIndex
-    val revision = sessionState.ui9QueueRevision
-    val itemIds = sessionState.queueItemIds
-    val queueAligned = !sessionState.queueDegraded && queue.isNotEmpty() && index in queue.indices &&
-        ui9ActionIdentity(queue[index]) == ui9ActionIdentity(track)
-    val revisionAligned = revision != null && revision.valid() &&
-        queueAligned && revision.trackIds == queue.map { it.id } &&
-        revision.itemIds.size == queue.size && index in revision.itemIds.indices &&
-        revision.itemIds[index].isNotBlank() &&
-        revision.itemIds.distinct().size == revision.itemIds.size &&
-        (sessionState.remoteQueueId.isBlank() || sessionState.remoteQueueId == revision.queueId) &&
-        (sessionState.remoteServerBootId.isBlank() || sessionState.remoteServerBootId == revision.bootId) &&
-        (!sessionState.remoteQueueVersionKnown ||
-            sessionState.remoteQueueVersion == revision.version)
-    val revisionContradicts = revision != null && !revisionAligned
-    val idsAligned = !revisionContradicts && !sessionState.queueDegraded && queueAligned &&
-        itemIds.size == queue.size && index in itemIds.indices &&
-        itemIds.none { it.isBlank() } && itemIds.distinct().size == itemIds.size
-    val occurrence = when {
-        revisionAligned -> revision?.itemIds?.getOrNull(index)
-        idsAligned -> itemIds.getOrNull(index)
-        else -> null
-    }
-    val queueVersion = when {
-        revisionAligned -> revision?.version
-        sessionState.remoteQueueVersionKnown -> sessionState.remoteQueueVersion
-        else -> null
-    }
-    val bootId = if (revisionAligned) revision?.bootId.orEmpty() else sessionState.remoteServerBootId
-    val queueId = if (revisionAligned) revision?.queueId.orEmpty() else sessionState.remoteQueueId
-    val revisionKey = if (revisionAligned) {
-        listOf(
-            revision?.bootId.orEmpty(),
-            revision?.queueId.orEmpty(),
-            revision?.version?.toString().orEmpty(),
-            revision?.itemIds?.size?.toString().orEmpty(),
-        ).joinToString(":")
-    } else ""
+    val evidence = ui9RemoteQueueEvidence(sessionState, track, index, queueIntent)
     val key = listOf(
         baseOwner,
         "index=$index",
-        "queueAligned=$queueAligned",
-        "queueId=$queueId",
-        "boot=$bootId",
-        "versionKnown=${queueVersion != null}",
-        "version=${queueVersion?.toString().orEmpty()}",
+        "queueAligned=${evidence.queueAligned}",
+        "queueId=${evidence.queueId}",
+        "boot=${evidence.bootId}",
+        "versionKnown=${evidence.queueVersion != null}",
+        "version=${evidence.queueVersion?.toString().orEmpty()}",
         "generation=${sessionState.remotePlaybackGeneration}",
-        "revision=$revisionKey",
+        "revision=${evidence.revisionKey}",
         "queueIntent=${queueIntent.orEmpty()}",
-        "occurrence=${occurrence.orEmpty()}",
-        "accredited=${occurrence != null}",
+        "occurrence=${evidence.occurrence.orEmpty()}",
+        "accredited=${evidence.accredited}",
+        "conflict=${evidence.conflict}",
     ).joinToString("\u001f")
-    val accredited = occurrence != null && occurrence.isNotBlank()
-    return UI9TemporalEvidence(accredited, key, occurrence)
+    return UI9TemporalEvidence(evidence.accredited, key, evidence.occurrence)
 }
 
 internal fun ui9TemporalEvidence(

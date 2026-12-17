@@ -24,6 +24,8 @@ data class ActivePlaybackPresentation(
     val transportNotice: String? = null,
     /** MPX-01 typed operational state; priority is visual only, never authorization. */
     val operationalState: UI9OperationalState = UI9OperationalState(),
+    /** Opaque remote owner stamp; changes when host queue occurrence evidence changes. */
+    val remoteTransportBinding: String? = null,
 ) {
     val hasActiveTrack: Boolean get() = currentTrack != null
     val canControlTransport: Boolean get() = hasActiveTrack && transportAuthorityReady &&
@@ -56,6 +58,9 @@ fun resolvePlaybackPresentation(
         val authorityReady = !activeEp.isLocal &&
             (activeEp.type in setOf(EndpointType.SERVER, EndpointType.DESKTOP_PLAYER) ||
                 activeEp.capabilities.contains("REMOTE_CONTROL"))
+        val remoteEvidence = ui9RemoteQueueEvidence(
+            sessionState, sessionState.currentTrack, sessionState.queueIndex, queueIntent,
+        )
         return ActivePlaybackPresentation(
             currentTrack = sessionState.currentTrack,
             isPlaying = sessionState.isPlaying && sessionState.currentTrack != null,
@@ -72,6 +77,7 @@ fun resolvePlaybackPresentation(
             statusMessage = sessionState.statusMessage ?: "Controlando ${activeEp.name}",
             transportNotice = ui9TransportNotice(false, handoffPending, false, commandPending, sessionState.statusMessage),
             transportLoading = remotePending || handoffPending,
+            occurrenceId = remoteEvidence.occurrence,
             transportAuthorityReady = authorityReady,
             operationalState = ui9ResolveOperationalState(
                 hasTrack = sessionState.currentTrack != null,
@@ -88,6 +94,7 @@ fun resolvePlaybackPresentation(
                 currentEpoch = sessionEpoch,
                 targetAccredited = sessionState.currentTrack?.id?.isNotBlank() == true,
             ),
+            remoteTransportBinding = remoteEvidence.bindingKey,
         )
     }
     // When an engine snapshot exists, even its empty queue, null track and 0:00
@@ -96,7 +103,10 @@ fun resolvePlaybackPresentation(
     val duration = if (localState != null) localState.duration else sessionState.duration
     val index = if (localState != null) localState.queueIndex else sessionState.queueIndex
     val entry = localState?.queueEntries?.getOrNull(index)
-    val occurrence = entry?.takeIf { track != null && ui9ActionFileEvidence(it.track) == ui9ActionFileEvidence(track) }?.entryId
+    val occurrence = entry?.takeIf {
+        track != null && it.entryId.isNotBlank() &&
+            ui9ActionFileEvidence(it.track) == ui9ActionFileEvidence(track)
+    }?.entryId
     val buffering = localState?.playbackStatus == PlaybackStatus.Buffering || localState?.playbackStatus == PlaybackStatus.Preparing
     val loading = selectionPending || remotePending || handoffPending || buffering
     val localError = localState?.playbackStatus is PlaybackStatus.Error
@@ -139,7 +149,8 @@ fun resolvePlaybackPresentation(
             currentOccurrence = occurrence,
             currentQueueIntent = queueIntent,
             validateQueueIntent = validateQueueIntent,
-            targetAccredited = track?.id?.isNotBlank() == true,
+            targetAccredited = track?.id?.isNotBlank() == true &&
+                ui9TrackContentKey(track).isNotEmpty() && occurrence != null,
         ),
     )
 }

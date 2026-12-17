@@ -73,7 +73,7 @@ class MpxG8bCandidateBenchmarkTest {
     @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
     private val context: Context get() = InstrumentationRegistry.getInstrumentation().targetContext
-    private val outRoot by lazy { File(context.getExternalFilesDir(null), "mpx-r2-g8b").apply { mkdirs() } }
+    private val outRoot by lazy { File(context.getExternalFilesDir(null), "mpx-r3-g8b").apply { mkdirs() } }
     private val report by lazy {
         File(outRoot, "candidate-absolute.tsv").also { file ->
             if (!file.exists()) {
@@ -141,7 +141,7 @@ class MpxG8bCandidateBenchmarkTest {
             currentTrack = track, isPlaying = true, position = position, duration = duration,
             queue = listOf(track), queueIndex = 0, repeatMode = 0, shuffleMode = 0,
             endpoint = PlaybackEndpoint.LocalPhone, isRemoteActive = false, isStreamReceiver = false,
-            endpointDescription = "Este teléfono",
+            endpointDescription = "Este teléfono", occurrenceId = "entry-a",
         )
 
     private fun pssKb(): Int {

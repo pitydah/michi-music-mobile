@@ -235,10 +235,33 @@ class MpxAeroPulseTest {
         assertTrue(stale.stale)
         val explicitUnknown = projection.update("A", null, null, temporalValid = false, stale = true)
         assertFalse(explicitUnknown.valid)
+        val afterRevocation = projection.update("A", 50_000L, 200_000L, temporalValid = true, stale = true)
+        assertFalse("Revoked evidence must not revive a stale sample", afterRevocation.valid)
         val changed = projection.update("B", 10L, 100L, temporalValid = true, stale = true)
-        assertTrue(changed.valid)
+        assertFalse("A new identity cannot be born stale-valid", changed.valid)
+        assertTrue(changed.stale)
         assertEquals("B", changed.identityKey)
         assertNull(mpxCompatibleFraction(changed, "A"))
+        assertNull(mpxCompatibleFraction(changed, "B"))
+        val freshB = projection.update("B", 20L, 100L, temporalValid = true, stale = false)
+        assertTrue(freshB.valid)
+        assertEquals(0.2f, mpxCompatibleFraction(freshB, "B")!!, 0.0001f)
+    }
+
+    @Test fun staleNeedsAPriorValidSampleOfTheSameIdentity() {
+        val projection = MpxTemporalProjection()
+        val cold = projection.update("A", 10L, 100L, temporalValid = true, stale = true)
+        assertFalse(cold.valid)
+        assertTrue(cold.stale)
+        val live = projection.update("A", 20L, 100L, temporalValid = true, stale = false)
+        assertTrue(live.valid)
+        val frozen = projection.update("A", 99L, 100L, temporalValid = true, stale = true)
+        assertTrue(frozen.valid)
+        assertTrue(frozen.stale)
+        assertEquals(live.positionMs, frozen.positionMs)
+        val different = projection.update("B", 30L, 100L, temporalValid = true, stale = true)
+        assertFalse(different.valid)
+        assertEquals("B", different.identityKey)
     }
 
     @Test fun destinationRoleComesFromCanonicalEndpointNotName() {
@@ -274,6 +297,9 @@ class MpxAeroPulseTest {
         val remoteA = Track("3", "R", "Art", coverId = "https://host/a.jpg", source = TrackSource.STREAMING, sourceId = "server-a")
         val remoteB = remoteA.copy(sourceId = "server-b")
         assertTrue(mpxArtworkKeys(remoteA)!!.principal!!.cacheKey != mpxArtworkKeys(remoteB)!!.principal!!.cacheKey)
+        val remoteOtherNamespace = remoteA.copy(source = TrackSource.SYNCED)
+        assertTrue(mpxArtworkKeys(remoteA)!!.principal!!.cacheKey !=
+            mpxArtworkKeys(remoteOtherNamespace)!!.principal!!.cacheKey)
         assertFalse(mpxArtworkKeys(remoteA)!!.principal!!.versioned)
         // Remote numeric ID never resolves to MediaStore.
         assertNull(mpxArtworkKeys(remoteA.copy(coverId = "42"))!!.principal)

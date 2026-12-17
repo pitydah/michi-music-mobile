@@ -77,4 +77,42 @@ class AlbumArtReceiptTest {
         assertFalse(gate.isCurrent(second.owner))
     }
 
+    @Test fun abaReturnsWithFreshGenerationAndRejectsFirstOwner() {
+        val gate = MpxArtworkReceiptGate()
+        val keyA = MpxArtworkResourceKey(
+            namespace = "LOCAL", sourceId = "", branch = MpxArtworkBranch.EMBEDDED,
+            model = "content://music/a.flac", revision = "content:hash-a",
+        )
+        val keyB = MpxArtworkResourceKey(
+            namespace = "LOCAL", sourceId = "", branch = MpxArtworkBranch.EMBEDDED,
+            model = "content://music/b.flac", revision = "content:hash-b",
+        )
+        val receipts = mutableListOf<MpxArtworkReceipt>()
+        val keyState = mutableStateOf<MpxArtworkResourceKey?>(keyA)
+        compose.setContent {
+            AlbumArtView(
+                imageModel = null,
+                fallbackMediaUri = null,
+                mpxReceiptGate = gate,
+                mpxEmbeddedResourceKey = keyState.value,
+                onMpxArtworkReceipt = { receipts += it },
+            )
+        }
+        compose.waitForIdle()
+        val ownerA1 = receipts.last().owner
+        keyState.value = keyB
+        compose.waitForIdle()
+        val ownerB = receipts.last().owner
+        keyState.value = keyA
+        compose.waitForIdle()
+        val ownerA2 = receipts.last().owner
+        assertFalse(ownerA1 === ownerB)
+        assertFalse(ownerB === ownerA2)
+        assertFalse("A->B->A must use a fresh request owner", ownerA1 === ownerA2)
+        assertFalse(gate.isCurrent(ownerA1))
+        assertFalse(gate.isCurrent(ownerB))
+        assertTrue(gate.isCurrent(ownerA2))
+        assertEquals("content:hash-a", receipts.last().resourceKey?.revision)
+    }
+
 }

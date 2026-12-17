@@ -168,6 +168,7 @@ fun MichiNavHost(
     org.michimusic.mobile.ui.components.UI9RemoteOutcomeFeedback(sessionManager, backStackEntry)
     val noticeController = remember { MpxTransientNoticeController() }
     val mpxNotice = noticeController.current
+    val mpxTouchScope = org.michimusic.mobile.ui.components.LocalUI9TouchScope.current
     var mpxChromeHeightPx by remember { mutableIntStateOf(0) }
     val lifecycleOwner = LocalLifecycleOwner.current
     val rootView = LocalView.current
@@ -193,6 +194,9 @@ fun MichiNavHost(
     }
     LaunchedEffect(backStackEntry) { noticeController.clearActivation() }
     LaunchedEffect(pendingConfirmation) { if (pendingConfirmation != null) noticeController.clearActivation() }
+    LaunchedEffect(mpxTouchScope?.isOpen) {
+        if (mpxTouchScope?.isOpen == false) noticeController.clearActivation()
+    }
     LaunchedEffect(mpxNotice?.eventKey) {
         val active = mpxNotice ?: return@LaunchedEffect
         delay(4_000L)
@@ -702,7 +706,7 @@ fun MichiNavHost(
             }
                 val notice = mpxNotice
                 if (notice != null && miniPlayerVisible && pendingConfirmation == null &&
-                    mpxChromeHeightPx > 0 && !isFullBleed) {
+                    mpxTouchScope?.isOpen != false && mpxChromeHeightPx > 0 && !isFullBleed) {
                     val noticeMaxWidth = mpxSurfaceWidthDp(availableWidthDp, dockSurfaceWidthDp, chrome.showDock)
                     val bottomPadding = with(density) { mpxChromeHeightPx.toDp() } + 8.dp
                     AeroSurface(
