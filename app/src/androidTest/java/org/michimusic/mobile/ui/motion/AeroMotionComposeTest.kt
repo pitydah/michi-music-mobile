@@ -452,17 +452,33 @@ class AeroMotionComposeTest {
             // written unconditionally and the real PowerManager state is verified.
             shell("dumpsys battery unplug")
             shell("dumpsys battery unplug -f")
+            // Let the unplugged battery broadcast reach BatterySaverStateMachine
+            // before applying the manual setting; otherwise the request can race
+            // the still-powered state and be dropped.
+            Thread.sleep(250)
             shell("cmd power set-mode 1")
             shell("settings put global low_power 1")
             try {
-                waitUntil(10_000) { powerManager.isPowerSaveMode }
-            } catch (error: AssertionError) {
-                val lowPower = shell("settings get global low_power").trim()
-                val powered = shell("dumpsys battery").lineSequence()
-                    .firstOrNull { it.contains("AC powered") }?.trim()
-                throw AssertionError(
-                    "Battery saver did not become active (low_power=$lowPower, $powered)", error,
-                )
+                waitUntil(1_500) { powerManager.isPowerSaveMode }
+            } catch (_: AssertionError) {
+                // Recovery path for an emulator that dropped the first manual request:
+                // refresh the unplugged broadcast and perform a real 0 -> 1 transition
+                // so the setting observer is guaranteed to observe a change.
+                shell("dumpsys battery unplug")
+                shell("cmd power set-mode 0")
+                shell("settings put global low_power 0")
+                shell("cmd power set-mode 1")
+                shell("settings put global low_power 1")
+                try {
+                    waitUntil(10_000) { powerManager.isPowerSaveMode }
+                } catch (error: AssertionError) {
+                    val lowPower = shell("settings get global low_power").trim()
+                    val powered = shell("dumpsys battery").lineSequence()
+                        .firstOrNull { it.contains("AC powered") }?.trim()
+                    throw AssertionError(
+                        "Battery saver did not become active (low_power=$lowPower, $powered)", error,
+                    )
+                }
             }
 
             rule.mainClock.autoAdvance = false

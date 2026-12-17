@@ -39,6 +39,7 @@ import kotlin.math.ceil
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,10 +82,24 @@ class MpxVisualMatrixCaptureTest {
     private lateinit var coverUri: String
     private lateinit var darkCoverUri: String
     private lateinit var lightCoverUri: String
+    private var semanticAutofillWasEnabled = true
+    private var contentCaptureWasEnabled = true
+
+    @Before
+    fun pausePlatformSemanticsBridges() {
+        // Compose 1.8.1's semantic autofill/content-capture bridges can retain and
+        // traverse the semantics tree from platform threads while a test advances
+        // frames. These fixtures assert Compose pixels and semantics directly, so
+        // pause those bridges to keep the matrix deterministic, then restore them.
+        semanticAutofillWasEnabled = ComposePlatformSemanticsHooks.setSemanticAutofill(false)
+        contentCaptureWasEnabled = ComposePlatformSemanticsHooks.setContentCapture(false)
+    }
 
     @After
     fun tearDown() {
         AeroArtworkPaletteLoader.resolveVisibleBitmapSampleProbe = null
+        ComposePlatformSemanticsHooks.setSemanticAutofill(semanticAutofillWasEnabled)
+        ComposePlatformSemanticsHooks.setContentCapture(contentCaptureWasEnabled)
     }
 
     private fun writeCover(name: String, rgb: (Int) -> Int): String {
@@ -510,4 +525,29 @@ class MpxVisualMatrixCaptureTest {
         assertEquals(expectedRtl.markerLeftPx!! + 1.25f, markerCenterDp()!!, 1.5f)
     }
 
+}
+
+/**
+ * Compose marks its semantic autofill/content-capture switches internal to the UI
+ * library; they are only toggled here for deterministic emulator capture fixtures.
+ */
+private object ComposePlatformSemanticsHooks {
+    fun setSemanticAutofill(enabled: Boolean): Boolean {
+        val flags = Class.forName("androidx.compose.ui.ComposeUiFlags")
+        val field = flags.getField("isSemanticAutofillEnabled")
+        val previous = field.getBoolean(null)
+        field.setBoolean(null, enabled)
+        return previous
+    }
+
+    fun setContentCapture(enabled: Boolean): Boolean {
+        val companion = Class.forName("androidx.compose.ui.contentcapture.ContentCaptureManager")
+            .getField("Companion")
+            .get(null)
+        val getter = companion.javaClass.getMethod("isEnabled")
+        val setter = companion.javaClass.getMethod("setEnabled", Boolean::class.javaPrimitiveType)
+        val previous = getter.invoke(companion) as Boolean
+        setter.invoke(companion, enabled)
+        return previous
+    }
 }
