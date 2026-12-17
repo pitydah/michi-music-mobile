@@ -8,3 +8,7 @@ internal object Wave2NativeLossless { const val available = false }
 internal class Wave2NativeLosslessExtractor(delegate: Extractor) : Extractor by delegate {
     init { error("Native lossless is not available in the AIFF-only harness") }
 }
+
+/** Host harness checks only that the AIFF extractor is prepended to stock.
+ * AAC gapless behavior has its own host harness and is not exercised here. */
+internal class Wave2AacGaplessExtractor(delegate: Extractor) : Extractor by delegate

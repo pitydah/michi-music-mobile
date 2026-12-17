@@ -25,15 +25,18 @@ class MichiAiffCleanRoomExtractor internal constructor(
     private val onExactFailure: (() -> Unit)? = null,
 ) : Extractor {
     constructor() : this(null, null)
-    private data class ExactGeometry(val info: Wave2AiffPcm.AudioInfo, val dataStart: Long,
-        val bounds: Wave2CueExactPcmWindow.Bounds)
-    private var exactGeometry: ExactGeometry? = null
+    private var exactGeometry: Wave2RawCueGeometry.Aiff? = null
+    private var exactDirectory = Wave2AiffExactDirectory()
+    private var inspectionGeometry: Wave2RawCueGeometry.Aiff? = null
     private var exactCursor: Wave2CueExactPcmWindow.Cursor? = null
     private var requestedSeekUs = 0L
     private var exactFailed = false
     private fun rejectExact(message: String): Nothing {
-        exactFailed = true; onExactFailure?.invoke()
+        invalidateExact()
         throw IOException(message)
+    }
+    private fun invalidateExact() {
+        if (!exactFailed) { exactFailed = true; onExactFailure?.invoke() }
     }
     private fun exactCursorFor(bounds: Wave2CueExactPcmWindow.Bounds, timeUs: Long) =
         try { Wave2CueExactPcmWindow.Cursor(bounds, timeUs) }
@@ -68,6 +71,8 @@ class MichiAiffCleanRoomExtractor internal constructor(
             exactCursor = exactGeometry?.let { exactCursorFor(it.bounds, timeUs) }
         }
         if (position == 0L) {
+            exactDirectory = Wave2AiffExactDirectory()
+            exactCursor = null
             audio = null
             dataStart = -1L
             framesRead = 0L
@@ -88,15 +93,18 @@ class MichiAiffCleanRoomExtractor internal constructor(
     override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int = try {
         readChecked(input,seekPosition)
     } catch (e: Exception) {
-        if (exactCue != null) { exactFailed=true; onExactFailure?.invoke() }
+        if (exactCue != null) invalidateExact()
         throw e
     }
     private fun readChecked(input: ExtractorInput, seekPosition: PositionHolder): Int {
         if (exactFailed) rejectExact("Exact AIFF CUE is terminal")
         if (audio == null) {
+            if (exactCue != null) return scanExact(input, seekPosition, false)
             parseHeader(input)
             return Extractor.RESULT_CONTINUE
         }
+        if (exactCue != null && input.length != exactGeometry?.fileLength)
+            rejectExact("AIFF length changed within CUE occurrence")
         val info = checkNotNull(audio)
         val cursor = exactCursor
         if (cursor?.complete == true) return Extractor.RESULT_END_OF_INPUT
@@ -129,7 +137,7 @@ class MichiAiffCleanRoomExtractor internal constructor(
                     trackOutput.sampleData(ParsableByteArray(selected), selected.size)
                     trackOutput.sampleMetadata(slice.timeUs, C.BUFFER_FLAG_KEY_FRAME, selected.size, 0, null)
                 } catch (e: Exception) {
-                    exactFailed = true // PCM publication cannot be retried after a partial commit.
+                    invalidateExact() // PCM publication cannot be retried after a partial commit.
                     throw e
                 }
             }
@@ -140,12 +148,45 @@ class MichiAiffCleanRoomExtractor internal constructor(
 
     override fun release() = Unit
 
-    internal fun inspectHeader(input: ExtractorInput): Wave2RawCueGeometry.Aiff {
+    internal fun inspectStep(input: ExtractorInput, holder: PositionHolder): Int {
         check(!::extractorOutput.isInitialized && exactCue != null && !exactFailed && audio == null)
-        return requireNotNull(parseHeader(input,true))
+        return try { scanExact(input, holder, true) }
+        catch (e: Exception) { invalidateExact(); throw e }
+    }
+    internal fun inspectedGeometry(): Wave2RawCueGeometry.Aiff? =
+        if (!::extractorOutput.isInitialized && !exactFailed) inspectionGeometry else null
+
+    private fun scanExact(input: ExtractorInput, holder: PositionHolder, inspectionOnly: Boolean): Int {
+        val step = exactDirectory.step(input.position, input.length) { n ->
+            ByteArray(n).also { input.readFully(it, 0, n) }
+        }
+        if (step is Wave2AiffExactDirectory.Step.Seek) {
+            holder.position = step.position
+            return Extractor.RESULT_SEEK
+        }
+        val parsed = (step as Wave2AiffExactDirectory.Step.Done).geometry
+        val info = parsed.info
+        val bounds = requireNotNull(exactCue).resolve(info.sampleRateHz, info.declaredFrames)
+        val full = Wave2RawCueGeometry.Aiff(info, bounds, parsed.dataStart, parsed.formEnd, input.length)
+        require(full.validFor(exactCue))
+        if (inspectionOnly) {
+            inspectionGeometry = full
+            return Extractor.RESULT_END_OF_INPUT
+        }
+        if (exactGeometry != null && exactGeometry != full) rejectExact("AIFF geometry changed within CUE occurrence")
+        if (confirmGeometry != null && !confirmGeometry.invoke(full)) rejectExact("AIFF CUE preflight mismatch")
+        if (confirmExactCue != null && !confirmExactCue.invoke(info, bounds)) rejectExact("AIFF CUE occurrence proof rejected")
+        exactGeometry = full
+        exactCursor = exactCursorFor(bounds, requestedSeekUs)
+        framesRead = maxOf(bounds.first, bounds.atOrAfter(requestedSeekUs))
+        dataStart = parsed.dataStart
+        audio = info
+        publishFormat(info)
+        return Extractor.RESULT_CONTINUE
     }
 
-    private fun parseHeader(input: ExtractorInput, inspectionOnly: Boolean = false): Wave2RawCueGeometry.Aiff? {
+    // Non-exact AIFF retains the existing streaming policy.
+    private fun parseHeader(input: ExtractorInput) {
         if (input.position != 0L) throw IOException("AIFF parser requires FORM at start")
         val form = ByteArray(12)
         input.readFully(form, 0, form.size)
@@ -198,32 +239,9 @@ class MichiAiffCleanRoomExtractor internal constructor(
                     }
                     skipBounded(input, offset)
                     dataStart = input.position
-                    if (exactCue != null) {
-                        if (info.channelCount !in 1..2 || info.bitsPerSample !in setOf(16, 24, 32))
-                            rejectExact("Unsupported exact AIFF CUE PCM geometry")
-                        val bounds = try { exactCue.resolve(info.sampleRateHz, info.declaredFrames) }
-                            catch (_: IllegalArgumentException) { rejectExact("Invalid exact AIFF CUE bounds") }
-                        if (inspectionOnly || confirmGeometry != null) {
-                            if (input.length < formEnd) rejectExact("Unknown/truncated exact AIFF length")
-                            val full = Wave2RawCueGeometry.Aiff(info,bounds,dataStart,formEnd,input.length)
-                            if (inspectionOnly) return full
-                            if (confirmGeometry?.invoke(full) != true) rejectExact("AIFF CUE preflight mismatch")
-                        }
-                        val geometry = ExactGeometry(info, dataStart, bounds)
-                        if (exactGeometry != null && exactGeometry != geometry)
-                            rejectExact("AIFF geometry changed within CUE occurrence")
-                        if (confirmExactCue != null && !confirmExactCue.invoke(info, bounds))
-                            rejectExact("AIFF CUE occurrence proof rejected")
-                        exactGeometry = geometry
-                        exactCursor = exactCursorFor(bounds, requestedSeekUs)
-                    }
                     audio = info
-                    try { publishFormat(info) }
-                    catch (e: Exception) {
-                        if (exactCue != null) exactFailed = true
-                        throw e
-                    }
-                    return null
+                    publishFormat(info)
+                    return
                 }
                 else -> {
                     skipBounded(input, declared + pad)

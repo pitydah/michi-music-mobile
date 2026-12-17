@@ -14,14 +14,24 @@ internal object Wave2RawCuePreflight {
         open: (Long, (ExtractorInput) -> Unit) -> Unit,
         checkpoint: () -> Unit = {}): Wave2RawCueGeometry {
         if (kind == "aiff") {
-            var proof: Wave2RawCueGeometry.Aiff? = null
-            checkpoint()
-            open(0L) { input ->
+            val extractor = MichiAiffCleanRoomExtractor(window, null)
+            val holder = PositionHolder()
+            var position = 0L
+            repeat(258) {
                 checkpoint()
-                proof = MichiAiffCleanRoomExtractor(window,null).inspectHeader(input)
+                open(position) { input ->
+                    require(input.position == position)
+                    checkpoint()
+                    when (extractor.inspectStep(input, holder)) {
+                        Extractor.RESULT_SEEK -> position = holder.position
+                        Extractor.RESULT_END_OF_INPUT -> Unit
+                        else -> error("unexpected AIFF inspection result")
+                    }
+                }
+                checkpoint()
+                extractor.inspectedGeometry()?.let { require(it.validFor(window)); return it }
             }
-            checkpoint()
-            return requireNotNull(proof).also { require(it.validFor(window)) }
+            error("AIFF inspection reopen budget")
         }
         require(kind == "wav")
         val extractor = MichiWavExactExtractor(window,{_,_->error("inspection cannot confirm PCM")})

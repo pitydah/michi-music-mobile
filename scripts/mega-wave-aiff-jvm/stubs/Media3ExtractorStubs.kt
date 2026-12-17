@@ -34,5 +34,12 @@ interface SeekMap {
     data class SeekPoints(val first: SeekPoint)
 }
 data class SeekPoint(val timeUs: Long, val position: Long)
-interface ExtractorsFactory { fun createExtractors(): Array<Extractor> }
-class DefaultExtractorsFactory : ExtractorsFactory { fun setConstantBitrateSeekingEnabled(enabled: Boolean): DefaultExtractorsFactory = this; override fun createExtractors(): Array<Extractor> = emptyArray() }
+interface ExtractorsFactory {
+    fun createExtractors(): Array<Extractor>
+    fun createExtractors(uri: android.net.Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> = createExtractors()
+}
+class DefaultExtractorsFactory : ExtractorsFactory {
+    fun setConstantBitrateSeekingEnabled(enabled: Boolean): DefaultExtractorsFactory = this
+    override fun createExtractors(): Array<Extractor> = emptyArray()
+    override fun createExtractors(uri: android.net.Uri, responseHeaders: Map<String, List<String>>): Array<Extractor> = emptyArray()
+}

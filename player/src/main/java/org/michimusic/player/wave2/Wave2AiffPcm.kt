@@ -113,3 +113,100 @@ internal object Wave2AiffPcm {
             ((timeUs.coerceAtLeast(0L) % 1_000_000L) * info.sampleRateHz) / 1_000_000L)
             .coerceIn(0L, info.declaredFrames)
 }
+
+/** Full, bounded directory walk for exact CUE only. No PCM is consumed while
+ * scanning. The caller must reposition on Seek, then call again. A new source
+ * epoch owns a fresh instance. Geometry alone is not a content/SAF receipt. */
+internal class Wave2AiffExactDirectory {
+    data class Geometry(val info: Wave2AiffPcm.AudioInfo, val dataStart: Long, val formEnd: Long)
+    sealed interface Step {
+        data class Seek(val position: Long) : Step
+        data class Done(val geometry: Geometry) : Step
+    }
+    private var end = -1L
+    private var next = 0L
+    private var aifc = false
+    private var comm: Wave2AiffPcm.AudioInfo? = null
+    private var pcmStart = -1L
+    private var chunks = 0
+
+    /** read must return exactly n bytes at the current input position or throw. */
+    fun step(position: Long, length: Long, read: (Int) -> ByteArray): Step {
+        require(length in 12L..(0xffffffffL + 8L) && position in 0..length)
+        var pos = position
+        fun take(n: Int): ByteArray {
+            require(n >= 0 && n.toLong() <= length - pos)
+            return read(n).also { require(it.size == n); pos += n }
+        }
+        if (end < 0L) {
+            if (pos != 0L) return Step.Seek(0)
+            val h = take(12)
+            require(Wave2AiffPcm.fourCc(h, 0) == "FORM")
+            val kind = Wave2AiffPcm.fourCc(h, 8)
+            require(kind == "AIFF" || kind == "AIFC")
+            end = 8L + Wave2AiffPcm.u32(h, 4)
+            require(end == length && end >= 54L)
+            aifc = kind == "AIFC"
+            next = 12L
+        }
+        require(length == end)
+        while (true) {
+            if (next == end) {
+                val info = requireNotNull(comm)
+                require(pcmStart >= 54L)
+                return Step.Done(Geometry(info, pcmStart, end))
+            }
+            require(next in 12L..(end - 8L))
+            if (pos != next) return Step.Seek(next)
+            require(++chunks <= 256) { "AIFF exact directory budget" }
+            val h = take(8)
+            val size = Wave2AiffPcm.u32(h, 4)
+            val padded = size + (size and 1L)
+            require(padded <= end - pos) { "AIFF chunk exceeds FORM" }
+            next = pos + padded
+            when (Wave2AiffPcm.fourCc(h, 0)) {
+                "COMM" -> {
+                    require(comm == null && pcmStart < 0L)
+                    val prefix = if (aifc) 22 else 18
+                    require(size >= prefix.toLong())
+                    val b = take(prefix)
+                    val rate = exactRate(b, 8)
+                    val info = Wave2AiffPcm.parseComm(b, aifc)
+                    require(info.sampleRateHz == rate && rate % 75 == 0)
+                    require(info.channelCount in 1..2 && info.bitsPerSample in setOf(16, 24, 32))
+                    comm = info
+                }
+                "SSND" -> {
+                    val info = requireNotNull(comm)
+                    require(pcmStart < 0L && size >= 8L)
+                    val b = take(8)
+                    val offset = Wave2AiffPcm.u32(b, 0)
+                    require(Wave2AiffPcm.u32(b, 4) == 0L && offset <= 8L * 1024 * 1024)
+                    require(offset <= size - 8L)
+                    // Strict exact subset, not a blanket constraint on ordinary AIFF.
+                    require(size - 8L - offset == info.declaredPcmBytes)
+                    pcmStart = pos + offset
+                }
+            }
+        }
+    }
+
+    companion object {
+        /** Integral 80-bit rate without Double rounding or epsilon admission. */
+        internal fun exactRate(b: ByteArray, start: Int): Int {
+            require(start >= 0 && start <= b.size - 10)
+            val signExp = Wave2AiffPcm.u16(b, start)
+            require(signExp and 0x8000 == 0)
+            val e = signExp - 16383
+            require(e in 12..18)
+            val m = (Wave2AiffPcm.u32(b, start + 2).toULong() shl 32) or
+                Wave2AiffPcm.u32(b, start + 6).toULong()
+            require(m and (1uL shl 63) != 0uL)
+            val shift = 63 - e
+            require(m and ((1uL shl shift) - 1uL) == 0uL)
+            val rate = (m shr shift).toInt()
+            require(rate in 8000..384000)
+            return rate
+        }
+    }
+}

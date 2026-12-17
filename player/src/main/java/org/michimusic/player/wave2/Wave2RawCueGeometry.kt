@@ -18,7 +18,7 @@ internal sealed interface Wave2RawCueGeometry {
                 require(info.bitsPerSample in setOf(16,24,32) && info.compressionFourCc in setOf("NONE","twos","sowt"))
                 require(info.inputLittleEndian == (info.compressionFourCc=="sowt"))
                 require(window.resolve(info.sampleRateHz,info.declaredFrames)==bounds)
-                require(dataStart >= 54 && formEnd in dataStart..(0xffffffffL+8L) && fileLength >= formEnd)
+                require(dataStart >= 54 && formEnd in dataStart..(0xffffffffL+8L) && fileLength == formEnd)
                 require(info.declaredPcmBytes <= formEnd-dataStart)
             }
         }
