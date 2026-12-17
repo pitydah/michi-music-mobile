@@ -177,3 +177,11 @@ aero-np01-gradle	gradle-run	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrph
 aero-np01-animations	compose-animations	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
 aero-np01-performance	compose-performance	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
 aero-np01-benchmark	android-benchmark-comparison	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+# OC-09 master execution (2026-12-16/17): exact AIFF, native layout/provenance, gates and docs.
+oc09-bootstrap	using-chrisbanes-skills	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc09-plan	to-plan	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc09-implement	deliver-spec	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc09-api	kotlin-api-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc09-control-flow	kotlin-control-flow	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc09-gradle	gradle-run	LOADED	opencode-log:/tmp/gradle-run/59d2bd61ec0789b190aa96208fb4825f
+oc09-docs	grounded-writing	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
