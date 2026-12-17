@@ -3,6 +3,8 @@
 Date: 2026-12-08
 Status: **AUDIT CHECKPOINT — NOT CERTIFIED, NOT A RELEASE**
 
+> **Nota de vigencia (2026-12-17):** este archivo es una instantánea histórica del checkpoint del 2026-12-08 y se conserva como registro. Las listas de “Known failing” siguientes ya no describen el estado actual: en la ejecución completa de `:app:testFdroidDebugUnitTest` registrada el 2026-12-16 pasaron 5111 tests con 0 fallos/errores y 10 skipped (opt-in/live), incluyendo `PlaybackSessionManagerTest` 51/51, `RemoteCommandAuthorityTest` 30/30, `RemoteQueueAuthorizationTest` 18/18, `PlaybackReauthTest` 1/1, `QueueMappingTest` 6/6 y `UI9ModalWindowComposeTest` 5/5. Tras la corrección de estado del MiniPlayer (2026-12-17) pasaron además los conjuntos focales afectados: `MiniPlayerChromeHostTest` 15/15, `MiniPlayerContentTest` 34/34, `MpxNoticeDeliveryTest` 8/8, `UI9PlayerNavigationTest` 2/2 y `MichiNavHostMpxProductionTest` 4/4. Las advertencias de no release y de certificación física siguen vigentes.
+
 This checkpoint publishes the UI9 + Mega Wave integration for independent review. It is not green.
 
 ## Verified before publication

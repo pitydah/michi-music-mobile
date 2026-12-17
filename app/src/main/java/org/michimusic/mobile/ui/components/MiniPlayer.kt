@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AccessTime
@@ -62,27 +60,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
-import org.koin.compose.koinInject
 import org.michimusic.core.models.Track
 import org.michimusic.mobile.R
 import org.michimusic.mobile.playback.ActivePlaybackPresentation
 import org.michimusic.mobile.playback.PlaybackEndpoint
-import org.michimusic.mobile.playback.PlaybackSessionManager
 import org.michimusic.mobile.playback.UI9OperationalGlyph
 import org.michimusic.mobile.playback.UI9OperationalKind
 import org.michimusic.mobile.playback.UI9OperationalState
 import org.michimusic.mobile.playback.UI9PlaybackCapture
 import org.michimusic.mobile.playback.UI9TransportAction
-import org.michimusic.mobile.playback.UI9TransportOrigin
 import org.michimusic.mobile.playback.UI9TransportTarget
 import org.michimusic.mobile.playback.ui9MiniPlayerIdentityKey
 import org.michimusic.mobile.playback.ui9TransportCapabilities
@@ -97,7 +86,6 @@ import org.michimusic.mobile.ui.theme.LocalVisualPreferences
 import org.michimusic.mobile.ui.theme.MichiShapes
 import org.michimusic.mobile.ui.theme.aeroMaterialStyle
 import org.michimusic.mobile.ui.theme.aeroResolveMaterial
-import org.michimusic.player.AudioController
 import kotlin.math.ceil
 
 /**
@@ -205,66 +193,10 @@ internal class MiniPlayerChromeState {
 }
 
 /**
- * Wiring wrapper with the same adapter/renderer as production chrome. It is not
- * mounted by MichiNavHost; NavHost uses the extracted chrome directly.
- */
-@Composable
-fun MiniPlayer(
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-    visible: Boolean = true,
-) {
-    val sessionManager: PlaybackSessionManager = koinInject()
-    val audioController: AudioController = koinInject()
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val state = remember(sessionManager, audioController) { MiniPlayerChromeState() }
-    LaunchedEffect(sessionManager, audioController, lifecycleOwner) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            state.publish(sessionManager.ui9CapturePlaybackPresentation())
-            try {
-                coroutineScope {
-                    launch { sessionManager.sessionState.collect { state.publish(sessionManager.ui9CapturePlaybackPresentation()) } }
-                    launch { audioController.state.collect { state.publish(sessionManager.ui9CapturePlaybackPresentation()) } }
-                    launch { audioController.selectionPending.collect { state.publish(sessionManager.ui9CapturePlaybackPresentation()) } }
-                    launch { sessionManager.presentationInvalidation.collect { state.publish(sessionManager.ui9CapturePlaybackPresentation()) } }
-                    awaitCancellation()
-                }
-            } finally {
-                // Activation A never lends permission or a snapshot to a later activation B.
-                state.deactivate()
-            }
-        }
-    }
-    val model = state.stable.value
-    val temporal = state.temporal
-    MiniPlayerModelContent(
-        model = model,
-        temporalSample = temporal,
-        modifier = modifier,
-        visible = visible,
-        onClick = onClick,
-        onPlayPause = {
-            val bound = model
-            val target = bound?.transportTarget
-            if (bound != null && target != null) {
-                sessionManager.dispatchTransportIfCurrent(target, UI9TransportAction.PLAY_PAUSE,
-                    bound.isPlaying, UI9TransportOrigin.MINI_PLAYER)
-            }
-        },
-        onNext = {
-            val target = model?.transportTarget
-            if (target != null) {
-                sessionManager.dispatchTransportIfCurrent(target, UI9TransportAction.NEXT,
-                    origin = UI9TransportOrigin.MINI_PLAYER)
-            }
-        },
-        openingScope = Unit,
-    )
-}
-
-/**
  * Plain state-driven content for tests and lightweight callers. Production
- * chrome uses [MiniPlayerModelContent] with a coherent capture state holder.
+ * chrome uses [MiniPlayerModelContent] with a coherent capture state holder
+ * owned by MichiNavHost; this composable never binds Koin, navigation leases,
+ * transport dispatch or transient notices by itself.
  */
 @Composable
 fun MiniPlayerContent(

@@ -58,6 +58,7 @@ internal fun MichiMiniPlayerChrome(
     chromeLease: UI9NavigationLease,
     sessionManager: PlaybackSessionManager,
     audioController: AudioController,
+    state: MiniPlayerChromeState,
     availableWidthDp: Float,
     availableHeightDp: Float?,
     dockSurfaceWidthDp: Float?,
@@ -70,7 +71,6 @@ internal fun MichiMiniPlayerChrome(
     val lifecycleOwner = LocalLifecycleOwner.current
     val view = LocalView.current
     val touch = LocalUI9TouchScope.current
-    val state = remember(sessionManager, audioController) { MiniPlayerChromeState() }
     LocalMpxRecompositionProbe.current?.let { probe -> SideEffect { probe("chrome") } }
     val latestLease = rememberUpdatedState(chromeLease)
     val latestOrigin = rememberUpdatedState(originEntry)
@@ -124,7 +124,12 @@ internal fun MichiMiniPlayerChrome(
                     awaitCancellation()
                 }
             } finally {
-                state.deactivate()
+                // Immersive route changes dispose this chrome while the host stays
+                // started; keep the owner state for the next route. A real lifecycle
+                // stop/destroy still retires the prior activation snapshot.
+                if (!lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    state.deactivate()
+                }
             }
         }
     }

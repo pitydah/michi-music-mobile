@@ -62,7 +62,13 @@ import org.michimusic.mobile.playback.ui9BuildPlaybackCapture
 import org.michimusic.mobile.playback.ui9EmptyPlaybackNotice
 import org.michimusic.mobile.playback.ui9TransportTarget
 import org.michimusic.mobile.ui.components.LocalMpxRecompositionProbe
+import org.michimusic.mobile.ui.components.MiniPlayerChromeState
+import org.michimusic.mobile.ui.components.MpxArtworkBranch
+import org.michimusic.mobile.ui.components.MpxArtworkResourceKey
+import org.michimusic.mobile.ui.components.MpxColorEvidence
+import org.michimusic.mobile.ui.components.MpxPaletteStatus
 import org.michimusic.player.AudioController
+import androidx.compose.ui.graphics.Color
 import org.michimusic.player.PlaybackStatus
 import org.michimusic.player.PlayerState
 import org.robolectric.RobolectricTestRunner
@@ -104,7 +110,9 @@ class MiniPlayerChromeHostTest {
         val captures: () -> Int,
         val resetCaptures: () -> Unit,
         val epochBox: HarnessEpoch,
-    )
+    ) {
+        var chromeState: MiniPlayerChromeState? = null
+    }
 
     private fun harness(): Harness {
         val sessionFlow = MutableStateFlow(PlaybackSessionState(
@@ -187,7 +195,11 @@ class MiniPlayerChromeHostTest {
     ) {
         val navController = rememberNavController()
         onNav(navController)
-        SideEffect { onRootRecompose() }
+        val chromeState = remember(h.manager, h.controller) { MiniPlayerChromeState() }
+        SideEffect {
+            h.chromeState = chromeState
+            onRootRecompose()
+        }
         val entry by navController.currentBackStackEntryAsState()
         val route = entry?.destination?.route
         val chrome = navigationPresentationFor(route)
@@ -224,6 +236,7 @@ class MiniPlayerChromeHostTest {
                         chromeLease = lease,
                         sessionManager = h.manager,
                         audioController = h.controller,
+                        state = chromeState,
                         availableWidthDp = 360f,
                         availableHeightDp = 640f,
                         dockSurfaceWidthDp = 328f,
@@ -450,6 +463,42 @@ class MiniPlayerChromeHostTest {
             SemanticsMatcher.expectValue(SemanticsProperties.ProgressBarRangeInfo,
                 ProgressBarRangeInfo.Indeterminate),
         )
+    }
+
+    @Test fun chromeOwnerStateAndPaletteCacheSurviveImmersiveRoute() {
+        val h = harness()
+        lateinit var nav: NavHostController
+        compose.setContent {
+            CompositionLocalProvider(LocalMpxRecompositionProbe provides null) {
+                Host(h, { nav = it }, {})
+            }
+        }
+        compose.waitForIdle()
+        val state = requireNotNull(h.chromeState)
+        assertEquals(track.id, state.stable.value?.track?.id)
+        val key = MpxArtworkResourceKey(
+            namespace = "fixture",
+            sourceId = "source",
+            branch = MpxArtworkBranch.EMBEDDED,
+            model = "model",
+            revision = "rev-1",
+        )
+        state.paletteCache.put(key, MpxColorEvidence(MpxPaletteStatus.VALID_CHROMATIC, Color.Red))
+        assertEquals(1, state.paletteCache.size())
+
+        compose.onNodeWithTag("mini_player_open").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_bar").assertDoesNotExist()
+        assertTrue(h.chromeState === state)
+        assertEquals(track.id, state.stable.value?.track?.id)
+        assertEquals(1, state.paletteCache.size())
+
+        compose.runOnIdle { assertTrue(nav.popBackStack()) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_bar").assertIsDisplayed()
+        assertTrue(h.chromeState === state)
+        assertEquals(track.id, state.stable.value?.track?.id)
+        assertEquals(1, state.paletteCache.size())
     }
 
     @Test fun stopRetiresChromeAndResumeRecapturesCurrentOwnerWithoutTickOrCommand() {

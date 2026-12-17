@@ -56,6 +56,7 @@ import androidx.navigation.navArgument
 import org.michimusic.mobile.ui.components.AeroSurface
 import org.michimusic.mobile.ui.components.BottomNavBar
 import org.michimusic.mobile.ui.components.DockLayout
+import org.michimusic.mobile.ui.components.MiniPlayerChromeState
 import org.michimusic.mobile.ui.components.aeroDockHeightDp
 import org.michimusic.mobile.ui.components.defaultNavTabs
 import org.michimusic.mobile.ui.components.dockLayoutForTabCount
@@ -160,6 +161,10 @@ fun MichiNavHost(
     val sessionManager: PlaybackSessionManager = koinInject()
     val pendingConfirmation by sessionManager.pendingQueueConfirmation.collectAsStateWithLifecycle()
     val audioController: AudioController = koinInject()
+    // Chrome state belongs to the navigation host, not to the composable that is
+    // removed on immersive routes. This keeps the stable model and palette LRU
+    // ready for the first frame when the user returns.
+    val miniPlayerChromeState = remember(sessionManager, audioController) { MiniPlayerChromeState() }
     org.michimusic.mobile.ui.components.UI9RemoteOutcomeFeedback(sessionManager, backStackEntry)
     val noticeController = remember { MpxTransientNoticeController() }
     val mpxNotice = noticeController.current
@@ -169,7 +174,10 @@ fun MichiNavHost(
     DisposableEffect(lifecycleOwner, rootView) {
         fun retireNotice() { noticeController.clearActivation() }
         val lifecycleObserver = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) retireNotice()
+            if (event == Lifecycle.Event.ON_STOP) {
+                miniPlayerChromeState.deactivate()
+                retireNotice()
+            }
         }
         val focusListener = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
             if (!focused) retireNotice()
@@ -642,6 +650,7 @@ fun MichiNavHost(
                                 chromeLease = chromeLease,
                                 sessionManager = sessionManager,
                                 audioController = audioController,
+                                state = miniPlayerChromeState,
                                 availableWidthDp = availableWidthDp,
                                 availableHeightDp = availableHeightDp,
                                 dockSurfaceWidthDp = dockSurfaceWidthDp,
