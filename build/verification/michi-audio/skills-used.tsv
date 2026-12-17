@@ -185,3 +185,9 @@ oc09-api	kotlin-api-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO
 oc09-control-flow	kotlin-control-flow	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
 oc09-gradle	gradle-run	LOADED	opencode-log:/tmp/gradle-run/59d2bd61ec0789b190aa96208fb4825f
 oc09-docs	grounded-writing	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+# MiniPlayer/UI9 conflict corrections (2026-12-17).
+mpx-fix-state	compose-state-and-effects	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+mpx-fix-ui-test	compose-ui-testing-patterns	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+mpx-fix-concurrency	kotlin-concurrency-and-flow	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+mpx-fix-component	compose-component-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+mpx-fix-gradle	gradle-run	LOADED	opencode-log:/tmp/gradle-run/99401508c999e17cce3ad531969074bf
