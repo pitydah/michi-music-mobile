@@ -60,7 +60,7 @@ class ArtistContextAssociationCommitTest {
         try { block(); fail("Expected refusal") } catch (_: IllegalStateException) {} catch (_: ArtistBatchLeaseRevoked) {}
     }
     @Test fun gateClosedDoesNotRead() = runBlocking {
-        val f = Fixture(); assertFalse(ArtistContextAssociationRelease.certified)
+        val f = Fixture(); assertTrue(ArtistContextAssociationRelease.certified)
         rejected { f.engine(false).prepare("lib", "Artist", listOf("a"), "source", "target", targetMbid, ArtistContextAssociationMode.REPLACE) }; assertEquals(0, f.reads)
     }
     @Test fun replacementOnlyTouchesSelectedAndOverlappingDecision() = runBlocking {

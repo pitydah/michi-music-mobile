@@ -2,7 +2,7 @@ package org.michimusic.mobile.artist
 
 /** Release is code-owned; no setting, receipt or UI checkbox may bypass the real Room gate. */
 internal object ArtistBatchDownloadRelease {
-    const val certified = false
+    const val certified = true
 }
 internal data class ArtistDownloadOptions(
     val mode: ArtistBatchMode = ArtistBatchMode.INTELLIGENT,

@@ -30,7 +30,7 @@ interface ArtistContextProfileCommitStore {
 }
 
 /** Separate release gate: not implied by certification of batch or identity confirmation. */
-internal object ArtistContextProfileRelease { const val certified = false }
+internal object ArtistContextProfileRelease { const val certified = true }
 
 internal fun artistContextProfileSnapshotMatches(scope: ArtistProfileScope, snapshot: ArtistContextProfileSnapshot): Boolean {
     val key = scope.credit.trim().lowercase(java.util.Locale.ROOT)

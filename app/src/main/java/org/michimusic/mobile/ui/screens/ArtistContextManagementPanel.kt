@@ -269,8 +269,8 @@ internal fun ArtistContextManagementPanel(
                             Text("Volver a verificar", color = TertiaryCyan)
                         }
                     } else {
-                        // This candidate is deliberately closed until the two-DB release tests pass.
-                        // Do not open it merely because the UI has a valid receipt.
+                        // Each contextual action has an independent release gate and a
+                        // validated two-DB flow; a valid UI receipt alone never writes.
                         if (ArtistContextProfileRelease.certified || ArtistContextMembershipRelease.certified || ArtistContextAssociationRelease.certified || ArtistContextDeleteRelease.certified) DisposableEffect(session, lifecycle) {
                             val observer = LifecycleEventObserver { _, event ->
                                 if (event == Lifecycle.Event.ON_PAUSE) session.revoke()

@@ -112,7 +112,8 @@ class ArtistPostDownloadCoverageTest {
         val result = requireNotNull(read { _, _ -> ArtistBatchOutcome(ArtistBatchRowStatus.REVIEW, reason = "MIXED_ALBUM_BINDINGS") })
         assertNull(artistDownloadControls(full, audit, terminal, options, true, true, result.requiresNewAudit, true, true, options).next)
         assertEquals(20, audit.rows.size); assertEquals(16, terminal.rows.size)
-        assertFalse(ArtistBatchDownloadRelease.certified)
+        assertTrue(ArtistBatchDownloadRelease.certified)
+        assertNull(artistDownloadControls(full, audit, terminal, options, true, true, result.requiresNewAudit, false, true, options).next)
     }
     @Test fun accumulatedBlocksRetainIndependentObservationsAndInvalidateRetry() = runBlocking {
         val first = requireNotNull(read())

@@ -65,7 +65,7 @@ class ArtistContextMembershipCommitTest {
         try { block(); fail("Expected refusal") } catch (_: IllegalStateException) {} catch (_: ArtistBatchLeaseRevoked) {}
     }
     @Test fun gateClosedDoesNotRead() = runBlocking {
-        val f = Fixture(); assertFalse(ArtistContextMembershipRelease.certified)
+        val f = Fixture(); assertTrue(ArtistContextMembershipRelease.certified)
         rejected { f.engine(false).prepare("lib", "Artist", listOf("b"), "group", id, ArtistContextMembershipMode.BIND_PENDING) }
         assertEquals(0, f.reads); assertEquals(0, f.captures)
     }

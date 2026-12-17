@@ -33,7 +33,7 @@ interface ArtistContextDeleteCommitStore {
     /** Existing durable cleanup scheduler only, after release of the catalogue lease. */
     suspend fun requestContextDeletionCleanup()
 }
-internal object ArtistContextDeleteRelease { const val certified = false }
+internal object ArtistContextDeleteRelease { const val certified = true }
 internal const val ARTIST_CONTEXT_DELETE_ASSOCIATION_LIMIT = 32
 private val slots = setOf("ARTIST_THUMB", "ARTIST_HERO")
 private val hashPattern = Regex("^[0-9a-f]{64}$")

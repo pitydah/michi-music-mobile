@@ -69,7 +69,7 @@ class ArtistContextProfileCommitTest {
         try { block(); fail("Expected refusal") } catch (_: IllegalStateException) {} catch (_: ArtistBatchLeaseRevoked) {}
     }
     @Test fun gateClosedDoesNotReadOrCapture() = runBlocking {
-        val f = Fixture(); assertFalse(ArtistContextProfileRelease.certified)
+        val f = Fixture(); assertTrue(ArtistContextProfileRelease.certified)
         rejected { f.engine(false).prepare(saved) }; assertEquals(0, f.reads); assertEquals(0, f.captures)
     }
     @Test fun captureAndReadbackOutsideTransaction() = runBlocking {

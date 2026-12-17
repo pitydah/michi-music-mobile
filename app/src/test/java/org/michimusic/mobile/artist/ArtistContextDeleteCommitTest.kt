@@ -73,7 +73,7 @@ class ArtistContextDeleteCommitTest {
         try { block(); fail("Expected refusal") } catch (_: IllegalStateException) {} catch (_: CancellationException) {} catch (_: IllegalArgumentException) {}
     }
     @Test fun gateClosedDoesNotRead() = runBlocking {
-        val f = Fixture(); assertFalse(ArtistContextDeleteRelease.certified); rejected { f.engine(false).prepare("lib", "Artist", req.albums, "group", mbid) }; assertEquals(0, f.reads)
+        val f = Fixture(); assertTrue(ArtistContextDeleteRelease.certified); rejected { f.engine(false).prepare("lib", "Artist", req.albums, "group", mbid) }; assertEquals(0, f.reads)
     }
     @Test fun prepareDoesNotMutateOrSchedule() = runBlocking {
         val f = Fixture(); f.prepare(); assertEquals(initial, f.snapshot); assertEquals(0, f.writes); assertEquals(0, f.schedules); assertEquals(1, f.captures)

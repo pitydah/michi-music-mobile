@@ -95,4 +95,36 @@ class ArtistBulkNoIoCoordinatorRoomTest {
             ArtistBulkDurableSessionStore(db),ArtistBulkSnapshotReader{snapshot},{t+102})
         assertNull(coordinator.reserveOneForReview("s"))
     }
+
+    @Test fun d08HistoricalReceiptQueryIsReadOnlyIdempotentAndMarksUnattributedRows() = runBlocking {
+        seed()
+        val store = ArtistBulkDurableSessionStore(db)
+        val beforeSession = db.artistBulkSessionDao().getSession("s")
+        val beforePermissions = db.artistBulkSessionDao().listPermissions("s")
+        val first = store.queryHistorical("lib")
+        val second = store.queryHistorical("lib")
+        assertEquals(first, second)
+        val found = first as ArtistBulkLegacyQuery.Found
+        assertEquals("s", found.session.sessionId)
+        assertEquals(2, found.session.receipts.size)
+        assertEquals(0, found.unattributedCount)
+        assertEquals(beforeSession, db.artistBulkSessionDao().getSession("s"))
+        assertEquals(beforePermissions, db.artistBulkSessionDao().listPermissions("s"))
+        assertNull(store.latest("lib")?.let { it.takeIf { s -> s.mayExecute } })
+
+        // A legacy row without an owner/context is visible only as non-actionable history.
+        db.artistBulkSessionDao().insertSession(
+            ArtistBulkSessionRecord("legacy-blank", "", "source", 3, 5, 7, t, t, receiptCount = 1),
+        )
+        val withUnattributed = store.queryHistorical("lib") as ArtistBulkLegacyQuery.Found
+        assertEquals(1, withUnattributed.unattributedCount)
+        assertEquals(ArtistBulkLegacyQuery.Unattributed(1), store.queryHistorical(""))
+        assertEquals("legacy-blank", db.artistBulkSessionDao().getSession("legacy-blank")?.sessionId)
+
+        // A malformed legacy session fails closed instead of becoming actionable history.
+        db.artistBulkSessionDao().insertSession(
+            ArtistBulkSessionRecord("legacy-broken", "broken", "source", 3, 5, 7, t, t, receiptCount = 1),
+        )
+        assertEquals(ArtistBulkLegacyQuery.Unreadable, store.queryHistorical("broken"))
+    }
 }

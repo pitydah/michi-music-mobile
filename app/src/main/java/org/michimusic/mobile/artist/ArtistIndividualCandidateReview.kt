@@ -6,7 +6,7 @@ internal data class ArtistIndividualCandidateRequest(val stamp: ArtistBatchStamp
     val receipt: ArtistDestinationReceipt, val mbid: String) {
     val expected get() = receipt.destination.occurrences.associateWith { receipt.credit }
 }
-internal object ArtistIndividualConfirmationRelease { const val certified = false }
+internal object ArtistIndividualConfirmationRelease { const val certified = true }
 
 internal fun prepareArtistIndividualCandidate(catalogue: ArtistBatchPlanning, page: ArtistBatchPlan,
     audit: ArtistBatchState, research: ArtistBatchRow, selectedMbid: String): ArtistIndividualCandidateRequest? {

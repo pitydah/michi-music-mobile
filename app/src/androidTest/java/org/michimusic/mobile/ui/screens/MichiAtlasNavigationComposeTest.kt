@@ -24,6 +24,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -812,4 +814,88 @@ class MichiAtlasNavigationComposeTest {
         rule.runOnIdle { org.junit.Assert.assertEquals(0, plays) }
     }
 
+
+    @Test fun atlasArtistRowsNavigateOnlyWhenHostSuppliesExactCurrentDestination() {
+        val confirmed = Track(id = "c1", title = "Confirmed Song", artist = "Confirmed Artist",
+            albumId = "album-c", genre = "Pop", sourceId = "local", filepath = "content://fixture/c1")
+        val ambiguous = Track(id = "a1", title = "Ambiguous Song", artist = "Ambiguous Artist",
+            albumId = "album-a", genre = "Pop", sourceId = "local", filepath = "content://fixture/a1")
+        val genre = LibraryGenre("pop", "Pop", listOf(confirmed, ambiguous), 2)
+        var allowed = true
+        var opened = mutableListOf<String>()
+        var canCalls = 0
+        val navigation = AtlasArtistNavigation(
+            canOpen = { row ->
+                if (row.credit == "Confirmed Artist") { canCalls++; allowed } else false
+            },
+            open = { row -> if (allowed && row.credit == "Confirmed Artist") { opened += row.credit; true } else false },
+        )
+        rule.setContent {
+            MichiTheme {
+                MichiAtlasGenreScreen(genre = genre, viewMode = GenreViewMode.FEATURED,
+                    poster = null, mosaic = null, scopedGenres = listOf(genre),
+                    playableTrackIds = setOf("c1", "a1"), globallyBlockedTrackIds = emptySet(),
+                    editorialAssets = emptyMap(), mosaicAssets = emptyMap(), scopeIdentity = "artist-bridge|1",
+                    knowledgeProvider = AtlasSeedKnowledgeProvider, artistNavigation = navigation,
+                    onBack = {}, onPlay = { _, _ -> })
+            }
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("michi_atlas_genre_screen")
+            .performScrollToNode(hasTestTag("michi_atlas_library_section"))
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithTag("michi_atlas_artist_Confirmed Artist").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag("michi_atlas_artist_Ambiguous Artist").assertHasNoClickAction()
+        assertEquals(0, opened.size)
+        rule.onNodeWithTag("michi_atlas_artist_Confirmed Artist").performScrollTo().performClick()
+        rule.runOnIdle { assertEquals(listOf("Confirmed Artist"), opened) }
+        allowed = false
+        rule.waitForIdle()
+        rule.onNodeWithTag("michi_atlas_artist_Confirmed Artist").performClick()
+        rule.runOnIdle { assertEquals(1, opened.size) }
+        assertTrue(canCalls > 0)
+    }
+
+    @Test fun atlasArtistRowsUseRealGenreHostWiringAndBackKeepsGenreState() {
+        val confirmed = Track(id = "c1", title = "Confirmed Song", artist = "Confirmed Artist",
+            albumId = "album-c", genre = "Pop", sourceId = "local", filepath = "content://fixture/c1")
+        var opened: AtlasArtistProjection? = null
+        val genre = LibraryGenre("pop", "Pop", listOf(confirmed), 1)
+        rule.setContent {
+            MichiTheme {
+                Box(Modifier.width(411.dp).fillMaxHeight()) {
+                    GenreLibraryPanel(
+                        genres = listOf(genre),
+                        playableTrackIds = setOf("c1"),
+                        currentTrack = null,
+                        isPlaying = false,
+                        onPlay = { _, _ -> },
+                        artistNavigation = AtlasArtistNavigation(
+                            canOpen = { row -> row.credit == "Confirmed Artist" && row.trackKeys.isNotEmpty() },
+                            open = { row -> opened = row; true },
+                        ),
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        awaitMosaicoTile("Pop")
+        rule.onNodeWithTag(mosaicTileTag("Pop")).performClick()
+        rule.onNodeWithTag("michi_atlas_open_pop").performClick()
+        rule.onNodeWithTag("michi_atlas_genre_screen")
+            .performScrollToNode(hasTestTag("michi_atlas_library_section"))
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithTag("michi_atlas_artist_Confirmed Artist").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithTag("michi_atlas_artist_Confirmed Artist").performScrollTo().performClick()
+        rule.runOnIdle {
+            assertEquals("Confirmed Artist", opened?.credit)
+            assertEquals(listOf("album-c"), opened?.albumIds)
+            assertEquals(listOf("local\u0000c1\u0000content://fixture/c1"), opened?.trackKeys)
+        }
+        rule.onNodeWithContentDescription("Volver a Pop").performClick()
+        rule.onNodeWithTag("genre_detail_header").assertIsDisplayed()
+        rule.onNodeWithTag("michi_atlas_genre_screen").assertDoesNotExist()
+    }
 }

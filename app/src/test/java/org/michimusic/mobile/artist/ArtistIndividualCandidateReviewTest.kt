@@ -77,7 +77,7 @@ class ArtistIndividualCandidateReviewTest {
         val p=proposal();val c=ArtistVariantConfirmationConsent.explicit(p,1,1,true)!!
         assertFalse(c.consume(p.copy(kind=ArtistIdentityReviewKind.CASE_VARIANTS),2));assertTrue(c.consume(p,2));assertFalse(c.consume(p,2))
         assertNull(ArtistVariantConfirmationConsent.explicit(p,1,300001,true));assertNull(ArtistVariantConfirmationConsent.explicit(p,1,2,false))
-        assertFalse(ArtistIndividualConfirmationRelease.certified)
+        assertTrue(ArtistIndividualConfirmationRelease.certified)
     }
     @Test fun selectedCandidateUsesRealCorroborationAndIdentityLease()=runBlocking {
         val r=request()!!;val inputs=r.expected.map{(occ,c)->ArtistVariantTrackInput(occ,c,EmbeddedArtistTags(artistMbids=setOf(mbid),creditedNames=listOf(c),recordingMbids=setOf(recording),releaseMbids=setOf(release)))}

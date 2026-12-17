@@ -202,3 +202,27 @@ class ReleasePreflightTest(unittest.TestCase):
         raw = b'clave_grupo_actual,clave_grupo_objetivo\n"fixture,fixture\n'
         with self.assertRaises(csv.Error):
             audit_keys(raw, sha(raw), {"fixture"})
+
+    def test_k32_candidate_manifest_is_unique_non_seed_and_tracked_locally(self):
+        import json
+        candidates = Path(__file__).with_name("candidates")
+        manifest = json.loads((candidates / "k32_batch1_manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual("ATLAS-CANDIDATE-BATCH-v1", manifest["format"])
+        self.assertEqual("CANDIDATES_UNREVIEWED_NOT_FOR_PUBLICATION", manifest["status"])
+        seeds = manifest["baselineSeeds"]
+        self.assertEqual(19, len(seeds))
+        self.assertEqual(19, len(set(seeds)))
+        keys = [row["genreId"] for row in manifest["candidates"]]
+        self.assertEqual(12, len(keys))
+        self.assertEqual(12, len(set(keys)))
+        self.assertFalse(set(keys) & set(seeds))
+        self.assertEqual(1, sum(row["status"] == "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING"
+                                 for row in manifest["candidates"]))
+        self.assertEqual(11, sum(row["status"] == "CANDIDATE_INCOMPLETE_SOURCE_ACCESS"
+                                 for row in manifest["candidates"]))
+        # The only prepared dossier is structurally encodable against a synthetic registry of
+        # seed + candidate keys; this does not substitute an authentic MARG pin or approval.
+        ska = load_json(candidates / "k30_ska_next.json")
+        encoded = encode(ska, set(seeds) | set(keys), set(seeds))
+        self.assertGreater(len(encoded), 52)
+        self.assertEqual(sha(encoded), sha(bytes(encoded)))

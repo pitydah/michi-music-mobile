@@ -230,6 +230,10 @@ interface ArtistBulkSessionDao {
     @Query("SELECT * FROM artist_bulk_session WHERE libraryId = :libraryId ORDER BY createdAtEpochMs DESC, sessionId DESC LIMIT 1")
     suspend fun latestForLibrary(libraryId: String): ArtistBulkSessionRecord?
 
+    /** D08: legacy rows without an attributable owner are shown as historical, never executed. */
+    @Query("SELECT COUNT(*) FROM artist_bulk_session WHERE libraryId = '' OR libraryId = 'SCOPE_ALL'")
+    suspend fun unattributedSessionCount(): Int
+
     @Query("""UPDATE artist_bulk_session SET status = 'CANCELLED_NOT_SUBMITTED',
         revision = revision + 1, updatedAtEpochMs = :at
         WHERE sessionId = :sessionId AND revision = :expectedRevision

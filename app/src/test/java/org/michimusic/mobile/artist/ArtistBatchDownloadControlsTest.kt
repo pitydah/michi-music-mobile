@@ -15,7 +15,7 @@ class ArtistBatchDownloadControlsTest {
         before: ArtistBatchState = ArtistBatchState(), observation: ArtistBatchState = audit,
         series: ArtistDownloadOptions? = if (before.rows.isEmpty()) null else ArtistDownloadOptions()) =
         artistDownloadControls(plan, observation, before, options, current, idle, requiresAudit, release, network, series)
-    @Test fun productionReleaseIsClosed() { assertFalse(ArtistBatchDownloadRelease.certified); assertFalse(controls(release = false).canStart) }
+    @Test fun productionReleaseIsEnabledAndClosedGateStillRejects() { assertTrue(ArtistBatchDownloadRelease.certified); assertFalse(controls(release = false).canStart) }
     @Test fun eligiblePageRequiresNetworkAndLiveContext() {
         assertTrue(controls().canStart); assertFalse(controls(network = false).canStart)
         assertFalse(controls(current = false).canStart); assertFalse(controls(idle = false).canStart)

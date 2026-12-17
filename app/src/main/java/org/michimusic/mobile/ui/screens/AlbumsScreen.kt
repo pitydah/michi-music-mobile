@@ -101,7 +101,6 @@ import org.michimusic.mobile.artist.ArtistEnrichmentPersistence
 import org.michimusic.mobile.artist.ArtistMembershipOccurrence
 import org.michimusic.mobile.artist.planArtistMemberships
 import org.michimusic.mobile.ui.components.ArtistMosaicEntry
-import org.michimusic.mobile.ui.components.ArtistBulkPreviewHost
 import org.michimusic.mobile.ui.components.ArtistVariantNotice
 import org.michimusic.mobile.artist.artwork.ArtistArtworkPersistence
 import org.michimusic.mobile.ui.components.ArtistMosaicGrid
@@ -1653,6 +1652,110 @@ fun AlbumsScreen(
                                             // Capture the UI7 scope receipt by value: a stale
                                             // callback cannot authorize a different library.
                                             val renderedScope = activeScope
+                                            // K04: expose exact destinations only when the
+                                            // scoped catalogue and identity projection agree.
+                                            val atlasMemberships = rememberArtistIdentityMemberships(
+                                                aggregate = scoped,
+                                                localAlbums = albums,
+                                                libraries = availableLibraries,
+                                                repository = musicLibraryRepo,
+                                                rootAuthority = rootAuthority,
+                                                scopeStore = libraryScopeStore,
+                                                retryKey = artistScopeRetry,
+                                            )
+                                            val atlasOccurrences = remember(scoped.albums, scoped.identityLibraryId) {
+                                                org.michimusic.mobile.artist.exactArtistCatalogOccurrences(
+                                                    scoped.albums, scoped.identityLibraryId)
+                                            }
+                                            val atlasRoot = artistProjectionRoot
+                                            val atlasRevision = artistProjectionRevision
+                                            val atlasSelectionEpoch = artistProjectionEpoch
+                                            val atlasContextEpoch = org.michimusic.mobile.library.ArtistContextEpoch(
+                                                atlasRoot.sourceId, atlasRoot.epoch, atlasRevision, atlasSelectionEpoch,
+                                            )
+                                            val atlasExactCollectionLibrary = scoped.identityLibraryId?.takeIf { id ->
+                                                (renderedScope as? org.michimusic.core.models.LibraryScope.One)?.libraryId == id ||
+                                                    (renderedScope is org.michimusic.core.models.LibraryScope.All &&
+                                                        atlasMemberships.uniqueCollectionLibraryId(
+                                                            org.michimusic.mobile.library.artistContextEpoch(
+                                                                rootAuthority, libraryScopeStore)) == id)
+                                            }
+                                            var atlasSessionProofs by remember(renderedScope, atlasRoot, atlasRevision) {
+                                                mutableStateOf<Map<org.michimusic.mobile.library.ArtistExactOccurrenceKey,
+                                                    org.michimusic.mobile.library.ArtistTrackSessionProof>>(emptyMap())
+                                            }
+                                            val atlasVerified = org.michimusic.mobile.library.rememberArtistExactOccurrenceIdentities(
+                                                libraryId = scoped.identityLibraryId,
+                                                albums = scoped.albums,
+                                                rootAuthority = rootAuthority,
+                                                exactOneLibrary = atlasExactCollectionLibrary != null,
+                                                retryKey = artistScopeRetry,
+                                                sessionProofs = atlasSessionProofs.values.toList(),
+                                            )
+                                            val atlasVerifiedRows = remember(atlasOccurrences, atlasVerified.result) {
+                                                atlasVerified.applyTo(atlasOccurrences)
+                                            }
+                                            val atlasPresentation = remember(atlasVerifiedRows) {
+                                                org.michimusic.mobile.artist.planArtistMemberships(atlasVerifiedRows)
+                                            }
+                                            val atlasRouteCache = remember(atlasVerifiedRows, atlasPresentation,
+                                                scoped, renderedScope, atlasMemberships, atlasContextEpoch,
+                                                atlasExactCollectionLibrary, atlasVerified.ready, atlasVerified.error) {
+                                                HashMap<AtlasArtistProjection, AtlasArtistRoute?>()
+                                            }
+                                            fun atlasRoute(projection: AtlasArtistProjection): AtlasArtistRoute? {
+                                                if (atlasRouteCache.containsKey(projection)) return atlasRouteCache[projection]
+                                                val resolved = resolveAtlasArtistRoute(
+                                                    projection = projection,
+                                                    verifiedRows = atlasVerifiedRows,
+                                                    presentationEntries = atlasPresentation.entries,
+                                                    scopedAlbums = scoped.albums,
+                                                    libraryId = scoped.identityLibraryId,
+                                                    scope = renderedScope,
+                                                    memberships = atlasMemberships,
+                                                    currentEpoch = atlasContextEpoch,
+                                                    exactCollectionLibrary = atlasExactCollectionLibrary,
+                                                    verifiedReady = atlasVerified.ready,
+                                                    verifiedError = atlasVerified.error,
+                                                )
+                                                if (atlasRouteCache.size >= 64) atlasRouteCache.clear()
+                                                atlasRouteCache[projection] = resolved
+                                                return resolved
+                                            }
+                                            val atlasNavigation = AtlasArtistNavigation(
+                                                canOpen = { projection -> atlasRoute(projection) != null },
+                                                open = { projection ->
+                                                    val currentRoot = rootAuthority.currentReviewStamp()
+                                                    val currentRevision = rootAuthority.revision.value
+                                                    val currentEpoch = libraryScopeStore.currentSelectionEpoch()
+                                                    val authorized = libraryScopeStore.resolution.value.authority().authorizedScope()
+                                                    if (currentRoot != atlasRoot || currentRevision != atlasRevision ||
+                                                        currentEpoch != atlasSelectionEpoch || authorized != renderedScope) {
+                                                        false
+                                                    } else {
+                                                        when (val route = atlasRoute(projection)) {
+                                                            null -> false
+                                                            is AtlasArtistRoute.StandardDetail -> {
+                                                                onNavigateToArtist(route.entry.credit); true
+                                                            }
+                                                            is AtlasArtistRoute.ExactMembership -> {
+                                                                val liveEpoch = org.michimusic.mobile.library.artistContextEpoch(
+                                                                    rootAuthority, libraryScopeStore)
+                                                                val ticket = org.michimusic.mobile.navigation.ArtistExactMembershipTickets.issue(
+                                                                    org.michimusic.mobile.navigation.ArtistReviewRootGuard(
+                                                                        currentRoot, currentRevision),
+                                                                    scoped.identityLibraryId, route.entry, atlasVerifiedRows,
+                                                                    atlasSessionProofs.values,
+                                                                    aggregateScopeEpoch = if (renderedScope is org.michimusic.core.models.LibraryScope.All)
+                                                                        liveEpoch.selectionEpoch else null,
+                                                                )
+                                                                if (ticket == null) false
+                                                                else { onNavigateToArtistExact(ticket); true }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                            )
                                             genreViewState.SaveableStateProvider("genre_panel") {
                                                 GenreLibraryPanel(
                                                     genres = current.index.genres,
@@ -1684,6 +1787,7 @@ fun AlbumsScreen(
                                                             liveIndex.generation == current.generation
                                                     },
                                                     onPlay = ::playQueueSafe,
+                                                    artistNavigation = atlasNavigation,
                                                 )
                                             }
                                         } else {

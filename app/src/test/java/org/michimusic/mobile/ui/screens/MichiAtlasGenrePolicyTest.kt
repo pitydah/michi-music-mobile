@@ -92,6 +92,18 @@ class MichiAtlasGenrePolicyTest {
         assertNull(atlasGenreSnapshot(unclassified))
     }
 
+    @Test fun artistProjectionCarriesExactAlbumAndTrackKeysWithoutNameInference() {
+        val t1 = Track(id = "1", title = "One", artist = "a-ha", albumId = "album-a",
+            sourceId = "local", filepath = "content://lib/1")
+        val t2 = Track(id = "2", title = "Two", artist = "A-HA", albumId = "album-b",
+            sourceId = "local", filepath = "content://lib/2")
+        val genre = LibraryGenre("pop", "Pop", listOf(t1, t2), 2)
+        val projection = requireNotNull(atlasGenreSnapshot(genre)).artistProjections.single()
+        assertEquals("a-ha", projection.credit)
+        assertEquals(listOf("album-a", "album-b"), projection.albumIds)
+        assertEquals(listOf("local\u00001\u0000content://lib/1", "local\u00002\u0000content://lib/2"), projection.trackKeys)
+    }
+
     @Test fun artistProjectionIsBoundedAndDoesNotTreatArtistsAsGenreInfluences() {
         val genre = LibraryGenre("pop", "Pop", (1..20).map { track("$it", "Band $it") }, 0)
         assertEquals(6, atlasGenreSnapshot(genre)?.artists?.size)
@@ -699,5 +711,121 @@ class MichiAtlasGenrePolicyTest {
         assertTrue(runCatching { (requireNotNull(atlasGenreSnapshot(genre)).artists as MutableList<*>).clear() }.isFailure)
         assertEquals(listOf(song), snapshot.tracks)
         assertEquals(song, page.rows.single().track)
+    }
+
+    private val exactMbid = "05072650-4b05-4e8b-83d0-dba2576e306a"
+    private val otherMbid = "6f1d5f9c-2a8e-4b3a-9f0d-3c8a1b2d4e5f"
+
+    private fun exactFixture() {
+        // fixture built inside each test to keep locations local
+    }
+
+
+    @Test fun atlasArtistProjectionScalesOnTenThousandSyntheticTracks() {
+        val tracks = List(10_000) { index ->
+            Track(id = "track-$index", title = "Track $index", artist = "Artist ${index % 20}",
+                albumId = "album-${index / 20}", genre = "Pop", sourceId = "local",
+                filepath = "content://local/$index")
+        }
+        val genre = LibraryGenre("pop", "Pop", tracks, 500)
+        val started = System.nanoTime()
+        val snapshot = requireNotNull(atlasGenreSnapshot(genre))
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        println("ATLAS-PERF projection tracks=10000 projections=${snapshot.artistProjections.size} elapsedMs=$elapsedMs")
+        assertEquals(6, snapshot.artists.size)
+        assertEquals(6, snapshot.artistProjections.size)
+        assertTrue(snapshot.artistProjections.all { it.trackKeys.isNotEmpty() && it.albumIds.isNotEmpty() })
+        assertTrue("bounded projection at 10k tracks took ${elapsedMs}ms", elapsedMs < 5_000)
+    }
+
+    @Test fun atlasArtistRouteOpensExactConfirmedLocalDestination() {
+        val track = Track(id = "t1", title = "One", artist = "Exact Artist", album = "Album",
+            albumId = "album-a", genre = "Pop", sourceId = "local", filepath = "content://local/1")
+        val albums = listOf(org.michimusic.data.repository.LocalMediaRepository.LocalAlbum(
+            org.michimusic.core.models.Album("album-a", "Album", "Exact Artist", trackCount = 1), listOf(track)))
+        val occurrence = org.michimusic.mobile.artist.ArtistMembershipOccurrence(
+            "lib", "album-a", "Exact Artist",
+            org.michimusic.mobile.artist.exactArtistTrackIdentity(track), verifiedMbid = exactMbid)
+        val plan = org.michimusic.mobile.artist.planArtistMemberships(listOf(occurrence))
+        val projection = requireNotNull(atlasGenreSnapshot(
+            LibraryGenre("pop", "Pop", listOf(track), 1))).artistProjections.single()
+        val epoch = org.michimusic.mobile.library.ArtistContextEpoch("root", 1, 2, 3)
+        val route = resolveAtlasArtistRoute(
+            projection, listOf(occurrence), plan.entries, albums, "lib",
+            org.michimusic.core.models.LibraryScope.One("lib"),
+            org.michimusic.mobile.library.ArtistIdentityMemberships(true, emptyMap()), epoch,
+            "lib", verifiedReady = true, verifiedError = false)
+        assertTrue(route is AtlasArtistRoute.StandardDetail)
+        assertEquals("Exact Artist", route?.entry?.credit)
+        assertEquals(exactMbid, route?.entry?.mbid)
+    }
+
+    @Test fun atlasArtistRouteRejectsHomonymsDifferentMbidsAndUnownedRows() {
+        val track = Track(id = "t1", title = "One", artist = "Exact Artist", album = "Album",
+            albumId = "album-a", genre = "Pop", sourceId = "local", filepath = "content://local/1")
+        val albums = listOf(org.michimusic.data.repository.LocalMediaRepository.LocalAlbum(
+            org.michimusic.core.models.Album("album-a", "Album", "Exact Artist", trackCount = 1), listOf(track)))
+        val key = org.michimusic.mobile.artist.exactArtistTrackIdentity(track)
+        val first = org.michimusic.mobile.artist.ArtistMembershipOccurrence(
+            "lib", "album-a", "Exact Artist", key, verifiedMbid = exactMbid)
+        val second = first.copy(verifiedMbid = otherMbid)
+        val plan = org.michimusic.mobile.artist.planArtistMemberships(listOf(first, second))
+        val projection = requireNotNull(atlasGenreSnapshot(
+            LibraryGenre("pop", "Pop", listOf(track), 1))).artistProjections.single()
+        val epoch = org.michimusic.mobile.library.ArtistContextEpoch("root", 1, 2, 3)
+        val scope = org.michimusic.core.models.LibraryScope.One("lib")
+        assertNull(resolveAtlasArtistRoute(projection, listOf(first, second), plan.entries, albums,
+            "lib", scope, org.michimusic.mobile.library.ArtistIdentityMemberships(true, emptyMap()),
+            epoch, "lib", true, false))
+        // Another owner or a foreign library cannot resolve the row.
+        assertNull(resolveAtlasArtistRoute(projection, listOf(first), plan.entries, albums,
+            "other", scope, org.michimusic.mobile.library.ArtistIdentityMemberships(true, emptyMap()),
+            epoch, "other", true, false))
+        // Missing exact keys or unavailable verification stays non-actionable.
+        assertNull(resolveAtlasArtistRoute(AtlasArtistProjection("Exact Artist", emptyList(), emptyList()),
+            listOf(first), plan.entries, albums, "lib", scope,
+            org.michimusic.mobile.library.ArtistIdentityMemberships(true, emptyMap()),
+            epoch, "lib", true, false))
+        assertNull(resolveAtlasArtistRoute(projection, listOf(first), plan.entries, albums,
+            "lib", scope, org.michimusic.mobile.library.ArtistIdentityMemberships(true, emptyMap()),
+            epoch, "lib", true, true))
+    }
+
+    @Test fun atlasArtistRouteAggregateRequiresUniqueOwnerAndExactRead() {
+        val track = Track(id = "t1", title = "One", artist = "Exact Artist", album = "Album",
+            albumId = "album-a", genre = "Pop", sourceId = "local", filepath = "content://local/1")
+        val albums = listOf(org.michimusic.data.repository.LocalMediaRepository.LocalAlbum(
+            org.michimusic.core.models.Album("album-a", "Album", "Exact Artist", trackCount = 1), listOf(track)))
+        val occurrence = org.michimusic.mobile.artist.ArtistMembershipOccurrence(
+            "lib", "album-a", "Exact Artist",
+            org.michimusic.mobile.artist.exactArtistTrackIdentity(track), verifiedMbid = exactMbid)
+        val plan = org.michimusic.mobile.artist.planArtistMemberships(listOf(occurrence))
+        val projection = requireNotNull(atlasGenreSnapshot(
+            LibraryGenre("pop", "Pop", listOf(track), 1))).artistProjections.single()
+        val epoch = org.michimusic.mobile.library.ArtistContextEpoch("root", 1, 2, 3)
+        val occurrenceKey = org.michimusic.mobile.artist.ArtistContextOccurrence("album-a", "t1")
+        val coverage = org.michimusic.mobile.artist.ArtistContextCoverage(
+            visible = setOf(occurrenceKey),
+            byLibrary = mapOf("lib" to setOf(occurrenceKey)),
+            observedLibraryIds = setOf("lib"),
+        )
+        val unique = org.michimusic.mobile.library.ArtistIdentityMemberships(
+            ready = true, byCredit = emptyMap(),
+            contexts = mapOf("Exact Artist" to coverage), observedEpoch = epoch)
+        val route = resolveAtlasArtistRoute(projection, listOf(occurrence), plan.entries, albums,
+            "lib", org.michimusic.core.models.LibraryScope.All, unique, epoch,
+            "lib", true, false)
+        assertTrue(route is AtlasArtistRoute.ExactMembership)
+        // A stale observed epoch or a second visible owner prevents navigation.
+        assertNull(resolveAtlasArtistRoute(projection, listOf(occurrence), plan.entries, albums,
+            "lib", org.michimusic.core.models.LibraryScope.All,
+            unique.copy(observedEpoch = epoch.copy(selectionEpoch = 4)), epoch,
+            "lib", true, false))
+        val twoOwners = coverage.copy(
+            byLibrary = mapOf("lib" to setOf(occurrenceKey), "other" to setOf(occurrenceKey)))
+        assertNull(resolveAtlasArtistRoute(projection, listOf(occurrence), plan.entries, albums,
+            "lib", org.michimusic.core.models.LibraryScope.All,
+            unique.copy(contexts = mapOf("Exact Artist" to twoOwners)), epoch,
+            "lib", true, false))
     }
 }

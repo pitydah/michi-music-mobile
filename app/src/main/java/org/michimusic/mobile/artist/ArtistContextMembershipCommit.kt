@@ -37,7 +37,7 @@ interface ArtistContextMembershipCommitStore {
         expected: ArtistContextMembershipSnapshot): ArtistContextMembershipResult
 }
 
-internal object ArtistContextMembershipRelease { const val certified = false }
+internal object ArtistContextMembershipRelease { const val certified = true }
 
 internal fun artistContextMembershipRequestValid(r: ArtistContextMembershipRequest): Boolean =
     r.libraryId.isNotBlank() && r.libraryId != "SCOPE_ALL" && r.credit.isNotBlank() &&

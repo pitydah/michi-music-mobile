@@ -116,7 +116,7 @@ interface ArtistVariantIdentityCommitStore {
     suspend fun confirmReviewedVariantIdentity(libraryId: String, creditKey: String, albumIds: List<String>,
         expectedRootSource: String, expectedRootEpoch: Long, mbid: String): PersistedArtistProfile
 }
-internal object ArtistVariantConfirmationRelease { const val certified = false }
+internal object ArtistVariantConfirmationRelease { const val certified = true }
 internal enum class ArtistVariantConfirmationResult { BLOCKED, RECHECK, CONFIRMED }
 
 /** The provider work has already finished. Capture registered catalogue, reread tags, then

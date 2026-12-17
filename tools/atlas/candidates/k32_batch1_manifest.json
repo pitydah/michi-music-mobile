@@ -1,0 +1,260 @@
+{
+  "format": "ATLAS-CANDIDATE-BATCH-v1",
+  "status": "CANDIDATES_UNREVIEWED_NOT_FOR_PUBLICATION",
+  "baselineSeeds": [
+    "pop",
+    "new wave",
+    "synth-pop",
+    "krautrock",
+    "trip-hop",
+    "ndw",
+    "darkwave",
+    "art rock",
+    "son cubano",
+    "punk",
+    "hip-hop",
+    "techno",
+    "salsa",
+    "progressive rock",
+    "tango",
+    "reggae",
+    "cumbia",
+    "bossa nova",
+    "afrobeat"
+  ],
+  "candidateKeysSource": "app/src/test/resources/ui7/mi26_genres_audited.csv (historical MI26 audit fixture; NOT an authentic HEAD MARG export/pin)",
+  "registryBlocker": "ATLAS-T4-INPUTS: authentic MARG export, independently pinned digest, current audited CSV and authorized review are required before candidate keys can be promoted or passed to MAIP preflight.",
+  "coverage": {
+    "publishedVerifiedPages": 19,
+    "preparedStructurallyCompleteDossiers": 1,
+    "preparedIncompleteCandidates": 11,
+    "eligibleCanonicalKeys": "unknown until authentic MARG is supplied"
+  },
+  "candidates": [
+    {
+      "genreId": "jazz",
+      "displayName": "Jazz",
+      "mi26CatalogNumber": 2,
+      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
+      "dossier": null,
+      "review": null,
+      "rights": "Not assessed; no source text, image or audio copied.",
+      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "missing": [
+        "authorized/verified institutional or scholarly source consultation",
+        "original Spanish overview",
+        "sourced milestones/scenes only where supported",
+        "explicit sourced relations to published canonical keys",
+        "rights/attribution decision",
+        "editorial approval",
+        "authentic HEAD MARG inclusion and digest pin"
+      ]
+    },
+    {
+      "genreId": "blues",
+      "displayName": "Blues",
+      "mi26CatalogNumber": 6,
+      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
+      "dossier": null,
+      "review": null,
+      "rights": "Not assessed; no source text, image or audio copied.",
+      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "missing": [
+        "authorized/verified institutional or scholarly source consultation",
+        "original Spanish overview",
+        "sourced milestones/scenes only where supported",
+        "explicit sourced relations to published canonical keys",
+        "rights/attribution decision",
+        "editorial approval",
+        "authentic HEAD MARG inclusion and digest pin"
+      ]
+    },
+    {
+      "genreId": "funk",
+      "displayName": "Funk",
+      "mi26CatalogNumber": 7,
+      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
+      "dossier": null,
+      "review": null,
+      "rights": "Not assessed; no source text, image or audio copied.",
+      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "missing": [
+        "authorized/verified institutional or scholarly source consultation",
+        "original Spanish overview",
+        "sourced milestones/scenes only where supported",
+        "explicit sourced relations to published canonical keys",
+        "rights/attribution decision",
+        "editorial approval",
+        "authentic HEAD MARG inclusion and digest pin"
+      ]
+    },
+    {
+      "genreId": "soul",
+      "displayName": "Soul",
+      "mi26CatalogNumber": 8,
+      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
+      "dossier": null,
+      "review": null,
+      "rights": "Not assessed; no source text, image or audio copied.",
+      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "missing": [
+        "authorized/verified institutional or scholarly source consultation",
+        "original Spanish overview",
+        "sourced milestones/scenes only where supported",
+        "explicit sourced relations to published canonical keys",
+        "rights/attribution decision",
+        "editorial approval",
+        "authentic HEAD MARG inclusion and digest pin"
+      ]
+    },
+    {
+      "genreId": "disco",
+      "displayName": "Disco",
+      "mi26CatalogNumber": 11,
+      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
+      "dossier": null,
+      "review": null,
+      "rights": "Not assessed; no source text, image or audio copied.",
+      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "missing": [
+        "authorized/verified institutional or scholarly source consultation",
+        "original Spanish overview",
+        "sourced milestones/scenes only where supported",
+        "explicit sourced relations to published canonical keys",
+        "rights/attribution decision",
+        "editorial approval",
+        "authentic HEAD MARG inclusion and digest pin"
+      ]
+    },
+    {
+      "genreId": "house",
+      "displayName": "House",
+      "mi26CatalogNumber": 31,
+      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
+      "dossier": null,
+      "review": null,
+      "rights": "Not assessed; no source text, image or audio copied.",
+      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "missing": [
+        "authorized/verified institutional or scholarly source consultation",
+        "original Spanish overview",
+        "sourced milestones/scenes only where supported",
+        "explicit sourced relations to published canonical keys",
+        "rights/attribution decision",
+        "editorial approval",
+        "authentic HEAD MARG inclusion and digest pin"
+      ]
+    },
+    {
+      "genreId": "ska",
+      "displayName": "Ska",
+      "mi26CatalogNumber": 46,
+      "status": "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING",
+      "dossier": "k30_ska_next.json",
+      "review": "K30_REVIEW.md",
+      "rights": "Original paraphrase proposed; UNESCO general terms consulted 2026-12-10; distribution scope and attribution decision remain pending authorized human review.",
+      "claims": "One overview and one sourced relation to reggae; no dates, scenes or additional artists fabricated.",
+      "missing": [
+        "authentic HEAD MARG inclusion and digest pin",
+        "editorial approval",
+        "independent rights/attribution decision",
+        "custodian signature"
+      ]
+    },
+    {
+      "genreId": "dub",
+      "displayName": "Dub",
+      "mi26CatalogNumber": 47,
+      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
+      "dossier": null,
+      "review": null,
+      "rights": "Not assessed; no source text, image or audio copied.",
+      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "missing": [
+        "authorized/verified institutional or scholarly source consultation",
+        "original Spanish overview",
+        "sourced milestones/scenes only where supported",
+        "explicit sourced relations to published canonical keys",
+        "rights/attribution decision",
+        "editorial approval",
+        "authentic HEAD MARG inclusion and digest pin"
+      ]
+    },
+    {
+      "genreId": "reggaeton",
+      "displayName": "Reggaetón",
+      "mi26CatalogNumber": 41,
+      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
+      "dossier": null,
+      "review": null,
+      "rights": "Not assessed; no source text, image or audio copied.",
+      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "missing": [
+        "authorized/verified institutional or scholarly source consultation",
+        "original Spanish overview",
+        "sourced milestones/scenes only where supported",
+        "explicit sourced relations to published canonical keys",
+        "rights/attribution decision",
+        "editorial approval",
+        "authentic HEAD MARG inclusion and digest pin"
+      ]
+    },
+    {
+      "genreId": "samba",
+      "displayName": "Samba",
+      "mi26CatalogNumber": 66,
+      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
+      "dossier": null,
+      "review": null,
+      "rights": "Not assessed; no source text, image or audio copied.",
+      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "missing": [
+        "authorized/verified institutional or scholarly source consultation",
+        "original Spanish overview",
+        "sourced milestones/scenes only where supported",
+        "explicit sourced relations to published canonical keys",
+        "rights/attribution decision",
+        "editorial approval",
+        "authentic HEAD MARG inclusion and digest pin"
+      ]
+    },
+    {
+      "genreId": "merengue",
+      "displayName": "Merengue",
+      "mi26CatalogNumber": 67,
+      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
+      "dossier": null,
+      "review": null,
+      "rights": "Not assessed; no source text, image or audio copied.",
+      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "missing": [
+        "authorized/verified institutional or scholarly source consultation",
+        "original Spanish overview",
+        "sourced milestones/scenes only where supported",
+        "explicit sourced relations to published canonical keys",
+        "rights/attribution decision",
+        "editorial approval",
+        "authentic HEAD MARG inclusion and digest pin"
+      ]
+    },
+    {
+      "genreId": "flamenco",
+      "displayName": "Flamenco",
+      "mi26CatalogNumber": 36,
+      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
+      "dossier": null,
+      "review": null,
+      "rights": "Not assessed; no source text, image or audio copied.",
+      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "missing": [
+        "authorized/verified institutional or scholarly source consultation",
+        "original Spanish overview",
+        "sourced milestones/scenes only where supported",
+        "explicit sourced relations to published canonical keys",
+        "rights/attribution decision",
+        "editorial approval",
+        "authentic HEAD MARG inclusion and digest pin"
+      ]
+    }
+  ]
+}

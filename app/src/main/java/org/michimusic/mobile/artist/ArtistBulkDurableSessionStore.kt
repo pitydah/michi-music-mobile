@@ -7,6 +7,14 @@ import org.michimusic.data.artist.ArtistBulkSessionRecord
 import org.michimusic.data.artist.ArtistEnrichmentCacheDatabase
 import java.util.UUID
 
+/** D08: read-only view of legacy Room receipts. Never an authorization or migration grant. */
+internal sealed interface ArtistBulkLegacyQuery {
+    data object Missing : ArtistBulkLegacyQuery
+    data object Unreadable : ArtistBulkLegacyQuery
+    data class Unattributed(val count: Int) : ArtistBulkLegacyQuery
+    data class Found(val session: ArtistBulkPreparedSession, val unattributedCount: Int) : ArtistBulkLegacyQuery
+}
+
 /** D22: disk-backed non-executable receipts, scoped to the existing artist Room database. */
 class ArtistBulkDurableSessionStore(private val database: ArtistEnrichmentCacheDatabase) {
     private val dao get() = database.artistBulkSessionDao()
@@ -74,6 +82,22 @@ class ArtistBulkDurableSessionStore(private val database: ArtistEnrichmentCacheD
         if (libraryId.isBlank() || libraryId == "SCOPE_ALL") return null
         val id = dao.latestForLibrary(libraryId)?.sessionId ?: return null
         return load(id)
+    }
+
+    /** D08: idempotent local-only consultation of legacy receipts for one named owner.
+     * The original rows are never rewritten or deleted and never become network consent. */
+    internal suspend fun queryHistorical(libraryId: String): ArtistBulkLegacyQuery {
+        val unattributed = dao.unattributedSessionCount()
+        val owner = libraryId.trim()
+        if (owner.isEmpty() || owner == "SCOPE_ALL") {
+            return if (unattributed > 0) ArtistBulkLegacyQuery.Unattributed(unattributed)
+            else ArtistBulkLegacyQuery.Missing
+        }
+        val id = dao.latestForLibrary(owner)?.sessionId
+            ?: return if (unattributed > 0) ArtistBulkLegacyQuery.Unattributed(unattributed)
+            else ArtistBulkLegacyQuery.Missing
+        val session = load(id) ?: return ArtistBulkLegacyQuery.Unreadable
+        return ArtistBulkLegacyQuery.Found(session, unattributed)
     }
 
     /** D23: explicit per-artist consent, only for future profile lookup; never dispatches. */

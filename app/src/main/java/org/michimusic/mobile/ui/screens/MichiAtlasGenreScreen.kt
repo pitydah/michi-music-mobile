@@ -54,6 +54,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Text
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.DisposableEffect
@@ -102,6 +103,12 @@ import org.michimusic.mobile.ui.theme.PureWhite
 import org.michimusic.mobile.ui.theme.SurfaceObsidian
 import org.michimusic.mobile.ui.theme.TextSecondary
 
+/** K04: exact, current-state navigation to an already verified local artist destination. */
+class AtlasArtistNavigation(
+    val canOpen: (AtlasArtistProjection) -> Boolean,
+    val open: (AtlasArtistProjection) -> Boolean,
+)
+
 /**
  * K03: bounded offline cultural traversal inside the existing UI7 genre panel.
  * Every historical assertion comes from a small source-audited static catalog;
@@ -127,6 +134,7 @@ internal fun MichiAtlasGenreScreen(
     canPlayLocally: () -> Boolean = { true },
     knowledgeProvider: AtlasKnowledgeEvidenceProvider? = null,
     importVerifier: AtlasEvidenceImportVerifier? = null,
+    artistNavigation: AtlasArtistNavigation? = null,
 ) {
     if (!atlasGenreIsEligible(genre)) return
     val reducedMotion = LocalVisualPreferences.current.reducedMotion
@@ -989,10 +997,42 @@ internal fun MichiAtlasGenreScreen(
                     } else {
                         Text("Artistas de tus archivos para $activeTitle",
                             style = MichiTypography.metadata, color = TextSecondary)
-                        currentSnapshot.artists.forEach { artist ->
-                            Text("• $artist", style = MichiTypography.metadata,
-                                color = PureWhite, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
+                        val projections = currentSnapshot.artistProjections.ifEmpty {
+                            currentSnapshot.artists.map { AtlasArtistProjection(it, emptyList(), emptyList()) }
+                        }
+                        projections.forEach { artist ->
+                            key(scopeIdentity, currentId, artist.credit) {
+                                val navigation = artistNavigation
+                                val canOpen = navigation != null && try {
+                                    navigation.canOpen(artist)
+                                } catch (_: Exception) { false }
+                                if (canOpen && navigation != null) {
+                                    val rowGuard = rememberUI9RowGuard(
+                                        listOf(scopeIdentity, pageGeneration, artist.credit, artist.albumIds, artist.trackKeys),
+                                        canOpen && dispatchAlive && pageIsCurrent(),
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            rowGuard.dispatch {
+                                                if (pageIsCurrent() && navigation.canOpen(artist)) navigation.open(artist)
+                                            }
+                                        },
+                                        enabled = dispatchAlive && pageIsCurrent(),
+                                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                            .then(rowGuard.modifier)
+                                            .testTag("michi_atlas_artist_${artist.credit}"),
+                                    ) {
+                                        Text("• ${artist.credit}", style = MichiTypography.metadata,
+                                            color = PureWhite, maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis)
+                                    }
+                                } else {
+                                    Text("• ${artist.credit}", style = MichiTypography.metadata,
+                                        color = PureWhite, maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("michi_atlas_artist_${artist.credit}"))
+                                }
+                            }
                         }
                     }
                     if (!playbackReady) {

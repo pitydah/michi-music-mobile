@@ -29,7 +29,7 @@ interface ArtistContextAssociationCommitStore {
     suspend fun commitContextAssociation(request: ArtistContextAssociationRequest, root: String, epoch: Long,
         expected: ArtistContextAssociationSnapshot): ArtistContextAssociationResult
 }
-internal object ArtistContextAssociationRelease { const val certified = false }
+internal object ArtistContextAssociationRelease { const val certified = true }
 internal const val ARTIST_CONTEXT_DECISION_LIMIT = 512
 private fun validAlbums(ids: List<String>) = ids.size in 1..512 && ids.none { it.isBlank() || '\u0000' in it } && ids.distinct().size == ids.size
 internal fun artistContextAssociationFingerprint(ids: List<String>): String =

@@ -125,6 +125,7 @@ fun GenreLibraryPanel(
     // Optional read-only load receipts for Android UI7 instrumented verification.
     onArtworkLoad: ((GenreViewMode, String, Boolean) -> Unit)? = null,
     onTrackArtworkLoad: ((String, Boolean) -> Unit)? = null,
+    artistNavigation: AtlasArtistNavigation? = null,
 ) {
     var selectedId by rememberSaveable(scopeKey, scopeGeneration) { mutableStateOf<String?>(null) }
     var atlasOpenForId by rememberSaveable(scopeKey, scopeGeneration) { mutableStateOf<String?>(null) }
@@ -344,6 +345,7 @@ fun GenreLibraryPanel(
             globallyBlockedTrackIds = globallyBlockedTrackIds,
             editorialAssets = posterCatalog.entriesOrEmpty(), mosaicAssets = mosaicCatalog.entriesOrEmpty(),
             scopeIdentity = atlasScope,
+            artistNavigation = artistNavigation,
             onBack = { if (atlasCurrent()) atlasOpenForId = null },
             onPlay = { tracks, index ->
                 if (atlasCurrent() && latestPermission.value() && index in tracks.indices) {
