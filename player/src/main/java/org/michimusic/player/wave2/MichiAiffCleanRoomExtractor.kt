@@ -157,8 +157,12 @@ class MichiAiffCleanRoomExtractor internal constructor(
         if (!::extractorOutput.isInitialized && !exactFailed) inspectionGeometry else null
 
     private fun scanExact(input: ExtractorInput, holder: PositionHolder, inspectionOnly: Boolean): Int {
-        val step = exactDirectory.step(input.position, input.length) { n ->
-            ByteArray(n).also { input.readFully(it, 0, n) }
+        val step = try {
+            exactDirectory.step(input.position, input.length) { n ->
+                ByteArray(n).also { input.readFully(it, 0, n) }
+            }
+        } catch (e: IllegalArgumentException) {
+            rejectExact(e.message ?: "Invalid exact AIFF directory")
         }
         if (step is Wave2AiffExactDirectory.Step.Seek) {
             holder.position = step.position
@@ -166,9 +170,13 @@ class MichiAiffCleanRoomExtractor internal constructor(
         }
         val parsed = (step as Wave2AiffExactDirectory.Step.Done).geometry
         val info = parsed.info
-        val bounds = requireNotNull(exactCue).resolve(info.sampleRateHz, info.declaredFrames)
+        val bounds = try {
+            requireNotNull(exactCue).resolve(info.sampleRateHz, info.declaredFrames)
+        } catch (e: IllegalArgumentException) {
+            rejectExact("Invalid exact AIFF CUE bounds")
+        }
         val full = Wave2RawCueGeometry.Aiff(info, bounds, parsed.dataStart, parsed.formEnd, input.length)
-        require(full.validFor(exactCue))
+        if (!full.validFor(exactCue)) rejectExact("Invalid exact AIFF CUE geometry")
         if (inspectionOnly) {
             inspectionGeometry = full
             return Extractor.RESULT_END_OF_INPUT
