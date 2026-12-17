@@ -67,3 +67,11 @@
 - Bloqueos externos reales: insumos editoriales autenticos/firma T4; Kitty KA-01-07; certificacion fisica/QA M0-M6; autorizacion de publicacion. No hay bloqueo tecnico interno pendiente en el alcance integrado.
 - Rollback selectivo: `git revert fdb7fb11` (convergencia), `git revert 5f7fa8ca` (Atlas), `git revert 36091bb4` (ARTFIX3) o volver a `9e6b41d8`; el worktree principal `/home/cristian/michi-music-mobile` (HEAD ae66a4f8, WIP preservado) y `/home/cristian/michi-mobile-sci-r3` no fueron modificados.
 - Riesgos: P0 ninguno conocido en alcance integrado; P1 gates editoriales/fisicos y release abiertos por diseno; P2 suite instrumentada focalizada en emulador y carreras de harness mitigadas con esperas/retry acotado.
+
+## Actualización 2026-12-16 — Sprint terminal ARTFIX3 + Atlas R2
+
+- Base de ejecución: `master` `00da47e019696a94f836e7055b0c6a45edc5b652`; commit de código del sprint `1588292dea8ac8945d97917df4068bd3175f6fad`.
+- Los siete gates de Artist Enrichment quedan activados en producción (`certified = true`): G01 descarga masiva, G02 variantes, G03 individual, G04 perfil, G05 membresía, G06 asociación y G07 eliminación contextual. La evidencia individual y los residuales externos viven en `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` (`ARTFIX3-GATES-01..07`, `ARTFIX3-LIVE-PROVIDER`) y `docs/development/MASTER_BUNKER_EVIDENCE.md`.
+- D08: `ArtistBatchCenterHost` es la entrada única; `ArtistBulkPreviewHost`/`ArtistBulkPermissionPanel` inalcanzables fueron retirados y los recibos históricos Room se consultan localmente de forma idempotente y no accionable, sin migración destructiva ni autoridad de red.
+- Atlas: puente K04 desde la proyección del género al destino artístico verificado exacto (sin inferir MBID por nombre; homónimos/agregados ambiguos no navegan); K02 preparó 12 candidatos trazables sin empaquetar semillas nuevas; K03 sigue sin autoridad productiva por faltar insumos auténticos T4; K05 gateway inerte verificado por contrato; K06 conserva presupuesto lógico 24+6+2 MiB.
+- La nota histórica de esta sección sobre `certified = false` describe el snapshot previo al sprint; el estado vigente es el de esta actualización y el ledger.
