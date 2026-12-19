@@ -28,15 +28,22 @@ class ArtistEnrichmentLiveProviderTest {
             .callTimeout(12, java.util.concurrent.TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val request = chain.request()
+                val started = System.nanoTime()
                 val response = chain.proceed(request)
-                val prefix = runCatching {
-                    response.peekBody(300).string().replace(Regex("\\s+"), " ")
-                }.getOrDefault("<unreadable>")
+                val elapsedMs = (System.nanoTime() - started) / 1_000_000
                 println(
-                    "LIVE_HTTP ${request.url.host}${request.url.encodedPath}" +
-                        "?${request.url.query} -> ${response.code}" +
-                        " ct=${response.header("Content-Type")}" +
-                        " len=${response.header("Content-Length")} body=$prefix",
+                    ArtistHttpDiagnostic.line(
+                        provider = ArtistHttpDiagnostic.provider(request.url.host),
+                        operation = ArtistHttpDiagnostic.operation(request.url.encodedPath),
+                        status = response.code,
+                        contentType = response.header("Content-Type"),
+                        byteCount = response.header("Content-Length")?.toLongOrNull(),
+                        durationBucket = when {
+                            elapsedMs < 500 -> "fast"
+                            elapsedMs < 2_000 -> "medium"
+                            else -> "slow"
+                        },
+                    ),
                 )
                 response
             }
@@ -51,11 +58,12 @@ class ArtistEnrichmentLiveProviderTest {
         val confirmed = repository.confirmedProfile(requireNotNull(candidate).mbid)
         assertEquals("The confirmed profile must keep the selected MBID", candidate.mbid, confirmed.mbid)
         println(
-            "LIVE credit=$credit mbid=${confirmed.mbid} type=${confirmed.type} " +
-                "area=${confirmed.area} qid=${confirmed.wikidataQid} " +
-                "bioOutcome=${confirmed.biographyOutcome} bioUrl=${confirmed.biographySourceUrl} " +
+            "LIVE provider=musicbrainz operation=profile mbid=${confirmed.mbid} type=${confirmed.type} " +
+                "area=${confirmed.area} bioOutcome=${confirmed.biographyOutcome} " +
+                "bioPresent=${!confirmed.biography.isNullOrBlank()} " +
                 "portraitOutcome=${confirmed.portraitOutcome} " +
-                "license=${confirmed.portrait?.license} image=${confirmed.portrait?.imageUrl}",
+                "license=${confirmed.portrait?.license} " +
+                "attributionPresent=${!confirmed.portrait?.attribution.isNullOrBlank()}",
         )
         confirmed
     }

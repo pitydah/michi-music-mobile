@@ -55,7 +55,7 @@ class ArtistLivePortraitPersistenceTest {
             assertEquals(portrait.imageUrl, loaded.profile.portrait?.imageUrl)
             assertEquals(portrait.license, loaded.profile.portrait?.license)
             println(
-                "LIVE_PERSIST mbid=${loaded.profile.mbid} portrait=${loaded.profile.portrait?.imageUrl} " +
+                "LIVE_PERSIST mbid=${loaded.profile.mbid} portraitPresent=${!loaded.profile.portrait?.imageUrl.isNullOrBlank()} " +
                     "license=${loaded.profile.portrait?.license} stale=${loaded.stale}",
             )
 
@@ -67,7 +67,8 @@ class ArtistLivePortraitPersistenceTest {
                 .build()
             val first = SingletonImageLoader.get(context).execute(request)
             if (first !is SuccessResult) {
-                println("LIVE_IMAGE_ERROR ${(first as? coil3.request.ErrorResult)?.throwable}")
+                val kind = (first as? coil3.request.ErrorResult)?.throwable?.let { it::class.java.name } ?: "unknown"
+                println("LIVE_IMAGE_ERROR class=$kind")
             }
             assertTrue("The licensed portrait must decode, not only return a URL", first is SuccessResult)
             val firstSuccess = first as SuccessResult

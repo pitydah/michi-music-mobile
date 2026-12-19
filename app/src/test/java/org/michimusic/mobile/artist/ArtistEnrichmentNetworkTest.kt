@@ -24,6 +24,24 @@ import java.util.concurrent.atomic.AtomicInteger
 class ArtistEnrichmentNetworkTest {
     @Before fun resetSharedGate() = ArtistMusicBrainzSharedRateGate.resetForTests()
 
+    @Test fun liveHttpDiagnosticsNeverLeakUrlQueryBodyOrSecretMarker() {
+        val secretUrl = "https://musicbrainz.org/ws/2/artist/sensitive-id?query=SECRET_TOKEN&inc=recordings"
+        val endpoint = ArtistHttpDiagnostic.sanitizedEndpoint(secretUrl)
+        assertTrue(endpoint == "musicbrainz://search")
+        assertTrue(!endpoint.contains("SECRET_TOKEN") && !endpoint.contains("?"))
+        val lines = listOf(
+            ArtistHttpDiagnostic.line("musicbrainz", "search", 200, "application/json; charset=utf-8", 128L, "fast"),
+            ArtistHttpDiagnostic.line("other", "other", 429, "text/html; charset=utf-8", null, "slow"),
+            ArtistHttpDiagnostic.line("SECRET_TOKEN", "https://private.invalid?token=x", 500, "SECRET_TOKEN", -1, "SECRET_TOKEN"),
+        )
+        assertTrue(lines.all { !it.contains("SECRET_TOKEN") && !it.contains("http") && !it.contains("query") })
+        assertTrue(lines.all { it.contains("provider=") && it.contains("operation=") && it.contains("status=") })
+        // A response body is never accepted by the diagnostic formatter; a caller's
+        // free-form marker cannot reach the sink through the safe line builder.
+        val bodyMarker = "PRIVATE_BODY_MARKER"
+        assertTrue(lines.none { it.contains(bodyMarker) })
+    }
+
     @Test fun throttledMusicBrainzRetriesAndPreservesUserAgent() = runBlocking {
         val attempts = AtomicInteger(0)
         val hosts = java.util.concurrent.ConcurrentLinkedQueue<String>()

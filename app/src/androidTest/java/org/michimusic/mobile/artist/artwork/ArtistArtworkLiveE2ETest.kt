@@ -116,7 +116,7 @@ class ArtistArtworkLiveE2ETest {
                 assertTrue(saved.manuallyChosen)
                 assertDecodable(saved, anchor)
                 println("LIVE_ARTWORK manual source=${saved.source} license=${saved.licenseId} " +
-                    "page=${saved.sourcePageUrl}")
+                    "pagePresent=${!saved.sourcePageUrl.isNullOrBlank()}")
             } finally {
                 store.clear(anchor)
             }
