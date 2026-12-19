@@ -1,5 +1,6 @@
 package org.michimusic.mobile.ui.components
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -49,6 +50,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -59,6 +61,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -112,6 +115,28 @@ import org.michimusic.player.Wave2UsbExclusiveUiControls
 private data class SenderSample(val sessionId: String? = null, val packets: Long = 0L,
     val active: Boolean = false, val generation: Long = 0L, val ssrc: Long? = null,
     val senderReceipt: org.michimusic.core.models.SignalTruthReceipt? = null)
+
+/** Immutable geometry of one real graph edge, reused across animation frames.
+ * Sampling happens only when layout changes; onDraw never allocates PathMeasure. */
+private data class SignalRailGeometry(
+    val fromId: String,
+    val toId: String,
+    val path: Path,
+    val points: List<Offset>,
+    val length: Float,
+) {
+    val key: Pair<String, String> get() = fromId to toId
+}
+
+private fun signalRailPath(from: Offset, to: Offset): Path = Path().apply {
+    moveTo(from.x, from.y)
+    if (kotlin.math.abs(from.x - to.x) < 0.5f) {
+        lineTo(to.x, to.y)
+    } else {
+        val midY = (from.y + to.y) / 2f
+        cubicTo(from.x, midY, to.x, midY, to.x, to.y)
+    }
+}
 
 /** Mobile-first inspector: real stages, one expanded stage, no playback side-effects.
  * DSP changes are delegated to the existing editor; mixer controls to UsbDacManager.
@@ -300,6 +325,15 @@ fun SignalTruthMobileSheet(
             usbBackend = usbBackendFact,
         )
     }
+    val fourAxis = remember(safeObservation, graph) {
+        SignalTruthFourAxisProjector.project(safeObservation, graph)
+    }
+    // One optional, evidence-bound summary line; no score or quality ranking.
+    val sourceSummary = fourAxis.source.takeIf { it.evidence != SignalEvidenceType.UNKNOWN }
+        ?.value?.takeIf { it.isNotBlank() }
+    val effectiveProcessing = fourAxis.processing.takeIf { it.evidence == SignalEvidenceType.OBSERVED }
+        ?.value?.takeIf { it.isNotBlank() }
+    val headerSummary = listOfNotNull(sourceSummary, effectiveProcessing).joinToString(" → ")
     // Technical explanations are progressive disclosure, not obstacles to changing a setting.
     var showTechnicalDetails by remember(graph.ownerKey) { mutableStateOf(false) }
     // Only one stage can be expanded. A new track/epoch drops old expansion.
@@ -364,7 +398,10 @@ fun SignalTruthMobileSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Signal Truth", color = PureWhite,
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 23.sp))
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 19.sp, lineHeight = 23.sp,
+                            fontWeight = FontWeight.SemiBold, letterSpacing = 0.15.sp,
+                        ))
                     Text(currentTrack?.title?.takeIf { it.isNotBlank() }
                         ?: when (destination) {
                             SignalDestination.LOCAL -> "Cómo llega la música a tu salida"
@@ -372,6 +409,12 @@ fun SignalTruthMobileSheet(
                             SignalDestination.REMOTE_HOST -> "Qué sabemos del host remoto"
                         }, color = OnSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (headerSummary.isNotBlank()) {
+                        Text(headerSummary, color = MichiAuroraCyan,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("signal_truth_header_summary"))
+                    }
                 }
                 IconButton(
                     onClick = onDismiss,
@@ -381,6 +424,19 @@ fun SignalTruthMobileSheet(
                         tint = PureWhite)
                 }
             }
+            // Aero material hairline: a local cyan seam separates the fixed header from
+            // the scrolling chain without introducing a second chrome surface.
+            Box(
+                modifier = Modifier.fillMaxWidth().height(1.dp).background(
+                    Brush.horizontalGradient(
+                        listOf(
+                            Color.Transparent,
+                            MichiAuroraCyan.copy(alpha = 0.34f),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+            )
             // The chain scrolls only when it exceeds the available height.
             SignalGraphList(graph, expandedStageId, onExpand = { stageId ->
                 expandedStageId = if (expandedStageId == stageId) null else stageId
@@ -397,7 +453,7 @@ fun SignalTruthMobileSheet(
                         onOpenOutputRoutes = onOpenOutputRoutes,
                     )
                 },
-                fourAxis = SignalTruthFourAxisProjector.project(safeObservation, graph),
+                fourAxis = fourAxis,
                 localDspStagePanel = if (destination == SignalDestination.LOCAL) {
                     { SignalTruthDspStagePanel(queueEntryId, currentTrack?.id, currentTrack?.sourceId,
                         rows = localDspRows) }
@@ -525,14 +581,23 @@ private fun SignalTruthRouteOverview(
 private fun SignalTruthQuickSettings(destination: SignalDestination, ownerKey: String) {
     if (destination != SignalDestination.LOCAL) return
     var showMode by remember(destination, ownerKey) { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Modo de procesamiento", style = MaterialTheme.typography.titleSmall, color = PureWhite)
-        Text("Este ajuste modifica el motor local; no verifica el DAC físico.",
-            style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
-        OutlinedButton(
-            onClick = { showMode = !showMode },
-            modifier = Modifier.heightIn(min = 48.dp).testTag("signal_truth_mode_toggle"),
-        ) { Text(if (showMode) "Ocultar modo de audio" else "Cambiar modo de audio") }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Modo de audio", style = MaterialTheme.typography.titleSmall,
+                    color = PureWhite, fontWeight = FontWeight.Medium)
+                Text("Ajuste del motor local; no verifica el DAC físico.",
+                    style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+            }
+            OutlinedButton(
+                onClick = { showMode = !showMode },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("signal_truth_mode_toggle"),
+            ) { Text(if (showMode) "Ocultar modo" else "Cambiar modo") }
+        }
         if (showMode) SignalTruthAudioModeControls()
     }
 }
@@ -605,6 +670,28 @@ private fun SignalGraphList(
     }
     var rootOrigin by remember(graph.ownerKey) { mutableStateOf(Offset.Zero) }
     val density = androidx.compose.ui.platform.LocalDensity.current.density
+    val anchorSnapshot = anchors.toMap()
+    val railEdges = remember(graph.edges, anchorSnapshot, density) {
+        val sampleSpacing = 5f * density
+        graph.edges.mapNotNull { edge ->
+            val from = anchorSnapshot[edge.fromId] ?: return@mapNotNull null
+            val to = anchorSnapshot[edge.toId] ?: return@mapNotNull null
+            if (from == to) return@mapNotNull null
+            val path = signalRailPath(from, to)
+            val measure = PathMeasure()
+            measure.setPath(path, false)
+            val length = measure.length
+            if (length <= 0f) return@mapNotNull null
+            val count = ((length / sampleSpacing).toInt() + 1).coerceIn(2, 180)
+            val points = List(count) { index ->
+                measure.getPosition(length * index / (count - 1))
+            }
+            SignalRailGeometry(edge.fromId, edge.toId, path, points, length)
+        }
+    }
+    val activeEdgeKeys = remember(activeEdges) {
+        activeEdges.map { it.fromId to it.toId }.toSet()
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -617,7 +704,8 @@ private fun SignalGraphList(
         Column(modifier = Modifier.padding(top = 8.dp, bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Ruta de la señal", color = PureWhite,
-                style = MaterialTheme.typography.titleMedium)
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold)
             Text("De la canción a la salida. Toca una etapa configurable para ajustar.",
                 color = OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
@@ -633,43 +721,67 @@ private fun SignalGraphList(
             Canvas(
                 modifier = Modifier.matchParentSize().testTag("signal_truth_rail"),
             ) {
-                fun edgePath(from: Offset, to: Offset): Path {
-                    val path = Path()
-                    path.moveTo(from.x, from.y)
-                    if (kotlin.math.abs(from.x - to.x) < 0.5f) {
-                        path.lineTo(to.x, to.y)
-                    } else {
-                        val midY = (from.y + to.y) / 2f
-                        path.cubicTo(from.x, midY, to.x, midY, to.x, to.y)
-                    }
-                    return path
-                }
                 val lineColor = if (prefs.highContrast) PureWhite.copy(alpha = 0.62f) else AeroHairline
-                graph.edges.forEach { edge ->
-                    val from = anchors[edge.fromId] ?: return@forEach
-                    val to = anchors[edge.toId] ?: return@forEach
-                    if (from == to) return@forEach
+                val activeLineColor = if (prefs.highContrast) PureWhite.copy(alpha = 0.84f)
+                    else MichiAuroraCyan.copy(alpha = 0.42f)
+                railEdges.forEach { geometry ->
+                    val active = geometry.key in activeEdgeKeys
+                    if (active) {
+                        drawPath(
+                            geometry.path,
+                            color = MichiAuroraCyan.copy(alpha = if (prefs.highContrast) 0.12f else 0.08f),
+                            style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round),
+                        )
+                    }
                     drawPath(
-                        edgePath(from, to), color = lineColor,
-                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round),
+                        geometry.path,
+                        color = if (active) activeLineColor else lineColor,
+                        style = Stroke(
+                            width = if (active) 2.2.dp.toPx() else 2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                        ),
                     )
                 }
                 if (motionAllowed) {
-                    val measure = PathMeasure()
-                    activeEdges.forEach { edge ->
-                        val from = anchors[edge.fromId] ?: return@forEach
-                        val to = anchors[edge.toId] ?: return@forEach
-                        if (from == to) return@forEach
-                        val path = edgePath(from, to)
-                        measure.setPath(path, false)
-                        val length = measure.length
-                        if (length > 0f) {
-                            val distance = (phaseDp * density % length + length) % length
-                            val position = measure.getPosition(distance)
-                            drawCircle(
-                                color = MichiAuroraCyan.copy(alpha = 0.92f),
-                                radius = 2.4.dp.toPx(), center = position,
-                            )
+                    val phasePx = phaseDp * density
+                    val patternPx = 132.dp.toPx()
+                    val lobePx = patternPx * 0.30f
+                    val haloWidth = 5.5.dp.toPx()
+                    val coreBase = 1.5.dp.toPx()
+                    val coreRange = 1.1.dp.toPx()
+                    railEdges.forEach { geometry ->
+                        if (geometry.key !in activeEdgeKeys) return@forEach
+                        val points = geometry.points
+                        var previous: Offset? = null
+                        var previousIntensity = 0f
+                        points.forEachIndexed { index, point ->
+                            val distance = if (points.size > 1) {
+                                geometry.length * index / (points.size - 1)
+                            } else 0f
+                            val raw = ((distance - phasePx) % patternPx + patternPx) % patternPx
+                            val delta = kotlin.math.min(raw, patternPx - raw)
+                            val tail = (1f - delta / lobePx).coerceIn(0f, 1f)
+                            val intensity = tail * tail
+                            val prev = previous
+                            if (prev != null && (intensity > 0.015f || previousIntensity > 0.015f)) {
+                                val alpha = maxOf(intensity, previousIntensity)
+                                drawLine(
+                                    color = MichiAuroraCyan.copy(alpha = alpha * 0.18f),
+                                    start = prev,
+                                    end = point,
+                                    strokeWidth = haloWidth * (0.55f + 0.45f * alpha),
+                                    cap = StrokeCap.Round,
+                                )
+                                drawLine(
+                                    color = MichiAuroraCyan.copy(alpha = alpha * 0.88f),
+                                    start = prev,
+                                    end = point,
+                                    strokeWidth = coreBase + coreRange * alpha,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                            previous = point
+                            previousIntensity = intensity
                         }
                     }
                 }
@@ -817,69 +929,82 @@ private fun SignalGraphStage(
     routeStatus: AudioRouteStatus,
     nodeModifier: Modifier = Modifier,
 ) {
+    val prefs = LocalVisualPreferences.current
     val tint = signalEvidenceTint(stage.evidenceType)
     val stateWord = signalEvidenceWord(stage.evidenceType)
     val actionLabel = SignalTruthChainPresentation.actionLabel(stage.action)
     val actionable = stage.action != SignalStageAction.NONE
     val title = SignalTruthChainPresentation.label(stage)
     val summary = SignalTruthChainPresentation.summary(stage)
+    val titleColor = if (actionable && !prefs.highContrast) MichiAuroraCyan else PureWhite
+    val detailColor = if (prefs.highContrast) PureWhite.copy(alpha = 0.92f) else TextSecondary
     fun onClick() {
         if (stage.action == SignalStageAction.OPEN_EQ) onOpenEqualizer() else onExpand()
     }
     Row(
         modifier = Modifier.fillMaxWidth().testTag("signal_stage_${stage.stableId}"),
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
-            modifier = Modifier.width(28.dp).padding(top = 16.dp),
+            modifier = Modifier.width(28.dp).padding(top = 10.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             Box(
                 modifier = nodeModifier
-                    .size(16.dp)
-                    .background(tint.copy(alpha = 0.16f), CircleShape)
-                    .border(1.5.dp, tint, CircleShape)
+                    .size(24.dp)
+                    .background(tint.copy(alpha = 0.10f), CircleShape)
+                    .border(1.dp, tint.copy(alpha = 0.28f), CircleShape)
                     .testTag("signal_stage_node_${stage.stableId}"),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(Modifier.size(4.dp).background(tint, CircleShape))
+                Box(
+                    modifier = Modifier.size(14.dp)
+                        .background(AeroGraphite, CircleShape)
+                        .border(1.5.dp, tint, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.size(5.dp).background(tint, CircleShape))
+                }
             }
         }
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+            modifier = Modifier.weight(1f)
+                .then(if (prefs.reducedMotion) Modifier else Modifier.animateContentSize()),
+        ) {
             val semanticsText = "$title. $summary. $stateWord" +
                 (actionLabel?.let { ". $it" } ?: "")
             Column(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
                     .then(
                         if (actionable) Modifier.clickable(role = Role.Button, onClick = ::onClick)
                         else Modifier,
                     )
                     .semantics {
                         contentDescription = if (expanded) "$semanticsText. Oculta ajustes"
-                        else semanticsText + if (actionable) ". Configurar" else ""
+                        else semanticsText
                     }
                     .testTag("signal_action_${stage.stableId}")
-                    .padding(vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                    .padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(title, color = PureWhite,
-                        style = MaterialTheme.typography.titleSmall,
+                    Text(title, color = titleColor,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = if (actionable) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
                         modifier = Modifier.weight(1f).padding(end = 8.dp))
                     Text(stateWord, color = tint,
-                        style = MaterialTheme.typography.labelSmall)
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Medium,
+                        ))
                 }
-                Text(summary, color = TextSecondary,
-                    style = MaterialTheme.typography.bodySmall)
-                if (actionLabel != null) {
-                    Text(actionLabel, color = TertiaryCyan,
-                        style = MaterialTheme.typography.labelMedium)
-                }
+                Text(summary, color = detailColor,
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp))
             }
             if (expanded) {
                 Column(
