@@ -68,7 +68,10 @@ internal object SignalTruthGraphProjector {
         val nodes = mutableListOf<SignalStageUi>()
         val edges = mutableListOf<SignalEdgeUi>()
         val controls = mutableListOf<SignalStageUi>()
-        val dspRows = dspStageRows.associateBy { it.id }
+        // Local headphone bus receipts never belong to Stream or remote branches.
+        val dspRows = if (destination == SignalDestination.LOCAL) {
+            dspStageRows.associateBy { it.id }
+        } else emptyMap()
         fun inactiveControl(id: String, label: String, summary: String, action: SignalStageAction) {
             controls += SignalStageUi(
                 stableId = "settings:$id", branchId = "settings", label = label,

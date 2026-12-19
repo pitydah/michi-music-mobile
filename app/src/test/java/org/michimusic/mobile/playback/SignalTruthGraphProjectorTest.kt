@@ -61,6 +61,22 @@ class SignalTruthGraphProjectorTest {
         assertEquals(SignalEvidenceType.UNKNOWN,
             g.nodes.first { it.stableId == "rtp:physical" }.evidenceType)
     }
+    @Test fun streamIgnoresLocalDspStageRowsEvenIfSupplied() {
+        val rows = listOf(
+            SignalTruthDspStageProjection.Row("crossfeed", "Crossfeed",
+                SignalTruthDspStageProjection.State.OBSERVED, "20 % · 128 frames"),
+            SignalTruthDspStageProjection.Row("src", "SRC",
+                SignalTruthDspStageProjection.State.OBSERVED, "96000 → 48000 Hz · PCM24"),
+        )
+        val g = SignalTruthGraphProjector.project(
+            provenance = legacy,
+            observation = AudioSignalObservation(),
+            destination = SignalDestination.MICHI_STREAM,
+            ownerKey = "owner/stream",
+            dspStageRows = rows,
+        )
+        assertTrue(g.nodes.none { it.stableId in setOf("main:crossfeed", "main:src", "main:quantization") })
+    }
     @Test fun remoteDoesNotBorrowLocalPcmOrDsp() {
         val g = graph(SignalDestination.REMOTE_HOST,
             DspPipelineStatus(isEqActive = true, isReplayGainActive = true, headphonePeqActive = true))
