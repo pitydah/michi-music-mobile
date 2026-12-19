@@ -16,6 +16,7 @@ import coil3.request.crossfade
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okio.Path.Companion.toOkioPath
 import org.koin.android.ext.koin.androidContext
@@ -66,6 +67,22 @@ class MichiApp : Application() {
         configureStrictMode()
         startVisualPreferencesLoad()
         startIdentityResolution()
+        startLegacyTokenMigration()
+    }
+
+    /** Opening EncryptedSharedPreferences touches the Keystore; migrate old
+     * plaintext token prefs off-main so backup never waits for a lazy UI read. */
+    private fun startLegacyTokenMigration() {
+        try {
+            val store = org.koin.core.context.GlobalContext.get()
+                .get<org.michimusic.link.TokenStore>()
+            applicationScope.launch {
+                runCatching { store.migrateLegacyIfNeeded() }
+                    .onFailure { Log.w("MichiApp", "No se pudo migrar el almacén legacy de tokens") }
+            }
+        } catch (e: Exception) {
+            Log.w("MichiApp", "No se pudo resolver el almacén de tokens: ${e.message}")
+        }
     }
 
     /**

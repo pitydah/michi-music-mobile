@@ -25,6 +25,28 @@ import org.michimusic.link.errors.LinkException
 import java.io.File
 import java.security.MessageDigest
 
+private data class SyncOrigin(val scheme: String, val host: String, val port: Int)
+
+private fun parseSyncOrigin(url: String): SyncOrigin? {
+    val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return null
+    val scheme = uri.scheme?.lowercase() ?: return null
+    if (scheme != "http" && scheme != "https") return null
+    if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return null
+    val host = uri.host?.lowercase()?.trim('[', ']')?.takeIf { it.isNotBlank() } ?: return null
+    val effectivePort = if (uri.port >= 0) uri.port else if (scheme == "https") 443 else 80
+    if (effectivePort !in 1..65535) return null
+    return SyncOrigin(scheme, host, effectivePort)
+}
+
+/** Exact canonical origin match; an empty historical URL keeps legacy compatibility. */
+internal fun syncOriginAllowed(registeredUrl: String?, targetUrl: String): Boolean {
+    val target = parseSyncOrigin(targetUrl) ?: return false
+    if (registeredUrl.isNullOrBlank()) return true
+    val registered = parseSyncOrigin(registeredUrl) ?: return false
+    if (registered.scheme == "https" && target.scheme != "https") return false
+    return registered == target
+}
+
 class SyncWorker(
     context: Context,
     params: WorkerParameters,
@@ -111,14 +133,11 @@ class SyncWorker(
             return Result.failure(workDataOf(RESULT_ERROR to 1, RESULT_DOWNLOADED to 0))
         }
 
-        // Endpoint validation: Ensure target host belongs to authorized peer
-        if (pairedDevice.lastUrl.isNotEmpty()) {
-            val registeredHost = java.net.URI(pairedDevice.lastUrl).host
-            val targetHost = java.net.URI(baseUrl).host
-            if (registeredHost != null && targetHost != null && registeredHost != targetHost && targetHost != "127.0.0.1" && targetHost != "localhost") {
-                // Host altered/mismatched from authorized registration
-                return Result.failure(workDataOf(RESULT_ERROR to 1, RESULT_DOWNLOADED to 0))
-            }
+        // Endpoint validation: the target must be the same canonical origin as the
+        // authorized peer. Scheme, host and effective port are all part of identity;
+        // loopback is never a wildcard and HTTPS may not downgrade to HTTP.
+        if (!syncOriginAllowed(pairedDevice.lastUrl, baseUrl)) {
+            return Result.failure(workDataOf(RESULT_ERROR to 1, RESULT_DOWNLOADED to 0))
         }
 
         val resolvedDeviceToken = pairedDevice.deviceToken.ifEmpty { "" }

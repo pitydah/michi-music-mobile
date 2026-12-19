@@ -43,6 +43,12 @@ class TokenStore(private val context: Context) {
         ).also { migrateFromLegacyIfNeeded(it) }
     }
 
+    /** Called off the main thread at app startup so legacy plaintext tokens are
+     * migrated and removed without waiting for the first UI access. */
+    fun migrateLegacyIfNeeded() {
+        securePrefs
+    }
+
     private fun migrateFromLegacyIfNeeded(secure: SharedPreferences) {
         if (secure.getBoolean(MIGRATED_KEY, false)) return
         val legacy = context.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
