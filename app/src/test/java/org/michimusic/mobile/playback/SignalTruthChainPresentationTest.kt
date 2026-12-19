@@ -29,7 +29,7 @@ class SignalTruthChainPresentationTest {
     @Test fun unknownIsStillUnknownAndHasNoInventedNumericFormat() {
         val stage = node("main:decode", "main")
         assertEquals(SignalEvidenceType.UNKNOWN, stage.evidenceType)
-        assertEquals("Sin medición PCM de esta pista", SignalTruthChainPresentation.summary(stage))
+        assertEquals("PCM pendiente de observación", SignalTruthChainPresentation.summary(stage))
         assertEquals("Decodificación PCM", SignalTruthChainPresentation.label(stage))
     }
 

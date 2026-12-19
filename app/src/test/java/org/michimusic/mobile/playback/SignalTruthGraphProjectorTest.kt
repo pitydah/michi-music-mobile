@@ -47,8 +47,10 @@ class SignalTruthGraphProjectorTest {
         val ids = g.nodes.map { it.stableId }
         assertTrue(ids.indexOf("main:replaygain") < ids.indexOf("main:peq"))
         assertTrue(ids.indexOf("main:peq") < ids.indexOf("main:audio-track"))
-        assertTrue(ids.indexOf("main:audio-track") < ids.indexOf("main:eq"))
-        assertEquals(SignalEvidenceType.CONFIGURED, g.nodes.first { it.stableId == "main:eq" }.evidenceType)
+        assertFalse(ids.any { it in setOf("main:eq", "main:bass", "main:virtualizer") })
+        val eq = g.controls.single { it.stableId == "settings:eq" }
+        assertEquals(SignalEvidenceType.CONFIGURED, eq.evidenceType)
+        assertTrue(eq.summary.contains("no medido"))
     }
     @Test fun streamBranchesAndNeverAttributesSessionEqOrPeqToRtp() {
         val g = graph(SignalDestination.MICHI_STREAM,

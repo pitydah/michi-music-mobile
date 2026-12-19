@@ -9,20 +9,25 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import android.graphics.Bitmap
 import java.io.File
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.Assert.assertTrue
 import org.michimusic.core.models.AudioSignalObservation
+import org.michimusic.core.models.SignalFormat
+import org.michimusic.core.models.Track
 import org.michimusic.mobile.playback.PlaybackEndpoint
 import org.michimusic.mobile.ui.theme.MichiTheme
 
-/** KILLCRITIC runtime matrix. Width/font density of the whole Dialog window must
- * be controlled by AVD/device configuration when capturing screenshots; a local
- * density override alone does not resize the Dialog's separate window.
- * These tests assert functional popup structure, not screenshot approval.
+/** Runtime matrix with representative source metadata fixture (FIXTURE, not a
+ * live decoder receipt). Width/font density of the whole Dialog window must be
+ * controlled by AVD/device configuration when capturing screenshots; a local
+ * density override alone does not resize the Dialog's separate window. The
+ * production route is captured separately by MpxProductionHostCaptureTest.
  */
 @RunWith(AndroidJUnit4::class)
 class SignalTruthR26VisualMatrixTest {
@@ -60,14 +65,51 @@ class SignalTruthR26VisualMatrixTest {
         file.outputStream().use { stream -> check(image.compress(Bitmap.CompressFormat.PNG, 100, stream)) }
     }
 
-    @Test fun functionalAeroPopupHasOneRouteAndNoFabricatedPostDspWithoutReceipt() {
+    private val fixtureTrack = Track(
+        id = "matrix-track",
+        title = "Matrix Track",
+        artist = "Matrix Artist",
+        filepath = "/music/matrix.mp3",
+        format = "mp3",
+        sampleRate = 44_100,
+        bitrate = 320,
+    )
+    private val fixtureObservation = AudioSignalObservation(
+        sourceFormat = SignalFormat("mp3", 0, 44_100, 2, bitrateBps = 320_000, bitrateKind = "AVERAGE"),
+    )
+
+    private fun assertPopupGeometryAndComposition() {
+        val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        compose.onNodeWithTag("signal_truth_popup").assertExists()
+        compose.onNodeWithTag("signal_truth_change_output").assertExists()
+        compose.onNodeWithTag("signal_truth_chain").assertExists()
+        compose.onNodeWithTag("signal_truth_settings_toggle").assertExists()
+        compose.onNodeWithTag("signal_truth_technical_toggle").assertExists()
+        compose.onNodeWithTag("signal_truth_mode_toggle").assertExists()
+        compose.onNodeWithTag("signal_truth_route_overview").assertDoesNotExist()
+        compose.onNodeWithTag("signal_action_settings:replaygain").assertDoesNotExist()
+        compose.onNodeWithText("Ruta de la señal").assertDoesNotExist()
+        compose.onNodeWithText("Cambiar salida").assertDoesNotExist()
+        compose.onNodeWithText("Ajustes disponibles").assertDoesNotExist()
+        compose.onNodeWithText("PCM después del DSP").assertDoesNotExist()
+        val closeNode = compose.onNodeWithTag("signal_truth_close").fetchSemanticsNode()
+        val destinationNode = compose.onNodeWithTag("signal_truth_change_output").fetchSemanticsNode()
+        assertTrue("close target must be >=48dp: ${closeNode.size.width / density}x${closeNode.size.height / density}",
+            closeNode.size.width >= 48f * density && closeNode.size.height >= 48f * density)
+        assertTrue("destination target must be >=48dp tall: ${destinationNode.size.height / density}",
+            destinationNode.size.height >= 48f * density && destinationNode.size.width > 0)
+        compose.onNodeWithText("Matrix Track").assertExists()
+        compose.onAllNodesWithText("MP3", substring = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    @Test fun functionalAeroPopupHasOneCompactRouteAndNoFabricatedPostDspWithoutReceipt() {
         compose.setContent {
             MichiTheme {
                 Box(Modifier.fillMaxSize()) {
                     SignalTruthMobileSheet(
-                        observation = AudioSignalObservation(),
+                        observation = fixtureObservation,
                         activeEndpoint = PlaybackEndpoint.LocalPhone,
-                        currentTrack = null,
+                        currentTrack = fixtureTrack,
                         isRemote = false,
                         streamSelectedBySession = false,
                         onOpenEqualizer = {}, onOpenOutputRoutes = {}, onDismiss = {},
@@ -75,28 +117,23 @@ class SignalTruthR26VisualMatrixTest {
                 }
             }
         }
-        compose.onNodeWithTag("signal_truth_popup").assertExists()
-        compose.onNodeWithTag("signal_truth_change_output").assertExists()
-        compose.onNodeWithTag("signal_truth_chain").assertExists()
-        compose.onNodeWithText("PCM después del DSP").assertDoesNotExist()
-        capturePopup("empty")
+        assertPopupGeometryAndComposition()
+        capturePopup("compact")
     }
 
-    @Test fun systemFontDoesNotHideTheExistingInspectorOrItsOnlyRouteCta() {
+    @Test fun systemFontKeepsCompactInspectorRouteTargetAndDisclosures() {
         compose.setContent {
             MichiTheme {
-                    SignalTruthMobileSheet(
-                        observation = AudioSignalObservation(),
-                        activeEndpoint = PlaybackEndpoint.LocalPhone,
-                        currentTrack = null, isRemote = false,
-                        streamSelectedBySession = false,
-                        onOpenEqualizer = {}, onOpenOutputRoutes = {}, onDismiss = {},
-                    )
+                SignalTruthMobileSheet(
+                    observation = fixtureObservation,
+                    activeEndpoint = PlaybackEndpoint.LocalPhone,
+                    currentTrack = fixtureTrack, isRemote = false,
+                    streamSelectedBySession = false,
+                    onOpenEqualizer = {}, onOpenOutputRoutes = {}, onDismiss = {},
+                )
             }
         }
-        compose.onNodeWithTag("signal_truth_popup").assertExists()
-        compose.onNodeWithTag("signal_truth_change_output").assertExists()
-        compose.onNodeWithText("Cambiar salida").assertExists()
+        assertPopupGeometryAndComposition()
         capturePopup("system_font")
     }
 }

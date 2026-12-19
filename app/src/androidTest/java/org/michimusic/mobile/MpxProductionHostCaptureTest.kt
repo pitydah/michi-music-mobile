@@ -23,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -378,6 +379,57 @@ class MpxProductionHostCaptureTest {
         val name = "host_w${widthDp}_font${"%.1f".format(fontScale)}"
         capture(name, "reducedMotion=true", notes = "configured emulator viewport; dock and library last row visible")
         assertTrue("configured viewport capture $name", File(outRoot, "$name.png").exists())
+    }
+
+
+    @Test
+    fun productionSignalTruthCaptureFromRealPlayback() {
+        startPlaybackFromLibrary()
+        prefsRepo.setReducedMotion(true)
+        compose.waitForIdle()
+        compose.onNodeWithTag("mini_player_open").performClick()
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithTag("now_playing_screen").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("signal_truth_button").performClick()
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithTag("signal_truth_popup").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("signal_truth_change_output").assertExists()
+        compose.onNodeWithTag("signal_truth_route_overview").assertDoesNotExist()
+        val popup = compose.onNodeWithTag("signal_truth_popup")
+        val openBmp = popup.captureToImage().asAndroidBitmap()
+        FileOutputStream(File(outRoot, "signal_truth_production_open.png")).use {
+            openBmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        compose.onNodeWithTag("signal_truth_settings_toggle").performScrollTo()
+        compose.onNodeWithTag("signal_truth_settings_toggle").performClick()
+        compose.waitForIdle()
+        val settingsBmp = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
+        FileOutputStream(File(outRoot, "signal_truth_production_settings.png")).use {
+            settingsBmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        compose.onNodeWithTag("signal_truth_technical_toggle").performScrollTo()
+        compose.onNodeWithTag("signal_truth_technical_toggle").performClick()
+        compose.waitForIdle()
+        val detailsBmp = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
+        FileOutputStream(File(outRoot, "signal_truth_production_details.png")).use {
+            detailsBmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+        val density = context.resources.displayMetrics.density
+        manifest.appendText(
+            "signal_truth_production\t${"%.2f".format(openBmp.width / density)}\t" +
+                "${"%.2f".format(openBmp.height / density)}\t${openBmp.width}\t${openBmp.height}\t" +
+                "${openBmp.width}\t${openBmp.height}\t${"%.2f".format(density)}\t" +
+                "${"%.1f".format(context.resources.configuration.fontScale)}\t" +
+                "reducedMotion=true\t${artworkSamples.get()}\t0\t" +
+                "real playback route: MPX Host Track via MainActivity/NavHost/Media3/NowPlaying\n",
+        )
+        assertTrue("production Signal Truth PNGs", openBmp.width > 0 && openBmp.height > 0 &&
+            File(outRoot, "signal_truth_production_settings.png").length() > 0 &&
+            File(outRoot, "signal_truth_production_details.png").length() > 0)
     }
 
     private fun id3(

@@ -33,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ripple
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
@@ -60,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +79,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import org.michimusic.mobile.ui.theme.AeroHairline
 import org.michimusic.mobile.ui.theme.MichiAuroraCyan
+import org.michimusic.mobile.ui.theme.MichiAuroraLavender
 import org.michimusic.mobile.ui.theme.TextSecondary
 import org.koin.compose.koinInject
 import org.michimusic.core.models.AudioSignalObservation
@@ -96,6 +99,9 @@ import org.michimusic.mobile.playback.SignalTruthFourAxisProjector
 import org.michimusic.mobile.playback.SignalTruthUsbBackend
 import org.michimusic.mobile.playback.SignalTruthSurfaceReader
 import org.michimusic.mobile.playback.SignalTruthResolver
+import org.michimusic.mobile.playback.SignalSourcePresentation
+import org.michimusic.mobile.playback.SignalTruthFlowModel
+import org.michimusic.mobile.playback.SignalFlowTone
 import org.michimusic.mobile.ui.components.wave2.Wave2SignalTruthBackendSection
 import org.michimusic.mobile.ui.components.premium.AeroFloatingSurface
 import org.michimusic.mobile.ui.theme.AeroGraphite
@@ -124,6 +130,7 @@ private data class SignalRailGeometry(
     val path: Path,
     val points: List<Offset>,
     val length: Float,
+    val startDistancePx: Float,
 ) {
     val key: Pair<String, String> get() = fromId to toId
 }
@@ -151,6 +158,7 @@ fun SignalTruthMobileSheet(
     streamSelectedBySession: Boolean,
     queueEntryId: String? = null,
     evidenceNowMsOverride: Long? = null,
+    playbackActive: Boolean = false,
     onOpenEqualizer: () -> Unit,
     onOpenOutputRoutes: () -> Unit,
     onDismiss: () -> Unit,
@@ -313,7 +321,11 @@ fun SignalTruthMobileSheet(
             observation = safeObservation,
             destination = destination,
             ownerKey = ownerKey,
-            routeDescription = routeEvidence?.let { "${it.headline}: ${it.deviceLabel}" },
+            routeDescription = routeEvidence?.let { evidence ->
+                if (evidence.hasCurrentEvidence) evidence.deviceLabel.takeIf { it.isNotBlank() }
+                    ?: "Salida Android sin identificar"
+                else null
+            },
             routeObserved = routeIsObserved,
             canConfigureUsb = usbConfirmed,
             rtpSenderSessionId = currentSenderSample.sessionId,
@@ -328,15 +340,33 @@ fun SignalTruthMobileSheet(
     val fourAxis = remember(safeObservation, graph) {
         SignalTruthFourAxisProjector.project(safeObservation, graph)
     }
-    // One optional, evidence-bound summary line; no score or quality ranking.
-    val sourceSummary = fourAxis.source.takeIf { it.evidence != SignalEvidenceType.UNKNOWN }
-        ?.value?.takeIf { it.isNotBlank() }
-    val effectiveProcessing = fourAxis.processing.takeIf { it.evidence == SignalEvidenceType.OBSERVED }
-        ?.value?.takeIf { it.isNotBlank() }
+    // Optional source summary only: declared file metadata, never a fake stage endpoint.
+    val sourceSummary = SignalSourcePresentation.describe(
+        if (destination == SignalDestination.REMOTE_HOST) null else safeObservation.sourceFormat,
+        currentTrack,
+    )
+    val transformationIds = setOf(
+        "main:replaygain", "main:peq", "main:crossfeed", "main:src",
+        "main:quantization", "main:post-dsp-pcm",
+    )
+    val effectiveProcessing = graph.nodes
+        .filter { it.stableId in transformationIds &&
+            it.evidenceType == SignalEvidenceType.OBSERVED && it.effectiveTransformation }
+        .map { SignalTruthChainPresentation.label(it) }
+        .distinct()
+        .takeIf { it.isNotEmpty() }
+        ?.joinToString(" + ")
+    // Only include a transformation summary when an effective receipt exists.
     val headerSummary = listOfNotNull(sourceSummary, effectiveProcessing).joinToString(" → ")
-    // Technical explanations are progressive disclosure, not obstacles to changing a setting.
+    val modeManager = PlayerDependencies.audioModeManager
+    val currentMode by (modeManager?.currentMode?.collectAsStateWithLifecycle() ?: remember {
+        mutableStateOf(org.michimusic.core.models.AudioProcessingMode.DSP)
+    })
+    var showModeControls by remember { mutableStateOf(false) }
+    // Technical explanations and settings are progressive disclosure, closed initially.
     var showTechnicalDetails by remember(graph.ownerKey) { mutableStateOf(false) }
-    // Only one stage can be expanded. A new track/epoch drops old expansion.
+    var showSettings by remember(graph.ownerKey) { mutableStateOf(false) }
+    // Only one stage/setting can be expanded. A new track/epoch drops old expansion.
     var expandedStageId by remember(graph.ownerKey) { mutableStateOf<String?>(null) }
     LaunchedEffect(graph.nodes.map { it.stableId }, graph.controls.map { it.stableId }) {
         if (expandedStageId != null && (graph.nodes + graph.controls).none { it.stableId == expandedStageId }) {
@@ -394,7 +424,7 @@ fun SignalTruthMobileSheet(
                 modifier = Modifier.fillMaxWidth()
                     .padding(start = 18.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Signal Truth", color = PureWhite,
@@ -416,12 +446,35 @@ fun SignalTruthMobileSheet(
                             modifier = Modifier.testTag("signal_truth_header_summary"))
                     }
                 }
+                if (destination == SignalDestination.LOCAL) {
+                    TextButton(
+                        onClick = { showModeControls = !showModeControls },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .testTag("signal_truth_mode_toggle"),
+                    ) {
+                        Text(
+                            text = audioModeShortLabel(currentMode),
+                            color = MichiAuroraCyan,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                        )
+                    }
+                }
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier.size(48.dp).testTag("signal_truth_close"),
                 ) {
                     Icon(Icons.Filled.Close, contentDescription = "Cerrar Signal Truth",
                         tint = PureWhite)
+                }
+            }
+            if (showModeControls && destination == SignalDestination.LOCAL) {
+                Column(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .testTag("signal_truth_mode_panel"),
+                ) {
+                    SignalTruthAudioModeControls()
                 }
             }
             // Aero material hairline: a local cyan seam separates the fixed header from
@@ -441,18 +494,13 @@ fun SignalTruthMobileSheet(
             SignalGraphList(graph, expandedStageId, onExpand = { stageId ->
                 expandedStageId = if (expandedStageId == stageId) null else stageId
             }, onOpenEqualizer = onOpenEqualizer, onOpenOutputRoutes = onOpenOutputRoutes,
+                showSettings = showSettings,
+                onToggleSettings = { showSettings = !showSettings },
                 showTechnicalDetails = showTechnicalDetails,
                 onToggleTechnicalDetails = { showTechnicalDetails = !showTechnicalDetails },
                 usbManager = usbManager, routeStatus = routeStatus,
-                destination = destination, modifier = Modifier.fillMaxWidth(),
-                routeOverview = {
-                    SignalTruthRouteOverview(
-                        destination = destination,
-                        currentTrack = currentTrack,
-                        routeEvidence = routeEvidence,
-                        onOpenOutputRoutes = onOpenOutputRoutes,
-                    )
-                },
+                destination = destination, playbackActive = playbackActive,
+                modifier = Modifier.fillMaxWidth(),
                 fourAxis = fourAxis,
                 localDspStagePanel = if (destination == SignalDestination.LOCAL) {
                     { SignalTruthDspStagePanel(queueEntryId, currentTrack?.id, currentTrack?.sourceId,
@@ -483,127 +531,112 @@ fun SignalTruthMobileSheet(
     }
 }
 
-/** Explain the destination without promoting requested/remembered routes to verified audio. */
+/** A compact disclosure row used for settings and technical diagnostics. */
 @Composable
-private fun SignalTruthRouteOverview(
-    destination: SignalDestination,
-    currentTrack: Track?,
-    routeEvidence: AudioRouteEvidence?,
-    onOpenOutputRoutes: () -> Unit,
+private fun SignalTruthDisclosureRow(
+    title: String,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    testTag: String,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
 ) {
-    val local = destination == SignalDestination.LOCAL
-    val observed = local && routeEvidence?.hasCurrentEvidence == true
-    val headline = when (destination) {
-        // A detected/requested label is never promoted to an observed route.
-        SignalDestination.LOCAL -> if (observed) {
-            routeEvidence?.deviceLabel?.takeIf { it.isNotBlank() }
-                ?: "Salida Android sin identificar"
-        } else "Salida Android sin identificar"
-        SignalDestination.MICHI_STREAM -> "Receptor Michi Stream"
-        SignalDestination.REMOTE_HOST -> "Host remoto"
-    }
-    val certainty = when (destination) {
-        SignalDestination.LOCAL -> if (observed)
-            "Ruta observada; el formato físico del DAC sigue sin verificar."
-        else "Pendiente de confirmar; la salida física no está verificada."
-        SignalDestination.MICHI_STREAM -> "El envío RTP local no confirma lo que suena en el receptor."
-        SignalDestination.REMOTE_HOST -> "Los efectos y el dispositivo del host no se miden aquí."
-    }
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = AeroGraphite.copy(alpha = 0.62f),
-        border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.13f)),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-            .testTag("signal_truth_route_overview"),
-    ) {
+    val textColor = if (enabled) PureWhite else OnSurfaceVariant
+    Column(modifier = modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .then(if (enabled) Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(color = MichiAuroraCyan.copy(alpha = 0.20f)),
+                    role = Role.Button,
+                    onClick = onClick,
+                ) else Modifier)
+                .testTag(testTag)
+                .padding(horizontal = 6.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Box(
-                    modifier = Modifier.size(28.dp).background(
-                        TertiaryCyan.copy(alpha = 0.14f), CircleShape,
-                    ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = null,
-                        tint = TertiaryCyan,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        currentTrack?.title?.takeIf { it.isNotBlank() } ?: "Pista actual",
-                        color = OnSurfaceVariant,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        headline,
-                        color = PureWhite,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        certainty,
-                        color = OnSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-            if (local) {
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                    TextButton(
-                        onClick = onOpenOutputRoutes,
-                        modifier = Modifier.heightIn(min = 48.dp)
-                            .testTag("signal_truth_change_output"),
-                    ) {
-                        Text("Cambiar salida")
-                    }
-                }
+                Text(title, color = textColor,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium))
+                Text(if (expanded) "▴" else "▾", color = OnSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge)
             }
         }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(AeroHairline))
     }
 }
 
-/** One local processing-mode editor, without duplicating the controls already
- * embedded in the actual DSP and routing stages. */
-@Composable
-private fun SignalTruthQuickSettings(destination: SignalDestination, ownerKey: String) {
-    if (destination != SignalDestination.LOCAL) return
-    var showMode by remember(destination, ownerKey) { mutableStateOf(false) }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Modo de audio", style = MaterialTheme.typography.titleSmall,
-                    color = PureWhite, fontWeight = FontWeight.Medium)
-                Text("Ajuste del motor local; no verifica el DAC físico.",
-                    style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
-            }
-            OutlinedButton(
-                onClick = { showMode = !showMode },
-                modifier = Modifier.heightIn(min = 48.dp).testTag("signal_truth_mode_toggle"),
-            ) { Text(if (showMode) "Ocultar modo" else "Cambiar modo") }
-        }
-        if (showMode) SignalTruthAudioModeControls()
+private fun audioModeShortLabel(mode: org.michimusic.core.models.AudioProcessingMode): String = when (mode) {
+    org.michimusic.core.models.AudioProcessingMode.AUTO -> "AUTO ▾"
+    org.michimusic.core.models.AudioProcessingMode.TRANSPARENT -> "TRANSPARENT ▾"
+    org.michimusic.core.models.AudioProcessingMode.DSP -> "DSP ▾"
+}
+
+private fun signalFlowToneColor(tone: SignalFlowTone, highContrast: Boolean): Color = when {
+    highContrast -> PureWhite
+    else -> when (tone) {
+        SignalFlowTone.NEUTRAL -> OnSurfaceVariant
+        SignalFlowTone.PRESERVATION -> MichiAuroraLavender
+        SignalFlowTone.DSP -> MichiAuroraCyan
+        SignalFlowTone.LOSSY -> Color(0xFFE2B579)
+        SignalFlowTone.ALERT -> Color(0xFFE88A9C)
     }
+}
+
+@Composable
+private fun rememberSystemAnimationsEnabled(): Boolean {
+    val context = LocalContext.current
+    var enabled by remember {
+        mutableStateOf(systemAnimationsEnabledNow(context))
+    }
+    DisposableEffect(context) {
+        val observer = object : android.database.ContentObserver(
+            android.os.Handler(android.os.Looper.getMainLooper()),
+        ) {
+            override fun onChange(selfChange: Boolean) {
+                enabled = systemAnimationsEnabledNow(context)
+            }
+        }
+        val registered = runCatching {
+            context.contentResolver.registerContentObserver(
+                android.provider.Settings.Global.getUriFor(
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                ),
+                false,
+                observer,
+            )
+            true
+        }.getOrDefault(false)
+        onDispose {
+            if (registered) runCatching {
+                context.contentResolver.unregisterContentObserver(observer)
+            }
+        }
+    }
+    return enabled
+}
+
+private fun systemAnimationsEnabledNow(context: android.content.Context): Boolean {
+    val scaleEnabled = runCatching {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) != 0f
+    }.getOrDefault(true)
+    val animatorsEnabled = runCatching {
+        android.animation.ValueAnimator.areAnimatorsEnabled()
+    }.getOrDefault(true)
+    return scaleEnabled && animatorsEnabled
 }
 
 /** A stable, scrollable signal chain. The rail is drawn only between successive
- * stages of the same *real* edge, never between unrelated output branches. */
+ * stages of the same real edge, never between unrelated output branches. */
 @Composable
 private fun SignalGraphList(
     graph: SignalGraphUi,
@@ -611,13 +644,15 @@ private fun SignalGraphList(
     onExpand: (String) -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenOutputRoutes: () -> Unit,
+    showSettings: Boolean,
+    onToggleSettings: () -> Unit,
     showTechnicalDetails: Boolean,
     onToggleTechnicalDetails: () -> Unit,
     usbManager: UsbDacManager?,
     routeStatus: AudioRouteStatus,
     destination: SignalDestination,
+    playbackActive: Boolean,
     modifier: Modifier = Modifier,
-    routeOverview: @Composable () -> Unit,
     fourAxis: org.michimusic.mobile.playback.SignalTruthFourAxisSummary,
     captureDiagnostic: (() -> String?)?,
     localDspStagePanel: (@Composable () -> Unit)?,
@@ -633,20 +668,14 @@ private fun SignalGraphList(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val nodeEvidence = remember(graph.nodes) { graph.nodes.associate { it.stableId to it.evidenceType } }
-    val activeEdges = remember(graph.edges, nodeEvidence) {
-        graph.edges.filter { edge ->
-            nodeEvidence[edge.fromId] != null && nodeEvidence[edge.fromId] != SignalEvidenceType.UNKNOWN &&
-                nodeEvidence[edge.toId] == SignalEvidenceType.OBSERVED
-        }
+    val activeEdges = remember(graph, playbackActive) {
+        SignalTruthFlowModel.eligibleEdges(graph, playbackActive)
     }
-    val systemAnimationsEnabled = remember {
-        runCatching { android.animation.ValueAnimator.areAnimatorsEnabled() }.getOrDefault(true)
-    }
+    val systemAnimationsEnabled = rememberSystemAnimationsEnabled()
     val motionAllowed = !prefs.reducedMotion && !prefs.highContrast && systemAnimationsEnabled &&
         resumed && activeEdges.isNotEmpty()
     var phaseDp by remember(graph.ownerKey) { mutableFloatStateOf(0f) }
-    LaunchedEffect(motionAllowed, graph.ownerKey, graph.nodes.map { it.stableId }, graph.edges) {
+    LaunchedEffect(motionAllowed, graph.ownerKey) {
         if (!motionAllowed) {
             phaseDp = 0f
             return@LaunchedEffect
@@ -673,7 +702,8 @@ private fun SignalGraphList(
     val anchorSnapshot = anchors.toMap()
     val railEdges = remember(graph.edges, anchorSnapshot, density) {
         val sampleSpacing = 5f * density
-        graph.edges.mapNotNull { edge ->
+        val edgeLengths = mutableMapOf<Pair<String, String>, Float>()
+        val raw = graph.edges.mapNotNull { edge ->
             val from = anchorSnapshot[edge.fromId] ?: return@mapNotNull null
             val to = anchorSnapshot[edge.toId] ?: return@mapNotNull null
             if (from == to) return@mapNotNull null
@@ -686,12 +716,31 @@ private fun SignalGraphList(
             val points = List(count) { index ->
                 measure.getPosition(length * index / (count - 1))
             }
-            SignalRailGeometry(edge.fromId, edge.toId, path, points, length)
+            val key = edge.fromId to edge.toId
+            edgeLengths[key] = length
+            Triple(edge, path, points) to length
+        }
+        val roots = graph.nodes.map { it.stableId }.filter { id ->
+            graph.edges.none { it.toId == id }
+        }
+        val startDistances = SignalTruthFlowModel.cumulativeStartDistances(
+            graph.edges, edgeLengths, roots,
+        )
+        raw.map { (payload, length) ->
+            val (edge, path, points) = payload
+            val key = edge.fromId to edge.toId
+            SignalRailGeometry(
+                fromId = edge.fromId,
+                toId = edge.toId,
+                path = path,
+                points = points,
+                length = length,
+                startDistancePx = startDistances[key] ?: 0f,
+            )
         }
     }
-    val activeEdgeKeys = remember(activeEdges) {
-        activeEdges.map { it.fromId to it.toId }.toSet()
-    }
+    val activeEdgeKeys = remember(activeEdges) { activeEdges }
+    val nodesById = remember(graph.nodes) { graph.nodes.associateBy { it.stableId } }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -700,20 +749,6 @@ private fun SignalGraphList(
             .testTag("signal_truth_chain"),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        routeOverview()
-        Column(modifier = Modifier.padding(top = 8.dp, bottom = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Ruta de la señal", color = PureWhite,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold)
-            Text("De la canción a la salida. Toca una etapa configurable para ajustar.",
-                color = OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        }
-        if (destination == SignalDestination.LOCAL) {
-            Column(modifier = Modifier.padding(bottom = 8.dp)) {
-                SignalTruthQuickSettings(destination, graph.ownerKey)
-            }
-        }
         Box(
             modifier = Modifier.fillMaxWidth()
                 .onGloballyPositioned { coordinates -> rootOrigin = coordinates.positionInRoot() },
@@ -722,66 +757,74 @@ private fun SignalGraphList(
                 modifier = Modifier.matchParentSize().testTag("signal_truth_rail"),
             ) {
                 val lineColor = if (prefs.highContrast) PureWhite.copy(alpha = 0.62f) else AeroHairline
-                val activeLineColor = if (prefs.highContrast) PureWhite.copy(alpha = 0.84f)
-                    else MichiAuroraCyan.copy(alpha = 0.42f)
-                railEdges.forEach { geometry ->
-                    val active = geometry.key in activeEdgeKeys
-                    if (active) {
+                if (railEdges.isNotEmpty()) {
+                    railEdges.forEach { geometry ->
+                        val active = geometry.key in activeEdgeKeys
+                        val tone = nodesById[geometry.toId]?.let(SignalTruthFlowModel::tone)
+                            ?: SignalFlowTone.NEUTRAL
+                        val toneColor = signalFlowToneColor(tone, prefs.highContrast)
+                        if (active) {
+                            drawPath(
+                                geometry.path,
+                                color = toneColor.copy(alpha = if (prefs.highContrast) 0.12f else 0.10f),
+                                style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                        }
                         drawPath(
                             geometry.path,
-                            color = MichiAuroraCyan.copy(alpha = if (prefs.highContrast) 0.12f else 0.08f),
-                            style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round),
+                            color = when {
+                                prefs.highContrast && active -> PureWhite.copy(alpha = 0.84f)
+                                active -> toneColor.copy(alpha = 0.48f)
+                                else -> lineColor
+                            },
+                            style = Stroke(
+                                width = if (active) 2.2.dp.toPx() else 2.dp.toPx(),
+                                cap = StrokeCap.Round,
+                            ),
                         )
                     }
-                    drawPath(
-                        geometry.path,
-                        color = if (active) activeLineColor else lineColor,
-                        style = Stroke(
-                            width = if (active) 2.2.dp.toPx() else 2.dp.toPx(),
-                            cap = StrokeCap.Round,
-                        ),
-                    )
-                }
-                if (motionAllowed) {
-                    val phasePx = phaseDp * density
-                    val patternPx = 132.dp.toPx()
-                    val lobePx = patternPx * 0.30f
-                    val haloWidth = 5.5.dp.toPx()
-                    val coreBase = 1.5.dp.toPx()
-                    val coreRange = 1.1.dp.toPx()
-                    railEdges.forEach { geometry ->
-                        if (geometry.key !in activeEdgeKeys) return@forEach
-                        val points = geometry.points
-                        var previous: Offset? = null
-                        var previousIntensity = 0f
-                        points.forEachIndexed { index, point ->
-                            val distance = if (points.size > 1) {
-                                geometry.length * index / (points.size - 1)
-                            } else 0f
-                            val raw = ((distance - phasePx) % patternPx + patternPx) % patternPx
-                            val delta = kotlin.math.min(raw, patternPx - raw)
-                            val tail = (1f - delta / lobePx).coerceIn(0f, 1f)
-                            val intensity = tail * tail
-                            val prev = previous
-                            if (prev != null && (intensity > 0.015f || previousIntensity > 0.015f)) {
-                                val alpha = maxOf(intensity, previousIntensity)
-                                drawLine(
-                                    color = MichiAuroraCyan.copy(alpha = alpha * 0.18f),
-                                    start = prev,
-                                    end = point,
-                                    strokeWidth = haloWidth * (0.55f + 0.45f * alpha),
-                                    cap = StrokeCap.Round,
+                    if (motionAllowed) {
+                        val phasePx = phaseDp * density
+                        val patternPx = 132.dp.toPx()
+                        val haloWidth = 5.5.dp.toPx()
+                        val coreBase = 1.5.dp.toPx()
+                        val coreRange = 1.1.dp.toPx()
+                        railEdges.forEach { geometry ->
+                            if (geometry.key !in activeEdgeKeys) return@forEach
+                            val tone = nodesById[geometry.toId]?.let(SignalTruthFlowModel::tone)
+                                ?: SignalFlowTone.NEUTRAL
+                            val toneColor = signalFlowToneColor(tone, prefs.highContrast)
+                            val points = geometry.points
+                            var previous: Offset? = null
+                            var previousIntensity = 0f
+                            points.forEachIndexed { index, point ->
+                                val localDistance = if (points.size > 1) {
+                                    geometry.length * index / (points.size - 1)
+                                } else 0f
+                                val intensity = SignalTruthFlowModel.pulseIntensity(
+                                    geometry.startDistancePx, localDistance, phasePx, patternPx,
                                 )
-                                drawLine(
-                                    color = MichiAuroraCyan.copy(alpha = alpha * 0.88f),
-                                    start = prev,
-                                    end = point,
-                                    strokeWidth = coreBase + coreRange * alpha,
-                                    cap = StrokeCap.Round,
-                                )
+                                val prev = previous
+                                if (prev != null && (intensity > 0.015f || previousIntensity > 0.015f)) {
+                                    val alpha = maxOf(intensity, previousIntensity)
+                                    drawLine(
+                                        color = toneColor.copy(alpha = alpha * 0.18f),
+                                        start = prev,
+                                        end = point,
+                                        strokeWidth = haloWidth * (0.55f + 0.45f * alpha),
+                                        cap = StrokeCap.Round,
+                                    )
+                                    drawLine(
+                                        color = toneColor.copy(alpha = alpha * 0.88f),
+                                        start = prev,
+                                        end = point,
+                                        strokeWidth = coreBase + coreRange * alpha,
+                                        cap = StrokeCap.Round,
+                                    )
+                                }
+                                previous = point
+                                previousIntensity = intensity
                             }
-                            previous = point
-                            previousIntensity = intensity
                         }
                     }
                 }
@@ -807,6 +850,8 @@ private fun SignalGraphList(
                                 showTechnicalDetails = showTechnicalDetails,
                                 usbManager = usbManager,
                                 routeStatus = routeStatus,
+                                destinationAction = destination == SignalDestination.LOCAL &&
+                                    stage.stableId == "main:route",
                                 nodeModifier = Modifier.onGloballyPositioned { coordinates ->
                                     val center = coordinates.positionInRoot() +
                                         Offset(coordinates.size.width / 2f, coordinates.size.height / 2f) -
@@ -822,56 +867,70 @@ private fun SignalGraphList(
                         }
                     }
                 }
-                if (graph.controls.isNotEmpty()) {
-                    Column(modifier = Modifier.padding(top = 16.dp, bottom = 4.dp)) {
-                        Text("Ajustes disponibles", style = MaterialTheme.typography.titleMedium,
-                            color = PureWhite)
-                        Text("No forman parte del procesamiento activo.",
-                            style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
-                    }
-                    graph.controls.forEach { stage ->
-                        key(stage.stableId) {
-                            SignalGraphStage(
-                                stage = stage,
-                                expanded = expandedStageId == stage.stableId,
-                                onExpand = { onExpand(stage.stableId) },
-                                onOpenEqualizer = onOpenEqualizer,
-                                onOpenOutputRoutes = onOpenOutputRoutes,
-                                showTechnicalDetails = showTechnicalDetails,
-                                usbManager = usbManager,
-                                routeStatus = routeStatus,
-                            )
+                if (graph.controls.isNotEmpty() || destination == SignalDestination.LOCAL) {
+                    Column(modifier = Modifier.padding(top = 10.dp)) {
+                        SignalTruthDisclosureRow(
+                            title = "Ajustes de audio",
+                            expanded = showSettings,
+                            onClick = onToggleSettings,
+                            testTag = "signal_truth_settings_toggle",
+                            enabled = true,
+                        )
+                        if (showSettings) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                if (graph.controls.isEmpty()) {
+                                    Text("No hay ajustes de audio disponibles para esta ruta.",
+                                        style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+                                } else {
+                                    graph.controls.forEach { stage ->
+                                        key(stage.stableId) {
+                                            SignalSettingRow(
+                                                stage = stage,
+                                                expanded = expandedStageId == stage.stableId,
+                                                onExpand = { onExpand(stage.stableId) },
+                                                onOpenEqualizer = onOpenEqualizer,
+                                                onOpenOutputRoutes = onOpenOutputRoutes,
+                                                usbManager = usbManager,
+                                                routeStatus = routeStatus,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
-        Column(modifier = Modifier.padding(top = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedButton(onClick = onToggleTechnicalDetails,
-                modifier = Modifier.heightIn(min = 48.dp)
-                    .testTag("signal_truth_technical_toggle")) {
-                Text(if (showTechnicalDetails) "Ocultar explicaciones técnicas"
-                    else "¿Qué significan estos datos?")
-            }
-            if (showTechnicalDetails) {
-                // Technical four-axis explanation is a disclosure inside the one
-                // KILLCRITIC inspector, not a second route summary/visual path.
-                SignalTruthFourAxisPanel(fourAxis)
-            }
-            if (showTechnicalDetails && destination == SignalDestination.LOCAL) {
-                // Wave 2 probe is read-only and local; do not attribute Android
-                // USB/Bluetooth metadata to Michi Stream or a remote controller.
-                Wave2SignalTruthBackendSection(isLocal = true,
-                    modifier = Modifier.padding(top = 8.dp))
-                localDspStagePanel?.invoke()
-                captureDiagnostic?.let { SignalTruthDiagnosticsExportControls(it) }
-            }
-            if (showTechnicalDetails) {
-                Text("Observado: dato del motor local. Configurado: ajuste solicitado. " +
-                    "Declarado: información del archivo. Sin verificar: no hay evidencia suficiente. " +
-                    "Ninguno certifica por sí solo el reloj físico del DAC ni la reproducción remota.",
-                    color = OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                SignalTruthDisclosureRow(
+                    title = "Detalles técnicos",
+                    expanded = showTechnicalDetails,
+                    onClick = onToggleTechnicalDetails,
+                    testTag = "signal_truth_technical_toggle",
+                )
+                if (showTechnicalDetails) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        // Technical four-axis explanation is a disclosure inside the one
+                        // inspector, not a second route summary/visual path.
+                        SignalTruthFourAxisPanel(fourAxis)
+                        if (destination == SignalDestination.LOCAL) {
+                            // Wave 2 probe is read-only and local; do not attribute Android
+                            // USB/Bluetooth metadata to Michi Stream or a remote controller.
+                            Wave2SignalTruthBackendSection(isLocal = true,
+                                modifier = Modifier.padding(top = 8.dp))
+                            localDspStagePanel?.invoke()
+                            captureDiagnostic?.let { SignalTruthDiagnosticsExportControls(it) }
+                        }
+                        Text("Observado: dato del motor local. Configurado: ajuste solicitado. " +
+                            "Declarado: información del archivo. Sin verificar: no hay evidencia suficiente. " +
+                            "Ninguno certifica por sí solo el reloj físico del DAC ni la reproducción remota.",
+                            color = OnSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
         }
     }
@@ -909,7 +968,7 @@ private fun signalEvidenceWord(evidenceType: SignalEvidenceType): String = when 
 
 private fun signalEvidenceTint(evidenceType: SignalEvidenceType): Color = when (evidenceType) {
     SignalEvidenceType.OBSERVED -> MichiAuroraCyan
-    SignalEvidenceType.DECLARED -> OnSurfaceVariant
+    SignalEvidenceType.DECLARED -> MichiAuroraLavender
     SignalEvidenceType.CONFIGURED -> SecondaryPurple
     SignalEvidenceType.UNKNOWN -> Color(0xFFE8BB75)
 }
@@ -927,19 +986,25 @@ private fun SignalGraphStage(
     showTechnicalDetails: Boolean,
     usbManager: UsbDacManager?,
     routeStatus: AudioRouteStatus,
+    destinationAction: Boolean = false,
     nodeModifier: Modifier = Modifier,
 ) {
     val prefs = LocalVisualPreferences.current
-    val tint = signalEvidenceTint(stage.evidenceType)
+    val passThrough = stage.evidenceType == SignalEvidenceType.OBSERVED && !stage.effectiveTransformation
+    val tint = if (passThrough) MichiAuroraLavender else signalEvidenceTint(stage.evidenceType)
     val stateWord = signalEvidenceWord(stage.evidenceType)
     val actionLabel = SignalTruthChainPresentation.actionLabel(stage.action)
-    val actionable = stage.action != SignalStageAction.NONE
+    val actionable = stage.action != SignalStageAction.NONE || destinationAction
     val title = SignalTruthChainPresentation.label(stage)
     val summary = SignalTruthChainPresentation.summary(stage)
-    val titleColor = if (actionable && !prefs.highContrast) MichiAuroraCyan else PureWhite
+    val titleColor = if (actionable && !passThrough && !prefs.highContrast) MichiAuroraCyan else PureWhite
     val detailColor = if (prefs.highContrast) PureWhite.copy(alpha = 0.92f) else TextSecondary
     fun onClick() {
-        if (stage.action == SignalStageAction.OPEN_EQ) onOpenEqualizer() else onExpand()
+        when {
+            destinationAction -> onOpenOutputRoutes()
+            stage.action == SignalStageAction.OPEN_EQ -> onOpenEqualizer()
+            else -> onExpand()
+        }
     }
     Row(
         modifier = Modifier.fillMaxWidth().testTag("signal_stage_${stage.stableId}"),
@@ -976,37 +1041,42 @@ private fun SignalGraphStage(
                 (actionLabel?.let { ". $it" } ?: "")
             Column(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .then(
-                        if (actionable) Modifier.clickable(role = Role.Button, onClick = ::onClick)
-                        else Modifier,
+                        if (actionable) Modifier.clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = ripple(color = MichiAuroraCyan.copy(alpha = 0.18f)),
+                            role = Role.Button,
+                            onClick = ::onClick,
+                        ) else Modifier,
                     )
                     .semantics {
                         contentDescription = if (expanded) "$semanticsText. Oculta ajustes"
                         else semanticsText
                     }
-                    .testTag("signal_action_${stage.stableId}")
+                    .testTag(
+                        if (destinationAction) "signal_truth_change_output"
+                        else "signal_action_${stage.stableId}",
+                    )
                     .padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(title, color = titleColor,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = if (actionable) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
-                        modifier = Modifier.weight(1f).padding(end = 8.dp))
-                    Text(stateWord, color = tint,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.Medium,
-                        ))
-                }
+                Text(title, color = titleColor,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = if (actionable) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    modifier = Modifier.fillMaxWidth())
                 Text(summary, color = detailColor,
                     style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp))
+                if (stage.stableId.endsWith(":route") &&
+                    stage.evidenceType == SignalEvidenceType.UNKNOWN) {
+                    stage.note?.takeIf { it.isNotBlank() }?.let { note ->
+                        Text(note, color = OnSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                }
             }
-            if (expanded) {
+            if (expanded && !destinationAction) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(start = 0.dp, bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1026,6 +1096,62 @@ private fun SignalGraphStage(
                             usbManager, routeStatus)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Settings are preferences/controls, never circular nodes or signal-path edges. */
+@Composable
+private fun SignalSettingRow(
+    stage: SignalStageUi,
+    expanded: Boolean,
+    onExpand: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onOpenOutputRoutes: () -> Unit,
+    usbManager: UsbDacManager?,
+    routeStatus: AudioRouteStatus,
+) {
+    val prefs = LocalVisualPreferences.current
+    val actionable = stage.action != SignalStageAction.NONE
+    val title = SignalTruthChainPresentation.label(stage)
+    val stateWord = signalEvidenceWord(stage.evidenceType)
+    fun onClick() {
+        if (stage.action == SignalStageAction.OPEN_EQ) onOpenEqualizer() else onExpand()
+    }
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .then(if (prefs.reducedMotion) Modifier else Modifier.animateContentSize()),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .then(if (actionable) Modifier.clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = ripple(color = MichiAuroraCyan.copy(alpha = 0.18f)),
+                    role = Role.Button,
+                    onClick = ::onClick,
+                ) else Modifier)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "$title. ${stage.summary}. $stateWord" +
+                        (SignalTruthChainPresentation.actionLabel(stage.action)?.let { ". $it" } ?: "")
+                }
+                .testTag("signal_action_${stage.stableId}")
+                .padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(title, color = if (actionable && !prefs.highContrast) MichiAuroraCyan else PureWhite,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium))
+            Text(stage.summary, color = if (prefs.highContrast) PureWhite.copy(alpha = 0.92f) else TextSecondary,
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp))
+        }
+        if (expanded && stage.action != SignalStageAction.NONE && stage.action != SignalStageAction.OPEN_EQ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                SignalStageEditor(stage.action, onOpenEqualizer, onOpenOutputRoutes,
+                    usbManager, routeStatus)
             }
         }
     }

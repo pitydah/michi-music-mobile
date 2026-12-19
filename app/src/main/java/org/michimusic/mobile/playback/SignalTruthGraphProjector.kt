@@ -33,6 +33,8 @@ internal data class SignalStageUi(
     val freshnessMs: Long,
     val note: String? = null,
     val action: SignalStageAction = SignalStageAction.NONE,
+    /** True only when an observed receipt proves an effective transformation. */
+    val effectiveTransformation: Boolean = evidenceType == SignalEvidenceType.OBSERVED,
 )
 internal data class SignalEdgeUi(val fromId: String, val toId: String, val branchId: String)
 internal data class SignalGraphUi(
@@ -81,16 +83,27 @@ internal object SignalTruthGraphProjector {
                 action = action,
             )
         }
+        fun configuredControl(id: String, label: String, summary: String,
+            action: SignalStageAction = SignalStageAction.NONE) {
+            controls += SignalStageUi(
+                stableId = "settings:$id", branchId = "settings", label = label,
+                summary = summary, evidenceType = SignalEvidenceType.CONFIGURED,
+                origin = "local_phone", freshnessMs = 0L,
+                note = "Efecto de sesión Android configurado; su aplicación PCM no está medida",
+                action = action,
+            )
+        }
         fun legacy(layer: SignalLayer): SignalProvenanceItem? = provenance.firstOrNull { it.layer == layer }
         fun add(
             id: String, branch: String, label: String, summary: String,
             evidence: SignalEvidenceType, origin: String, freshness: Long = 0,
             note: String? = null, action: SignalStageAction = SignalStageAction.NONE,
             after: String? = nodes.lastOrNull()?.stableId,
+            effective: Boolean = evidence == SignalEvidenceType.OBSERVED,
         ): String {
             val key = "$branch:$id"
             require(nodes.none { it.stableId == key }) { "Duplicate Signal Truth stage: $key" }
-            nodes += SignalStageUi(key, branch, label, summary, evidence, origin, freshness, note, action)
+            nodes += SignalStageUi(key, branch, label, summary, evidence, origin, freshness, note, action, effective)
             if (after != null) edges += SignalEdgeUi(after, key, branch)
             return key
         }
@@ -150,22 +163,37 @@ internal object SignalTruthGraphProjector {
             val gain = dsp.replayGainAppliedDb.takeIf { it.isFinite() }
             val pcmObserved = dsp.replayGainPcmObserved && dsp.replayGainFramesProcessed > 0L
             val settled = pcmObserved && dsp.replayGainRampPendingFrames == 0
+            val gainChangesSignal = gain != null &&
+                (abs(gain) > 0.001f || dsp.replayGainRampPendingFrames > 0)
+            val rowTransforms = replayGainRow?.transforms
+            val transforms = rowTransforms ?: gainChangesSignal
             val gainLabel = if (gain == null) "Ganancia no verificada" else
                 String.format(Locale.US, "%+.1f dB", gain)
-            val summary = replayGainRow?.detail ?: when {
-                settled -> "$gainLabel · PCM procesado"
+            val summary = when {
+                replayGainRow != null && !transforms ->
+                    if (replayGainRow.detail.startsWith("Bypass", ignoreCase = true)) "Bypass PCM observado"
+                    else "Paso PCM · ganancia 1× (sin cambio)"
+                replayGainRow != null -> replayGainRow.detail
+                settled && transforms -> "$gainLabel · PCM procesado"
+                settled -> "Paso PCM · ganancia unitaria (sin cambio)"
                 pcmObserved -> "$gainLabel · transición PCM en curso"
                 else -> "$gainLabel · configurado; sin recibo PCM"
             }
             val observed = replayGainRow?.state == SignalTruthDspStageProjection.State.OBSERVED ||
                 (replayGainRow == null && settled)
+            val passThrough = observed && !transforms
+            val note = (if (passThrough)
+                "El paso PCM se observó, pero la ganancia neta es unitaria: no es una transformación ni certifica AudioTrack, RTP o DAC" +
+                    (replayGainRow?.detail?.let { " · $it" } ?: "")
+            else if (observed) "Recibo causal del procesador PCM local; no confirma AudioTrack, RTP ni DAC físico"
+            else "El modo guardado no certifica muestras procesadas de esta revisión") +
+                " " + SignalTruthDiagnosticPolicy.upstreamClipSummary(dsp)
             add("replaygain", "main", "ReplayGain", summary,
                 if (observed) SignalEvidenceType.OBSERVED else SignalEvidenceType.CONFIGURED, origin,
-                note = (if (observed) "Recibo causal del procesador PCM local; no confirma AudioTrack, RTP ni DAC físico"
-                    else "El modo guardado no certifica muestras procesadas de esta revisión") +
-                    " " + SignalTruthDiagnosticPolicy.upstreamClipSummary(dsp),
+                note = note,
                 action = if (destination == SignalDestination.LOCAL)
-                    SignalStageAction.REPLAY_GAIN else SignalStageAction.NONE)
+                    SignalStageAction.REPLAY_GAIN else SignalStageAction.NONE,
+                effective = observed && transforms)
         } else if (destination == SignalDestination.LOCAL) {
             inactiveControl("replaygain", "ReplayGain", "Desactivado · ajuste disponible",
                 SignalStageAction.REPLAY_GAIN)
@@ -284,19 +312,20 @@ internal object SignalTruthGraphProjector {
         }
         addLegacy(SignalLayer.ANDROID_OUTPUT, "main", "audio-track", "AudioTrack Android",
             extraNote = SignalTruthDiagnosticPolicy.conversionSummary(observation))
-        if (dsp.isEqActive) add("eq", "main", "Ecualizador de sesión Android",
-            "EQ configurado", SignalEvidenceType.CONFIGURED, origin,
-            note = processor?.confidenceNote, action = SignalStageAction.OPEN_EQ)
-        if (!dsp.isEqActive) inactiveControl("eq", "Ecualizador",
+        if (dsp.isEqActive) configuredControl("eq", "Ecualizador de sesión Android",
+            "EQ configurado · efecto PCM no medido", SignalStageAction.OPEN_EQ)
+        else inactiveControl("eq", "Ecualizador",
             "EQ desactivado · ajuste disponible", SignalStageAction.OPEN_EQ)
-        if (dsp.bassBoostActive) add("bass", "main", "Refuerzo de graves",
-            "Efecto de sesión configurado", SignalEvidenceType.CONFIGURED, origin)
-        if (dsp.virtualizerActive) add("virtualizer", "main", "Virtualización",
-            "Efecto de sesión configurado", SignalEvidenceType.CONFIGURED, origin)
+        if (dsp.bassBoostActive) configuredControl("bass", "Refuerzo de graves",
+            "Configurado · efecto PCM no medido")
+        if (dsp.virtualizerActive) configuredControl("virtualizer", "Virtualización",
+            "Configurado · efecto PCM no medido")
         add("route", "main", "Ruta de salida Android",
-            routeDescription ?: "Ruta actual no confirmada",
+            routeDescription?.takeIf { it.isNotBlank() } ?: "Salida Android sin identificar",
             if (routeObserved) SignalEvidenceType.OBSERVED else SignalEvidenceType.UNKNOWN,
-            origin, note = "La ruta observada no confirma el formato físico del DAC",
+            origin,
+            note = if (routeObserved) "Ruta observada; el formato físico del DAC sigue sin verificar."
+                else "Pendiente de confirmar; la salida física no está verificada.",
             action = if (routeObserved && canConfigureUsb) SignalStageAction.USB_MIXER else SignalStageAction.NONE)
         addLegacy(SignalLayer.PHYSICAL_DEVICE, "main", "physical", "Dispositivo físico")
         return SignalGraphUi(ownerKey, destination, nodes, edges, controls)

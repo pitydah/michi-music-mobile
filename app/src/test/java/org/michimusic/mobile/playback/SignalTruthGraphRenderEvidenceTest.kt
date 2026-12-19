@@ -1,6 +1,7 @@
 package org.michimusic.mobile.playback
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.michimusic.core.models.AudioSignalObservation
@@ -60,4 +61,29 @@ class SignalTruthGraphRenderEvidenceTest {
         assertEquals(SignalEvidenceType.UNKNOWN,
             g.nodes.single { it.stableId == "rtp:physical" }.evidenceType)
     }
+
+    @Test fun observedUnitGainIsPassThroughNotProcessingTransformation() {
+        val g = graphWithDsp(DspPipelineStatus(
+            isReplayGainActive = true, replayGainAppliedDb = 0f,
+            replayGainPcmObserved = true, replayGainFramesProcessed = 483_840L,
+        ))
+        val node = g.nodes.single { it.stableId == "main:replaygain" }
+        assertEquals(SignalEvidenceType.OBSERVED, node.evidenceType)
+        assertFalse(node.effectiveTransformation)
+        assertFalse(node.summary.contains("PCM procesado"))
+        val fourAxis = SignalTruthFourAxisProjector.project(
+            AudioSignalObservation(dspStatus = DspPipelineStatus(
+                isReplayGainActive = true, replayGainAppliedDb = 0f,
+                replayGainPcmObserved = true, replayGainFramesProcessed = 483_840L,
+            )), g,
+        )
+        assertFalse(fourAxis.processing.value.contains("PCM procesado"))
+        assertTrue(fourAxis.processing.value.contains("sin transformación"))
+    }
+
+    private fun graphWithDsp(dsp: DspPipelineStatus) = SignalTruthGraphProjector.project(
+        provenance = layers(),
+        observation = AudioSignalObservation(dspStatus = dsp),
+        destination = SignalDestination.LOCAL, ownerKey = "track-1/epoch-1",
+    )
 }

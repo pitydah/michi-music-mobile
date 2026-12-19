@@ -222,3 +222,14 @@ oc10-ui-state	compose-state-and-effects	LOADED	opencode-session:ses_da7c11aa5ffe
 oc10-ui-component	compose-component-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
 oc10-ui-test	compose-ui-testing-patterns	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
 oc10-gradle	gradle-run	LOADED	opencode-log:/tmp/gradle-run/4771ad2a57a0ea7fe6caca19fb481f31
+oc10.4-bootstrap	using-chrisbanes-skills	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10.4-plan	to-plan	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10.4-implement	deliver-spec	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10.4-concurrency	kotlin-concurrency-and-flow	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10.4-api	kotlin-api-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10.4-control-flow	kotlin-control-flow	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10.4-ui-state	compose-state-and-effects	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10.4-ui-component	compose-component-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10.4-ui-animation	compose-animations	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10.4-ui-test	compose-ui-testing-patterns	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10.4-gradle	gradle-run	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7

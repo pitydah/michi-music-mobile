@@ -135,3 +135,8 @@ Base: `f832719456c550e2de6d846525023318461fb654`. El dossier/orden OC-10 se ampl
 | `RTP05/RTP06` / EP12 | `BLOCKED_EXTERNAL_CONTRACT` | Sin cambios de protocolo; sigue requiriendo ACK canónico y dos nodos reales. |
 
 No se declara `100%`, `RELEASE_GO` ni aceptación visual del propietario; este ledger mantiene separados software, Android/AVD, físico y revisión humana.
+
+## Actualización OC-10.4 — P0 parcial (2026-12-19)
+
+- `ST-VIS-RECOVERY` / `MPUI9-01..05`: avance software real en inspector compacto, semántica RG bypass/unitario, máscara y fase acumulada de Neon Flow, captura coherente de Now Playing y tiempo unknown/stale/seek honesto. Evidencia: 202 tests focales Normal/F-Droid, app Normal broad 665 clases/5199 tests, API31 instrumentation 4/4 + host productivo 3/3 + matriz 15 celdas/30 PNG (fixture) + capturas productivas; ver `build/verification/mega-wave-oc10/signal-truth/candidate_api31_60148d2f_work/REPORT.md`.
+- Sigue abierto: clip V-C 10–15 s con pausa/seek/revocación, V-G rendimiento A/B/C, TalkBack físico, aceptación estética del propietario (`ST_VISUAL_OWNER_ACCEPTANCE_PENDING`), 16 KiB físico, DAC/Stream/Tier2, QA05 humano, firma/reproducibilidad release, CI exacto del commit candidato y resto de filas OC-10.4 (MPUI9-06..18, MPX 176, gates).

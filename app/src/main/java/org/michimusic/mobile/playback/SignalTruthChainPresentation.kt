@@ -33,7 +33,10 @@ internal object SignalTruthChainPresentation {
     fun label(stage: SignalStageUi): String = when (stage.stableId.substringAfterLast(':')) {
         "source" -> "Archivo original"
         "decode" -> "Decodificación PCM"
-        "audio-track" -> "Salida Android · AudioTrack"
+        "audio-track" -> "AudioTrack Android"
+        "route" -> if (stage.evidenceType == SignalEvidenceType.OBSERVED &&
+            stage.summary.isNotBlank() && stage.summary != "Ruta actual no confirmada") stage.summary
+            else "Salida de audio"
         "physical" -> "Dispositivo final"
         else -> stage.label
     }
@@ -42,10 +45,12 @@ internal object SignalTruthChainPresentation {
     fun summary(stage: SignalStageUi): String = when {
         stage.evidenceType == SignalEvidenceType.UNKNOWN &&
             stage.stableId.endsWith(":decode") && stage.summary == "No observado" ->
-            "Sin medición PCM de esta pista"
+            "PCM pendiente de observación"
         stage.evidenceType == SignalEvidenceType.UNKNOWN &&
             stage.stableId.endsWith(":physical") && stage.summary == "No verificado" ->
-            "La salida física no está verificada"
+            "Formato físico no medido"
+        stage.stableId.endsWith(":route") && stage.evidenceType == SignalEvidenceType.OBSERVED ->
+            "Ruta observada"
         else -> stage.summary
     }
 

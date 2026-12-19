@@ -76,11 +76,20 @@ internal object SignalTruthFourAxisProjector {
             }
             SignalDestination.REMOTE_HOST -> emptyList()
         }
-        val applied = dspNodes.filter { it.evidenceType == SignalEvidenceType.OBSERVED }
+        val applied = dspNodes.filter {
+            it.evidenceType == SignalEvidenceType.OBSERVED && it.effectiveTransformation
+        }
+        val observedPassThrough = dspNodes.filter {
+            it.evidenceType == SignalEvidenceType.OBSERVED && !it.effectiveTransformation
+        }
         val configured = dspNodes.filter { it.evidenceType == SignalEvidenceType.CONFIGURED }
         val otherSettings = graph.nodes.filter {
             it.stableId in setOf("main:preamp", "main:headroom", "main:eq", "main:bass", "main:virtualizer") &&
                 it.evidenceType == SignalEvidenceType.CONFIGURED
+        } + graph.controls.filter {
+            it.stableId in setOf("settings:eq", "settings:bass", "settings:virtualizer") &&
+                it.evidenceType == SignalEvidenceType.CONFIGURED &&
+                !it.summary.contains("desactivado", ignoreCase = true)
         }
         val processingAxis = when {
             graph.destination == SignalDestination.REMOTE_HOST -> SignalTruthAxis(
@@ -96,6 +105,10 @@ internal object SignalTruthFourAxisProjector {
                 "Procesamiento", "Efectos configurados; PCM no confirmado",
                 SignalEvidenceType.CONFIGURED,
                 "Una preferencia o modo DSP no es un recibo de muestras procesadas.",
+            )
+            observedPassThrough.isNotEmpty() -> SignalTruthAxis(
+                "Procesamiento", "Paso PCM sin transformación efectiva", SignalEvidenceType.OBSERVED,
+                "ReplayGain/preamp en bypass o ganancia unitaria: no es una transformación y no confirma AudioTrack ni DAC.",
             )
             else -> SignalTruthAxis(
                 "Procesamiento", "Sin DSP local acreditado", SignalEvidenceType.UNKNOWN,

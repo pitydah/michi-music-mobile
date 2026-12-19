@@ -2674,7 +2674,8 @@ class PlaybackSessionManager(
                     presentation.isRemoteActive, before.pending,
                     (before.local?.playbackStatus as? org.michimusic.player.PlaybackStatus.Error)?.message)
                 return ui9BuildPlaybackCapture(before.epoch, before.state, presentation,
-                    emptyNotice = emptyNotice, queueIntent = before.queueIntent, coherent = true)
+                    emptyNotice = emptyNotice, queueIntent = before.queueIntent, coherent = true,
+                    seekTarget = ui9SeekTarget(before.epoch, before.state, before.local))
             }
         }
         val snapshot = ui9CaptureOwnerOnce()
@@ -2687,7 +2688,7 @@ class PlaybackSessionManager(
             (snapshot.local?.playbackStatus as? org.michimusic.player.PlaybackStatus.Error)?.message)
         return ui9BuildPlaybackCapture(snapshot.epoch, snapshot.state, presentation,
             forceTemporalInvalid = true, emptyNotice = emptyNotice,
-            queueIntent = snapshot.queueIntent, coherent = false)
+            queueIntent = snapshot.queueIntent, coherent = false, seekTarget = null)
     }
 
     internal fun dispatchTransportIfCurrent(expected: UI9TransportTarget?, action: UI9TransportAction,

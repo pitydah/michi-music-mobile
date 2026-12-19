@@ -10,7 +10,14 @@ internal object SignalTruthDspStageProjection {
         val routeId: Int, val routeObservedAt: Long, val profileRevision: Long,
         val peqRevision: Long, val mode: String, val audioTrackGeneration: Long)
     enum class State { OBSERVED, CONFIGURED, UNKNOWN }
-    data class Row(val id: String, val label: String, val state: State, val detail: String)
+    data class Row(
+        val id: String,
+        val label: String,
+        val state: State,
+        val detail: String,
+        /** False for an observed pass-through (for example ReplayGain OFF at unity). */
+        val transforms: Boolean = state == State.OBSERVED,
+    )
     data class Gain(val frames: Long, val gain: Float, val rampFrames: Int, val bypassed: Boolean,
         val mode: String, val selectedTag: Boolean?)
     data class Mode(val mode: String, val bypassed: Boolean, val gain: Gain)
@@ -29,11 +36,11 @@ internal object SignalTruthDspStageProjection {
             before.routeGeneration < 0 || before.routeObservedAt <= 0L || before.audioTrackGeneration <= 0L ||
             before.mode != requested.mode) return emptyList()
         val rows = ArrayList<Row>(8)
-        fun add(id: String, label: String, observed: String?, configured: String?) {
+        fun add(id: String, label: String, observed: String?, configured: String?, transforms: Boolean = true) {
             rows += when {
-                observed != null -> Row(id, label, State.OBSERVED, observed)
-                configured != null -> Row(id, label, State.CONFIGURED, configured)
-                else -> Row(id, label, State.UNKNOWN, "Sin evidencia PCM reciente")
+                observed != null -> Row(id, label, State.OBSERVED, observed, transforms)
+                configured != null -> Row(id, label, State.CONFIGURED, configured, transforms = false)
+                else -> Row(id, label, State.UNKNOWN, "Sin evidencia PCM reciente", transforms = false)
             }
         }
         val gain = facts.gain?.takeIf { it.frames > 0 && it.gain.isFinite() && it.gain >= 0f && it.rampFrames >= 0 }
@@ -43,7 +50,7 @@ internal object SignalTruthDspStageProjection {
         add("replaygain", "ReplayGain / preamp", gain?.let {
             if (it.bypassed && it.gain == 1f && it.rampFrames == 0) "Bypass PCM observado"
             else "${it.mode} · ganancia neta ${it.gain}× · ${it.frames} frames" + if(it.rampFrames > 0) " · rampa en curso" else ""
-        }, requested.replayGain)
+        }, requested.replayGain, transforms = gain?.let { !(it.gain == 1f && it.rampFrames == 0) } ?: true)
         add("peq", "PEQ / OPRA", facts.peq?.takeIf { requested.peq && it.frames > 0 && it.headroomDb.isFinite() && it.headroomDb >= 0f }
             ?.let { "${it.frames} frames · reserva ${it.headroomDb} dB${if(it.transient) " · cota transitoria" else ""}" },
             if(requested.peq) "Perfil solicitado" else "Perfil omitido por configuración")

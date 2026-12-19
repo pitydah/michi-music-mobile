@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.michimusic.data.repository.FavoritesRepository
@@ -149,22 +150,78 @@ fun NowPlayingScreen(
     val coroutineScope = rememberCoroutineScope()
     val favoriteIds by favoritesRepo.observeFavoriteTrackIds().collectAsStateWithLifecycle(initialValue = emptySet())
     val playerState by audioController.state.collectAsStateWithLifecycle()
-    val selectionPending by audioController.selectionPending.collectAsStateWithLifecycle()
 
-    val presentation = org.michimusic.mobile.playback.resolvePlaybackPresentation(sessionState, playerState, selectionPending)
-    val transportTarget = org.michimusic.mobile.playback.ui9TransportTarget(sessionManager.currentSessionEpoch, presentation)
+    // One coherent owner capture supplies metadata, capabilities, binding and
+    // musical time. The other flows remain auxiliary UI data only.
+    val captureState = remember(sessionManager) {
+        mutableStateOf(sessionManager.ui9CapturePlaybackPresentation())
+    }
+    val capture = captureState.value
+    LaunchedEffect(sessionManager, audioController) {
+        coroutineScope {
+            launch {
+                sessionManager.sessionState.collect {
+                    captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+                }
+            }
+            launch {
+                audioController.state.collect {
+                    captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+                }
+            }
+            launch {
+                audioController.selectionPending.collect {
+                    captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+                }
+            }
+            launch {
+                sessionManager.presentationInvalidation.collect {
+                    captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+                }
+            }
+        }
+    }
+    val presentation = capture.presentation
+    val transportTarget = if (capture.coherent) {
+        org.michimusic.mobile.playback.ui9TransportTarget(capture.epoch, presentation)
+    } else null
     val currentTrack = presentation.currentTrack
     val indexedNowPlayingPeople = rememberIndexedNowPlayingPeople(currentTrack, presentation.isRemoteActive)
     val activeEndpoint = presentation.endpoint
     val isPlaying = presentation.isPlaying
-    val positionSeconds = (presentation.position / 1000f).coerceAtLeast(0f)
-    val durationSeconds = (presentation.duration / 1000f).coerceAtLeast(0f)
-    // Unknown duration/position must not reach slider geometry or time labels.
-    val seekableDuration = durationSeconds.isFinite() && durationSeconds > 0f &&
-        durationSeconds.toDouble() * 1000.0 < Long.MAX_VALUE.toDouble() && currentTrack != null
-    val safeDurationSeconds = if (seekableDuration) durationSeconds else 0f
-    val safePositionSeconds = if (seekableDuration && positionSeconds.isFinite())
-        positionSeconds.coerceIn(0f, safeDurationSeconds) else 0f
+    var lastAccreditedTemporal by remember(sessionManager) {
+        mutableStateOf<Pair<String, Pair<Long, Long>>?>(null)
+    }
+    LaunchedEffect(capture) {
+        if (capture.coherent && capture.temporalValid) {
+            val pair = org.michimusic.mobile.playback.ui9AccreditedTemporalPair(
+                capture.positionMs, capture.durationMs,
+            )
+            if (pair != null) lastAccreditedTemporal = capture.identityKey to pair
+        }
+    }
+    val temporalReading = org.michimusic.mobile.playback.ui9TemporalReading(
+        capture, lastAccreditedTemporal,
+    )
+    val timelineValid = temporalReading.positionKnown && temporalReading.durationKnown &&
+        temporalReading.fraction != null && currentTrack != null
+    val seekableDuration = timelineValid
+    val safeDurationSeconds = if (timelineValid) {
+        (temporalReading.durationMs ?: 0L) / 1000f
+    } else 0f
+    val safePositionSeconds = if (timelineValid) {
+        (temporalReading.positionMs ?: 0L) / 1000f
+    } else 0f
+    val durationLabelSeconds = if (temporalReading.durationKnown) {
+        (temporalReading.durationMs ?: 0L) / 1000f
+    } else null
+    val positionLabelSeconds = if (temporalReading.positionKnown) {
+        (temporalReading.positionMs ?: 0L) / 1000f
+    } else null
+    val seekTarget = capture.seekTarget?.takeIf {
+        capture.coherent && !capture.stale && temporalReading.durationKnown &&
+            temporalReading.positionKnown && currentTrack != null
+    }
 
     // UI5.11 visual data is neither a decoder in the playback chain nor Signal Truth.
     // A change of track/source/authority/style invalidates the previous visual frame
@@ -179,7 +236,7 @@ fun NowPlayingScreen(
         currentTrack?.id.orEmpty(), currentTrack?.sourceId.orEmpty(),
         currentTrack?.filepath.orEmpty(),
         currentTrack?.size.toString(), currentTrack?.duration.toString(),
-        presentation.duration.toString(),
+        (temporalReading.durationMs ?: 0L).toString(),
         currentTrack?.source.toString(), remoteHost.toString(),
         wantsWaveform.toString(), visualPrefs.highContrast.toString(),
     ).joinToString(separator = "\u001f")
@@ -197,8 +254,8 @@ fun NowPlayingScreen(
                 streamingSource = track.source == org.michimusic.core.models.TrackSource.STREAMING,
                 remoteHost = remoteHost,
             )
-            val durationMs = (track.duration.takeIf { it > 0 } ?: presentation.duration)
-                .takeIf { it > 0 } ?: 0L
+            val durationMs = (track.duration.takeIf { it > 0 }
+                ?: temporalReading.durationMs ?: 0L).takeIf { it > 0 } ?: 0L
             path?.takeIf { durationMs > 0 }?.let {
                 // Keep one decode for both visual styles. The latest style changes
                 // the presentation, not whether decoder emits real PCM receipts.
@@ -263,10 +320,10 @@ fun NowPlayingScreen(
     var playlistPicker by remember { mutableStateOf<org.michimusic.mobile.ui.components.UI9MenuLease<org.michimusic.core.models.Track>?>(null) }
     val menuIdentity = currentTrack?.let { track -> transportTarget?.let { UI9NowPlayingMenuIdentity(it, ui9RenderedTrackEvidence(track)) } }
     fun liveMenuIdentity(): UI9NowPlayingMenuIdentity? {
-        val live = org.michimusic.mobile.playback.resolvePlaybackPresentation(sessionManager.sessionState.value,
-            audioController.state.value, audioController.selectionPending.value)
-        val track = live.currentTrack ?: return null
-        val target = org.michimusic.mobile.playback.ui9TransportTarget(sessionManager.currentSessionEpoch, live) ?: return null
+        val live = sessionManager.ui9CapturePlaybackPresentation()
+        if (!live.coherent) return null
+        val track = live.presentation.currentTrack ?: return null
+        val target = org.michimusic.mobile.playback.ui9TransportTarget(live.epoch, live.presentation) ?: return null
         return UI9NowPlayingMenuIdentity(target, ui9RenderedTrackEvidence(track))
     }
     androidx.compose.runtime.LaunchedEffect(menuIdentity, trackMenu) {
@@ -286,8 +343,8 @@ fun NowPlayingScreen(
     // One shared policy for the capsule and technical inspector. Stream still
     // decodes locally; only a real remote host has no local decoder occurrence.
     val streamReceiver = SignalTruthEvidencePolicy.isMichiStream(
-        sessionState.isRemoteActive, activeEndpoint, sessionManager.isStreamReceiver)
-    val signalRemoteHost = sessionState.isRemoteActive && !streamReceiver
+        presentation.isRemoteActive, activeEndpoint, sessionManager.isStreamReceiver)
+    val signalRemoteHost = presentation.isRemoteActive && !streamReceiver
     val signalQueueEntryId = org.michimusic.mobile.playback.SignalTruthSurfaceReader
         .visibleQueueEntryId(
             isRemoteHost = signalRemoteHost,
@@ -389,7 +446,7 @@ fun NowPlayingScreen(
                         )
 
                         MichiControlBadge(
-                            activeEndpoint = sessionState.activeEndpoint,
+                            activeEndpoint = presentation.endpoint,
                             endpoints = sessionState.availableEndpoints,
                             currentTrackTitle = currentTrack?.title,
                             isPlaying = isPlaying,
@@ -474,10 +531,6 @@ fun NowPlayingScreen(
                 },
                 seeker = {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        val seekTarget = org.michimusic.mobile.playback.ui9SeekTarget(
-                            sessionManager.currentSessionEpoch, sessionState, playerState,
-                        )?.takeIf { it.durationMs == presentation.duration && currentTrack != null &&
-                            it.trackKey == org.michimusic.mobile.playback.ui9ActionIdentity(currentTrack).stableKey() }
                         GradientProgressBar(
                             currentValue = safePositionSeconds,
                             maxValue = safeDurationSeconds,
@@ -508,14 +561,16 @@ fun NowPlayingScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Text(
-                                    text = if (seekableDuration) formatTimeSeconds(safePositionSeconds) else "—:—",
+                                    text = positionLabelSeconds?.let(::formatTimeSeconds) ?: "—:—",
                                     style = MichiTypography.microLabel,
                                     color = Color(0xCCFFFFFF),
+                                    modifier = Modifier.testTag("now_playing_elapsed"),
                                 )
                                 Text(
-                                    text = if (seekableDuration) formatTimeSeconds(safeDurationSeconds) else "—:—",
+                                    text = durationLabelSeconds?.let(::formatTimeSeconds) ?: "—:—",
                                     style = MichiTypography.microLabel,
                                     color = Color(0xCCFFFFFF),
+                                    modifier = Modifier.testTag("now_playing_duration"),
                                 )
                             }
                         }
@@ -597,7 +652,7 @@ fun NowPlayingScreen(
                             contentDescription = when {
                                 // The sleep timer lives in the local player. Offering it while a remote
                                 // host is playing would promise a stop that never reaches that device.
-                                sessionState.isRemoteActive -> "Temporizador no disponible con reproducción remota"
+                                presentation.isRemoteActive -> "Temporizador no disponible con reproducción remota"
                                 playerState.sleepTimerRemainingMs > 0L -> "Temporizador activo. Cambiar duración"
                                 else -> "Activar temporizador"
                             },
@@ -606,9 +661,9 @@ fun NowPlayingScreen(
                                 if (next <= 0L) audioController.cancelSleepTimer()
                                 else audioController.setSleepTimer(next)
                             },
-                            enabled = !sessionState.isRemoteActive,
+                            enabled = !presentation.isRemoteActive,
                             tint = when {
-                                sessionState.isRemoteActive -> OnSurfaceVariant
+                                presentation.isRemoteActive -> OnSurfaceVariant
                                 playerState.sleepTimerRemainingMs > 0L -> TertiaryCyan
                                 else -> PureWhite.copy(alpha = .82f)
                             },
@@ -737,10 +792,12 @@ fun NowPlayingScreen(
                 observation = signalObservation,
                 activeEndpoint = activeEndpoint,
                 currentTrack = currentTrack,
-                isRemote = sessionState.isRemoteActive,
+                isRemote = presentation.isRemoteActive,
                 streamSelectedBySession = sessionManager.isStreamReceiver,
                 queueEntryId = signalQueueEntryId,
                 evidenceNowMsOverride = signalEvaluationNowMs,
+                playbackActive = presentation.isPlaying && capture.coherent && !capture.stale &&
+                    !presentation.transportLoading,
                 // Only one sheet/dialog at a time. Reuse canonical editors rather than
                 // displaying a second modal over the live Signal Truth inspector.
                 onOpenEqualizer = {
@@ -777,7 +834,7 @@ fun NowPlayingScreen(
                     },
                     // The existing hide repository verifies exact URI/fingerprint; the
                     // modal owner must also remain current until the call is admitted.
-                    onHideFromLibrary = if (!sessionState.isRemoteActive &&
+                    onHideFromLibrary = if (!presentation.isRemoteActive &&
                         (track.id.startsWith("local_") || track.id.startsWith("safroot_"))) ({
                         if (!current()) org.michimusic.data.repository.LocalVisibilityResult.Rejected("La canción actual cambió; abre nuevamente el menú.")
                         else rootAuthority.hideLocalTrack(track.id, track.filepath,
@@ -787,8 +844,8 @@ fun NowPlayingScreen(
                         if (current()) coroutineScope.launch { favoritesRepo.toggleFavorite(track.id) }
                     },
                     onViewSignalTruth = { if (current()) showSignalTruthDialog = true },
-                    onImportCue = if (current() && !sessionState.isRemoteActive &&
-                        !sessionManager.isStreamReceiver && sessionState.activeEndpoint.isLocal &&
+                    onImportCue = if (current() && !presentation.isRemoteActive &&
+                        !sessionManager.isStreamReceiver && presentation.endpoint.isLocal &&
                         track.source == org.michimusic.core.models.TrackSource.LOCAL &&
                         !track.id.startsWith("cue-v1-") &&
                         track.duration in 1L..86_400_000L &&
@@ -803,8 +860,8 @@ fun NowPlayingScreen(
         // closes before opening SAF. No two visible Michi modals are stacked.
         Wave2CueImportAction(
             currentTrack = currentTrack,
-            localPlaybackEligible = !sessionState.isRemoteActive &&
-                !sessionManager.isStreamReceiver && sessionState.activeEndpoint.isLocal,
+            localPlaybackEligible = !presentation.isRemoteActive &&
+                !sessionManager.isStreamReceiver && presentation.endpoint.isLocal,
             manager = sessionManager,
             queueTracks = presentation.queue,
             launchRequestId = cueImportRequestSerial,

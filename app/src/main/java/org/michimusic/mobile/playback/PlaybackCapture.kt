@@ -23,6 +23,8 @@ internal data class UI9PlaybackCapture(
     val emptyNotice: String? = null,
     /** False when the owner snapshot could not be accredited as one consistent capture. */
     val coherent: Boolean = true,
+    /** Seek target built from the same owner snapshot, never from a second read. */
+    val seekTarget: UI9SeekTarget? = null,
 ) {
     override fun toString(): String = "UI9PlaybackCapture(redacted)"
 }
@@ -35,11 +37,70 @@ internal data class UI9TemporalEvidence(
 
 private const val MPX_CAPTURE_TIME_UNSET = -9223372036854775807L
 
-internal fun ui9MpxTemporalFractionValid(positionMs: Long?, durationMs: Long?): Boolean {
-    if (positionMs == null || durationMs == null) return false
-    if (durationMs <= 0L || durationMs == MPX_CAPTURE_TIME_UNSET || durationMs == Long.MAX_VALUE) return false
-    if (positionMs < 0L || positionMs == MPX_CAPTURE_TIME_UNSET || positionMs == Long.MAX_VALUE) return false
-    return true
+internal fun ui9DurationValid(durationMs: Long?): Boolean =
+    durationMs != null && durationMs > 0L && durationMs != MPX_CAPTURE_TIME_UNSET &&
+        durationMs != Long.MAX_VALUE
+
+internal fun ui9MpxTemporalFractionValid(positionMs: Long?, durationMs: Long?): Boolean =
+    ui9AccreditedTemporalPair(positionMs, durationMs) != null
+
+/** Validates both Long values before any Float conversion or slider geometry. */
+internal fun ui9AccreditedTemporalPair(positionMs: Long?, durationMs: Long?): Pair<Long, Long>? {
+    if (positionMs == null || durationMs == null) return null
+    if (!ui9DurationValid(durationMs)) return null
+    if (positionMs < 0L || positionMs == MPX_CAPTURE_TIME_UNSET || positionMs == Long.MAX_VALUE) return null
+    return positionMs to durationMs
+}
+
+/** Null means unknown; a valid sample above duration is clamped only to the visible end. */
+internal fun ui9TemporalFraction(positionMs: Long?, durationMs: Long?): Float? {
+    val (safePosition, safeDuration) = ui9AccreditedTemporalPair(positionMs, durationMs) ?: return null
+    val fraction = safePosition.toDouble() / safeDuration.toDouble()
+    if (!fraction.isFinite()) return null
+    return fraction.coerceIn(0.0, 1.0).toFloat()
+}
+
+/** Honest Now Playing / seeker projection: unknown and stale are distinct from zero. */
+internal data class UI9TemporalReading(
+    val positionMs: Long?,
+    val durationMs: Long?,
+    val fraction: Float?,
+    val positionKnown: Boolean,
+    val durationKnown: Boolean,
+    val stale: Boolean,
+)
+
+/**
+ * Resolves a display reading from one coherent capture. When the authority is
+ * stale, only a previously accredited sample of the exact same identity may be
+ * frozen; a new identity never inherits it. No interpolation is performed.
+ */
+internal fun ui9TemporalReading(
+    capture: UI9PlaybackCapture,
+    lastAccredited: Pair<String, Pair<Long, Long>>? = null,
+): UI9TemporalReading {
+    val durationKnown = capture.coherent && ui9DurationValid(capture.durationMs)
+    val fresh = if (capture.coherent && capture.temporalValid) {
+        ui9AccreditedTemporalPair(capture.positionMs, capture.durationMs)
+    } else null
+    val frozen = if (capture.stale && lastAccredited?.first == capture.identityKey) {
+        ui9AccreditedTemporalPair(lastAccredited.second.first, lastAccredited.second.second)
+    } else null
+    val effective = when {
+        capture.stale -> frozen
+        else -> fresh
+    }
+    val positionKnown = effective != null
+    val visibleDuration = effective?.second ?: capture.durationMs?.takeIf { durationKnown }
+    val visiblePosition = effective?.first?.coerceIn(0L, effective.second)
+    return UI9TemporalReading(
+        positionMs = visiblePosition,
+        durationMs = visibleDuration,
+        fraction = effective?.let { ui9TemporalFraction(it.first, it.second) },
+        positionKnown = positionKnown,
+        durationKnown = durationKnown,
+        stale = capture.stale,
+    )
 }
 
 private fun ui9LocalOrStreamEvidence(
@@ -250,6 +311,7 @@ internal fun ui9BuildPlaybackCapture(
     emptyNotice: String? = null,
     queueIntent: String? = null,
     coherent: Boolean = true,
+    seekTarget: UI9SeekTarget? = null,
 ): UI9PlaybackCapture {
     val authority = ui9TemporalAuthority(presentation)
     val evidence = when (authority) {
@@ -278,5 +340,6 @@ internal fun ui9BuildPlaybackCapture(
         stale = stale,
         emptyNotice = emptyNotice,
         coherent = coherent,
+        seekTarget = seekTarget,
     )
 }
