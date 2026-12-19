@@ -49,7 +49,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import org.koin.compose.koinInject
 import org.michimusic.player.AudioRouteStatus
 import org.michimusic.player.UsbDacManager
@@ -86,6 +89,7 @@ fun Wave2SignalTruthBackendSection(
     val manager: UsbDacManager? = runCatching { koinInject<UsbDacManager>() }.getOrNull()
     val routeStatus = manager?.routeStatus?.collectAsStateWithLifecycle()?.value ?: AudioRouteStatus.NoDevice
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val owner by PlayerDependencies.outputAuthority.collectAsStateWithLifecycle()
     val localOwner = isLocal && owner.isLocal && owner.endpointId == "local_phone"
     // Route-only projection is disposable: never retain codec samples in Compose.
@@ -100,8 +104,10 @@ fun Wave2SignalTruthBackendSection(
     var usbOffer by remember(owner.revision, routeStatus) { mutableStateOf<Wave2UsbExclusiveUiControls.Offer?>(null) }
     var usbAction by remember { mutableStateOf(false) }
     var usbMessage by remember(owner.revision, routeStatus) { mutableStateOf("") }
-    LaunchedEffect(Unit) {
-        while (true) { usbSnapshot = Wave2UsbExclusiveUiControls.snapshot(); delay(500L) }
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) { usbSnapshot = Wave2UsbExclusiveUiControls.snapshot(); delay(500L) }
+        }
     }
     // Public USB topology events only invalidate diagnostics. A fresh passive survey
     // is allowed, but an authorized descriptor open always needs a new user gesture.
@@ -216,8 +222,10 @@ fun Wave2SignalTruthBackendSection(
     fun hasBtPermission() = Build.VERSION.SDK_INT >= 31 && ContextCompat.checkSelfPermission(context,
         android.Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
     var btPermission by remember(context) { mutableStateOf(hasBtPermission()) }
-    LaunchedEffect(context) {
-        while (true) { btPermission = hasBtPermission(); delay(500L) }
+    LaunchedEffect(context, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) { btPermission = hasBtPermission(); delay(500L) }
+        }
     }
     val routeId = if (!routeCurrent) null else when (val route = routeStatus) {
         is AudioRouteStatus.Confirmed -> route.device.androidDeviceId

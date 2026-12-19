@@ -32,7 +32,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.michimusic.core.models.AudioProcessingMode
 import org.michimusic.mobile.ui.theme.OnSurfaceVariant
@@ -45,6 +48,7 @@ import org.michimusic.player.ReplayGainMode
 @Composable
 internal fun SignalTruthReplayGainControls() {
     val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val outputAuthority by PlayerDependencies.outputAuthority.collectAsStateWithLifecycle()
     // Compose reads lifecycle-aware State, never StateFlow.value during composition.
     val audioModeState = PlayerDependencies.audioModeManager?.currentMode?.collectAsStateWithLifecycle()
@@ -74,10 +78,12 @@ internal fun SignalTruthReplayGainControls() {
         )
     }
 
-    LaunchedEffect(proof, outputAuthority, audioModeState?.value) {
+    LaunchedEffect(proof, outputAuthority, audioModeState?.value, lifecycle) {
         pcmLabel = ""
         val (token, captured) = proof ?: return@LaunchedEffect
         coordinator.recordCommittedWrite(kind, captured, token.revision) ?: return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        try {
         while (true) {
             val live = liveContext()
             if (live != captured || !live.isLocalPhoneOwner ||
@@ -106,6 +112,10 @@ internal fun SignalTruthReplayGainControls() {
                 )).statusLabel
             }
             delay(250L)
+        }
+        } finally {
+            pcmLabel = ""
+        }
         }
     }
 

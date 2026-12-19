@@ -30,7 +30,10 @@ import org.michimusic.player.UsbMixerReadbackFence
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import org.michimusic.mobile.playback.usbMixerControlAvailability
 import org.michimusic.mobile.ui.theme.AeroFinish
 import org.michimusic.mobile.ui.theme.AeroSurfaceRole
@@ -44,6 +47,7 @@ fun UsbDacMixerControls(
     routeStatus: AudioRouteStatus,
     modifier: Modifier = Modifier,
 ) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val mixer by manager.mixerState.collectAsStateWithLifecycle()
     val availability = usbMixerControlAvailability(Build.VERSION.SDK_INT, routeStatus, mixer)
     val owner by PlayerDependencies.outputAuthority.collectAsStateWithLifecycle()
@@ -68,19 +72,23 @@ fun UsbDacMixerControls(
     var tier2Message by remember(manager, owner.revision, routeStatus, uiOccurrence) { mutableStateOf("") }
     val tier2BlocksMixer = tier2ActionPending || tier2Snapshot.qualificationBlocked || tier2Status in setOf(Wave2Tier2UiControls.Status.PREPARING,
         Wave2Tier2UiControls.Status.HAL_CONFIRMED, Wave2Tier2UiControls.Status.REVOKED)
-    LaunchedEffect(manager) {
-        while (true) { tier2Snapshot = Wave2Tier2UiControls.snapshot(); delay(500L) }
+    LaunchedEffect(manager, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) { tier2Snapshot = Wave2Tier2UiControls.snapshot(); delay(500L) }
+        }
     }
-    LaunchedEffect(tier2Qualification, tier2Offer, tier2Inspection) {
+    LaunchedEffect(tier2Qualification, tier2Offer, tier2Inspection, lifecycle) {
         // Refresh the dialog availability even if no playback state changes.
-        while (tier2Qualification != null || tier2Offer != null || tier2Inspection != null) {
-            if (tier2Qualification?.isFresh() == false || tier2Offer?.isFresh() == false) {
-                tier2Qualification = null; tier2Offer = null
-                tier2Message = "Confirmación caducada. Consulta de nuevo."
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (tier2Qualification != null || tier2Offer != null || tier2Inspection != null) {
+                if (tier2Qualification?.isFresh() == false || tier2Offer?.isFresh() == false) {
+                    tier2Qualification = null; tier2Offer = null
+                    tier2Message = "Confirmación caducada. Consulta de nuevo."
+                }
+                if (tier2Inspection?.offers?.let { it.isNotEmpty() && it.none { offer -> offer.isFresh() } } == true)
+                    tier2Inspection = null
+                delay(500L)
             }
-            if (tier2Inspection?.offers?.let { it.isNotEmpty() && it.none { offer -> offer.isFresh() } } == true)
-                tier2Inspection = null
-            delay(500L)
         }
     }
     var proof by remember(manager, owner.revision) {
@@ -112,10 +120,12 @@ fun UsbDacMixerControls(
             } finally { pending = false }
         }
     }
-    LaunchedEffect(proof, owner, manager) {
+    LaunchedEffect(proof, owner, manager, lifecycle) {
         val (ticket, captured, generation) = proof ?: return@LaunchedEffect
         coordinator.recordCommittedWrite(kind, captured, ticket.revision, generation,
             ticket.profile?.sampleRate) ?: return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        try {
         while (true) {
             if (context() != captured) { coordinator.clearEditor(kind); proof = null; label = ""; break }
             val confirmed = withContext(Dispatchers.IO) { manager.isMixerReadbackCurrent(ticket) }
@@ -128,6 +138,10 @@ fun UsbDacMixerControls(
                 android.os.SystemClock.elapsedRealtime(), confirmed)
             label = coordinator.projectForEditor(kind, live, evidence).statusLabel
             delay(1000L)
+        }
+        } finally {
+            label = ""
+        }
         }
     }
     AeroSurface(role = AeroSurfaceRole.Content, finish = AeroFinish.Plain,

@@ -29,7 +29,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import org.michimusic.core.models.AudioProcessingMode
 import org.michimusic.mobile.playback.AudioModeQuickEngine
 import org.michimusic.mobile.playback.AudioModeQuickResult
@@ -43,6 +46,7 @@ import org.michimusic.player.PlayerDependencies
 @Composable
 internal fun SignalTruthAudioModeControls() {
     val manager = PlayerDependencies.audioModeManager
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val outputAuthority by PlayerDependencies.outputAuthority.collectAsStateWithLifecycle()
     val current by (manager?.currentMode?.collectAsStateWithLifecycle() ?: remember {
         mutableStateOf(AudioProcessingMode.DSP)
@@ -64,11 +68,13 @@ internal fun SignalTruthAudioModeControls() {
     }
     val observedRoute = PlayerDependencies.usbDacManager?.routeStatus?.collectAsStateWithLifecycle()
     val observedDeviceId = (observedRoute?.value as? AudioRouteStatus.Confirmed)?.device?.androidDeviceId
-    LaunchedEffect(proof, manager, current, outputAuthority, observedDeviceId) {
+    LaunchedEffect(proof, manager, current, outputAuthority, observedDeviceId, lifecycle) {
         pcmLabel = ""
         val (ticket, captured, deviceId) = proof ?: return@LaunchedEffect
         if (current != ticket.mode) return@LaunchedEffect
         readback.recordCommittedWrite(kind, captured, ticket.revision) ?: return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        try {
         while (true) {
             val live = liveContext()
             if (live != captured || PlayerDependencies.audioModeManager !== manager ||
@@ -87,6 +93,10 @@ internal fun SignalTruthAudioModeControls() {
                 else "ReplayGain/preamp: PCM local bajo el modo seleccionado confirmado."
             } else projection.statusLabel
             delay(250L)
+        }
+        } finally {
+            pcmLabel = ""
+        }
         }
     }
     val coordinator = remember(manager, outputAuthority.revision) {
