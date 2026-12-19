@@ -20,7 +20,7 @@ internal fun ui9SelectionItems(entries: List<QueueEntry>): List<MediaItem> = ent
     MediaItem.Builder().setMediaId(LibraryProvider.buildSongId(entry.track.id))
         .setUri(ui9CanonicalUri(entry.track.filepath))
         .setRequestMetadata(ui9RequestMetadata(entry.track.filepath, entry.entryId))
-        .setMediaMetadata(PlaybackMediaMetadata.build(entry.track)).build()
+        .setMediaMetadata(PlaybackMediaMetadata.build(entry.track, queueEntryId = entry.entryId)).build()
 }
 
 /** Verify against the service's resolved files, not the MediaController's masked timeline. */

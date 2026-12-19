@@ -2624,7 +2624,7 @@ class PlayerController(
                 .setMediaId(LibraryProvider.buildSongId(track.id))
                 .setUri(resolveUri(track))
                 .setRequestMetadata(ui9RequestMetadata(resolveUri(track).toString(), entries[index].entryId))
-                .setMediaMetadata(PlaybackMediaMetadata.build(track))
+                .setMediaMetadata(PlaybackMediaMetadata.build(track, queueEntryId = entries[index].entryId))
                 .build()
         }
         installingEntries = entries
@@ -2789,7 +2789,7 @@ class PlayerController(
             .setMediaId(LibraryProvider.buildSongId(track.id))
             .setUri(resolveUri(track))
             .setRequestMetadata(ui9RequestMetadata(resolveUri(track).toString(), entry.entryId))
-            .setMediaMetadata(PlaybackMediaMetadata.build(track))
+            .setMediaMetadata(PlaybackMediaMetadata.build(track, queueEntryId = entry.entryId))
             .build()
         if (!ui9EntryMatches(entry, item)) return
         val generation = nextQueueGeneration()

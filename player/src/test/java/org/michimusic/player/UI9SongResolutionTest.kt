@@ -70,6 +70,28 @@ class UI9SongResolutionTest {
         assertEquals(two.filepath, resolved.single().localConfiguration?.uri.toString())
     }
 
+    @Test fun resolvedQueueItemPreservesOccurrenceTokenThroughResolutionAndRevalidation() = runTest {
+        val entry = ui9SelectionEntries(listOf(a)).single()
+        val catalog = provider(a)
+        val resolved = catalog.resolveForPlayback(ui9SelectionItems(listOf(entry))).single()
+        val extras = resolved.mediaMetadata.extras
+        assertEquals(entry.entryId, extras?.getString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID))
+        assertEquals(
+            entry.entryId,
+            SignalTruthQueueEntryPolicy.verifiedEntryId(
+                LibraryProvider.extractSongId(resolved.mediaId),
+                extras?.getString(PlaybackMediaMetadata.EXTRA_TRACK_ID),
+                extras?.getString(PlaybackMediaMetadata.EXTRA_SOURCE_ID),
+                extras?.getString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID),
+            ),
+        )
+        val receipt = requireNotNull(catalog.revalidateForCommit(listOf(resolved)))
+        val rebuilt = receipt.items.single()
+        assertEquals(entry.entryId,
+            rebuilt.mediaMetadata.extras?.getString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID))
+        assertEquals(entry.entryId, rebuilt.requestMetadata.extras?.getString("michi_queue_occurrence"))
+    }
+
     @Test fun verifiedServiceMetadataUsesTheExactResolvedFile() = runTest {
         val catalog = provider(a, b)
         val item = catalog.resolveForPlayback(listOf(request(b))).single()

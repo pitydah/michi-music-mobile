@@ -127,8 +127,16 @@ class LibraryProvider(
         val bytes = EmbeddedArtwork.load(context, track) ?: return item
         // Never publish artwork read after its catalog authorization changed.
         if (!catalogStillCurrent(evidence)) return item
+        val existing = item.mediaMetadata
         return item.buildUpon()
-            .setMediaMetadata(PlaybackMediaMetadata.build(track, bytes))
+            .setMediaMetadata(PlaybackMediaMetadata.build(
+                track,
+                bytes,
+                queueEntryId = existing.queueEntryId,
+                cueReceipt = existing.cueReceipt,
+                cueServiceResolved = existing.extras
+                    ?.getBoolean(PlaybackMediaMetadata.EXTRA_CUE_SERVICE_RESOLVED) == true,
+            ))
             .build()
     }
 
@@ -664,7 +672,7 @@ class LibraryProvider(
                     track.playbackCatalogRevision)) return emptyList()
             val token = ui9ResolvedOccurrence(item) ?: return emptyList()
             if (!used.add(token)) return emptyList()
-            track.toPlayableSong().buildUpon().setMediaId(item.mediaId)
+            track.toPlayableSong(queueEntryId = token).buildUpon().setMediaId(item.mediaId)
                 .setRequestMetadata(ui9RequestMetadata(track.filepath, token)).build()
         }
         return if (catalogStillCurrent(evidence)) verified else emptyList()
@@ -683,7 +691,8 @@ class LibraryProvider(
             val track = resolveSongTrack(item, evidence, requireContextMembership = false) ?: return null
             if (ui9TrackIdentity(track) != identities[index].identity) return null
             if (index == selectedIndex && selectedFileReadable?.invoke(track) == false) return null
-            track.toPlayableSong().buildUpon().setMediaId(item.mediaId)
+            track.toPlayableSong(queueEntryId = identities[index].occurrence).buildUpon()
+                .setMediaId(item.mediaId)
                 .setRequestMetadata(ui9RequestMetadata(track.filepath, identities[index].occurrence)).build()
         }
         if (ui9CommitIdentities(rebuilt) != identities || !catalogStillCurrent(evidence)) return null
@@ -737,13 +746,14 @@ class LibraryProvider(
             )
             .build()
 
-    private fun Track.toPlayableSong(contextMediaId: String? = null): MediaItem {
+    private fun Track.toPlayableSong(contextMediaId: String? = null,
+                                     queueEntryId: String? = null): MediaItem {
         val uri = playbackUri(filepath)
         val mediaId = contextMediaId?.let { "$it$SEP$SONG_PREFIX$SEP${this.id}" } ?: "${SONG_PREFIX}$SEP${this.id}"
         return MediaItem.Builder()
             .setMediaId(mediaId)
             .setUri(uri)
-            .setMediaMetadata(PlaybackMediaMetadata.build(this))
+            .setMediaMetadata(PlaybackMediaMetadata.build(this, queueEntryId = queueEntryId))
             .build()
     }
 }

@@ -49,7 +49,7 @@ object SignalTruthRuntimeEvidenceGate {
             liveOccurrence.sourceId == visibleSourceId &&
             !visibleQueueEntryId.isNullOrBlank() &&
             !visibleTrackId.isNullOrBlank() && visibleSourceId != null &&
-            epoch != null && epoch.queueEntryId == visibleQueueEntryId &&
+            epoch.queueEntryId == visibleQueueEntryId &&
             epoch.sourceId == sourceOwnerId(visibleSourceId) &&
             observation.trackIdentity == visibleTrackId &&
             observation.trackSourceId == visibleSourceId
