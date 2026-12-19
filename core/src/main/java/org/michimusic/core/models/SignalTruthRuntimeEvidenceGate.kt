@@ -53,14 +53,24 @@ object SignalTruthRuntimeEvidenceGate {
             epoch.sourceId == sourceOwnerId(visibleSourceId) &&
             observation.trackIdentity == visibleTrackId &&
             observation.trackSourceId == visibleSourceId
-        if (!verified) return filterForPresentation(
-            observation.copy(
-                sourceFormat = null, decodedFormat = null, outputConfig = null,
-                sourceObservedAtMs = 0L, decodedObservedAtMs = 0L, outputObservedAtMs = 0L,
-                evidenceEpoch = null, evidenceReceipts = emptyList(),
-                dspStatus = DspPipelineStatus(),
-            ), nowElapsedMs,
-        )
+        if (!verified) {
+            // Declared file metadata belongs to the visible track/source, not to the
+            // audio receipt that failed. Losing PCM or queue proof must not erase a
+            // legitimately owned source format; mismatched ownership still clears it.
+            val ownedSource = visibleTrackId != null && visibleSourceId != null &&
+                observation.trackIdentity == visibleTrackId &&
+                observation.trackSourceId == visibleSourceId
+            return filterForPresentation(
+                observation.copy(
+                    sourceFormat = observation.sourceFormat.takeIf { ownedSource },
+                    sourceObservedAtMs = if (ownedSource) observation.sourceObservedAtMs else 0L,
+                    decodedFormat = null, outputConfig = null,
+                    decodedObservedAtMs = 0L, outputObservedAtMs = 0L,
+                    evidenceEpoch = null, evidenceReceipts = emptyList(),
+                    dspStatus = DspPipelineStatus(),
+                ), nowElapsedMs,
+            )
+        }
         return filterForPresentation(observation, nowElapsedMs)
     }
 

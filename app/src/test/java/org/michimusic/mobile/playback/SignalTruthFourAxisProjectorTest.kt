@@ -61,6 +61,18 @@ class SignalTruthFourAxisProjectorTest {
         assertTrue(s.processing.value.contains("no confirmado"))
     }
 
+    @Test fun appliedPcmReceiptIsLocalOnlyIncludingNewMegaWaveStages() {
+        val s = SignalTruthFourAxisProjector.project(observation(96000, 96000),
+            graph(SignalDestination.LOCAL,
+                stage("main:replaygain", SignalEvidenceType.OBSERVED),
+                stage("main:peq", SignalEvidenceType.OBSERVED),
+                stage("main:crossfeed", SignalEvidenceType.OBSERVED),
+                stage("main:src", SignalEvidenceType.OBSERVED)))
+        assertEquals(SignalEvidenceType.OBSERVED, s.processing.evidence)
+        assertTrue(s.processing.value.contains("crossfeed"))
+        assertTrue(s.processing.value.contains("src"))
+    }
+
     @Test fun appliedPcmReceiptIsLocalOnly() {
         val s = SignalTruthFourAxisProjector.project(observation(96000, 96000),
             graph(SignalDestination.LOCAL,

@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -31,6 +32,7 @@ import org.michimusic.player.AudioRouteStatus
 import org.michimusic.mobile.playback.SignalTruthHeadphoneCoordinator
 import org.michimusic.mobile.playback.SignalTruthHeadphoneRoutePolicy
 import org.michimusic.mobile.ui.theme.OnSurfaceVariant
+import org.michimusic.mobile.ui.theme.PureWhite
 import org.michimusic.mobile.playback.SignalTruthLocalAuthorityLease
 import org.michimusic.player.PlayerDependencies
 
@@ -125,6 +127,35 @@ internal fun SignalTruthHeadphoneControls(onOpenOutputRoutes: (() -> Unit)? = nu
             Text("TPDF al cuantizar PCM local 16/24 bits procesado. Preferencia; no prueba de PCM ni DAC.",
                 style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
         }
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Checkbox(checked = state.crossfeedEnabled, enabled = enabled && !state.legacyBandsTruncated,
+                onCheckedChange = { value ->
+                    val live = PlayerDependencies.outputAuthority.value
+                    if (live == outputAuthority && live.isLocal && live.endpointId == "local_phone" &&
+                        PlayerDependencies.headphoneProfileStore === store) store?.setCrossfeedEnabled(value)
+                })
+            Text("Crossfeed estéreo local. Preferencia separada del PEQ; no se aplica en Michi Stream ni certifica PCM.",
+                style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+        }
+        Text("Intensidad Crossfeed: ${(state.crossfeedAmount * 100f).toInt()} %",
+            style = MaterialTheme.typography.bodySmall, color = PureWhite)
+        MichiFineSlider(
+            value = state.crossfeedAmount,
+            valueRange = 0f..0.30f,
+            onValueChange = { amount ->
+                val live = PlayerDependencies.outputAuthority.value
+                if (live == outputAuthority && live.isLocal && live.endpointId == "local_phone" &&
+                    PlayerDependencies.headphoneProfileStore === store) {
+                    store?.setCrossfeedAmount(amount, persist = false)
+                }
+            },
+            onValueChangeFinished = {
+                val live = PlayerDependencies.outputAuthority.value
+                if (live == outputAuthority && live.isLocal && live.endpointId == "local_phone" &&
+                    PlayerDependencies.headphoneProfileStore === store) store?.persistCurrent()
+            },
+            modifier = Modifier.testTag("signal_truth_crossfeed_strength"),
+        )
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val stacked = signalTruthStackThreeChoices(maxWidth.value, LocalDensity.current.fontScale)
             val presets = listOf("Neutral", "Warm", "Voice")

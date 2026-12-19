@@ -208,13 +208,37 @@ class SignalTruthRuntimeEvidenceGateTest {
         val o = visible("occurrence-9")
         assertEquals(null, o.decodedFormat)
         assertEquals(null, o.outputConfig)
-        assertEquals(null, o.sourceFormat)
+        // The visible track/source still owns its declared file metadata even when
+        // the audio occurrence proof is for another queue row.
+        assertEquals(audio, o.sourceFormat)
         assertFalse(o.dspStatus.headphonePeqActive)
     }
     @Test fun missingVisibleQueueEntryMustNotInheritServiceToken() {
         val o = visible(null)
         assertEquals(null, o.decodedFormat)
         assertEquals(null, o.outputConfig)
+        assertEquals(audio, o.sourceFormat)
+    }
+    @Test fun ownedSourceMetadataSurvivesMissingPcmReceipts() {
+        val snapshot = observation().copy(trackIdentity = "song-x", trackSourceId = "saf-a",
+            sourceObservedAtMs = 77L, evidenceEpoch = null, evidenceReceipts = emptyList())
+        val filtered = SignalTruthRuntimeEvidenceGate.filterForVisibleQueue(
+            snapshot, 1100L, "occurrence-8", "song-x", "saf-a",
+            SignalTruthPlaybackOccurrence(epoch.playbackSessionId, epoch.mediaEpoch,
+                epoch.queueEntryId, "song-x", "saf-a"))
+        assertEquals(audio, filtered.sourceFormat)
+        assertEquals(77L, filtered.sourceObservedAtMs)
+        assertEquals(null, filtered.decodedFormat)
+    }
+    @Test fun foreignSourceMetadataIsNeverPreservedWhenQueueOwnerFails() {
+        val snapshot = observation().copy(trackIdentity = "song-x", trackSourceId = "saf-a",
+            sourceObservedAtMs = 77L)
+        val filtered = SignalTruthRuntimeEvidenceGate.filterForVisibleQueue(
+            snapshot, 1100L, "occurrence-8", "song-x", "saf-b",
+            SignalTruthPlaybackOccurrence(epoch.playbackSessionId, epoch.mediaEpoch,
+                epoch.queueEntryId, "song-x", "saf-b"))
+        assertEquals(null, filtered.sourceFormat)
+        assertEquals(0L, filtered.sourceObservedAtMs)
     }
     @Test fun wrongLibraryOwnerCannotBorrowMatchingQueueEntry() {
         val o = visible("occurrence-8", sourceId = "saf-b")

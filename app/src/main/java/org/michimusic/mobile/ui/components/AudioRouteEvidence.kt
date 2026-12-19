@@ -63,6 +63,9 @@ internal fun humanOutputLabel(device: OutputDescriptor): String {
         AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> "Auriculares con cable"
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
         AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Auriculares Bluetooth"
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLE_SPEAKER -> "Auriculares Bluetooth LE Audio"
+        AudioDeviceInfo.TYPE_BLE_BROADCAST -> "Audio Bluetooth LE (broadcast)"
         AudioDeviceInfo.TYPE_USB_DEVICE,
         AudioDeviceInfo.TYPE_USB_HEADSET,
         AudioDeviceInfo.TYPE_USB_ACCESSORY -> "DAC USB"
@@ -75,6 +78,8 @@ internal fun humanOutputLabel(device: OutputDescriptor): String {
     val namedTypes = setOf(
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
         AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_BLE_SPEAKER,
         AudioDeviceInfo.TYPE_USB_DEVICE,
         AudioDeviceInfo.TYPE_USB_HEADSET,
         AudioDeviceInfo.TYPE_USB_ACCESSORY,

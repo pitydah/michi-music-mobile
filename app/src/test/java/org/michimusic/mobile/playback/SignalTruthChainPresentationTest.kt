@@ -37,6 +37,9 @@ class SignalTruthChainPresentationTest {
         assertEquals("Editar ecualizador", SignalTruthChainPresentation.actionLabel(SignalStageAction.OPEN_EQ))
         assertEquals("Elegir perfil", SignalTruthChainPresentation.actionLabel(SignalStageAction.HEADPHONE_PROFILE))
         assertEquals("Ajustar ReplayGain", SignalTruthChainPresentation.actionLabel(SignalStageAction.REPLAY_GAIN))
+        assertEquals("Ajustar crossfeed", SignalTruthChainPresentation.actionLabel(SignalStageAction.CROSSFEED))
+        assertEquals("Ajustar SRC", SignalTruthChainPresentation.actionLabel(SignalStageAction.SRC))
+        assertEquals("Ajustar TPDF", SignalTruthChainPresentation.actionLabel(SignalStageAction.TPDF))
         assertEquals("Ajustar mezclador USB", SignalTruthChainPresentation.actionLabel(SignalStageAction.USB_MIXER))
         assertNull(SignalTruthChainPresentation.actionLabel(SignalStageAction.NONE))
     }

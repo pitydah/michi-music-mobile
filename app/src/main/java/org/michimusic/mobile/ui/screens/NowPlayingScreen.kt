@@ -37,9 +37,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.michimusic.data.repository.FavoritesRepository
 import org.michimusic.mobile.ui.components.AddToPlaylistDialog
@@ -231,6 +236,22 @@ fun NowPlayingScreen(
     // This singleton is the same instance fed by the Media3 service.
     val signalTracker: org.michimusic.player.SignalTruthTracker = koinInject()
     val signalObservation by signalTracker.observation.collectAsStateWithLifecycle()
+    val liveSignalOccurrence by org.michimusic.player.PlayerDependencies
+        .playbackEvidenceOccurrence.collectAsStateWithLifecycle()
+    var signalEvidenceNowMs by remember {
+        mutableStateOf(android.os.SystemClock.elapsedRealtime())
+    }
+    // Expire receipts even when no new observation event arrives, without refreshing
+    // any producer timestamp; the sheet receives this exact instant below.
+    val nowPlayingLifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(nowPlayingLifecycle) {
+        nowPlayingLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                signalEvidenceNowMs = android.os.SystemClock.elapsedRealtime()
+                delay(1000L)
+            }
+        }
+    }
 
     var showQueueDialog by remember { mutableStateOf(false) }
     var showEqualizerDialog by remember { mutableStateOf(false) }
@@ -262,22 +283,34 @@ fun NowPlayingScreen(
             org.michimusic.mobile.ui.motion.aeroVisiblePaletteSource(it.source, it.sourceId, it.coverId)
         }?.let { org.michimusic.mobile.ui.motion.AeroVisibleArtwork(it) }
     }
-    val decoded = signalObservation.decodedFormat.takeIf {
-        SignalTruthOwnerPolicy.isVisibleTrackCurrent(
-            signalObservation, currentTrack?.id?.toString(), currentTrack?.sourceId)
-    }
-    // One shared policy for the capsule and technical inspector.
+    // One shared policy for the capsule and technical inspector. Stream still
+    // decodes locally; only a real remote host has no local decoder occurrence.
     val streamReceiver = SignalTruthEvidencePolicy.isMichiStream(
         sessionState.isRemoteActive, activeEndpoint, sessionManager.isStreamReceiver)
-    val pcmLabel = if ((!sessionState.isRemoteActive || streamReceiver) &&
-        decoded != null && SignalTruthEvidencePolicy.hasTimedTechnicalFormat(
-            decoded, signalObservation.decodedObservedAtMs)) {
+    val signalRemoteHost = sessionState.isRemoteActive && !streamReceiver
+    val signalQueueEntryId = org.michimusic.mobile.playback.SignalTruthSurfaceReader
+        .visibleQueueEntryId(
+            isRemoteHost = signalRemoteHost,
+            currentTrackId = currentTrack?.id,
+            entries = playerState.queueEntries,
+            queueIndex = playerState.queueIndex,
+        )
+    val safeSignalObservation = org.michimusic.mobile.playback.SignalTruthSurfaceReader.read(
+        observation = signalObservation,
+        visibleTrackId = currentTrack?.id?.toString(),
+        visibleSourceId = currentTrack?.sourceId,
+        usesLocalDecoder = !signalRemoteHost,
+        queueEntryId = signalQueueEntryId,
+        liveOccurrence = liveSignalOccurrence,
+        nowElapsedMs = signalEvidenceNowMs,
+    )
+    val decoded = safeSignalObservation.decodedFormat
+    val pcmLabel = if (decoded != null && SignalTruthEvidencePolicy.hasTimedTechnicalFormat(
+            decoded, safeSignalObservation.decodedObservedAtMs)) {
         decodedPcmLabel(decoded.sampleRate, decoded.bitDepth)
     } else null
     val fileSummary = org.michimusic.mobile.playback.SignalSourcePresentation.describe(
-        if (sessionState.isRemoteActive && !streamReceiver) null else
-            signalObservation.sourceFormat.takeIf { SignalTruthOwnerPolicy.isVisibleTrackCurrent(
-                signalObservation, currentTrack?.id?.toString(), currentTrack?.sourceId) },
+        if (signalRemoteHost) null else safeSignalObservation.sourceFormat,
         currentTrack,
     )
     val nextTrack = nextQueueTrack(
@@ -697,14 +730,12 @@ fun NowPlayingScreen(
         if (showSignalTruthDialog) {
             SignalTruthMobileSheet(
                 observation = signalObservation,
-                activeEndpoint = sessionState.activeEndpoint,
+                activeEndpoint = activeEndpoint,
                 currentTrack = currentTrack,
                 isRemote = sessionState.isRemoteActive,
                 streamSelectedBySession = sessionManager.isStreamReceiver,
-                queueEntryId = if (!sessionState.isRemoteActive && currentTrack != null) {
-                    playerState.queueEntries.getOrNull(playerState.queueIndex)
-                        ?.takeIf { it.canonicalTrackId == currentTrack.id }?.entryId
-                } else null,
+                queueEntryId = signalQueueEntryId,
+                evidenceNowMsOverride = signalEvidenceNowMs,
                 // Only one sheet/dialog at a time. Reuse canonical editors rather than
                 // displaying a second modal over the live Signal Truth inspector.
                 onOpenEqualizer = {

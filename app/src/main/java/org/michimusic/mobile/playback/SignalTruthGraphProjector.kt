@@ -12,7 +12,16 @@ import kotlin.math.abs
  * IMPORTANT: ownerKey is a *UI invalidation key*, not a validated playback identity.
  */
 internal enum class SignalDestination { LOCAL, MICHI_STREAM, REMOTE_HOST }
-internal enum class SignalStageAction { NONE, OPEN_EQ, USB_MIXER, REPLAY_GAIN, HEADPHONE_PROFILE }
+internal enum class SignalStageAction { NONE, OPEN_EQ, USB_MIXER, REPLAY_GAIN, HEADPHONE_PROFILE, CROSSFEED, SRC, TPDF }
+/** Typed projection of an authorized USBFS Exclusive snapshot; never a DAC proof. */
+internal data class SignalTruthUsbBackend(
+    val active: Boolean = false,
+    val status: String = "IDLE",
+    val sampleRateHz: Int? = null,
+    val validBits: Int? = null,
+    val wireBits: Int? = null,
+    val completedFrames: Long? = null,
+)
 
 internal data class SignalStageUi(
     val stableId: String,
@@ -53,10 +62,13 @@ internal object SignalTruthGraphProjector {
         rtpSenderActive: Boolean = false,
         rtpSenderReceipt: org.michimusic.core.models.SignalTruthReceipt? = null,
         nowElapsedMs: Long = 0L,
+        dspStageRows: List<SignalTruthDspStageProjection.Row> = emptyList(),
+        usbBackend: SignalTruthUsbBackend? = null,
     ): SignalGraphUi {
         val nodes = mutableListOf<SignalStageUi>()
         val edges = mutableListOf<SignalEdgeUi>()
         val controls = mutableListOf<SignalStageUi>()
+        val dspRows = dspStageRows.associateBy { it.id }
         fun inactiveControl(id: String, label: String, summary: String, action: SignalStageAction) {
             controls += SignalStageUi(
                 stableId = "settings:$id", branchId = "settings", label = label,
@@ -101,25 +113,52 @@ internal object SignalTruthGraphProjector {
             return SignalGraphUi(ownerKey, destination, nodes, edges)
         }
 
+        val origin = "local_phone"
+        if (destination == SignalDestination.LOCAL && usbBackend?.active == true) {
+            val format = listOfNotNull(
+                usbBackend.sampleRateHz?.let { "$it Hz" },
+                usbBackend.validBits?.let { "$it bit válidos" },
+                usbBackend.wireBits?.let { "$it bit/subslot" },
+            ).joinToString(" · ").ifBlank { "Formato USBFS pendiente de confirmar" }
+            val contract = add("usb-native-contract", "main", "Contrato PCM nativo USBFS",
+                format, SignalEvidenceType.CONFIGURED, origin,
+                note = "Admisión y lease USBFS; no es AudioTrack ni certifica el DAC físico")
+            val completed = usbBackend.completedFrames ?: 0L
+            val transport = add("usbfs-transport", "main", "Salida USBFS Exclusive",
+                if (usbBackend.status == "PREPARING" && completed <= 0L)
+                    "USBFS preparando salida; sin frames completados"
+                else if (completed > 0L) "USBFS activo · $completed frames completados en el host"
+                else "USBFS preparado; esperando frames del host",
+                if (completed > 0L) SignalEvidenceType.OBSERVED else SignalEvidenceType.CONFIGURED,
+                origin, after = contract,
+                note = "Progreso del host USBFS; no es formato físico del DAC ni reproducción audible verificada")
+            add("usbfs-host", "main", "Host / DAC USB",
+                "Completado del host USB; recepción y DAC no verificados",
+                SignalEvidenceType.UNKNOWN, "usb_host", after = transport,
+                note = "No se dibuja AudioTrack en una sesión USBFS Exclusive")
+            return SignalGraphUi(ownerKey, destination, nodes, edges)
+        }
         addLegacy(SignalLayer.DECODING, "main", "decode", "PCM decodificado", after = source)
         val dsp = observation.dspStatus
         val processor = legacy(SignalLayer.PROCESSING)
-        val origin = "local_phone"
         // The PCM tap for RTP is before Android's session EQ / headphone PEQ.
-        if (dsp.isReplayGainActive) {
+        val replayGainRow = dspRows["replaygain"]?.takeIf { it.state != SignalTruthDspStageProjection.State.UNKNOWN }
+        if (dsp.isReplayGainActive || replayGainRow?.state == SignalTruthDspStageProjection.State.OBSERVED) {
             val gain = dsp.replayGainAppliedDb.takeIf { it.isFinite() }
             val pcmObserved = dsp.replayGainPcmObserved && dsp.replayGainFramesProcessed > 0L
             val settled = pcmObserved && dsp.replayGainRampPendingFrames == 0
             val gainLabel = if (gain == null) "Ganancia no verificada" else
                 String.format(Locale.US, "%+.1f dB", gain)
-            add("replaygain", "main", "ReplayGain",
-                when {
-                    settled -> "$gainLabel · PCM procesado"
-                    pcmObserved -> "$gainLabel · transición PCM en curso"
-                    else -> "$gainLabel · configurado; sin recibo PCM"
-                },
-                if (settled) SignalEvidenceType.OBSERVED else SignalEvidenceType.CONFIGURED, origin,
-                note = (if (pcmObserved) "Recibo del procesador PCM local; no confirma AudioTrack, RTP ni DAC físico"
+            val summary = replayGainRow?.detail ?: when {
+                settled -> "$gainLabel · PCM procesado"
+                pcmObserved -> "$gainLabel · transición PCM en curso"
+                else -> "$gainLabel · configurado; sin recibo PCM"
+            }
+            val observed = replayGainRow?.state == SignalTruthDspStageProjection.State.OBSERVED ||
+                (replayGainRow == null && settled)
+            add("replaygain", "main", "ReplayGain", summary,
+                if (observed) SignalEvidenceType.OBSERVED else SignalEvidenceType.CONFIGURED, origin,
+                note = (if (observed) "Recibo causal del procesador PCM local; no confirma AudioTrack, RTP ni DAC físico"
                     else "El modo guardado no certifica muestras procesadas de esta revisión") +
                     " " + SignalTruthDiagnosticPolicy.upstreamClipSummary(dsp),
                 action = if (destination == SignalDestination.LOCAL)
@@ -145,8 +184,14 @@ internal object SignalTruthGraphProjector {
             // The session is explicitly supplied by the active ReceiverLite authority.
             // The counter is sender-side observation of this exact active session.
             // It proves local UDP sends only; it can never confirm remote receipt.
+            val senderReceipt = rtpSenderReceipt
             val hasSenderReceipt = rtpSenderActive && rtpPacketsSent > 0L &&
-                !rtpSenderSessionId.isNullOrBlank()
+                !rtpSenderSessionId.isNullOrBlank() &&
+                senderReceipt != null &&
+                senderReceipt.epoch.playbackSessionId == rtpSenderSessionId &&
+                org.michimusic.core.models.SignalTruthEvidencePolicy.isObserved(
+                    senderReceipt, senderReceipt.epoch, nowElapsedMs,
+                )
             val rtp = add("rtp", "rtp", "Transporte Michi Stream",
                 if (hasSenderReceipt) "UDP enviado desde teléfono · $rtpPacketsSent paquetes" else
                     "RTP solicitado · envío no observado",
@@ -168,12 +213,14 @@ internal object SignalTruthGraphProjector {
         // The phone's PCM PEQ runs upstream of AudioTrack; Android session EQ,
         // BassBoost and Virtualizer are attached to the AudioTrack audio session.
         // These are distinct causal boundaries and must not be drawn out of order.
-        if (dsp.headphonePeqActive) {
-            val peqObserved = dsp.headphonePeqActive &&
-                dsp.headphonePeqAppliedRevision >= 0L && dsp.headphoneFramesProcessed > 0L &&
-                dsp.headphonePeqObservedAtMs > 0L
+        val peqRow = dspRows["peq"]?.takeIf { it.state != SignalTruthDspStageProjection.State.UNKNOWN }
+        if (dsp.headphonePeqActive || peqRow?.state == SignalTruthDspStageProjection.State.OBSERVED) {
+            val peqObserved = peqRow?.state == SignalTruthDspStageProjection.State.OBSERVED ||
+                (peqRow == null && dsp.headphonePeqAppliedRevision >= 0L &&
+                    dsp.headphoneFramesProcessed > 0L && dsp.headphonePeqObservedAtMs > 0L)
             add("peq", "main", "Perfil PEQ de auriculares",
-                if (peqObserved) "PEQ · PCM procesado" else "Perfil seleccionado · pendiente de ruta o muestras",
+                peqRow?.detail ?: if (peqObserved) "PEQ · PCM procesado"
+                    else "Perfil seleccionado · pendiente de ruta o muestras",
                 if (peqObserved) SignalEvidenceType.OBSERVED else SignalEvidenceType.CONFIGURED,
                 origin, freshness = if (peqObserved) dsp.headphonePeqObservedAtMs else 0L,
                 note = (if (peqObserved)
@@ -185,6 +232,32 @@ internal object SignalTruthGraphProjector {
             inactiveControl("headphones", "Perfil de auriculares",
                 if (dsp.headphonePeqConfigured) "Perfil seleccionado · aplicación pendiente de ruta"
                 else "Sin perfil PEQ aplicado", SignalStageAction.HEADPHONE_PROFILE)
+        }
+        fun addDspRow(id: String, stageId: String, label: String, action: SignalStageAction,
+            visible: (SignalTruthDspStageProjection.Row) -> Boolean) {
+            val row = dspRows[id] ?: return
+            if (!visible(row)) return
+            val observed = row.state == SignalTruthDspStageProjection.State.OBSERVED
+            add(stageId, "main", label, row.detail,
+                if (observed) SignalEvidenceType.OBSERVED else SignalEvidenceType.CONFIGURED,
+                origin,
+                note = if (observed) "Recibo causal de la etapa para la autoridad vigente; no certifica DAC ni AudioTrack"
+                else "Preferencia o etapa solicitada; pendiente de recibo PCM de esta revisión",
+                action = if (destination == SignalDestination.LOCAL) action else SignalStageAction.NONE)
+        }
+        addDspRow("crossfeed", "crossfeed", "Crossfeed", SignalStageAction.CROSSFEED) {
+            it.state == SignalTruthDspStageProjection.State.OBSERVED ||
+                (it.state == SignalTruthDspStageProjection.State.CONFIGURED && it.detail != "Desactivado")
+        }
+        addDspRow("src", "src", "SRC", SignalStageAction.SRC) {
+            it.state == SignalTruthDspStageProjection.State.OBSERVED ||
+                (it.state == SignalTruthDspStageProjection.State.CONFIGURED &&
+                    it.detail != "Frecuencia nativa solicitada")
+        }
+        addDspRow("quantization", "quantization", "Cuantización final", SignalStageAction.TPDF) {
+            it.state == SignalTruthDspStageProjection.State.OBSERVED ||
+                (it.state == SignalTruthDspStageProjection.State.CONFIGURED &&
+                    it.detail.startsWith("TPDF solicitado"))
         }
         val postDsp = dsp.postDspPcmObserved &&
             org.michimusic.core.models.SignalTruthRuntimeEvidenceGate.isCurrentlyObserved(

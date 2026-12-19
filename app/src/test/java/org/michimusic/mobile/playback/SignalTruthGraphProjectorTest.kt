@@ -6,9 +6,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.michimusic.core.models.AudioSignalObservation
 import org.michimusic.core.models.DspPipelineStatus
+import org.michimusic.core.models.EvidenceAuthority
+import org.michimusic.core.models.EvidenceState
 import org.michimusic.core.models.SignalEvidenceType
 import org.michimusic.core.models.SignalLayer
 import org.michimusic.core.models.SignalProvenanceItem
+import org.michimusic.core.models.SignalTruthEpoch
+import org.michimusic.core.models.SignalTruthEvidenceStage
+import org.michimusic.core.models.SignalTruthReceipt
 
 class SignalTruthGraphProjectorTest {
     private val legacy = listOf(
@@ -63,6 +68,56 @@ class SignalTruthGraphProjectorTest {
             g.nodes.map { it.stableId })
         assertTrue(g.nodes.drop(1).all { it.evidenceType == SignalEvidenceType.UNKNOWN })
     }
+    @Test fun observedRouteIsIndependentFromSinkFormatEvidence() {
+        val g = SignalTruthGraphProjector.project(
+            provenance = legacy,
+            observation = AudioSignalObservation(),
+            destination = SignalDestination.LOCAL,
+            ownerKey = "owner/route",
+            routeDescription = "Altavoz del teléfono",
+            routeObserved = true,
+        )
+        val route = g.nodes.single { it.stableId == "main:route" }
+        assertEquals(SignalEvidenceType.OBSERVED, route.evidenceType)
+        assertEquals("Altavoz del teléfono", route.summary)
+        assertTrue(route.note.orEmpty().contains("DAC"))
+        // Physical output remains unverified even when the route is current.
+        assertEquals(SignalEvidenceType.UNKNOWN,
+            g.nodes.single { it.stableId == "main:physical" }.evidenceType)
+        assertFalse(g.nodes.any { it.stableId == "main:post-dsp-pcm" })
+    }
+
+    @Test fun usbfsExclusiveReplacesAudioTrackAndNeverClaimsPhysicalDac() {
+        val prepared = SignalTruthGraphProjector.project(
+            legacy, AudioSignalObservation(), SignalDestination.LOCAL, "owner/usb",
+            usbBackend = SignalTruthUsbBackend(
+                active = true, status = "PREPARED", sampleRateHz = 48_000,
+                validBits = 24, wireBits = 32,
+            ),
+        )
+        assertTrue(prepared.nodes.any { it.stableId == "main:usb-native-contract" })
+        assertFalse(prepared.nodes.any { it.stableId == "main:audio-track" })
+        assertEquals(SignalEvidenceType.CONFIGURED,
+            prepared.nodes.single { it.stableId == "main:usbfs-transport" }.evidenceType)
+        assertEquals(SignalEvidenceType.UNKNOWN,
+            prepared.nodes.single { it.stableId == "main:usbfs-host" }.evidenceType)
+
+        val active = SignalTruthGraphProjector.project(
+            legacy, AudioSignalObservation(), SignalDestination.LOCAL, "owner/usb",
+            usbBackend = SignalTruthUsbBackend(
+                active = true, status = "PREPARED", sampleRateHz = 48_000,
+                validBits = 24, wireBits = 32, completedFrames = 2400L,
+            ),
+        )
+        val transport = active.nodes.single { it.stableId == "main:usbfs-transport" }
+        assertEquals(SignalEvidenceType.OBSERVED, transport.evidenceType)
+        assertTrue(transport.summary.contains("2400"))
+        assertTrue(transport.note.orEmpty().contains("no es formato físico"))
+        assertEquals(SignalEvidenceType.UNKNOWN,
+            active.nodes.single { it.stableId == "main:usbfs-host" }.evidenceType)
+        assertTrue(active.edges.any { it.fromId == "main:usb-native-contract" && it.toId == "main:usbfs-transport" })
+    }
+
     @Test fun usbControlRequiresObservedRoute() {
         assertEquals(SignalStageAction.NONE, graph(usb = true).nodes.first { it.stableId == "main:route" }.action)
         assertEquals(SignalStageAction.USB_MIXER,
@@ -117,10 +172,26 @@ class SignalTruthGraphProjectorTest {
             })
     }
 
+    private fun senderReceipt(session: String = "session-1", observed: Long = 1000L): SignalTruthReceipt {
+        val epoch = SignalTruthEpoch(
+            playbackSessionId = session, trackGeneration = 4L, decoderGeneration = 0L,
+            audioTrackGeneration = 0L, routeGeneration = 0L, endpointId = "receiver-1",
+            mediaEpoch = 4L, sourceId = "transport:rtp_sender",
+            queueEntryId = "sender-lease:4", rtpSenderGeneration = 4L, rtpSsrc = 99L,
+            transportSessionId = session,
+        )
+        return SignalTruthReceipt(
+            epoch, SignalTruthEvidenceStage.RTP_SENDER, EvidenceAuthority.RTP_SENDER,
+            EvidenceState.OBSERVED, observed, observed + 3_000L, "UDP send confirmed",
+        )
+    }
+
     @Test fun rtpSenderReceiptIsLocalOnlyAndDoesNotConfirmReceiver() {
         val g = SignalTruthGraphProjector.project(
             legacy, AudioSignalObservation(), SignalDestination.MICHI_STREAM,
-            "receiver/track/epoch", rtpSenderSessionId = "session-1", rtpPacketsSent = 42, rtpSenderActive = true)
+            "receiver/track/epoch", rtpSenderSessionId = "session-1", rtpPacketsSent = 42,
+            rtpSenderActive = true, rtpSenderReceipt = senderReceipt(),
+            nowElapsedMs = 1500L)
         val sender = g.nodes.single { it.stableId == "rtp:rtp" }
         val receiver = g.nodes.single { it.stableId == "rtp:remote-receiver" }
         assertEquals(SignalEvidenceType.OBSERVED, sender.evidenceType)
@@ -131,11 +202,28 @@ class SignalTruthGraphProjectorTest {
             g.nodes.single { it.stableId == "rtp:physical" }.evidenceType)
     }
 
+    @Test fun countersWithoutAValidSenderReceiptOrExpiredReceiptStayConfigured() {
+        val bare = SignalTruthGraphProjector.project(
+            legacy, AudioSignalObservation(), SignalDestination.MICHI_STREAM,
+            "receiver/track/epoch", rtpSenderSessionId = "session-1", rtpPacketsSent = 42,
+            rtpSenderActive = true, nowElapsedMs = 1500L)
+        assertEquals(SignalEvidenceType.CONFIGURED,
+            bare.nodes.single { it.stableId == "rtp:rtp" }.evidenceType)
+        val expired = SignalTruthGraphProjector.project(
+            legacy, AudioSignalObservation(), SignalDestination.MICHI_STREAM,
+            "receiver/track/epoch", rtpSenderSessionId = "session-1", rtpPacketsSent = 42,
+            rtpSenderActive = true, rtpSenderReceipt = senderReceipt(),
+            nowElapsedMs = 4_001L)
+        assertEquals(SignalEvidenceType.CONFIGURED,
+            expired.nodes.single { it.stableId == "rtp:rtp" }.evidenceType)
+    }
+
     @Test fun newerSenderPacketCountChangesProjectedSummary() {
         fun project(packets: Long) = SignalTruthGraphProjector.project(
             legacy, AudioSignalObservation(), SignalDestination.MICHI_STREAM,
             "receiver/epoch", rtpSenderSessionId = "session-live", rtpPacketsSent = packets,
-            rtpSenderActive = true).nodes.single { it.stableId == "rtp:rtp" }.summary
+            rtpSenderActive = true, rtpSenderReceipt = senderReceipt("session-live"),
+            nowElapsedMs = 1500L).nodes.single { it.stableId == "rtp:rtp" }.summary
         assertTrue(project(12L) != project(18L))
     }
 

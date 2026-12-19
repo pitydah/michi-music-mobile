@@ -10,7 +10,7 @@ internal object SignalTruthDspStageProjection {
         val routeId: Int, val routeObservedAt: Long, val profileRevision: Long,
         val peqRevision: Long, val mode: String, val audioTrackGeneration: Long)
     enum class State { OBSERVED, CONFIGURED, UNKNOWN }
-    data class Row(val label: String, val state: State, val detail: String)
+    data class Row(val id: String, val label: String, val state: State, val detail: String)
     data class Gain(val frames: Long, val gain: Float, val rampFrames: Int, val bypassed: Boolean,
         val mode: String, val selectedTag: Boolean?)
     data class Mode(val mode: String, val bypassed: Boolean, val gain: Gain)
@@ -29,41 +29,41 @@ internal object SignalTruthDspStageProjection {
             before.routeGeneration < 0 || before.routeObservedAt <= 0L || before.audioTrackGeneration <= 0L ||
             before.mode != requested.mode) return emptyList()
         val rows = ArrayList<Row>(8)
-        fun add(label: String, observed: String?, configured: String?) {
+        fun add(id: String, label: String, observed: String?, configured: String?) {
             rows += when {
-                observed != null -> Row(label, State.OBSERVED, observed)
-                configured != null -> Row(label, State.CONFIGURED, configured)
-                else -> Row(label, State.UNKNOWN, "Sin evidencia PCM reciente")
+                observed != null -> Row(id, label, State.OBSERVED, observed)
+                configured != null -> Row(id, label, State.CONFIGURED, configured)
+                else -> Row(id, label, State.UNKNOWN, "Sin evidencia PCM reciente")
             }
         }
         val gain = facts.gain?.takeIf { it.frames > 0 && it.gain.isFinite() && it.gain >= 0f && it.rampFrames >= 0 }
         val mode = facts.mode?.takeIf { it.mode == requested.mode && gain != null && it.gain == gain && gain.rampFrames == 0 &&
             it.bypassed == gain.bypassed && (!it.bypassed || gain.gain == 1f) }
-        add("Modo efectivo", mode?.let { "${it.mode}: ${if(it.bypassed) "etapa de ganancia omitida" else "etapa de ganancia habilitada"}" }, requested.mode)
-        add("ReplayGain / preamp", gain?.let {
+        add("mode", "Modo efectivo", mode?.let { "${it.mode}: ${if(it.bypassed) "etapa de ganancia omitida" else "etapa de ganancia habilitada"}" }, requested.mode)
+        add("replaygain", "ReplayGain / preamp", gain?.let {
             if (it.bypassed && it.gain == 1f && it.rampFrames == 0) "Bypass PCM observado"
             else "${it.mode} · ganancia neta ${it.gain}× · ${it.frames} frames" + if(it.rampFrames > 0) " · rampa en curso" else ""
         }, requested.replayGain)
-        add("PEQ / OPRA", facts.peq?.takeIf { requested.peq && it.frames > 0 && it.headroomDb.isFinite() && it.headroomDb >= 0f }
+        add("peq", "PEQ / OPRA", facts.peq?.takeIf { requested.peq && it.frames > 0 && it.headroomDb.isFinite() && it.headroomDb >= 0f }
             ?.let { "${it.frames} frames · reserva ${it.headroomDb} dB${if(it.transient) " · cota transitoria" else ""}" },
             if(requested.peq) "Perfil solicitado" else "Perfil omitido por configuración")
-        add("Crossfeed", facts.crossfeed?.takeIf { requested.crossfeed && it.frames > 0 && it.amount in 0.0..0.30 }
+        add("crossfeed", "Crossfeed", facts.crossfeed?.takeIf { requested.crossfeed && it.frames > 0 && it.amount in 0.0..0.30 }
             ?.let { "${(it.amount * 100).toInt()} % · ${it.frames} frames${if(it.settled) "" else " · transición"}" },
             if(requested.crossfeed) "Solicitado" else "Desactivado")
-        add("SRC", facts.src?.takeIf { it.frames > 0 && it.outputRate == requested.srcHz && it.inputRate > 0 &&
+        add("src", "SRC", facts.src?.takeIf { it.frames > 0 && it.outputRate == requested.srcHz && it.inputRate > 0 &&
             it.inputRate != it.outputRate && it.saturated >= 0 && it.encoding in setOf("PCM16", "PCM24", "PCM32", "Float32") }
             ?.let { "${it.inputRate} → ${it.outputRate} Hz · ${it.encoding} · ${it.frames} frames" +
                 if(it.encoding == "PCM32") " · ${it.saturated} saturadas" else "" },
             if(requested.srcHz == 0) "Frecuencia nativa solicitada" else "${requested.srcHz} Hz solicitados")
-        add("Cuantización final", facts.quantization?.takeIf { it.frames > 0 && it.bits in setOf(16,24,32) &&
+        add("quantization", "Cuantización final", facts.quantization?.takeIf { it.frames > 0 && it.bits in setOf(16,24,32) &&
             (if (it.bits == 32) !it.dither else it.dither == requested.dither) && it.overRange >= 0 }?.let {
             if (it.bits == 32) "PCM32 · redondeo final Double sin TPDF · ${it.frames} frames · ${it.overRange} saturadas"
             else "${it.bits} bits ${if(it.dither) "con" else "sin"} TPDF · ${it.frames} frames · ${it.overRange} sobre-rango"
         }, if(requested.dither) "TPDF solicitado para PCM16/24" else "TPDF desactivado")
-        add("PCM después del DSP", facts.postDspPeak?.takeIf { it.isFinite() && facts.postDspFrames > 0 }
+        add("post-dsp", "PCM después del DSP", facts.postDspPeak?.takeIf { it.isFinite() && facts.postDspFrames > 0 }
             ?.let { "$it dBFS pico de muestras · ${facts.postDspFrames} frames" }, null)
         // Android effects are NOT part of our measured PCM bus.
-        add("Efectos de sesión Android", null, requested.androidEffects?.let { if(it) "Habilitados según sesión; PCM no medido" else "Sin efecto activo reportado; PCM no medido" })
+        add("android-effects", "Efectos de sesión Android", null, requested.androidEffects?.let { if(it) "Habilitados según sesión; PCM no medido" else "Sin efecto activo reportado; PCM no medido" })
         return rows
     }
 }

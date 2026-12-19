@@ -11,7 +11,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
 import kotlinx.coroutines.delay
 import org.michimusic.core.models.SignalTruthEvidenceStage
@@ -23,9 +26,14 @@ import org.michimusic.player.PlayerDependencies
 import org.michimusic.player.ReplayGainAudioProcessor
 import org.michimusic.player.headphonePeqEligible
 
-/** Technical disclosure inside the existing graph. No DSP mutation or hardware access. */
+/** One bounded producer-to-graph capture loop, shared by the chain projection and
+ * the technical disclosure so the UI never polls the same producers per node. */
 @Composable
-internal fun SignalTruthDspStagePanel(queueId: String?, trackId: String?, sourceId: String?) {
+internal fun rememberSignalTruthDspStageRows(
+    queueId: String?,
+    trackId: String?,
+    sourceId: String?,
+): List<Projection.Row> {
     val owner by PlayerDependencies.outputAuthority.collectAsStateWithLifecycle()
     val occurrence by PlayerDependencies.playbackEvidenceOccurrence.collectAsStateWithLifecycle()
     val manager = PlayerDependencies.usbDacManager
@@ -34,17 +42,39 @@ internal fun SignalTruthDspStagePanel(queueId: String?, trackId: String?, source
     val route by (manager?.routeStatus?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<AudioRouteStatus?>(null) })
     val profile by (store?.state?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<org.michimusic.player.HeadphoneProfileState?>(null) })
     val mode by (modeManager?.currentMode?.collectAsStateWithLifecycle() ?: remember { mutableStateOf<org.michimusic.core.models.AudioProcessingMode?>(null) })
-    var rows by remember(owner, occurrence, route, profile, mode, queueId, trackId, sourceId) { mutableStateOf(emptyList<Projection.Row>()) }
-    LaunchedEffect(owner, occurrence, route, profile, mode, queueId, trackId, sourceId) {
-        while (true) {
-            rows = captureLocalStages(queueId, trackId, sourceId)
-            delay(250L)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var rows by remember(owner, occurrence, route, profile, mode, queueId, trackId, sourceId) {
+        mutableStateOf(emptyList<Projection.Row>())
+    }
+    LaunchedEffect(owner, occurrence, route, profile, mode, queueId, trackId, sourceId, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            try {
+                while (true) {
+                    rows = captureLocalStages(queueId, trackId, sourceId,
+                        android.os.SystemClock.elapsedRealtime())
+                    delay(250L)
+                }
+            } finally {
+                rows = emptyList()
+            }
         }
     }
+    return rows
+}
+
+/** Technical disclosure inside the existing graph. No DSP mutation or hardware access. */
+@Composable
+internal fun SignalTruthDspStagePanel(
+    queueId: String?,
+    trackId: String?,
+    sourceId: String?,
+    rows: List<Projection.Row>? = null,
+) {
+    val currentRows = rows ?: rememberSignalTruthDspStageRows(queueId, trackId, sourceId)
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Etapas DSP locales", style = MaterialTheme.typography.titleSmall)
-        if (rows.isEmpty()) Text("Sin evidencia vinculada a la pista y salida actuales.", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
-        for (row in rows) {
+        if (currentRows.isEmpty()) Text("Sin evidencia vinculada a la pista y salida actuales.", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+        for (row in currentRows) {
             val state = when (row.state) {
                 Projection.State.OBSERVED -> "Observado"
                 Projection.State.CONFIGURED -> "Configurado"
@@ -59,7 +89,12 @@ internal fun SignalTruthDspStagePanel(queueId: String?, trackId: String?, source
 }
 private fun gainValue(r: ReplayGainAudioProcessor.CausalReadback) = Projection.Gain(r.frames, r.renderedGain,
     r.rampFramesRemaining, r.bypassed, r.mode.name, r.selectedTag)
-private fun captureLocalStages(queueId: String?, trackId: String?, sourceId: String?): List<Projection.Row> {
+private fun captureLocalStages(
+    queueId: String?,
+    trackId: String?,
+    sourceId: String?,
+    nowElapsedMs: Long,
+): List<Projection.Row> {
     if (queueId == null || trackId == null || sourceId == null) return emptyList()
     val manager = PlayerDependencies.usbDacManager ?: return emptyList()
     val store = PlayerDependencies.headphoneProfileStore ?: return emptyList()
@@ -78,11 +113,11 @@ private fun captureLocalStages(queueId: String?, trackId: String?, sourceId: Str
         val mode = modeManager.currentMode.value
         val profile = store.state.value
         val raw = tracker.observation.value
-        val observed = SignalTruthRuntimeEvidenceGate.filterForVisibleQueue(raw, android.os.SystemClock.elapsedRealtime(),
+        val observed = SignalTruthRuntimeEvidenceGate.filterForVisibleQueue(raw, nowElapsedMs,
             queueId, trackId, sourceId, occurrence)
         if (!owner.isLocal || owner.endpointId != "local_phone" || !occurrence.isBound ||
             observed.evidenceEpoch == null || !SignalTruthRuntimeEvidenceGate.isCurrentlyObserved(observed,
-                SignalTruthEvidenceStage.PCM_PROCESSOR, android.os.SystemClock.elapsedRealtime())) return null
+                SignalTruthEvidenceStage.PCM_PROCESSOR, nowElapsedMs)) return null
         return Projection.Context(owner.revision, occurrence.sessionId, occurrence.mediaEpoch, queueId, trackId,
             sourceId, manager.manualStallRouteGeneration, route.device.androidDeviceId, route.observedAtMs,
             profile.localDspWriteRevision, profile.processingWriteRevision, mode.name, observed.audioTrackGeneration)
@@ -93,7 +128,7 @@ private fun captureLocalStages(queueId: String?, trackId: String?, sourceId: Str
     val route = manager.routeStatus.value
     val eligible = headphonePeqEligible(profile, route, mode)
     val observation = SignalTruthRuntimeEvidenceGate.filterForVisibleQueue(tracker.observation.value,
-        android.os.SystemClock.elapsedRealtime(), queueId, trackId, sourceId, PlayerDependencies.playbackEvidenceOccurrence.value)
+        nowElapsedMs, queueId, trackId, sourceId, PlayerDependencies.playbackEvidenceOccurrence.value)
     fun matches(a: org.michimusic.player.wave2.Wave2LocalFloatDspAudioProcessor.Authority) =
         a.ownerRevision == before.ownerRevision && a.sessionId == before.sessionId && a.mediaEpoch == before.mediaEpoch &&
             a.routeGeneration == before.routeGeneration && a.routeId == before.routeId &&

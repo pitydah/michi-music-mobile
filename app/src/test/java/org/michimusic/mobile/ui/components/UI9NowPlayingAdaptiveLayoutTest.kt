@@ -442,6 +442,7 @@ class UI9NowPlayingAdaptiveLayoutTest {
         compose.waitForIdle()
         assertTrue("Large accessibility font enables scroll fallback", scrollState.maxValue > 0)
         compose.onNodeWithTag("test_header").assertIsDisplayed()
+        val headerBeforeScroll = bounds("test_header")
         compose.onNodeWithTag("now_playing_artwork_frame").assertExists()
         compose.onNodeWithTag("now_playing_play_pause").assertExists()
         val play = bounds("now_playing_play_pause")
@@ -449,15 +450,25 @@ class UI9NowPlayingAdaptiveLayoutTest {
         val favorite = bounds("now_playing_favorite_button")
         assertTrue("Favorite remains >=48dp at 200%", favorite.width >= 48f && favorite.height >= 48f)
         compose.onNodeWithTag("test_footer_block").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("test_header").assertIsDisplayed()
+        assertEquals("Pinned header stays at same bounds after body scroll",
+            headerBeforeScroll, bounds("test_header"))
 
-        compose.runOnIdle { scenario = NowPlayingScenario(740, 360, fontScale = 1f) }
+        compose.runOnIdle {
+            scenario = NowPlayingScenario(740, 360, fontScale = 1f)
+            kotlinx.coroutines.runBlocking { scrollState.scrollTo(0) }
+        }
         compose.waitForIdle()
         assertTrue("Short landscape enables scroll fallback", scrollState.maxValue > 0)
-        compose.onNodeWithTag("test_header").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("test_header").assertIsDisplayed()
+        val landscapeHeader = bounds("test_header")
         val art = bounds("now_playing_artwork_frame")
         assertTrue("Landscape artwork remains square", art.width > 0f && kotlin.math.abs(art.width - art.height) <= 0.5f)
-        compose.onNodeWithTag("now_playing_queue_button").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("now_playing_play_pause").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("test_signal_strip").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("test_header").assertIsDisplayed()
+        assertEquals("Landscape close/control header remains pinned",
+            landscapeHeader, bounds("test_header"))
     }
 
     @Test fun productiveLayoutHasSingleInteractiveNodesAndDispatchesOnce() {

@@ -62,7 +62,8 @@ internal object SignalTruthFourAxisProjector {
         // branch must never inherit the local headphone PEQ / Android EQ.
         val dspNodes = when (graph.destination) {
             SignalDestination.LOCAL -> graph.nodes.filter {
-                it.stableId in setOf("main:replaygain", "main:peq")
+                it.stableId in setOf("main:replaygain", "main:peq",
+                    "main:crossfeed", "main:src", "main:quantization")
             }
             SignalDestination.MICHI_STREAM -> graph.nodes.filter {
                 it.stableId == "main:replaygain"

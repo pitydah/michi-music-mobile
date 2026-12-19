@@ -54,6 +54,9 @@ internal object SignalTruthChainPresentation {
         SignalStageAction.OPEN_EQ -> "Editar ecualizador"
         SignalStageAction.REPLAY_GAIN -> "Ajustar ReplayGain"
         SignalStageAction.HEADPHONE_PROFILE -> "Elegir perfil"
+        SignalStageAction.CROSSFEED -> "Ajustar crossfeed"
+        SignalStageAction.SRC -> "Ajustar SRC"
+        SignalStageAction.TPDF -> "Ajustar TPDF"
         SignalStageAction.USB_MIXER -> "Ajustar mezclador USB"
     }
 }
