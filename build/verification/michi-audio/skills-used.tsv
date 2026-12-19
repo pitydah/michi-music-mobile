@@ -191,3 +191,13 @@ mpx-fix-ui-test	compose-ui-testing-patterns	LOADED	opencode-session:ses_da7c11aa
 mpx-fix-concurrency	kotlin-concurrency-and-flow	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
 mpx-fix-component	compose-component-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
 mpx-fix-gradle	gradle-run	LOADED	opencode-log:/tmp/gradle-run/99401508c999e17cce3ad531969074bf
+# ARTFIX3 + Atlas R3 (2026-12-17/18): exact navigation, interbase/context/history, live evidence and editorial dossiers.
+artfix3-atlas-r3-bootstrap	using-chrisbanes-skills	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+artfix3-atlas-r3-plan	to-plan	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+artfix3-atlas-r3-implement	deliver-spec	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+artfix3-atlas-r3-concurrency	kotlin-concurrency-and-flow	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+artfix3-atlas-r3-api	kotlin-api-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+artfix3-atlas-r3-ui-state	compose-state-and-effects	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+artfix3-atlas-r3-ui-component	compose-component-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+artfix3-atlas-r3-ui-test	compose-ui-testing-patterns	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+artfix3-atlas-r3-gradle	gradle-run	LOADED	opencode-log:/tmp/gradle-run/8b5d29cfeb97d89d03fcd64e8fd0477d
