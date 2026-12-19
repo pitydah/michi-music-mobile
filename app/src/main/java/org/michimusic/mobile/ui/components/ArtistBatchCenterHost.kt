@@ -58,7 +58,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.michimusic.mobile.artist.ArtistBatchHistory
 import org.michimusic.mobile.artist.ArtistBulkDurableSessionStore
-import org.michimusic.mobile.artist.ArtistBulkLegacyQuery
+import org.michimusic.mobile.artist.ArtistBulkHistoricalEntry
+import org.michimusic.mobile.artist.ArtistBulkHistoryCursor
 import org.michimusic.mobile.artist.ArtistEnrichmentPersistence
 import org.michimusic.mobile.artist.ArtistCatalogueObservation
 import org.michimusic.mobile.artist.ArtistCatalogueObservationPolicy
@@ -207,8 +208,15 @@ internal fun ArtistBatchCenterHost(
     var storedDownloadHistory by remember { mutableStateOf<ArtistBatchHistory?>(null) }
     var storedDownloadUnreadable by remember { mutableStateOf(false) }
     var storedDownloadDetails by remember { mutableStateOf(false) }
-    var legacyReceipts by remember { mutableStateOf<ArtistBulkLegacyQuery?>(null) }
+    var legacyRows by remember { mutableStateOf<List<ArtistBulkHistoricalEntry>>(emptyList()) }
+    var legacyCursor by remember { mutableStateOf<ArtistBulkHistoryCursor?>(null) }
+    var legacyMore by remember { mutableStateOf(false) }
+    var legacyUnattributed by remember { mutableStateOf(0) }
+    var legacyQueried by remember { mutableStateOf(false) }
+    var legacyUnreadable by remember { mutableStateOf(false) }
     var legacyReceiptsBusy by remember { mutableStateOf(false) }
+    var legacyGeneration by remember { mutableStateOf(0) }
+    var legacyJob by remember { mutableStateOf<Job?>(null) }
     // D08: do not even obtain the legacy Room database until the explicit local query.
     val legacyReceiptStore = remember(context) {
         lazy { ArtistBulkDurableSessionStore(ArtistEnrichmentPersistence.database(context)) }
@@ -228,12 +236,24 @@ internal fun ArtistBatchCenterHost(
     var downloadHistory by remember { mutableStateOf<Map<Int, ArtistBatchState>>(emptyMap()) }
     var auditRequiredPages by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var downloadSeriesOptions by remember { mutableStateOf<Map<Int, ArtistDownloadOptions>>(emptyMap()) }
+    fun resetLegacyHistory() {
+        legacyGeneration++
+        legacyJob?.cancel()
+        legacyJob = null
+        legacyReceiptsBusy = false
+        legacyRows = emptyList()
+        legacyCursor = null
+        legacyMore = false
+        legacyUnattributed = 0
+        legacyQueried = false
+        legacyUnreadable = false
+    }
     fun clearDownloads() {
         download = ArtistBatchState(); downloadHistory = emptyMap(); auditRequiredPages = emptySet()
         postDownloadCoverage = null; pageCoverage = emptyMap()
         downloadSeriesOptions = emptyMap(); downloadOptions = ArtistDownloadOptions()
         storedDownloadHistory = null; storedDownloadDetails = false; storedDownloadUnreadable = false
-        legacyReceipts = null; legacyReceiptsBusy = false
+        resetLegacyHistory()
         clearSingleReview()
         auditChanges = emptyMap()
     }
@@ -246,27 +266,59 @@ internal fun ArtistBatchCenterHost(
     var filter by remember { mutableStateOf(ArtistAuditFilter.ALL) }
     var query by remember { mutableStateOf("") }
     val foreground = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) }
-    LaunchedEffect(scoped, memberships, epoch) { legacyReceipts = null }
-    fun queryLegacyReceipts() {
+    LaunchedEffect(scoped, memberships, epoch) { resetLegacyHistory() }
+    fun queryLegacyReceipts(loadMore: Boolean = false) {
         if (legacyReceiptsBusy || busy || historyBusy || !foreground() || !liveContext()) return
+        if (loadMore && (!legacyMore || legacyCursor == null)) return
         val expectedScoped = scoped
         val expectedMemberships = memberships
         val expectedEpoch = epoch
-        val owner = scoped.identityLibraryId
-        legacyReceiptsBusy = true
-        scope.launch {
-            try {
-                val found = withContext(Dispatchers.IO) {
-                    val store = legacyReceiptStore.value
-                    if (owner.isNullOrBlank()) store.queryHistorical("")
-                    else store.queryHistorical(owner)
-                }
-                if (liveContext() && expectedScoped == liveScoped && expectedMemberships == liveMemberships &&
-                    expectedEpoch == liveEpoch) legacyReceipts = found else legacyReceipts = null
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { legacyReceipts = ArtistBulkLegacyQuery.Unreadable }
-            finally { legacyReceiptsBusy = false }
+        val owner = expectedScoped.identityLibraryId.orEmpty()
+        val cursor = if (loadMore) legacyCursor else null
+        val token = ++legacyGeneration
+        if (!loadMore) {
+            legacyRows = emptyList()
+            legacyCursor = null
+            legacyMore = false
+            legacyUnattributed = 0
+            legacyQueried = false
+            legacyUnreadable = false
         }
+        legacyReceiptsBusy = true
+        val running = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val page = withContext(Dispatchers.IO) {
+                    legacyReceiptStore.value.queryHistoricalPage(owner, cursor)
+                }
+                val current = token == legacyGeneration && foreground() && liveContext() &&
+                    expectedScoped == liveScoped && expectedMemberships == liveMemberships &&
+                    expectedEpoch == liveEpoch
+                if (current) {
+                    legacyRows = if (loadMore) (legacyRows + page.entries).distinctBy { it.sessionId }
+                        else page.entries
+                    legacyCursor = page.nextCursor
+                    legacyMore = page.nextCursor != null
+                    legacyUnattributed = page.unattributedCount
+                    legacyQueried = true
+                    legacyUnreadable = false
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (token == legacyGeneration && foreground() && liveContext() &&
+                    expectedScoped == liveScoped && expectedMemberships == liveMemberships &&
+                    expectedEpoch == liveEpoch) {
+                    legacyQueried = true
+                    legacyUnreadable = true
+                }
+            } finally {
+                if (token == legacyGeneration) {
+                    legacyReceiptsBusy = false
+                    legacyJob = null
+                }
+            }
+        }
+        legacyJob = running
+        running.start()
     }
     LaunchedEffect(openRequestId) {
         if (openRequestId > 0) {
@@ -281,11 +333,22 @@ internal fun ArtistBatchCenterHost(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 job?.cancel()
+                legacyGeneration++
+                legacyJob?.cancel()
+                legacyJob = null
+                legacyReceiptsBusy = false
                 clearSingleReview()
             }
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); job?.cancel() }
+        onDispose {
+            lifecycle.removeObserver(observer)
+            job?.cancel()
+            legacyGeneration++
+            legacyJob?.cancel()
+            legacyJob = null
+            legacyReceiptsBusy = false
+        }
     }
     LaunchedEffect(opened, scoped, memberships, epoch, refresh) {
         if (!opened) return@LaunchedEffect
@@ -1027,27 +1090,47 @@ internal fun ArtistBatchCenterHost(
                         .testTag("artist_batch_legacy_receipts_section"),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Recibos históricos locales", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text("El formulario anterior guardó recibos locales. Son solo un registro histórico: no autorizan red, confirmación, descargas ni cambios.", color = TextSecondary, fontSize = 12.sp)
-                        TextButton(onClick = ::queryLegacyReceipts,
+                        Text("Historial local paginado y de solo lectura del formulario anterior: no restaura permisos ni autoriza red, confirmación, descargas o cambios.", color = TextSecondary, fontSize = 12.sp)
+                        TextButton(onClick = { queryLegacyReceipts(false) },
                             enabled = !legacyReceiptsBusy && !busy && !historyBusy && foreground() && liveContext(),
                             modifier = Modifier.heightIn(min = 48.dp).testTag("artist_batch_legacy_receipts_query")) {
                             Text(if (legacyReceiptsBusy) "Consultando recibos locales…" else "Consultar recibos históricos", color = TertiaryCyan)
                         }
-                        when (val q = legacyReceipts) {
-                            null -> Unit
-                            ArtistBulkLegacyQuery.Missing -> Text("No hay recibos históricos guardados para esta biblioteca.", color = TextSecondary, fontSize = 12.sp)
-                            ArtistBulkLegacyQuery.Unreadable -> Text("Los recibos históricos no se pudieron verificar. No se modificó ningún dato.", color = TextSecondary, fontSize = 12.sp)
-                            is ArtistBulkLegacyQuery.Unattributed -> Text("${q.count} recibos históricos sin propietario verificable. Se muestran solo como históricos no accionables.", color = TextSecondary, fontSize = 12.sp)
-                            is ArtistBulkLegacyQuery.Found -> {
-                                val session = q.session
-                                Column(Modifier.fillMaxWidth().testTag("artist_batch_legacy_receipts"),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("Recibo histórico · sesión ${session.sessionId.take(8)}", color = PureWhite, fontSize = 14.sp)
-                                    Text(libraryNames[session.snapshot.libraryId] ?: "Biblioteca registrada", color = TextSecondary, fontSize = 12.sp)
-                                    Text("${session.receipts.size} recibos · ${if (session.cancelled) "cancelado antes de ejecutar" else "preparado sin ejecutar"}", color = TextSecondary, fontSize = 12.sp)
-                                    Text("Fecha: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(session.createdAtEpochMs))}", color = TextSecondary, fontSize = 12.sp)
+                        if (legacyQueried || legacyRows.isNotEmpty() || legacyUnattributed > 0 || legacyUnreadable) {
+                            Column(Modifier.fillMaxWidth().testTag("artist_batch_legacy_receipts"),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (legacyUnattributed > 0) Text("$legacyUnattributed recibos históricos sin propietario verificable. Se muestran solo como históricos no accionables.", color = TextSecondary, fontSize = 12.sp)
+                                if (legacyUnreadable) Text("Los recibos históricos no se pudieron consultar. No se modificó ningún dato.", color = TextSecondary, fontSize = 12.sp)
+                                if (legacyQueried && legacyRows.isEmpty() && !legacyUnreadable) Text("No hay recibos históricos guardados para esta biblioteca.", color = TextSecondary, fontSize = 12.sp)
+                                legacyRows.forEachIndexed { index, entry ->
+                                    when (entry) {
+                                        is ArtistBulkHistoricalEntry.Valid -> {
+                                            val session = entry.session
+                                            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                                .testTag("artist_batch_legacy_session_${session.sessionId}"),
+                                                verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Text(if (index == 0) "Último recibo histórico" else "Sesión histórica anterior",
+                                                    color = PureWhite, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                                Text("Sesión ${session.sessionId.take(8)}", color = TextSecondary, fontSize = 12.sp)
+                                                Text(libraryNames[session.snapshot.libraryId] ?: "Biblioteca registrada", color = TextSecondary, fontSize = 12.sp)
+                                                Text("${session.receipts.size} recibos · ${if (session.cancelled) "cancelado antes de ejecutar" else "preparado sin ejecutar"}", color = TextSecondary, fontSize = 12.sp)
+                                                Text("Fecha: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(session.createdAtEpochMs))}", color = TextSecondary, fontSize = 12.sp)
+                                            }
+                                        }
+                                        is ArtistBulkHistoricalEntry.Unreadable -> Text(
+                                            "Recibo histórico ilegible (sesión ${entry.sessionId.take(8)}): se omite sin modificar ningún dato.",
+                                            color = TextSecondary, fontSize = 12.sp,
+                                        )
+                                    }
+                                }
+                                if (legacyQueried && !legacyUnreadable)
                                     Text("Estado histórico no accionable: no restaura permisos ni inicia proveedor o descarga.", color = TextSecondary, fontSize = 12.sp)
-                                    if (q.unattributedCount > 0) Text("Además hay ${q.unattributedCount} recibos sin propietario verificable, también no accionables.", color = TextSecondary, fontSize = 12.sp)
+                                if (legacyMore && legacyCursor != null) {
+                                    TextButton(onClick = { queryLegacyReceipts(true) },
+                                        enabled = !legacyReceiptsBusy && !busy && !historyBusy && foreground() && liveContext(),
+                                        modifier = Modifier.heightIn(min = 48.dp).testTag("artist_batch_legacy_receipts_more")) {
+                                        Text("Cargar más recibos históricos", color = TertiaryCyan)
+                                    }
                                 }
                             }
                         }

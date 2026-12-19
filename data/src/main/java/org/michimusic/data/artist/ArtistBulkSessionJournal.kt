@@ -230,6 +230,23 @@ interface ArtistBulkSessionDao {
     @Query("SELECT * FROM artist_bulk_session WHERE libraryId = :libraryId ORDER BY createdAtEpochMs DESC, sessionId DESC LIMIT 1")
     suspend fun latestForLibrary(libraryId: String): ArtistBulkSessionRecord?
 
+    /** Stable first page of historical sessions for one exact owner. Read-only. */
+    @Query("SELECT * FROM artist_bulk_session WHERE libraryId = :libraryId ORDER BY createdAtEpochMs DESC, sessionId DESC LIMIT :limit")
+    suspend fun firstHistoricalPageForLibrary(libraryId: String, limit: Int): List<ArtistBulkSessionRecord>
+
+    /** Keyset continuation for one exact owner. No OFFSET and no cross-owner rows. */
+    @Query("""SELECT * FROM artist_bulk_session
+        WHERE libraryId = :libraryId
+          AND (createdAtEpochMs < :beforeCreatedAtEpochMs
+            OR (createdAtEpochMs = :beforeCreatedAtEpochMs AND sessionId < :beforeSessionId))
+        ORDER BY createdAtEpochMs DESC, sessionId DESC LIMIT :limit""")
+    suspend fun historicalPageForLibraryBefore(
+        libraryId: String,
+        beforeCreatedAtEpochMs: Long,
+        beforeSessionId: String,
+        limit: Int,
+    ): List<ArtistBulkSessionRecord>
+
     /** D08: legacy rows without an attributable owner are shown as historical, never executed. */
     @Query("SELECT COUNT(*) FROM artist_bulk_session WHERE libraryId = '' OR libraryId = 'SCOPE_ALL'")
     suspend fun unattributedSessionCount(): Int

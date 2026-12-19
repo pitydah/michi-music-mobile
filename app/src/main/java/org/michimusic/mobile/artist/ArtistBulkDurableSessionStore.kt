@@ -15,6 +15,22 @@ internal sealed interface ArtistBulkLegacyQuery {
     data class Found(val session: ArtistBulkPreparedSession, val unattributedCount: Int) : ArtistBulkLegacyQuery
 }
 
+internal data class ArtistBulkHistoryCursor(val createdAtEpochMs: Long, val sessionId: String)
+
+internal sealed interface ArtistBulkHistoricalEntry {
+    val sessionId: String
+    data class Valid(val session: ArtistBulkPreparedSession) : ArtistBulkHistoricalEntry {
+        override val sessionId: String get() = session.sessionId
+    }
+    data class Unreadable(override val sessionId: String) : ArtistBulkHistoricalEntry
+}
+
+internal data class ArtistBulkHistoryPage(
+    val entries: List<ArtistBulkHistoricalEntry>,
+    val nextCursor: ArtistBulkHistoryCursor?,
+    val unattributedCount: Int,
+)
+
 /** D22: disk-backed non-executable receipts, scoped to the existing artist Room database. */
 class ArtistBulkDurableSessionStore(private val database: ArtistEnrichmentCacheDatabase) {
     private val dao get() = database.artistBulkSessionDao()
@@ -98,6 +114,38 @@ class ArtistBulkDurableSessionStore(private val database: ArtistEnrichmentCacheD
             else ArtistBulkLegacyQuery.Missing
         val session = load(id) ?: return ArtistBulkLegacyQuery.Unreadable
         return ArtistBulkLegacyQuery.Found(session, unattributed)
+    }
+
+    /** Paginated read-only history of every session of one exact owner.
+     * Corrupt rows are returned as unreadable entries without hiding later valid rows. */
+    internal suspend fun queryHistoricalPage(
+        libraryId: String,
+        cursor: ArtistBulkHistoryCursor? = null,
+        pageSize: Int = 20,
+    ): ArtistBulkHistoryPage {
+        val limit = pageSize.coerceIn(1, 50)
+        val unattributed = dao.unattributedSessionCount()
+        val owner = libraryId.trim()
+        if (owner.isEmpty() || owner == "SCOPE_ALL") {
+            return ArtistBulkHistoryPage(emptyList(), null, unattributed)
+        }
+        val records = if (cursor == null) {
+            dao.firstHistoricalPageForLibrary(owner, limit + 1)
+        } else {
+            dao.historicalPageForLibraryBefore(
+                owner, cursor.createdAtEpochMs, cursor.sessionId, limit + 1,
+            )
+        }
+        val pageRecords = records.take(limit)
+        val entries = pageRecords.map { record ->
+            val loaded = load(record.sessionId)
+            if (loaded != null) ArtistBulkHistoricalEntry.Valid(loaded)
+            else ArtistBulkHistoricalEntry.Unreadable(record.sessionId)
+        }
+        val nextCursor = if (records.size > limit) {
+            pageRecords.lastOrNull()?.let { ArtistBulkHistoryCursor(it.createdAtEpochMs, it.sessionId) }
+        } else null
+        return ArtistBulkHistoryPage(entries, nextCursor, unattributed)
     }
 
     /** D23: explicit per-artist consent, only for future profile lookup; never dispatches. */

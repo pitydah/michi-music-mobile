@@ -127,4 +127,52 @@ class ArtistBulkNoIoCoordinatorRoomTest {
         )
         assertEquals(ArtistBulkLegacyQuery.Unreadable, store.queryHistorical("broken"))
     }
+
+    private suspend fun seedSession(id: String, libraryId: String, createdAt: Long, fingerprints: List<String>) {
+        db.artistBulkSessionDao().createPrepared(
+            ArtistBulkSessionRecord(id, libraryId, "source", 3, 5, 7, createdAt, createdAt, receiptCount = fingerprints.size),
+            fingerprints.mapIndexed { index, fingerprint ->
+                ArtistBulkReceiptRecord(
+                    id, fingerprint, libraryId, "Artist-$index", "[\"album-$index\"]",
+                    "mbid-$index", "assoc-$index", updatedAtEpochMs = createdAt,
+                )
+            },
+        )
+    }
+
+    @Test fun d08HistoricalHistoryIsPaginatedByExactOwnerAndKeepsCorruptRowsVisible() = runBlocking {
+        seed()
+        seedSession("s-new", "lib", t + 200, listOf("c".repeat(64)))
+        seedSession("s-old", "lib", t - 100, listOf("d".repeat(64)))
+        seedSession("other-lib", "other", t + 300, listOf("e".repeat(64)))
+        db.artistBulkSessionDao().insertSession(
+            ArtistBulkSessionRecord("s-corrupt", "lib", "source", 3, 5, 7, t - 50, t - 50, receiptCount = 1),
+        )
+        db.artistBulkSessionDao().insertSession(
+            ArtistBulkSessionRecord("legacy-blank", "", "source", 3, 5, 7, t, t, receiptCount = 1),
+        )
+        val store = ArtistBulkDurableSessionStore(db)
+        val ids = listOf("s", "s-new", "s-old", "other-lib", "s-corrupt", "legacy-blank")
+        val beforeSessions = ids.associateWith { db.artistBulkSessionDao().getSession(it) }
+        val beforeReceipts = ids.associateWith { db.artistBulkSessionDao().getReceipts(it) }
+
+        val first = store.queryHistoricalPage("lib", pageSize = 2)
+        assertEquals(listOf("s-new", "s"), first.entries.map { it.sessionId })
+        assertTrue(first.entries.all { it is ArtistBulkHistoricalEntry.Valid })
+        assertEquals("s", first.nextCursor?.sessionId)
+        assertEquals(1, first.unattributedCount)
+        assertTrue(first.entries.none { it.sessionId == "other-lib" })
+
+        val second = store.queryHistoricalPage("lib", first.nextCursor, pageSize = 2)
+        assertEquals(listOf("s-corrupt", "s-old"), second.entries.map { it.sessionId })
+        assertTrue(second.entries.first() is ArtistBulkHistoricalEntry.Unreadable)
+        assertTrue(second.entries.last() is ArtistBulkHistoricalEntry.Valid)
+        assertNull(second.nextCursor)
+        assertTrue(first.entries.map { it.sessionId }.intersect(second.entries.map { it.sessionId }.toSet()).isEmpty())
+
+        assertTrue(store.queryHistoricalPage("SCOPE_ALL").entries.isEmpty())
+        assertEquals(1, store.queryHistoricalPage("SCOPE_ALL").unattributedCount)
+        assertEquals(beforeSessions, ids.associateWith { db.artistBulkSessionDao().getSession(it) })
+        assertEquals(beforeReceipts, ids.associateWith { db.artistBulkSessionDao().getReceipts(it) })
+    }
 }
