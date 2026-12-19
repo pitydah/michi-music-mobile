@@ -143,6 +143,24 @@ class Wave2FocusAndRouteNoAutoplayTest {
     }
 
     @Test
+    fun onlyExplicitHumanPlayOriginsAuthorizeSpeakerRecoveryAfterUsbDetach() {
+        val allowed = setOf(
+            PlayCommandOrigin.IN_APP_UI_BUTTON,
+            PlayCommandOrigin.NOTIFICATION_MEDIA_BUTTON,
+            PlayCommandOrigin.WIRED_OR_BT_HEADSET_KEY,
+        )
+        for (origin in PlayCommandOrigin.entries) {
+            assertEquals(origin in allowed,
+                UsbHotplugMediaSessionPlayPolicy.authorizesSpeakerRecoveryAfterUsbDetach(
+                    origin, isLocalPhoneOwner = true, hasPendingHandoff = false))
+            assertFalse(UsbHotplugMediaSessionPlayPolicy.authorizesSpeakerRecoveryAfterUsbDetach(
+                origin, isLocalPhoneOwner = false, hasPendingHandoff = false))
+            assertFalse(UsbHotplugMediaSessionPlayPolicy.authorizesSpeakerRecoveryAfterUsbDetach(
+                origin, isLocalPhoneOwner = true, hasPendingHandoff = true))
+        }
+    }
+
+    @Test
     fun routeRecoveryRequiresTheNativeSpeakerAndAFreshPlay() {
         val speakerId = 7
         assertTrue(UsbHotplugResumePolicy.blockUnapprovedPlay(recoveryRequired = true, playWhenReady = true))
