@@ -1,5 +1,6 @@
 package org.michimusic.mobile.ui.screens
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -146,5 +147,25 @@ class MichiAtlasKittyGatewayTest {
         assertNull(atlasKittyAdmittedSeedRelations(seed.genreId, listOf(supplied)))
         assertFalse(access.copy(relationPin = relationPin.copy(version = "bad\uD800"))
             .permits(ATLAS_KITTY_RELATION_DOMAIN))
+    }
+
+    @Test fun defaultDisabledRankerRemainsInertWithoutRuntimeAndReturnsNoSuggestion() = runBlocking {
+        val seed = requireNotNull(MichiAtlasEditorialCatalog.find("new wave"))
+        val seedAccess = access.copy(genreId = seed.genreId)
+        val gateway = MichiAtlasKittyGateway(MutableStateFlow(seedAccess))
+        assertNull(gateway.rankRelationsOnUserAction(seedAccess, seed.relations))
+    }
+
+    @Test fun nonCooperativeRankerTimeoutFallsBackWithoutInvalidSuggestion() = runBlocking {
+        val seed = requireNotNull(MichiAtlasEditorialCatalog.find("new wave"))
+        val seedAccess = access.copy(genreId = seed.genreId)
+        val never = CompletableDeferred<AtlasKittyResponse>()
+        val gateway = MichiAtlasKittyGateway(MutableStateFlow(seedAccess), AtlasKittyRelationRanker {
+            never.await()
+        })
+        val started = System.nanoTime()
+        assertNull(gateway.rankRelationsOnUserAction(seedAccess, seed.relations))
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertTrue("gateway exceeded its cooperative budget: ${elapsedMs}ms", elapsedMs < 5_000)
     }
 }
