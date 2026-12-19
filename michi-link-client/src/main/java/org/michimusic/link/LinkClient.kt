@@ -229,6 +229,9 @@ class LinkClient(
     }
 
     private var client: HttpClient = HttpClient {
+        // Authenticated API calls fail closed on redirects; a bearer must never
+        // follow an unvalidated Location to another origin or scheme.
+        followRedirects = false
         install(HttpTimeout) {
             connectTimeoutMillis = 8_000
             requestTimeoutMillis = 30_000

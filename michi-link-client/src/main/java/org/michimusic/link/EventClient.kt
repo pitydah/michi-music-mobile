@@ -68,6 +68,12 @@ class EventClient(
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    init {
+        // SSE carries a bearer; reuse the same endpoint policy as REST so a
+        // direct caller cannot attach credentials to arbitrary cleartext hosts.
+        LinkClientConfig.validateEndpointSecurity(baseUrl)
+    }
+
     fun connect(scope: CoroutineScope) {
         disconnect()
         _connectionState.value = EventConnectionState.CONNECTING

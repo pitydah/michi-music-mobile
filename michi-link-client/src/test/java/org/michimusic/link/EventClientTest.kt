@@ -24,6 +24,12 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class EventClientTest {
     @Test
+    fun rejectsCleartextToANonLocalEndpoint() {
+        val result = runCatching { EventClient("http://public.example.com:8400", "tok") }
+        assertTrue(result.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
     fun acceptsOnlyAnSseHandshakeAndEmitsParsedEvents() = runBlocking {
         var requests = 0
         val engine = MockEngine { request ->
