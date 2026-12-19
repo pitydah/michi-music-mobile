@@ -12,6 +12,10 @@ import org.michimusic.core.models.SignalTruthRuntimeEvidenceGate
  * snapshot into observed telemetry on its own.
  */
 internal object SignalTruthSurfaceReader {
+    /** The one-second UI tick only triggers recomposition; evidence evaluation
+     * may never run behind the current monotonic clock and reject fresh receipts. */
+    fun evaluationNow(cachedTickMs: Long, actualNowMs: Long): Long = maxOf(cachedTickMs, actualNowMs)
+
     /**
      * The local decoder queue row is independent from endpoint selection:
      * Michi Stream still decodes locally and must resolve its own visible row,

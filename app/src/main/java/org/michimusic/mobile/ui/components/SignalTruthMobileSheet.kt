@@ -215,7 +215,9 @@ fun SignalTruthMobileSheet(
     // A new service transition invalidates stale PCM receipts immediately, including
     // repeat-one A -> A where queueEntryId and trackId do not change.
     val liveOccurrence by PlayerDependencies.playbackEvidenceOccurrence.collectAsStateWithLifecycle()
-    val effectiveEvidenceNowMs = evidenceNowMsOverride ?: evidenceNowMs
+    val effectiveEvidenceNowMs = evidenceNowMsOverride ?: SignalTruthSurfaceReader.evaluationNow(
+        evidenceNowMs, android.os.SystemClock.elapsedRealtime(),
+    )
     val safeObservation = SignalTruthSurfaceReader.read(
         observation = observation,
         visibleTrackId = currentTrack?.id,

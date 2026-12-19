@@ -62,11 +62,15 @@ class AudioRouteEvidenceTest {
     @Test fun bluetoothLeTypesHaveExplicitLabelsAndNeverClaimA2dp() {
         val headset = OutputDescriptor(12, "Mis auriculares LE",
             android.media.AudioDeviceInfo.TYPE_BLE_HEADSET)
+        val speaker = OutputDescriptor(14, "sdk_gphone64_x86_64",
+            android.media.AudioDeviceInfo.TYPE_BLE_SPEAKER)
         val broadcast = OutputDescriptor(13, "sdk_gphone64_x86_64",
             android.media.AudioDeviceInfo.TYPE_BLE_BROADCAST)
         assertEquals("Mis auriculares LE", humanOutputLabel(headset))
+        assertEquals("Altavoz Bluetooth LE Audio", humanOutputLabel(speaker))
         assertEquals("Audio Bluetooth LE (broadcast)", humanOutputLabel(broadcast))
         assertFalse(humanOutputLabel(broadcast).contains("A2DP"))
+        assertFalse(humanOutputLabel(speaker).contains("A2DP"))
     }
 
     @Test fun connectedDacCannotInheritOtherOutputConfirmation() {

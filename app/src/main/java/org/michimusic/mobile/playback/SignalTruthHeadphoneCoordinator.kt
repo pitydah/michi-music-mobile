@@ -69,9 +69,9 @@ internal class SignalTruthHeadphoneCoordinator(
         val snapshot = runCatching { engine.snapshot() }.getOrNull()
             ?: return HeadphoneQuickResult(HeadphoneQuickStatus.UNAVAILABLE,
                 "Los perfiles de auriculares no están disponibles.")
-        if (snapshot.legacyBandsTruncated || snapshot.bandsCount != 6) {
+        if (snapshot.legacyBandsTruncated || snapshot.bandsCount !in 6..16) {
             return HeadphoneQuickResult(HeadphoneQuickStatus.REJECTED,
-                "El perfil está incompleto. Selecciona un preset con seis filtros.")
+                "El perfil PEQ está incompleto; se requieren entre 6 y 16 filtros válidos.")
         }
         if (mode != AudioProcessingMode.DSP) {
             return HeadphoneQuickResult(HeadphoneQuickStatus.REJECTED,
@@ -143,9 +143,9 @@ internal class SignalTruthHeadphoneCoordinator(
         val readback = runCatching { engine.snapshot() }.getOrNull()
         if (!current(lease)) return HeadphoneQuickResult(HeadphoneQuickStatus.OUTPUT_CHANGED,
             "La salida cambió durante la selección; el perfil no se declara aplicado.")
-        if (readback?.preset != preset || readback.bandsCount != 6 || readback.legacyBandsTruncated) {
+        if (readback?.preset != preset || readback.bandsCount !in 6..16 || readback.legacyBandsTruncated) {
             return HeadphoneQuickResult(HeadphoneQuickStatus.REJECTED,
-                "El perfil no confirmo sus seis filtros; no se declara aplicado.")
+                "El perfil no confirmo entre 6 y 16 filtros; no se declara aplicado.")
         }
         return HeadphoneQuickResult(HeadphoneQuickStatus.CONFIGURED,
             "Perfil $preset guardado; la aplicacion depende de la ruta autorizada y de nuevas muestras PEQ.")

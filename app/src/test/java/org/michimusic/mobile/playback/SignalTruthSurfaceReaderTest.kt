@@ -94,6 +94,26 @@ class SignalTruthSurfaceReaderTest {
         assertEquals(audio, read.sourceFormat)
     }
 
+    @Test fun evaluationClockNeverRunsBehindAFreshReceiptTimestamp() {
+        val fresh = SignalTruthReceipt(
+            epoch, SignalTruthEvidenceStage.PCM_PROCESSOR, EvidenceAuthority.PCM_PROCESSOR,
+            EvidenceState.OBSERVED, 2000L, 15_000L, "fresh local PCM after cached tick",
+        )
+        val freshObservation = observation().copy(
+            decodedObservedAtMs = 2000L,
+            evidenceReceipts = listOf(fresh, receipt(SignalTruthEvidenceStage.DSP_APPLIED)),
+        )
+        val evaluation = SignalTruthSurfaceReader.evaluationNow(cachedTickMs = 1500L, actualNowMs = 2000L)
+        val read = SignalTruthSurfaceReader.read(
+            observation = freshObservation, visibleTrackId = "song-1", visibleSourceId = "saf",
+            usesLocalDecoder = true, queueEntryId = "entry-8",
+            liveOccurrence = occurrence, nowElapsedMs = evaluation,
+        )
+        assertEquals(2000L, evaluation)
+        assertEquals(audio, read.decodedFormat)
+        assertEquals(1500L, SignalTruthSurfaceReader.evaluationNow(1500L, 1200L))
+    }
+
     @Test fun queueMismatchDropsPcmButPreservesOwnedSourceAndRejectsForeignSource() {
         val sameOwner = SignalTruthSurfaceReader.read(
             observation = observation(), visibleTrackId = "song-1", visibleSourceId = "saf",

@@ -106,6 +106,30 @@ class SignalTruthFourAxisProjectorTest {
         assertEquals(SignalEvidenceType.UNKNOWN, s.boundary.evidence)
     }
 
+    @Test fun observedUsbfsTransportIsTheLocalBoundaryWithoutClaimingPhysicalDac() {
+        val s = SignalTruthFourAxisProjector.project(observation(48000, 48000),
+            graph(SignalDestination.LOCAL,
+                stage("main:source", SignalEvidenceType.DECLARED),
+                stage("main:usbfs-transport", SignalEvidenceType.OBSERVED)))
+        assertEquals("Salida USBFS observada en el host", s.boundary.value)
+        assertEquals(SignalEvidenceType.OBSERVED, s.boundary.evidence)
+        assertTrue(s.boundary.caveat.contains("DAC físico"))
+    }
+
+    @Test fun declaredSourceGraphIsNotReportedAsMissingWithoutLocalFormat() {
+        val remoteNode = SignalStageUi(
+            stableId = "main:source", branchId = "main", label = "Archivo / fuente",
+            summary = "flac · 96 kHz · 24 bit", evidenceType = SignalEvidenceType.DECLARED,
+            origin = "remote_host", freshnessMs = 0L,
+        )
+        val s = SignalTruthFourAxisProjector.project(
+            AudioSignalObservation(),
+            graph(SignalDestination.REMOTE_HOST, remoteNode),
+        )
+        assertEquals("flac · 96 kHz · 24 bit", s.source.value)
+        assertEquals(SignalEvidenceType.DECLARED, s.source.evidence)
+    }
+
     @Test fun absentFormatAndRouteStayUnknown() {
         val s = SignalTruthFourAxisProjector.project(AudioSignalObservation(),
             graph(SignalDestination.LOCAL, stage("main:source", SignalEvidenceType.UNKNOWN)))

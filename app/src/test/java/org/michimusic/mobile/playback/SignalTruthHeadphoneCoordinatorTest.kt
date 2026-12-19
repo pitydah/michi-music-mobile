@@ -183,6 +183,22 @@ class SignalTruthHeadphoneCoordinatorTest {
         assertFalse(SignalTruthHeadphoneRoutePolicy.eligible(wired, AudioProcessingMode.DSP, snap.copy(legacyBandsTruncated = true)))
     }
 
+    @Test fun expandedBankCanBeEnabledAndKeepsPresetOnObservedRoute() {
+        val engine = Engine(HeadphoneQuickSnapshot("Warm", false, false, 16))
+        val wired = observed(88, AudioDeviceInfo.TYPE_WIRED_HEADPHONES)
+        val coordinator = SignalTruthHeadphoneCoordinator(
+            engine, currentRoute = { wired }, hasLocalAuthority = { true },
+        )
+        val enabled = coordinator.enableOnObservedRoute(SignalDestination.LOCAL, AudioProcessingMode.DSP)
+        assertEquals(HeadphoneQuickStatus.CONFIGURED, enabled.status)
+        assertEquals(1, engine.enableCalls)
+        assertTrue(engine.snap?.enabled == true)
+
+        val preset = coordinator.choosePreset(SignalDestination.LOCAL, "Warm")
+        assertEquals(HeadphoneQuickStatus.CONFIGURED, preset.status)
+        assertEquals(16, engine.snap?.bandsCount)
+    }
+
     @Test fun genericUsbConsentMustBeExplicitAndRouteConfirmed() {
         val engine = Engine()
         val usb = observed(88, AudioDeviceInfo.TYPE_USB_DEVICE)

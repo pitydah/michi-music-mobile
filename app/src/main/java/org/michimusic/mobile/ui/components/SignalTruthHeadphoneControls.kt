@@ -154,6 +154,7 @@ internal fun SignalTruthHeadphoneControls(onOpenOutputRoutes: (() -> Unit)? = nu
                 if (live == outputAuthority && live.isLocal && live.endpointId == "local_phone" &&
                     PlayerDependencies.headphoneProfileStore === store) store?.persistCurrent()
             },
+            enabled = enabled && !state.legacyBandsTruncated,
             modifier = Modifier.testTag("signal_truth_crossfeed_strength"),
         )
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {

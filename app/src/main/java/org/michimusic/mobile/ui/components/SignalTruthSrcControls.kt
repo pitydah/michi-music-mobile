@@ -15,7 +15,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import org.michimusic.core.models.AudioProcessingMode
 import org.michimusic.mobile.ui.theme.OnSurfaceVariant
@@ -29,33 +32,40 @@ internal fun SignalTruthSrcControls(state: HeadphoneProfileState, mode: AudioPro
     enabled: Boolean, choose: (Int) -> Unit) {
     val owner by PlayerDependencies.outputAuthority.collectAsStateWithLifecycle()
     val occurrence by PlayerDependencies.playbackEvidenceOccurrence.collectAsStateWithLifecycle()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     var expanded by remember { mutableStateOf(false) }
     var evidence by remember(owner, occurrence, mode, state.localDspWriteRevision) { mutableStateOf("") }
-    LaunchedEffect(owner, occurrence, mode, state.localDspWriteRevision) {
+    LaunchedEffect(owner, occurrence, mode, state.localDspWriteRevision, lifecycle) {
         if (!owner.isLocal || owner.endpointId != "local_phone" || mode != AudioProcessingMode.DSP || state.srcTargetHz == 0) return@LaunchedEffect
-        while (true) {
-            val current = PlayerDependencies.headphoneProfileStore?.state?.value
-            if (PlayerDependencies.outputAuthority.value != owner || PlayerDependencies.playbackEvidenceOccurrence.value != occurrence ||
-                PlayerDependencies.audioModeManager?.currentMode?.value != mode || current?.localDspWriteRevision != state.localDspWriteRevision) {
-                evidence = ""; break
-            }
-            val receipt = PlayerDependencies.currentLocalDspSrcReceipt()?.takeIf { it.authority.ownerRevision == owner.revision &&
-                it.authority.sessionId == occurrence.sessionId && it.authority.mediaEpoch == occurrence.mediaEpoch &&
-                it.authority.profileRevision == state.localDspWriteRevision && it.outputRateHz == state.srcTargetHz }
-            evidence = receipt?.let {
-                val q = PlayerDependencies.currentLocalDspQuantizationReceipt()?.takeIf { q -> q.authority == it.authority }
-                val domain = when (it.pcmEncoding) {
-                    C.ENCODING_PCM_16BIT -> "PCM16"
-                    C.ENCODING_PCM_24BIT -> "PCM24"
-                    C.ENCODING_PCM_32BIT -> "PCM32 (SRC Double; ${it.pcm32SaturatedSamples} muestras saturadas)"
-                    C.ENCODING_PCM_FLOAT -> "Float32"
-                    else -> "PCM"
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            try {
+                while (true) {
+                    val current = PlayerDependencies.headphoneProfileStore?.state?.value
+                    if (PlayerDependencies.outputAuthority.value != owner || PlayerDependencies.playbackEvidenceOccurrence.value != occurrence ||
+                        PlayerDependencies.audioModeManager?.currentMode?.value != mode || current?.localDspWriteRevision != state.localDspWriteRevision) {
+                        evidence = ""; break
+                    }
+                    val receipt = PlayerDependencies.currentLocalDspSrcReceipt()?.takeIf { it.authority.ownerRevision == owner.revision &&
+                        it.authority.sessionId == occurrence.sessionId && it.authority.mediaEpoch == occurrence.mediaEpoch &&
+                        it.authority.profileRevision == state.localDspWriteRevision && it.outputRateHz == state.srcTargetHz }
+                    evidence = receipt?.let {
+                        val q = PlayerDependencies.currentLocalDspQuantizationReceipt()?.takeIf { q -> q.authority == it.authority }
+                        val domain = when (it.pcmEncoding) {
+                            C.ENCODING_PCM_16BIT -> "PCM16"
+                            C.ENCODING_PCM_24BIT -> "PCM24"
+                            C.ENCODING_PCM_32BIT -> "PCM32 (SRC Double; ${it.pcm32SaturatedSamples} muestras saturadas)"
+                            C.ENCODING_PCM_FLOAT -> "Float32"
+                            else -> "PCM"
+                        }
+                        "SRC observado: ${it.inputRateHz} → ${it.outputRateHz} Hz · ${it.outputFrames} frames $domain." +
+                            (q?.let { q -> " Cuantización ${q.targetBits} bits ${if (q.ditherApplied) "con" else "sin"} TPDF." } ?: "")
+                    }
+                        ?: "Frecuencia solicitada; sin evidencia PCM reciente."
+                    delay(250L)
                 }
-                "SRC observado: ${it.inputRateHz} → ${it.outputRateHz} Hz · ${it.outputFrames} frames $domain." +
-                    (q?.let { q -> " Cuantización ${q.targetBits} bits ${if (q.ditherApplied) "con" else "sin"} TPDF." } ?: "")
+            } finally {
+                evidence = ""
             }
-                ?: "Frecuencia solicitada; sin evidencia PCM reciente."
-            delay(250L)
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

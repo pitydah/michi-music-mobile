@@ -36,12 +36,18 @@ internal object SignalTruthFourAxisProjector {
         val sourceReady = format != null &&
             (format.codec.isNotBlank() || format.sampleRate > 0) &&
             sourceNode != null && sourceNode.evidenceType != SignalEvidenceType.UNKNOWN
-        val sourceText = if (sourceReady) {
-            val codec = format!!.codec.takeIf { it.isNotBlank() } ?: "Códec no identificado"
-            val hz = format.sampleRate.takeIf { it > 0 }?.let { " · $it Hz" } ?: ""
-            val bits = format.bitDepth.takeIf { it > 0 }?.let { " · $it bit" } ?: ""
-            "$codec$hz$bits"
-        } else "Formato de origen no disponible"
+        val sourceDeclaredFromGraph = !sourceReady && sourceNode != null &&
+            sourceNode.evidenceType != SignalEvidenceType.UNKNOWN && sourceNode.summary.isNotBlank()
+        val sourceText = when {
+            sourceReady -> {
+                val codec = format!!.codec.takeIf { it.isNotBlank() } ?: "Códec no identificado"
+                val hz = format.sampleRate.takeIf { it > 0 }?.let { " · $it Hz" } ?: ""
+                val bits = format.bitDepth.takeIf { it > 0 }?.let { " · $it bit" } ?: ""
+                "$codec$hz$bits"
+            }
+            sourceDeclaredFromGraph -> sourceNode!!.summary
+            else -> "Formato de origen no disponible"
+        }
         val transcodeOverride = remoteSourceVerdict?.takeIf {
             it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_DECLARED ||
                 it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED
@@ -51,7 +57,7 @@ internal object SignalTruthFourAxisProjector {
             transcodeOverride?.headline ?: sourceText,
             when {
                 transcodeOverride != null -> SignalEvidenceType.OBSERVED
-                sourceReady -> sourceNode!!.evidenceType
+                sourceReady || sourceDeclaredFromGraph -> sourceNode!!.evidenceType
                 else -> SignalEvidenceType.UNKNOWN
             },
             transcodeOverride?.technicalDetail
@@ -158,12 +164,14 @@ internal object SignalTruthFourAxisProjector {
             SignalDestination.LOCAL -> {
                 val route = stage("main:route")?.evidenceType == SignalEvidenceType.OBSERVED
                 val audioTrack = stage("main:audio-track")?.evidenceType == SignalEvidenceType.OBSERVED
+                val usbfs = stage("main:usbfs-transport")?.evidenceType == SignalEvidenceType.OBSERVED
                 SignalTruthAxis("Última frontera", when {
                     route -> "Ruta Android observada"
                     audioTrack -> "Entrada AudioTrack observada"
+                    usbfs -> "Salida USBFS observada en el host"
                     else -> "Salida Android sin observación válida"
-                }, if (route || audioTrack) SignalEvidenceType.OBSERVED else SignalEvidenceType.UNKNOWN,
-                    "Ni la ruta ni AudioTrack certifican el formato o los bits entregados al DAC físico.")
+                }, if (route || audioTrack || usbfs) SignalEvidenceType.OBSERVED else SignalEvidenceType.UNKNOWN,
+                    "Ni la ruta, AudioTrack ni la finalización de frames del host USBFS certifican el formato o los bits entregados al DAC físico.")
             }
         }
         return SignalTruthFourAxisSummary(sourceAxis, processingAxis, conversionAxis, boundaryAxis)

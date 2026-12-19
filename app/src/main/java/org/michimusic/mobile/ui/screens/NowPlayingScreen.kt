@@ -295,6 +295,11 @@ fun NowPlayingScreen(
             entries = playerState.queueEntries,
             queueIndex = playerState.queueIndex,
         )
+    // A receipt can be emitted between one-second clock ticks. Evaluation must
+    // never run behind the producer clock and reject fresh evidence as INVALID_TIME.
+    val signalEvaluationNowMs = org.michimusic.mobile.playback.SignalTruthSurfaceReader.evaluationNow(
+        signalEvidenceNowMs, android.os.SystemClock.elapsedRealtime(),
+    )
     val safeSignalObservation = org.michimusic.mobile.playback.SignalTruthSurfaceReader.read(
         observation = signalObservation,
         visibleTrackId = currentTrack?.id?.toString(),
@@ -302,7 +307,7 @@ fun NowPlayingScreen(
         usesLocalDecoder = !signalRemoteHost,
         queueEntryId = signalQueueEntryId,
         liveOccurrence = liveSignalOccurrence,
-        nowElapsedMs = signalEvidenceNowMs,
+        nowElapsedMs = signalEvaluationNowMs,
     )
     val decoded = safeSignalObservation.decodedFormat
     val pcmLabel = if (decoded != null && SignalTruthEvidencePolicy.hasTimedTechnicalFormat(
@@ -735,7 +740,7 @@ fun NowPlayingScreen(
                 isRemote = sessionState.isRemoteActive,
                 streamSelectedBySession = sessionManager.isStreamReceiver,
                 queueEntryId = signalQueueEntryId,
-                evidenceNowMsOverride = signalEvidenceNowMs,
+                evidenceNowMsOverride = signalEvaluationNowMs,
                 // Only one sheet/dialog at a time. Reuse canonical editors rather than
                 // displaying a second modal over the live Signal Truth inspector.
                 onOpenEqualizer = {
