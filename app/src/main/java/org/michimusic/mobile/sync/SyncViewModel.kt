@@ -29,6 +29,7 @@ import org.michimusic.core.models.DiscoveredPeer
 import org.michimusic.core.models.SyncConnectionState
 import org.michimusic.data.repository.SyncedTrackRepository
 import org.michimusic.link.LinkClient
+import org.michimusic.link.identity.MichiIdentity
 import org.michimusic.mobile.devices.aircat.experience.AirCatExperienceEngine
 import org.michimusic.mobile.devices.aircat.experience.AirCatOperationEngine
 import org.michimusic.link.LinkDiscovery
@@ -392,6 +393,69 @@ class SyncViewModel(
     private var clientId: String = ""
     private var pendingPairingId: String = ""
     private var currentClient: LinkClient? = null
+
+    private data class WizardTransport(
+        val client: LinkClient,
+        val lease: org.michimusic.mobile.devices.home.HomeSessionLease? = null,
+        val anchor: org.michimusic.mobile.devices.aircat.AirCatHomeAnchor? = null,
+        val managedByConnectionManager: Boolean = false,
+    )
+
+    private fun homeAnchorForDevice(deviceId: String, device: PairedDevice?): org.michimusic.mobile.devices.aircat.AirCatHomeAnchor? {
+        val sourceMichiId = device?.effectiveMichiId?.takeIf { it.isNotBlank() }
+            ?: deviceId.takeIf { it.length == 43 }
+        return sourceMichiId?.let { airCatHomeTrust?.anchorForSource(it) }
+    }
+
+    /** R4-IB-03: the sync wizard borrows the one verified Home lease instead of
+     * constructing a parallel ConnectionManager client for a Home endpoint. */
+    private suspend fun resolveWizardTransport(
+        targetDeviceId: String,
+        identity: MichiIdentity,
+        pairedDevice: PairedDevice?,
+    ): WizardTransport? {
+        val anchor = homeAnchorForDevice(targetDeviceId, pairedDevice)
+        if (anchor != null) {
+            val authority = homeSessionAuthority ?: return null
+            val lease = authority.ensureAuthenticated(anchor).getOrNull() ?: return null
+            val current = authority.currentLease(System.nanoTime() / 1_000_000L) ?: return null
+            if (current.client !== lease.client || current.generation != lease.generation ||
+                !lease.matches(anchor) ||
+                !lease.client.baseUrl.trimEnd('/').equals(anchor.pinnedBaseUrl.trimEnd('/'), ignoreCase = true)) {
+                return null
+            }
+            return WizardTransport(lease.client, lease, anchor)
+        }
+        val managed = connectionManager.getClient(targetDeviceId)
+        if (managed != null) return WizardTransport(managed, managedByConnectionManager = true)
+        val device = pairedDevice ?: return null
+        if (device.isRevoked || device.lastUrl.isEmpty() || device.deviceToken.isEmpty()) return null
+        return WizardTransport(LinkClient(
+            baseUrl = device.lastUrl,
+            sessionToken = device.deviceToken,
+            deviceToken = device.deviceToken,
+            clientDeviceId = device.pairedClientDeviceId.ifEmpty { identity.michiId },
+            pairedClientDeviceId = device.pairedClientDeviceId,
+        ))
+    }
+
+    private fun wizardTransportCurrent(targetDeviceId: String, transport: WizardTransport): Boolean {
+        val anchor = transport.anchor
+        if (anchor != null) {
+            val current = homeSessionAuthority?.currentLease(System.nanoTime() / 1_000_000L) ?: return false
+            val lease = transport.lease ?: return false
+            return current.client === transport.client && current.generation == lease.generation &&
+                current.matches(anchor)
+        }
+        if (transport.managedByConnectionManager) {
+            return connectionManager.getClient(targetDeviceId) === transport.client
+        }
+        val device = registry.getDevice(targetDeviceId) ?: return false
+        return !device.isRevoked &&
+            device.lastUrl.trimEnd('/') == transport.client.baseUrl.trimEnd('/') &&
+            device.deviceToken == transport.client.deviceToken &&
+            device.pairedClientDeviceId == transport.client.pairedClientDeviceId
+    }
 
 
     init {
@@ -2251,22 +2315,17 @@ class SyncViewModel(
 
 
                 val pairedDevice = registry.getDevice(targetDeviceId)
-                val client = connectionManager.getClient(targetDeviceId)
-                    ?: if (pairedDevice != null && pairedDevice.lastUrl.isNotEmpty() && pairedDevice.deviceToken.isNotEmpty()) {
-                        LinkClient(
-                            baseUrl = pairedDevice.lastUrl,
-                            sessionToken = pairedDevice.deviceToken,
-                            deviceToken = pairedDevice.deviceToken,
-                            clientDeviceId = pairedDevice.pairedClientDeviceId.ifEmpty { identity.michiId },
-                            pairedClientDeviceId = pairedDevice.pairedClientDeviceId,
-                        )
-                    } else null
+                val transport = resolveWizardTransport(targetDeviceId, identity, pairedDevice)
+                val client = transport?.client
 
 
-                if (client == null) {
+                if (transport == null || client == null) {
+                    val homeRequested = homeAnchorForDevice(targetDeviceId, pairedDevice) != null
                     _wizardUiState.value = WizardUiState(
                         isLoading = false,
-                        error = "Dispositivo no conectado ni registrado",
+                        error = if (homeRequested) {
+                            "La sesión Home no está disponible; reintentá la autenticación."
+                        } else "Dispositivo no conectado ni registrado",
                         deviceId = targetDeviceId,
                         availableStorageBytes = availableBytes,
                         totalStorageBytes = totalBytes,
@@ -2277,13 +2336,34 @@ class SyncViewModel(
                 }
 
 
+                fun transportChanged(): Boolean = !wizardTransportCurrent(targetDeviceId, transport)
+                fun rejectStaleTransport() {
+                    _wizardUiState.value = WizardUiState(
+                        isLoading = false,
+                        error = "La sesión del asistente cambió; volvé a abrirlo.",
+                        deviceId = targetDeviceId,
+                        availableStorageBytes = availableBytes,
+                        totalStorageBytes = totalBytes,
+                        currentLocalMusicBytes = currentLocalMusicBytes,
+                        storageStatus = storageStatus,
+                    )
+                }
+
                 val serverInfoRes = client.getServerInfo()
+                if (transportChanged()) {
+                    rejectStaleTransport()
+                    return@launch
+                }
                 val serverInfo = serverInfoRes.getOrNull()
                 val serverFeatures = serverInfo?.effectiveFeatures?.toSet() ?: pairedDevice?.features?.toSet() ?: emptySet()
                 val serverRepresentations = serverInfo?.audio?.codecs ?: emptyList()
 
 
                 val manifestRes = client.fetchSyncManifest(targetDeviceId)
+                if (transportChanged()) {
+                    rejectStaleTransport()
+                    return@launch
+                }
                 if (manifestRes.isFailure) {
                     _wizardUiState.value = WizardUiState(
                         isLoading = false,
@@ -2319,6 +2399,10 @@ class SyncViewModel(
                     )
                 }
                 val playlists = manifestDto.playlists.map { it.toDomainPlaylist() }
+                if (transportChanged()) {
+                    rejectStaleTransport()
+                    return@launch
+                }
 
 
                 _wizardUiState.value = WizardUiState(
