@@ -201,3 +201,14 @@ artfix3-atlas-r3-ui-state	compose-state-and-effects	LOADED	opencode-session:ses_
 artfix3-atlas-r3-ui-component	compose-component-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
 artfix3-atlas-r3-ui-test	compose-ui-testing-patterns	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
 artfix3-atlas-r3-gradle	gradle-run	LOADED	opencode-log:/tmp/gradle-run/8b5d29cfeb97d89d03fcd64e8fd0477d
+# Dossier SCI-R3 R1.24 (2026-12-19): PH-01–PH-12 / ST-R00–R06 implementation and validation.
+sci-r3-dossier-bootstrap	using-chrisbanes-skills	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+sci-r3-dossier-plan	to-plan	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+sci-r3-dossier-implement	deliver-spec	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+sci-r3-dossier-concurrency	kotlin-concurrency-and-flow	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+sci-r3-dossier-api	kotlin-api-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+sci-r3-dossier-ui-state	compose-state-and-effects	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+sci-r3-dossier-ui-component	compose-component-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+sci-r3-dossier-ui-test	compose-ui-testing-patterns	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+sci-r3-dossier-animations	compose-animations	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+sci-r3-dossier-gradle	gradle-run	LOADED	opencode-log:/tmp/gradle-run/680a0654e63491d3aa423e1dcc806449

@@ -1,6 +1,6 @@
 # Master Bunker — Canonical State
 
-Updated: 2026-12-18 (MASTER DEVELOPMENT BUNKER — MASTER ONLY / ARTFIX3 + Atlas R3)
+Updated: 2026-12-19 (MASTER DEVELOPMENT BUNKER — MASTER ONLY / ARTFIX3 + Atlas R3 / Dossier SCI-R3 R1.24)
 
 ## Canonical branch
 
@@ -70,3 +70,16 @@ Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original
 - `ATLAS_EDITORIAL_GO`: NO; 12 expedientes preparados pendientes de revisión humana/derechos/MARG/firma; faltan MARG auténtico, SHA independiente, CSV auditado vigente+SHA, pins SPKI y expediente/firma MAIP. Publicadas 19 semillas; elegibles desconocidas hasta MARG auténtico; 12 candidatos no publicados. `ATLAS_KITTY_GO`: NO; sin runtime/modelo/pin/licencia autorizados, gateway inerte.
 - `DEVICE_GO`: NO; `adb devices` solo muestra emulador API31 (`emulator-5554`), sin teléfono físico/DAC/TalkBack físico; `BLOCKED_HARDWARE`. API36 no se ejecutó localmente; la suite instrumentada completa de CI Job G queda para el SHA final.
 - CI exacta del SHA final: pendiente de push; se reporta en la entrega terminal sin usar resultados de otro SHA.
+
+## 2026-12-19 — Dossier SCI-R3 R1.24 (PH-01–PH-12 / ST-R00–R06)
+
+### Alcance y commit
+- Base `c01d1e9fde6b68f653c165c668fc0aea89728592`; commit de código `78b7539fccbc8bc7dc15ed1491e328972491d48e` en `master`; trabajo directo sin ramas/PRs/releases y sin editar el dossier ni reducir los 165 IDs. La documentación Bunker es un commit descendiente.
+- ST-R01: `SignalTruthSurfaceReader` y gate convierten cápsula/inspector en consumidores del mismo owner, occurrence, queue entry y reloj; `SignalTruthRuntimeEvidenceGate` preserva `sourceFormat` propio al fallar PCM/queue y limpia fuente ajena. ST-R02: proyección DSP por etapa con IDs y receipts causales; grafo incorpora ReplayGain/PEQ, Crossfeed, SRC, Cuantización y rama USBFS Exclusive. ST-R03: topología Android/Stream/host/USBFS, RTP validado por recibo de emisor vigente y etiquetas BLE. ST-R04: Crossfeed/SRC/TPDF reutilizan `HeadphoneProfileStore`/controles existentes sin segundo store. ST-R05: inspector compacto, cabecera fija, X de 48 dp, riel medido, animación por frame clock gated y polling únicamente en `RESUMED`; `UI9NowPlayingAdaptiveLayout` fija cabecera fuera del scroll. ST-R06: validación local/API31 y pendientes físicos separados.
+
+### Validación
+- Workflow `8b5d29cfeb97d89d03fcd64e8fd0477d`: `0039` broad exit 0 (core 1183, data 1117, player 1407/4 skip, link 371/2 skip, aircat 421, app Normal 5168/10 skip, F-Droid 5171/10 skip, 0 fallos; compilaciones androidTest, lint y assemble Normal/F-Droid/Playstore PASS); `0040`/`0042` focales post-guard PASS; `0041` API31 14/14 PASS.
+- Workflow `680a0654e63491d3aa423e1dcc806449` (estado final): `0001` focal JVM Normal/F-Droid 204/204 cada uno + gate core 37/37 + lintNormalDebug + assemble Normal/F-Droid/Playstore + compile androidTest PASS; `0002` API31 14/14 PASS; `0003` NowPlaying/UI9 PASS. `verify_mega_wave_16k_elf.sh` PASS 8/8 `.so` y `zipalign -P 16` PASS en APK Normal (`fb62db267f3f514702c533ce1c30437495db5b140ab2b0d07ef5ab29dfcf7f35`) y F-Droid (`c6b81b90ba4de9a360cffce91516f941a52c659d65f20e980f442bba4ae89f1a`).
+
+### Bloqueos y veredicto
+- PH-01–PH-11: `PASS_SOFTWARE` en host/API31 con la cobertura citada; PH-12 parcial. Físico y aceptación del propietario siguen `BLOCKED_HARDWARE`/`BLOCKED_EXTERNAL`/`NOT_RUN` (sólo emulador API31; sin teléfono/DAC/Stream real/TalkBack físico; API36 local no ejecutado). No se declara 95/100, 100% ni `RELEASE_GO`; veredicto software condicionado a CI exacta 9/9 del SHA final tras push.
