@@ -1,6 +1,6 @@
 # Master Bunker — Canonical State
 
-Updated: 2026-12-19 (MASTER DEVELOPMENT BUNKER — MASTER ONLY / ARTFIX3 + Atlas R3 / Dossier SCI-R3 R1.24)
+Updated: 2026-12-19 (MASTER DEVELOPMENT BUNKER — MASTER ONLY / OC-10 + OC-10.1 audit, hardening y ST-VIS-RECOVERY / ARTFIX3 + Atlas R3 / Dossier SCI-R3 R1.24)
 
 ## Canonical branch
 
@@ -83,3 +83,25 @@ Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original
 
 ### Bloqueos y veredicto
 - PH-01–PH-11: `PASS_SOFTWARE` en host/API31 con la cobertura citada; PH-12 parcial. Físico y aceptación del propietario siguen `BLOCKED_HARDWARE`/`BLOCKED_EXTERNAL`/`NOT_RUN` (sólo emulador API31; sin teléfono/DAC/Stream real/TalkBack físico; API36 local no ejecutado). No se declara 95/100, 100% ni `RELEASE_GO`; veredicto software condicionado a CI exacta 9/9 del SHA final tras push.
+
+## 2026-12-19 — OC-10 / OC-10.1 (auditoría §17, hardening y recuperación visual Signal Truth)
+
+### Base y commits
+- Base de la iteración: `f832719456c550e2de6d846525023318461fb654`; integraciones previas SCI-R3/ARTFIX3/Atlas/UI9 preservadas. Trabajo directo en `master`, sin ramas/worktrees/PRs/releases/APK público; push normal autorizado.
+- Commits de código/evidencia: `a3c89132` (token de ocurrencia en Media3), `5fac4134` (reloj, cuatro ejes, PEQ 6–16, lifecycle, Crossfeed, BLE), `7b0f9a5c` (backup/transfer, tokens legacy, SyncWorker, LinkCoverCache), `598a056c` (Sync wizard lease Home), `e16bdfbc` (Aero Neon Flow Signal Truth), `ed1e40e5` (redirects REST/SSE endpoint), `d59746fa` (test resumen declarado), `3697b5bf` (orígenes explícitos Play USB recovery), `ed32b343` (filas DSP locales fuera de Stream), `188119fd` (ADRs), `f1406e82` (lifecycle de sondeos restantes), `f65a30ae` (presupuesto Atlas vs ambigüedad), más el commit documental de cierre.
+- ADRs: `docs/audio/ADR-NATIVE-FMT07-FMT08.md`, `ADR-TIER2-AUTHORITY.md`, `ADR-BT-CODEC-SCOPE.md`, `ADR-USB12-PLAYOUT-AUTHORITY.md`.
+
+### Estado de software
+- Hallazgos `OC10-AUD-01..11` con `PASS_SOFTWARE` salvo `OC10-AUD-11` parcial (`REST sin redirects` y SSE endpoint validados; bearer HTTP LAN conserva concesión local `K16-08/K16-26` con `BLOCKED_REVIEW`) y `OC10-AUD-07` ampliado a los sondeos restantes en `UsbDacMixerControls`, `Wave2SignalTruthBackendSection`, `SignalTruthReplayGainControls` y `SignalTruthAudioModeControls` (todos `RESUMED`, limpieza al pausar).
+- `MOB-01/R4-IB-03` cerrado en software (`SyncWizardTransportAuthorityTest`); `MOB-02` y `MOB-03` cerrados; `MOB-04` separa presupuesto de proyección de ambigüedad en `AtlasArtistProjection` con prueba de 2.048/2.049; `C06.6` cubre orígenes de Play en regresión sin hardware.
+- `ST-VIS-RECOVERY` implementado en `SignalTruthMobileSheet` (cabecera fija/hairline, resumen declarado, nodos 24 dp, riel cacheado, Neon Flow multi-lóbulo 60 dp/s / 132 dp / halo 6 dp, expansión inline respetando `reducedMotion`, animación gated a `RESUMED`).
+- `build/verification/mega-wave-oc10/ledger.tsv`: reconciliación 54 OC + 32 CC + 92 criterios + 37 DT-AUD + 16 INV + 18 MW-H + 11 hallazgos auditados (260 filas) con estados separados software/Android/físico/externo/revisión.
+
+### Validación (pendiente de completar con broad/focal/visual/APK/CI final)
+- Host: `verify_mega_wave_integration.py` exit 0 (84 PASS/0 FAIL), `check_settings_architecture.py` PASS, scripts 174 tests OK, `tools/atlas` 25 tests OK, `run_host.sh` 4194/1185/25 PASS, `mega-wave-aiff-jvm/run.sh` `BLOCKED_EXTERNAL` (sin `kotlinc`); `verify_michi_opencode_skills.sh --check` `RECEIPT_FORMAT_PASS`.
+- `gradle-run` workflow `4771ad2a57a0ea7fe6caca19fb481f31`: log broad `0016` core 132 XML/1183 tests/0 fail, data 172/1117/0, player 158/1409/0 (4 skip), michi-link-client 58/373/0 (2 skip), aircat-transfer 35/421/0, app Normal 663/5187/0 (10 skip), app F-Droid 663/5187/0 (10 skip); 14.877 ejecuciones, 0 fail/error, 26 skip opt-in/live/captura; lintNormalDebug, builds Normal/F-Droid/Playstore y AndroidTest PASS. Logs focales post-delta `0018`/`0019` Normal/F-Droid 68/68 (0 fallos/skips; gate JUnit exit 0), lint/builds log `0020` exit 0. Matriz visual API31 final 15/15 celdas/30 PNG (`manifest.tsv` sha256 `83177fbf…`), focal API31 12/12 PASS; APK Normal `58588bde…`, F-Droid `d2023adc…`, Playstore `0ca39fe3…`, `verify_mega_wave_16k_elf.sh` 8/8 PASS y `zipalign -P 16` PASS en Normal/F-Droid; host USBFS ASan/UBSan PASS. CI exacta 9/9 del SHA final se reporta en la entrega terminal tras push; no se reutiliza el run ancestro `50516899594` (Job G flake).
+
+### Bloqueos reales
+- Sin teléfono físico/DAC/receptor Stream/TalkBack: PH-01 16 KiB físico, PH-02/03/04 gestos/viewport, PH-05/07 propietario/TalkBack, PH-06/08/10 capturas simultáneas, PH-09 Stream real, PH-11 activación física, PH-12 E2E físico, E05/E06/E07/E08/E10/E12/E13 físicas, USB12 independiente y PX08 quedan `BLOCKED_HARDWARE`/`NOT_RUN`.
+- Fuentes/pines FLAC/FFmpeg/Pico SDK/TinyUSB y corpus reales ausentes: C01/FMT07/FMT08 nativos y firmware ejecutable `BLOCKED_EXTERNAL`; QA05 revisión humana 278/278 y QA06 policy v2/firma/reproducibilidad `BLOCKED_REVIEW`/`PARTIAL_PRODUCT`; RTP05/RTP06 y ACK canónico `BLOCKED_EXTERNAL_CONTRACT`; DIAG07 literal `BLOCKED_EXTERNAL`; Tier2 audible/provisión `BLOCKED_HARDWARE`/`BLOCKED_AUTHORITY`.
+- No se declara `100%`, `RELEASE_GO`, aceptación estética ni certificación física; el estado de CI exacta del SHA final se informa en la entrega terminal tras push.

@@ -212,3 +212,13 @@ sci-r3-dossier-ui-component	compose-component-design	LOADED	opencode-session:ses
 sci-r3-dossier-ui-test	compose-ui-testing-patterns	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
 sci-r3-dossier-animations	compose-animations	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
 sci-r3-dossier-gradle	gradle-run	LOADED	opencode-log:/tmp/gradle-run/680a0654e63491d3aa423e1dcc806449
+# OC-10/OC-10.1 audit findings, Signal Truth visual recovery and validation (2026-12-19).
+oc10-bootstrap	using-chrisbanes-skills	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10-plan	to-plan	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10-implement	deliver-spec	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10-concurrency	kotlin-concurrency-and-flow	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10-api	kotlin-api-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10-ui-state	compose-state-and-effects	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10-ui-component	compose-component-design	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10-ui-test	compose-ui-testing-patterns	LOADED	opencode-session:ses_da7c11aa5ffeV6em1QCxGrphO7
+oc10-gradle	gradle-run	LOADED	opencode-log:/tmp/gradle-run/4771ad2a57a0ea7fe6caca19fb481f31
