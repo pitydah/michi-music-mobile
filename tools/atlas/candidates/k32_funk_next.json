@@ -1,0 +1,37 @@
+{
+  "revision": 1,
+  "records": [
+    {
+      "genreId": "funk",
+      "revision": "k32-funk-r1",
+      "overview": "El funk es una música de baile instrumental y vocal popularizada en la década de 1970. Nació de la confluencia del jazz, el blues, el rhythm and blues, el soul, el gospel y el rock, y dio prioridad al ritmo, al groove repetitivo y a la sincopación sobre la melodía y la armonía. La sección rítmica, el bajo y la batería ocupan un lugar central, junto con vientos, teclados y arreglos de grupo. Su desarrollo estuvo ligado a la vida nocturna y a la conciencia social afroamericana, y su lenguaje rítmico influyó en el hip-hop, la música disco y otras corrientes.",
+      "source": {
+        "title": "Carnegie Hall — Timeline of African American Music: History of Funk",
+        "url": "https://timeline.carnegiehall.org/genres/funk"
+      },
+      "milestones": [
+        {
+          "period": "Finales de los años 1960 y década de 1970",
+          "title": "El «funk beat» y la consolidación del género",
+          "description": "La cronología de Carnegie Hall sitúa la cristalización del funk a finales de los sesenta y durante los setenta, con la banda de James Brown como referente del llamado «funk beat» y con grupos de distintas regiones que desarrollaron el groove y los arreglos de vientos.",
+          "source": {
+            "title": "Carnegie Hall — Timeline of African American Music: History of Funk",
+            "url": "https://timeline.carnegiehall.org/genres/funk"
+          }
+        }
+      ],
+      "scenes": [],
+      "relations": [],
+      "reviews": [
+        {
+          "approvalId": "k32-funk-overview-r1",
+          "licenseRef": "k32-funk-source-review-proposed"
+        },
+        {
+          "approvalId": "k32-funk-milestone1-r1",
+          "licenseRef": "k32-funk-source-review-proposed"
+        }
+      ]
+    }
+  ]
+}

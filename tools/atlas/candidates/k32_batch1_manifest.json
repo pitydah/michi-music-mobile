@@ -26,8 +26,8 @@
   "registryBlocker": "ATLAS-T4-INPUTS: authentic MARG export, independently pinned digest, current audited CSV and authorized review are required before candidate keys can be promoted or passed to MAIP preflight.",
   "coverage": {
     "publishedVerifiedPages": 19,
-    "preparedStructurallyCompleteDossiers": 1,
-    "preparedIncompleteCandidates": 11,
+    "preparedStructurallyCompleteDossiers": 12,
+    "preparedIncompleteCandidates": 0,
     "eligibleCanonicalKeys": "unknown until authentic MARG is supplied"
   },
   "candidates": [
@@ -35,114 +35,122 @@
       "genreId": "jazz",
       "displayName": "Jazz",
       "mi26CatalogNumber": 2,
-      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
-      "dossier": null,
-      "review": null,
-      "rights": "Not assessed; no source text, image or audio copied.",
-      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "status": "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING",
+      "dossier": "k32_jazz_next.json",
+      "review": "K32_CANDIDATE_BATCH.md",
+      "rights": "Original Spanish paraphrase prepared from the cited institutional source; attribution/licence decision remains pending independent human review.",
+      "claims": "Resumen original y 1 hito(s) con fuente preparados a partir de la fuente citada; sin relaciones ni afirmaciones sin fuente.",
       "missing": [
-        "authorized/verified institutional or scholarly source consultation",
-        "original Spanish overview",
-        "sourced milestones/scenes only where supported",
-        "explicit sourced relations to published canonical keys",
-        "rights/attribution decision",
-        "editorial approval",
-        "authentic HEAD MARG inclusion and digest pin"
+        "editorial approval of paraphrase, scope and citations",
+        "independent rights/attribution decision",
+        "authentic HEAD MARG inclusion and digest pin",
+        "custodian signature"
+      ],
+      "dossierSha256": "94fc446828561cf6890871af72852af6f7aecb8a08afa5ab7aad8f1837906993",
+      "sourceUrls": [
+        "https://americanhistory.si.edu/explore/projects/smithsonian-jazz/education/what-is-jazz"
       ]
     },
     {
       "genreId": "blues",
       "displayName": "Blues",
       "mi26CatalogNumber": 6,
-      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
-      "dossier": null,
-      "review": null,
-      "rights": "Not assessed; no source text, image or audio copied.",
-      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "status": "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING",
+      "dossier": "k32_blues_next.json",
+      "review": "K32_CANDIDATE_BATCH.md",
+      "rights": "Original Spanish paraphrase prepared from the cited institutional source; attribution/licence decision remains pending independent human review.",
+      "claims": "Resumen original y 1 hito(s) con fuente preparados a partir de la fuente citada; sin relaciones ni afirmaciones sin fuente.",
       "missing": [
-        "authorized/verified institutional or scholarly source consultation",
-        "original Spanish overview",
-        "sourced milestones/scenes only where supported",
-        "explicit sourced relations to published canonical keys",
-        "rights/attribution decision",
-        "editorial approval",
-        "authentic HEAD MARG inclusion and digest pin"
+        "editorial approval of paraphrase, scope and citations",
+        "independent rights/attribution decision",
+        "authentic HEAD MARG inclusion and digest pin",
+        "custodian signature"
+      ],
+      "dossierSha256": "866c533807f525dbb9827168adfb11ce5f8643fc722687c3a3be7259586826c7",
+      "sourceUrls": [
+        "https://folkways.si.edu/country-blues-rural-soul-southern-usa/music/article/smithsonian",
+        "https://www.si.edu/spotlight/african-american-music/jazz-blues"
       ]
     },
     {
       "genreId": "funk",
       "displayName": "Funk",
       "mi26CatalogNumber": 7,
-      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
-      "dossier": null,
-      "review": null,
-      "rights": "Not assessed; no source text, image or audio copied.",
-      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "status": "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING",
+      "dossier": "k32_funk_next.json",
+      "review": "K32_CANDIDATE_BATCH.md",
+      "rights": "Original Spanish paraphrase prepared from the cited institutional source; attribution/licence decision remains pending independent human review.",
+      "claims": "Resumen original y 1 hito(s) con fuente preparados a partir de la fuente citada; sin relaciones ni afirmaciones sin fuente.",
       "missing": [
-        "authorized/verified institutional or scholarly source consultation",
-        "original Spanish overview",
-        "sourced milestones/scenes only where supported",
-        "explicit sourced relations to published canonical keys",
-        "rights/attribution decision",
-        "editorial approval",
-        "authentic HEAD MARG inclusion and digest pin"
+        "editorial approval of paraphrase, scope and citations",
+        "independent rights/attribution decision",
+        "authentic HEAD MARG inclusion and digest pin",
+        "custodian signature"
+      ],
+      "dossierSha256": "8222a9e8561adafc6eebf7bca048472af7579f44b34ed7e94aaca3ddb0d4cc42",
+      "sourceUrls": [
+        "https://timeline.carnegiehall.org/genres/funk"
       ]
     },
     {
       "genreId": "soul",
       "displayName": "Soul",
       "mi26CatalogNumber": 8,
-      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
-      "dossier": null,
-      "review": null,
-      "rights": "Not assessed; no source text, image or audio copied.",
-      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "status": "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING",
+      "dossier": "k32_soul_next.json",
+      "review": "K32_CANDIDATE_BATCH.md",
+      "rights": "Original Spanish paraphrase prepared from the cited institutional source; attribution/licence decision remains pending independent human review.",
+      "claims": "Resumen original y 1 hito(s) con fuente preparados a partir de la fuente citada; sin relaciones ni afirmaciones sin fuente.",
       "missing": [
-        "authorized/verified institutional or scholarly source consultation",
-        "original Spanish overview",
-        "sourced milestones/scenes only where supported",
-        "explicit sourced relations to published canonical keys",
-        "rights/attribution decision",
-        "editorial approval",
-        "authentic HEAD MARG inclusion and digest pin"
+        "editorial approval of paraphrase, scope and citations",
+        "independent rights/attribution decision",
+        "authentic HEAD MARG inclusion and digest pin",
+        "custodian signature"
+      ],
+      "dossierSha256": "42a5f5113c5de8b1b0d48706ea81dddf31bb098077fd69b4eb60cfcc274ab84b",
+      "sourceUrls": [
+        "https://timeline.carnegiehall.org/genres/soul"
       ]
     },
     {
       "genreId": "disco",
       "displayName": "Disco",
       "mi26CatalogNumber": 11,
-      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
-      "dossier": null,
-      "review": null,
-      "rights": "Not assessed; no source text, image or audio copied.",
-      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "status": "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING",
+      "dossier": "k32_disco_next.json",
+      "review": "K32_CANDIDATE_BATCH.md",
+      "rights": "Original Spanish paraphrase prepared from the cited institutional source; attribution/licence decision remains pending independent human review.",
+      "claims": "Resumen original y 1 hito(s) con fuente preparados a partir de la fuente citada; sin relaciones ni afirmaciones sin fuente.",
       "missing": [
-        "authorized/verified institutional or scholarly source consultation",
-        "original Spanish overview",
-        "sourced milestones/scenes only where supported",
-        "explicit sourced relations to published canonical keys",
-        "rights/attribution decision",
-        "editorial approval",
-        "authentic HEAD MARG inclusion and digest pin"
+        "editorial approval of paraphrase, scope and citations",
+        "independent rights/attribution decision",
+        "authentic HEAD MARG inclusion and digest pin",
+        "custodian signature"
+      ],
+      "dossierSha256": "798d61be756675f75a0448e7ddc18d83db519183c64ca7ebe6786022872e772a",
+      "sourceUrls": [
+        "https://thecanadianencyclopedia.ca/en/article/disco-emc"
       ]
     },
     {
       "genreId": "house",
       "displayName": "House",
       "mi26CatalogNumber": 31,
-      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
-      "dossier": null,
-      "review": null,
-      "rights": "Not assessed; no source text, image or audio copied.",
-      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "status": "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING",
+      "dossier": "k32_house_next.json",
+      "review": "K32_CANDIDATE_BATCH.md",
+      "rights": "Original Spanish paraphrase prepared from the cited institutional source; attribution/licence decision remains pending independent human review.",
+      "claims": "Resumen original y 1 hito(s) con fuente preparados a partir de la fuente citada; sin relaciones ni afirmaciones sin fuente.",
       "missing": [
-        "authorized/verified institutional or scholarly source consultation",
-        "original Spanish overview",
-        "sourced milestones/scenes only where supported",
-        "explicit sourced relations to published canonical keys",
-        "rights/attribution decision",
-        "editorial approval",
-        "authentic HEAD MARG inclusion and digest pin"
+        "editorial approval of paraphrase, scope and citations",
+        "independent rights/attribution decision",
+        "authentic HEAD MARG inclusion and digest pin",
+        "custodian signature"
+      ],
+      "dossierSha256": "cf73494c2f9dcdc77f40aaa63693a324a52ddcc095beedb253febf28d9067b50",
+      "sourceUrls": [
+        "https://timeline.carnegiehall.org/genres/house",
+        "https://www.chicago.gov/city/en/depts/dcd/provdrs/hist/news/2023/june/landmark-status-approved-for--the-warehouse--building--known-as-.html"
       ]
     },
     {
@@ -159,101 +167,111 @@
         "editorial approval",
         "independent rights/attribution decision",
         "custodian signature"
+      ],
+      "dossierSha256": "b69601c4091f9433ab78fa5278480ea7ed9495f1c56523d145510ba704fc62d0",
+      "sourceUrls": [
+        "https://ich.unesco.org/en/decisions/13.COM/10.B.18"
       ]
     },
     {
       "genreId": "dub",
       "displayName": "Dub",
       "mi26CatalogNumber": 47,
-      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
-      "dossier": null,
-      "review": null,
-      "rights": "Not assessed; no source text, image or audio copied.",
-      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "status": "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING",
+      "dossier": "k32_dub_next.json",
+      "review": "K32_CANDIDATE_BATCH.md",
+      "rights": "Original Spanish paraphrase prepared from the cited institutional source; attribution/licence decision remains pending independent human review.",
+      "claims": "Resumen original y 1 hito(s) con fuente, 1 escena(s) con fuente preparados a partir de la fuente citada; sin relaciones ni afirmaciones sin fuente.",
       "missing": [
-        "authorized/verified institutional or scholarly source consultation",
-        "original Spanish overview",
-        "sourced milestones/scenes only where supported",
-        "explicit sourced relations to published canonical keys",
-        "rights/attribution decision",
-        "editorial approval",
-        "authentic HEAD MARG inclusion and digest pin"
+        "editorial approval of paraphrase, scope and citations",
+        "independent rights/attribution decision",
+        "authentic HEAD MARG inclusion and digest pin",
+        "custodian signature"
+      ],
+      "dossierSha256": "472bb6179232f641c59134b5d9de4e5f358327bb4d4bb880841ec5e809213867",
+      "sourceUrls": [
+        "https://jis.gov.jm/jamaica/dub/",
+        "https://journals.openedition.org/erea/19279"
       ]
     },
     {
       "genreId": "reggaeton",
       "displayName": "Reggaetón",
       "mi26CatalogNumber": 41,
-      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
-      "dossier": null,
-      "review": null,
-      "rights": "Not assessed; no source text, image or audio copied.",
-      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "status": "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING",
+      "dossier": "k32_reggaeton_next.json",
+      "review": "K32_CANDIDATE_BATCH.md",
+      "rights": "Original Spanish paraphrase prepared from the cited institutional source; attribution/licence decision remains pending independent human review.",
+      "claims": "Resumen original y 2 hito(s) con fuente preparados a partir de la fuente citada; sin relaciones ni afirmaciones sin fuente.",
       "missing": [
-        "authorized/verified institutional or scholarly source consultation",
-        "original Spanish overview",
-        "sourced milestones/scenes only where supported",
-        "explicit sourced relations to published canonical keys",
-        "rights/attribution decision",
-        "editorial approval",
-        "authentic HEAD MARG inclusion and digest pin"
+        "editorial approval of paraphrase, scope and citations",
+        "independent rights/attribution decision",
+        "authentic HEAD MARG inclusion and digest pin",
+        "custodian signature"
+      ],
+      "dossierSha256": "a3a36c3115e366ba9ad9a8263d73d9b56943c8326f85e7c4f8aec998a7bfbff6",
+      "sourceUrls": [
+        "https://academic.oup.com/reference/62380/reference-article-abstract/571454745"
       ]
     },
     {
       "genreId": "samba",
       "displayName": "Samba",
       "mi26CatalogNumber": 66,
-      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
-      "dossier": null,
-      "review": null,
-      "rights": "Not assessed; no source text, image or audio copied.",
-      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "status": "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING",
+      "dossier": "k32_samba_next.json",
+      "review": "K32_CANDIDATE_BATCH.md",
+      "rights": "Original Spanish paraphrase prepared from the cited institutional source; attribution/licence decision remains pending independent human review.",
+      "claims": "Resumen original y 2 hito(s) con fuente preparados a partir de la fuente citada; sin relaciones ni afirmaciones sin fuente.",
       "missing": [
-        "authorized/verified institutional or scholarly source consultation",
-        "original Spanish overview",
-        "sourced milestones/scenes only where supported",
-        "explicit sourced relations to published canonical keys",
-        "rights/attribution decision",
-        "editorial approval",
-        "authentic HEAD MARG inclusion and digest pin"
+        "editorial approval of paraphrase, scope and citations",
+        "independent rights/attribution decision",
+        "authentic HEAD MARG inclusion and digest pin",
+        "custodian signature"
+      ],
+      "dossierSha256": "d4da73330a62737f40c8b52660d245cedd4a60a15a8b1e61af6fe45e377bd777",
+      "sourceUrls": [
+        "https://sites.usp.br/portalatinoamericano/espanol-samba"
       ]
     },
     {
       "genreId": "merengue",
       "displayName": "Merengue",
       "mi26CatalogNumber": 67,
-      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
-      "dossier": null,
-      "review": null,
-      "rights": "Not assessed; no source text, image or audio copied.",
-      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "status": "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING",
+      "dossier": "k32_merengue_next.json",
+      "review": "K32_CANDIDATE_BATCH.md",
+      "rights": "Original Spanish paraphrase prepared from the cited institutional source; attribution/licence decision remains pending independent human review.",
+      "claims": "Resumen original y 1 hito(s) con fuente preparados a partir de la fuente citada; sin relaciones ni afirmaciones sin fuente.",
       "missing": [
-        "authorized/verified institutional or scholarly source consultation",
-        "original Spanish overview",
-        "sourced milestones/scenes only where supported",
-        "explicit sourced relations to published canonical keys",
-        "rights/attribution decision",
-        "editorial approval",
-        "authentic HEAD MARG inclusion and digest pin"
+        "editorial approval of paraphrase, scope and citations",
+        "independent rights/attribution decision",
+        "authentic HEAD MARG inclusion and digest pin",
+        "custodian signature"
+      ],
+      "dossierSha256": "e728b5941f1fd73328523018bb018ec736d0a7319ce12a51ffc6712d42b84234",
+      "sourceUrls": [
+        "https://mirex.gob.do/cultura/musica"
       ]
     },
     {
       "genreId": "flamenco",
       "displayName": "Flamenco",
       "mi26CatalogNumber": 36,
-      "status": "CANDIDATE_INCOMPLETE_SOURCE_ACCESS",
-      "dossier": null,
-      "review": null,
-      "rights": "Not assessed; no source text, image or audio copied.",
-      "claims": "No overview, milestones, scenes or relations asserted yet; no sources consulted for this batch.",
+      "status": "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING",
+      "dossier": "k32_flamenco_next.json",
+      "review": "K32_CANDIDATE_BATCH.md",
+      "rights": "Original Spanish paraphrase prepared from the cited institutional source; attribution/licence decision remains pending independent human review.",
+      "claims": "Resumen original y 1 hito(s) con fuente preparados a partir de la fuente citada; sin relaciones ni afirmaciones sin fuente.",
       "missing": [
-        "authorized/verified institutional or scholarly source consultation",
-        "original Spanish overview",
-        "sourced milestones/scenes only where supported",
-        "explicit sourced relations to published canonical keys",
-        "rights/attribution decision",
-        "editorial approval",
-        "authentic HEAD MARG inclusion and digest pin"
+        "editorial approval of paraphrase, scope and citations",
+        "independent rights/attribution decision",
+        "authentic HEAD MARG inclusion and digest pin",
+        "custodian signature"
+      ],
+      "dossierSha256": "d829a785685449a0a06cf97abbed290260ef3a0da3c2933123e1d301e88f8c6e",
+      "sourceUrls": [
+        "https://www.unesco.org/en/intangible-cultural-heritage/flamenco"
       ]
     }
   ]

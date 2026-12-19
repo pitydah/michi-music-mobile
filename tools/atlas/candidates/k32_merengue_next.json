@@ -1,0 +1,37 @@
+{
+  "revision": 1,
+  "records": [
+    {
+      "genreId": "merengue",
+      "revision": "k32-merengue-r1",
+      "overview": "El merengue dominicano es una música y danza de pareja surgida en el Caribe hispano a mediados del siglo XIX como transformación de la contradanza europea en salones y luego reelaborada por campesinos de la región del Cibao. El conjunto típico se articula en torno al acordeón, la tambora y la güira, con ritmos sincopados y llamada y respuesta. A lo largo del siglo XX adquirió orquestaciones urbanas y se convirtió en símbolo de identidad dominicana, al tiempo que se difundió por el Caribe y comunidades migrantes en Estados Unidos.",
+      "source": {
+        "title": "Ministerio de Relaciones Exteriores de la República Dominicana — Música: Orígenes del Merengue",
+        "url": "https://mirex.gob.do/cultura/musica"
+      },
+      "milestones": [
+        {
+          "period": "Mediados del siglo XIX",
+          "title": "De la contradanza al merengue cibaeño",
+          "description": "El Ministerio de Relaciones Exteriores de República Dominicana explica que el merengue surgió en los salones de mediados del siglo XIX como derivación de la contradanza y que los campesinos del Cibao lo transformaron con estéticas e instrumentos regionales hasta configurar el merengue dominicano actual.",
+          "source": {
+            "title": "Ministerio de Relaciones Exteriores de la República Dominicana — Música: Orígenes del Merengue",
+            "url": "https://mirex.gob.do/cultura/musica"
+          }
+        }
+      ],
+      "scenes": [],
+      "relations": [],
+      "reviews": [
+        {
+          "approvalId": "k32-merengue-overview-r1",
+          "licenseRef": "k32-merengue-source-review-proposed"
+        },
+        {
+          "approvalId": "k32-merengue-milestone1-r1",
+          "licenseRef": "k32-merengue-source-review-proposed"
+        }
+      ]
+    }
+  ]
+}

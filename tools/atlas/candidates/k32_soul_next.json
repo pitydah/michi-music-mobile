@@ -1,0 +1,37 @@
+{
+  "revision": 1,
+  "records": [
+    {
+      "genreId": "soul",
+      "revision": "k32-soul-r1",
+      "overview": "El soul es un estilo de música popular afroamericana surgido del rhythm and blues en ciudades estadounidenses a fines de los años cincuenta y durante los sesenta. Tomó del gospel la intensidad vocal, la llamada y respuesta, las armonías y la expresividad emocional, y los combinó con estructuras y ritmos del rhythm and blues y del blues. Se convirtió en una de las expresiones musicales centrales del movimiento por los derechos civiles y del orgullo negro, con escenas en Memphis, Detroit, Chicago y otras ciudades.",
+      "source": {
+        "title": "Carnegie Hall — Timeline of African American Music: History of Soul Music",
+        "url": "https://timeline.carnegiehall.org/genres/soul"
+      },
+      "milestones": [
+        {
+          "period": "Años 1950-1960",
+          "title": "Del gospel al rhythm and blues",
+          "description": "La cronología de Carnegie Hall atribuye a pioneros como Ray Charles, James Brown, Sam Cooke y Curtis Mayfield la transformación de estructuras y estilos del gospel en el soul, con ejemplos como la adaptación de Ray Charles de temas espirituales al rhythm and blues.",
+          "source": {
+            "title": "Carnegie Hall — Timeline of African American Music: History of Soul Music",
+            "url": "https://timeline.carnegiehall.org/genres/soul"
+          }
+        }
+      ],
+      "scenes": [],
+      "relations": [],
+      "reviews": [
+        {
+          "approvalId": "k32-soul-overview-r1",
+          "licenseRef": "k32-soul-source-review-proposed"
+        },
+        {
+          "approvalId": "k32-soul-milestone1-r1",
+          "licenseRef": "k32-soul-source-review-proposed"
+        }
+      ]
+    }
+  ]
+}

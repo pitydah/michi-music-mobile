@@ -1,0 +1,37 @@
+{
+  "revision": 1,
+  "records": [
+    {
+      "genreId": "house",
+      "revision": "k32-house-r1",
+      "overview": "La música house nació en Chicago entre fines de los años setenta y los ochenta, en clubes y fiestas de comunidades negras y latinas LGBTQ+. Se construyó sobre el legado de la música disco y de la música electrónica experimental, con un pulso regular de cuatro tiempos, líneas de bajo prominentes, voces emotivas y arreglos sintetizados. El Warehouse y el DJ Frankie Knuckles ocupan un lugar fundacional en su historia, junto a otros DJ y productores de Chicago. Hacia fines de los ochenta el género ya se había difundido por Europa y América del Norte.",
+      "source": {
+        "title": "Carnegie Hall — Timeline of African American Music: History of House",
+        "url": "https://timeline.carnegiehall.org/genres/house"
+      },
+      "milestones": [
+        {
+          "period": "1977-1982",
+          "title": "El Warehouse y Frankie Knuckles",
+          "description": "La ciudad de Chicago documenta que en el Warehouse, entre 1977 y 1982, el DJ residente Frankie Knuckles desarrolló y popularizó un sonido inspirado en disco, R&B, gospel y música electrónica que fue adoptado por comunidades negras y latinas LGBTQ+ y llegó a conocerse como house.",
+          "source": {
+            "title": "City of Chicago — Birthplace of House Music Designated as Chicago Landmark",
+            "url": "https://www.chicago.gov/city/en/depts/dcd/provdrs/hist/news/2023/june/landmark-status-approved-for--the-warehouse--building--known-as-.html"
+          }
+        }
+      ],
+      "scenes": [],
+      "relations": [],
+      "reviews": [
+        {
+          "approvalId": "k32-house-overview-r1",
+          "licenseRef": "k32-house-source-review-proposed"
+        },
+        {
+          "approvalId": "k32-house-milestone1-r1",
+          "licenseRef": "k32-house-source-review-proposed"
+        }
+      ]
+    }
+  ]
+}

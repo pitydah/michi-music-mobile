@@ -1,0 +1,50 @@
+{
+  "revision": 1,
+  "records": [
+    {
+      "genreId": "samba",
+      "revision": "k32-samba-r1",
+      "overview": "El samba es un género musical y de danza afrobrasileño cuyo nombre y prácticas se gestaron en el siglo XIX y que se convirtió en símbolo nacional de Brasil en los años treinta. Tomó elementos de danzas y prácticas de matriz africana y de la samba de roda bahiana, y se desarrolló en las comunidades afrodescendientes y pobres de Río de Janeiro, donde incorporó polca, maxixe y otras músicas urbanas. Se organiza en torno a la percusión, el canto y la danza, y dio lugar a variantes como el samba de enredo, el samba-canção o el partido alto, además de influir en la bossa nova.",
+      "source": {
+        "title": "Universidade de São Paulo — Portal Contemporâneo da América Latina e Caribe: Samba",
+        "url": "https://sites.usp.br/portalatinoamericano/espanol-samba"
+      },
+      "milestones": [
+        {
+          "period": "Finales del siglo XIX y comienzos del XX",
+          "title": "Formación urbana en Río de Janeiro",
+          "description": "El portal de la Universidad de São Paulo describe la migración de africanos y afrodescendientes hacia Río de Janeiro tras el declive del café y la consolidación del samba en fiestas y casas de las «tías baianas», donde se mezclaron prácticas afrobrasileñas con polca, maxixe y xote.",
+          "source": {
+            "title": "Universidade de São Paulo — Portal Contemporâneo da América Latina e Caribe: Samba",
+            "url": "https://sites.usp.br/portalatinoamericano/espanol-samba"
+          }
+        },
+        {
+          "period": "1929",
+          "title": "Primeras escuelas de samba",
+          "description": "La misma fuente registra la creación de la primera escuela de samba conocida, Deixa Falar, en 1929 en el barrio de Estácio, y la multiplicación de escuelas que desfilaban en el carnaval.",
+          "source": {
+            "title": "Universidade de São Paulo — Portal Contemporâneo da América Latina e Caribe: Samba",
+            "url": "https://sites.usp.br/portalatinoamericano/espanol-samba"
+          }
+        }
+      ],
+      "scenes": [],
+      "relations": [],
+      "reviews": [
+        {
+          "approvalId": "k32-samba-overview-r1",
+          "licenseRef": "k32-samba-source-review-proposed"
+        },
+        {
+          "approvalId": "k32-samba-milestone1-r1",
+          "licenseRef": "k32-samba-source-review-proposed"
+        },
+        {
+          "approvalId": "k32-samba-milestone2-r1",
+          "licenseRef": "k32-samba-source-review-proposed"
+        }
+      ]
+    }
+  ]
+}

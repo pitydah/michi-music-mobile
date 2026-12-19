@@ -1,0 +1,37 @@
+{
+  "revision": 1,
+  "records": [
+    {
+      "genreId": "jazz",
+      "revision": "k32-jazz-r1",
+      "overview": "El jazz surgió en Estados Unidos a comienzos del siglo XX, con Nueva Orleans como uno de sus centros formativos. Allí confluyeron tradiciones musicales afroamericanas con ragtime, marchas, blues, espirituales y bandas de viento. La improvisación, el diálogo de llamada y respuesta y el protagonismo del ritmo y del fraseo vocal e instrumental caracterizan su lenguaje. Desde las primeras grabaciones de 1917, el género se expandió por el país y el mundo, diversificándose en swing, bebop, cool jazz y otras corrientes sin perder su vínculo con la experimentación colectiva.",
+      "source": {
+        "title": "Smithsonian National Museum of American History — What is Jazz?",
+        "url": "https://americanhistory.si.edu/explore/projects/smithsonian-jazz/education/what-is-jazz"
+      },
+      "milestones": [
+        {
+          "period": "Primeras décadas del siglo XX",
+          "title": "Nueva Orleans y las primeras grabaciones",
+          "description": "El museo sitúa el desarrollo inicial del jazz en Nueva Orleans, donde se mezclaron tradiciones afroamericanas con ragtime, marchas y blues; tras las primeras grabaciones de 1917 el género se difundió ampliamente y dio paso a estilos como el swing.",
+          "source": {
+            "title": "Smithsonian National Museum of American History — What is Jazz?",
+            "url": "https://americanhistory.si.edu/explore/projects/smithsonian-jazz/education/what-is-jazz"
+          }
+        }
+      ],
+      "scenes": [],
+      "relations": [],
+      "reviews": [
+        {
+          "approvalId": "k32-jazz-overview-r1",
+          "licenseRef": "k32-jazz-source-review-proposed"
+        },
+        {
+          "approvalId": "k32-jazz-milestone1-r1",
+          "licenseRef": "k32-jazz-source-review-proposed"
+        }
+      ]
+    }
+  ]
+}

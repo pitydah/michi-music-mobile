@@ -216,13 +216,30 @@ class ReleasePreflightTest(unittest.TestCase):
         self.assertEqual(12, len(keys))
         self.assertEqual(12, len(set(keys)))
         self.assertFalse(set(keys) & set(seeds))
-        self.assertEqual(1, sum(row["status"] == "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING"
+        self.assertEqual(12, sum(row["status"] == "CANDIDATE_DOSSIER_PREPARED_REVIEW_PENDING"
                                  for row in manifest["candidates"]))
-        self.assertEqual(11, sum(row["status"] == "CANDIDATE_INCOMPLETE_SOURCE_ACCESS"
-                                 for row in manifest["candidates"]))
-        # The only prepared dossier is structurally encodable against a synthetic registry of
+        self.assertEqual(0, sum(row["status"] == "CANDIDATE_INCOMPLETE_SOURCE_ACCESS"
+                                for row in manifest["candidates"]))
+        self.assertEqual(12, manifest["coverage"]["preparedStructurallyCompleteDossiers"])
+        self.assertEqual(0, manifest["coverage"]["preparedIncompleteCandidates"])
+        # Every prepared dossier is structurally encodable against a synthetic registry of
         # seed + candidate keys; this does not substitute an authentic MARG pin or approval.
-        ska = load_json(candidates / "k30_ska_next.json")
-        encoded = encode(ska, set(seeds) | set(keys), set(seeds))
-        self.assertGreater(len(encoded), 52)
-        self.assertEqual(sha(encoded), sha(bytes(encoded)))
+        registry = set(seeds) | set(keys)
+        approvals = set()
+        for row in manifest["candidates"]:
+            dossier = candidates / row["dossier"]
+            self.assertTrue(dossier.is_file(), row["genreId"])
+            self.assertEqual(row["dossierSha256"], sha(dossier.read_bytes()))
+            corpus = load_json(dossier)
+            self.assertEqual(row["genreId"], corpus["records"][0]["genreId"])
+            self.assertEqual(1, corpus["revision"])
+            self.assertEqual(len(corpus["records"][0]["reviews"]),
+                             1 + len(corpus["records"][0]["milestones"])
+                             + len(corpus["records"][0]["scenes"])
+                             + len(corpus["records"][0]["relations"]))
+            for review in corpus["records"][0]["reviews"]:
+                self.assertNotIn(review["approvalId"], approvals)
+                approvals.add(review["approvalId"])
+            encoded = encode(corpus, registry, set(seeds))
+            self.assertGreater(len(encoded), 52)
+            self.assertEqual(sha(encoded), sha(bytes(encoded)))

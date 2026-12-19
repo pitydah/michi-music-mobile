@@ -1,0 +1,37 @@
+{
+  "revision": 1,
+  "records": [
+    {
+      "genreId": "blues",
+      "revision": "k32-blues-r1",
+      "overview": "El blues se desarrolló en Estados Unidos en las primeras décadas del siglo XX, especialmente en comunidades afroamericanas del sur rural y en centros urbanos. Su forma country o rural, asociada al Delta del Misisipi y a tradiciones de guitarra y armónica, convive con estilos urbanos y eléctricos. Las letras abordan la vida cotidiana, el trabajo, el amor, el viaje y la desigualdad; el canto y la expresión instrumental tienen un papel central. Su influencia alcanzó el jazz, el rhythm and blues, el rock y otras músicas populares.",
+      "source": {
+        "title": "Smithsonian Folkways — The Country Blues: Rural soul music of the Southern USA",
+        "url": "https://folkways.si.edu/country-blues-rural-soul-southern-usa/music/article/smithsonian"
+      },
+      "milestones": [
+        {
+          "period": "1912",
+          "title": "«Memphis Blues» y la difusión del blues",
+          "description": "El Smithsonian señala que W. C. Handy publicó «Memphis Blues» en 1912 y contribuyó a llevar al blues, surgido de prácticas vocales afroamericanas, a nuevos públicos y a la industria musical.",
+          "source": {
+            "title": "Smithsonian Institution — Jazz and Blues",
+            "url": "https://www.si.edu/spotlight/african-american-music/jazz-blues"
+          }
+        }
+      ],
+      "scenes": [],
+      "relations": [],
+      "reviews": [
+        {
+          "approvalId": "k32-blues-overview-r1",
+          "licenseRef": "k32-blues-source-review-proposed"
+        },
+        {
+          "approvalId": "k32-blues-milestone1-r1",
+          "licenseRef": "k32-blues-source-review-proposed"
+        }
+      ]
+    }
+  ]
+}

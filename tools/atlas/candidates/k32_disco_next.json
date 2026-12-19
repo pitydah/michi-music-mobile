@@ -1,0 +1,37 @@
+{
+  "revision": 1,
+  "records": [
+    {
+      "genreId": "disco",
+      "revision": "k32-disco-r1",
+      "overview": "La música disco se desarrolló en clubes nocturnos y discotecas desde comienzos de los años setenta hasta comienzos de los ochenta. Fue un híbrido de soul estadounidense, ritmos latinos y rock europeo de sintetizadores, con predominio de la pista rítmica sobre la voz y la melodía, uso de cuerdas, metales y vientos, y canciones más extensas que el pop habitual. Los DJ y las pistas de baile cumplieron un papel creativo central, y el estilo circuló primero en circuitos underground antes de convertirse en fenómeno comercial internacional.",
+      "source": {
+        "title": "The Canadian Encyclopedia — Disco",
+        "url": "https://thecanadianencyclopedia.ca/en/article/disco-emc"
+      },
+      "milestones": [
+        {
+          "period": "Década de 1970",
+          "title": "Auge y expansión internacional",
+          "description": "La enciclopedia sitúa el florecimiento de la música disco entre comienzos de los setenta y comienzos de los ochenta, con los DJ como mediadores centrales y una red de clubes, sellos y públicos que la difundió más allá de Estados Unidos.",
+          "source": {
+            "title": "The Canadian Encyclopedia — Disco",
+            "url": "https://thecanadianencyclopedia.ca/en/article/disco-emc"
+          }
+        }
+      ],
+      "scenes": [],
+      "relations": [],
+      "reviews": [
+        {
+          "approvalId": "k32-disco-overview-r1",
+          "licenseRef": "k32-disco-source-review-proposed"
+        },
+        {
+          "approvalId": "k32-disco-milestone1-r1",
+          "licenseRef": "k32-disco-source-review-proposed"
+        }
+      ]
+    }
+  ]
+}

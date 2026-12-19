@@ -1,0 +1,51 @@
+{
+  "revision": 1,
+  "records": [
+    {
+      "genreId": "dub",
+      "revision": "k32-dub-r1",
+      "overview": "El dub surgió del reggae jamaicano a fines de los años sesenta y comienzos de los setenta. Se basa en remezclas y versiones de grabaciones existentes en las que el ingeniero o productor retira voces, enfatiza la sección rítmica y manipula la consola con eco, reverberación, filtros y cortes. La consola de mezcla se convirtió así en un instrumento de composición. Su desarrollo está ligado a los sound systems y a la cultura de baile jamaicana, y su estética influyó en el post-punk, el hip-hop, la música house, el techno y otras corrientes electrónicas.",
+      "source": {
+        "title": "Jamaica Information Service — Dub",
+        "url": "https://jis.gov.jm/jamaica/dub/"
+      },
+      "milestones": [
+        {
+          "period": "Finales de los años 1960 y década de 1970",
+          "title": "La consola como instrumento",
+          "description": "El servicio de información de Jamaica sitúa el origen del dub en esos años y destaca a ingenieros y productores como King Tubby, Lee «Scratch» Perry y Errol Thompson, que transformaron grabaciones de reggae mediante efectos y mezcla creativa.",
+          "source": {
+            "title": "Jamaica Information Service — Dub",
+            "url": "https://jis.gov.jm/jamaica/dub/"
+          }
+        }
+      ],
+      "scenes": [
+        {
+          "place": "Kingston, Jamaica",
+          "period": "Años 1960-1970",
+          "context": "Los sound systems urbanos jamaicanos, con selectores, operadores y equipos modificados, fueron un espacio central de circulación de la música jamaicana y del trabajo de mezcla que dio forma al dub. La documentación académica sobre esta escena destaca también la circulación de estas prácticas entre Jamaica y el Reino Unido.",
+          "source": {
+            "title": "EREA — A New Chapter of Dub: Tracing the Technological and Conceptual Influences of Jamaican Musicians and Producers on British Popular Music and Society",
+            "url": "https://journals.openedition.org/erea/19279"
+          }
+        }
+      ],
+      "relations": [],
+      "reviews": [
+        {
+          "approvalId": "k32-dub-overview-r1",
+          "licenseRef": "k32-dub-source-review-proposed"
+        },
+        {
+          "approvalId": "k32-dub-milestone1-r1",
+          "licenseRef": "k32-dub-source-review-proposed"
+        },
+        {
+          "approvalId": "k32-dub-scene1-r1",
+          "licenseRef": "k32-dub-source-review-proposed"
+        }
+      ]
+    }
+  ]
+}

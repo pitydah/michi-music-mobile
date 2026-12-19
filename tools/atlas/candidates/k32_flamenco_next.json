@@ -1,0 +1,37 @@
+{
+  "revision": 1,
+  "records": [
+    {
+      "genreId": "flamenco",
+      "revision": "k32-flamenco-r1",
+      "overview": "El flamenco es una expresión artística de Andalucía, con raíces también en Murcia y Extremadura, que integra canto (cante), danza (baile) y música instrumental (toque). Su origen es diverso y discutido: se formó en el sur de la península ibérica a partir de siglos de intercambios entre tradiciones andaluzas, gitanas y otras herencias culturales. El cante, la guitarra, las palmas y el zapateado estructuran un arte transmitido por familias, peñas y academias. La UNESCO lo inscribió en 2010 en la Lista Representativa del Patrimonio Cultural Inmaterial de la Humanidad.",
+      "source": {
+        "title": "UNESCO — Flamenco",
+        "url": "https://www.unesco.org/en/intangible-cultural-heritage/flamenco"
+      },
+      "milestones": [
+        {
+          "period": "2010",
+          "title": "Inscripción en la Lista Representativa de la UNESCO",
+          "description": "La UNESCO inscribió el flamenco en la Lista Representativa del Patrimonio Cultural Inmaterial de la Humanidad en 2010, reconociendo su arraigo comunitario, su transmisión por familias y peñas y el papel esencial de la comunidad gitana en su desarrollo.",
+          "source": {
+            "title": "UNESCO — Flamenco",
+            "url": "https://www.unesco.org/en/intangible-cultural-heritage/flamenco"
+          }
+        }
+      ],
+      "scenes": [],
+      "relations": [],
+      "reviews": [
+        {
+          "approvalId": "k32-flamenco-overview-r1",
+          "licenseRef": "k32-flamenco-source-review-proposed"
+        },
+        {
+          "approvalId": "k32-flamenco-milestone1-r1",
+          "licenseRef": "k32-flamenco-source-review-proposed"
+        }
+      ]
+    }
+  ]
+}
