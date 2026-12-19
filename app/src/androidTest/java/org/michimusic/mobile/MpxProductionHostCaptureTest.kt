@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.Lifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -211,6 +213,16 @@ class MpxProductionHostCaptureTest {
 
     private fun startPlaybackFromLibrary() {
         compose.onNodeWithTag("nav_tab_library").performClick()
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithTag("library_songs_list").fetchSemanticsNodes().isNotEmpty()
+        }
+        // A physical device normally has a populated library: the disposable
+        // fixture is not in the first viewport, so locate it in the real list.
+        runCatching {
+            compose.onNodeWithTag("library_songs_list")
+                .performScrollToNode(hasText("MPX Host Track", substring = true))
+        }
+        compose.waitForIdle()
         try {
             compose.waitUntil(30_000) {
                 compose.onAllNodesWithContentDescription("Reproducir: MPX Host Track, Michi Host Artist")
