@@ -738,6 +738,45 @@ class MichiAtlasGenrePolicyTest {
         assertTrue("bounded projection at 10k tracks took ${elapsedMs}ms", elapsedMs < 5_000)
     }
 
+    @Test fun atlasArtistRouteUsesBoundedIndexAtOneHundredThousandRows() {
+        val targetCount = 2048
+        val albumCount = 512
+        val targetTracks = List(targetCount) { index ->
+            Track(id = "target-$index", title = "Target $index", artist = "Exact Artist",
+                album = "Album ${index % albumCount}", albumId = "album-${index % albumCount}",
+                genre = "Pop", sourceId = "lib", filepath = "content://lib/target-$index")
+        }
+        val foreignTracks = List(97_952) { index ->
+            Track(id = "foreign-$index", title = "Foreign $index", artist = "Foreign ${index % 64}",
+                albumId = "foreign-album-${index % 977}", genre = "Pop", sourceId = "lib",
+                filepath = "content://lib/foreign-$index")
+        }
+        val genre = LibraryGenre("pop", "Pop", targetTracks + foreignTracks, 1024)
+        val projection = requireNotNull(atlasGenreSnapshot(genre)).artistProjections.first()
+        assertEquals("Exact Artist", projection.credit)
+        assertEquals(targetCount, projection.occurrences.size)
+        val targetRows = targetTracks.map(::atlasOccurrence)
+        val foreignRows = foreignTracks.map { track ->
+            org.michimusic.mobile.artist.ArtistMembershipOccurrence(
+                "lib", track.albumId, "Foreign ${track.id.substringAfter("foreign-").toInt() % 64}",
+                org.michimusic.mobile.artist.exactArtistTrackIdentity(track), verifiedMbid = null,
+            )
+        }
+        val rows = targetRows + foreignRows
+        val entries = org.michimusic.mobile.artist.planArtistMemberships(targetRows).entries
+        val albums = targetTracks.map { atlasAlbum(it) }.distinctBy { it.album.id }
+        val measured = mutableListOf<Long>()
+        repeat(3) {
+            val started = System.nanoTime()
+            val route = atlasRoute(projection, rows, entries, albums)
+            val elapsedMs = (System.nanoTime() - started) / 1_000_000
+            measured += elapsedMs
+            assertTrue(route is AtlasArtistRoute.ExactMembership)
+        }
+        println("ATLAS-PERF route rows=${rows.size} occurrences=${targetCount} samplesMs=$measured")
+        assertTrue("100k-row exact route took ${measured.max()}ms", measured.max() < 3_000)
+    }
+
     @Test fun atlasArtistRouteOpensExactConfirmedLocalDestination() {
         val track = Track(id = "t1", title = "One", artist = "Exact Artist", album = "Album",
             albumId = "album-a", genre = "Pop", sourceId = "local", filepath = "content://local/1")

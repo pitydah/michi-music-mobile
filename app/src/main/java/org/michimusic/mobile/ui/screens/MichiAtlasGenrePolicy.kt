@@ -90,14 +90,22 @@ internal fun resolveAtlasArtistRoute(
         if (prior != null && prior != (occurrence.albumId to occurrence.literalCredit)) return null
     }
     val ownerRows = verifiedRows.filter { it.libraryId == lib }
+    // Immutable per-call index: exact occurrence lookups stay O(1); the single
+    // owner scan is O(n) instead of filtering the whole projection per occurrence.
+    val exactRows = HashMap<Triple<String, String, String>, ArrayList<ArtistMembershipOccurrence>>()
+    val rowsByTrackCredit = HashMap<Pair<String, String>, ArrayList<ArtistMembershipOccurrence>>()
+    val ownerRowsByCredit = HashMap<String, ArrayList<ArtistMembershipOccurrence>>()
+    for (row in ownerRows) {
+        exactRows.getOrPut(Triple(row.trackIdentity, row.albumId, row.literalCredit)) { ArrayList(1) }.add(row)
+        rowsByTrackCredit.getOrPut(row.trackIdentity to row.literalCredit) { ArrayList(1) }.add(row)
+        ownerRowsByCredit.getOrPut(row.literalCredit) { ArrayList(1) }.add(row)
+    }
     val matchedRows = ArrayList<ArtistMembershipOccurrence>(requested.size)
     for (occurrence in requested) {
-        val rows = ownerRows.filter { row ->
-            row.trackIdentity == occurrence.trackIdentity &&
-                row.literalCredit == occurrence.literalCredit &&
-                (occurrence.albumId.isBlank() || row.albumId == occurrence.albumId)
-        }
-        if (rows.size != 1) return null
+        val rows = if (occurrence.albumId.isBlank())
+            rowsByTrackCredit[occurrence.trackIdentity to occurrence.literalCredit]
+        else exactRows[Triple(occurrence.trackIdentity, occurrence.albumId, occurrence.literalCredit)]
+        if (rows?.size != 1) return null
         val row = rows.single()
         if (row.albumId.isBlank() || row.trackIdentity.isBlank()) return null
         matchedRows += row
@@ -118,7 +126,7 @@ internal fun resolveAtlasArtistRoute(
             entry.albumIds.containsAll(matchedRows.map { it.albumId })
     }
     val readyEntries = candidates.mapNotNull { entry ->
-        val relevantRows = ownerRows.filter { it.literalCredit in entry.mergedCredits }
+        val relevantRows = entry.mergedCredits.distinct().flatMap { ownerRowsByCredit[it].orEmpty() }
         val outcome = when (scope) {
             is LibraryScope.One -> ArtistExactMembershipProjection.prepare(entry, relevantRows, lib)
             is LibraryScope.All -> ArtistExactMembershipProjection.prepareAggregateRead(entry, relevantRows)
