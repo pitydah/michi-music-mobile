@@ -20,9 +20,9 @@ class ArtistEnrichmentLiveProviderTest {
     private val enabled =
         InstrumentationRegistry.getArguments().getString("michiLiveProviders") == "true"
 
-    // Redacted HTTP evidence for the opt-in run: host/path/code/type/size and a
-    // short body prefix only, so a real provider mismatch is diagnosable without
-    // dumping user data or full response bodies.
+    // Redacted HTTP evidence for the opt-in run: fixed provider/operation, status,
+    // content type, byte count and duration bucket only. URLs, queries and bodies
+    // are never passed to the diagnostic formatter.
     private val repository: ArtistEnrichmentGateway by lazy {
         val client = okhttp3.OkHttpClient.Builder()
             .callTimeout(12, java.util.concurrent.TimeUnit.SECONDS)

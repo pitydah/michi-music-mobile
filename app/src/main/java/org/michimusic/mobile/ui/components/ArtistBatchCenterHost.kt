@@ -1120,6 +1120,7 @@ internal fun ArtistBatchCenterHost(
                                         is ArtistBulkHistoricalEntry.Unreadable -> Text(
                                             "Recibo histórico ilegible (sesión ${entry.sessionId.take(8)}): se omite sin modificar ningún dato.",
                                             color = TextSecondary, fontSize = 12.sp,
+                                            modifier = Modifier.testTag("artist_batch_legacy_unreadable_${entry.sessionId}"),
                                         )
                                     }
                                 }

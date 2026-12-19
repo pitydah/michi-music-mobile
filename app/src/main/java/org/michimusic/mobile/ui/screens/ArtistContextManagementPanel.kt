@@ -64,8 +64,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import org.michimusic.mobile.artist.ArtistDestinationBlock
 import org.michimusic.mobile.artist.ArtistDestinationPlan
 import org.michimusic.mobile.artist.ArtistDestinationReceipt
+import org.michimusic.mobile.artist.ArtistEnrichmentGateway
 import org.michimusic.mobile.artist.ArtistEnrichmentPanel
 import org.michimusic.mobile.artist.ArtistEnrichmentPersistence
+import org.michimusic.mobile.artist.ArtistEnrichmentService
 import org.michimusic.mobile.library.ArtistContextEpoch
 import org.michimusic.mobile.library.ArtistContextAlbumShape
 import org.michimusic.mobile.library.ArtistIdentityMemberships
@@ -105,6 +107,7 @@ internal fun ArtistContextManagementPanel(
     readContextCurrent: () -> Boolean,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
+    gateway: ArtistEnrichmentGateway = ArtistEnrichmentService.repository,
 ) {
     val panelScope = aggregate.scope
     val plan = remember(credit, entryKey, aggregate, visibleAlbums, memberships, epoch) {
@@ -342,7 +345,7 @@ internal fun ArtistContextManagementPanel(
                         val localTracks = remember(selected) { selected.flatMap { it.tracks }.filter { it.source == TrackSource.LOCAL && it.filepath.isNotBlank() } }
                         ArtistEnrichmentPanel(
                             artistCredit = credit, libraryId = destination.libraryId, albumIds = destination.albumIds,
-                            selectionStore = scopedStore,
+                            selectionStore = scopedStore, gateway = gateway,
                             localTrackIds = localTracks.map { it.id }, localAudioUris = localTracks.map { it.filepath },
                             albumLabels = selected.associate { it.album.id to it.album.title },
                             validateContext = validateContext,

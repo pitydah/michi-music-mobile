@@ -14,6 +14,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.michimusic.mobile.artist.ArtistEnrichmentPersistence
 import org.michimusic.mobile.artist.ArtistEnrichmentService
+import org.michimusic.mobile.artist.RoomArtistEnrichmentSelectionStore
 import org.michimusic.mobile.artist.canonicalArtistMbid
 
 /**
@@ -34,6 +35,8 @@ class ArtistArtworkLiveE2ETest {
         runBlocking {
             val midnight = profileFor("Midnight Oil")
             val flock = profileFor("A Flock Of Seagulls")
+            seedIdentity("Midnight Oil", midnight)
+            seedIdentity("A Flock Of Seagulls", flock)
             val midnightAnchor = anchor("Midnight Oil", midnight)!!
             val flockAnchor = anchor("A Flock Of Seagulls", flock)!!
             val service = ArtistArtworkService.from(context)
@@ -80,6 +83,12 @@ class ArtistArtworkLiveE2ETest {
             } finally {
                 store.clear(midnightAnchor)
                 store.clear(flockAnchor)
+                ArtistEnrichmentPersistence.from(context).clear(
+                    "r11-live-library", "Midnight Oil", listOf("r11-live-album-Midnight Oil"),
+                )
+                ArtistEnrichmentPersistence.from(context).clear(
+                    "r11-live-library", "A Flock Of Seagulls", listOf("r11-live-album-A Flock Of Seagulls"),
+                )
             }
         }
     }
@@ -93,6 +102,7 @@ class ArtistArtworkLiveE2ETest {
         )
         runBlocking {
             val midnight = profileFor("Midnight Oil")
+            seedIdentity("Midnight Oil", midnight)
             val anchor = anchor("Midnight Oil", midnight)!!
             val service = ArtistArtworkService.from(context)
             val store = ArtistArtworkPersistence.from(context)
@@ -119,8 +129,20 @@ class ArtistArtworkLiveE2ETest {
                     "pagePresent=${!saved.sourcePageUrl.isNullOrBlank()}")
             } finally {
                 store.clear(anchor)
+                ArtistEnrichmentPersistence.from(context).clear(
+                    "r11-live-library", "Midnight Oil", listOf("r11-live-album-Midnight Oil"),
+                )
             }
         }
+    }
+
+    private suspend fun seedIdentity(credit: String, profile: org.michimusic.mobile.artist.ArtistExternalProfile) {
+        val albums = listOf("r11-live-album-$credit")
+        val selection = ArtistEnrichmentPersistence.from(context) as RoomArtistEnrichmentSelectionStore
+        val saved = selection.confirmNewIdentity("r11-live-library", credit, albums, profile.mbid)
+        selection.refreshProfile(
+            "r11-live-library", credit, requireNotNull(saved.associationGroupKey), profile,
+        )
     }
 
     private suspend fun profileFor(credit: String) =

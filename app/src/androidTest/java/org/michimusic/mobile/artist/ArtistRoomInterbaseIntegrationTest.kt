@@ -1,10 +1,20 @@
 package org.michimusic.mobile.artist
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -24,6 +34,17 @@ import org.michimusic.data.cache.TrackIdentityEntity
 import org.michimusic.data.cache.TrackLocationEntity
 import org.michimusic.data.repository.LocalMediaRepository.LocalAlbum
 import org.michimusic.data.repository.MusicRootPreferences
+import org.michimusic.mobile.artist.artwork.ArtistArtworkCoordinator
+import org.michimusic.mobile.artist.artwork.ArtworkHttp
+import org.michimusic.mobile.artist.artwork.ArtworkLoadStatus
+import org.michimusic.mobile.artist.artwork.ArtworkDownloader
+import org.michimusic.mobile.artist.artwork.ArtworkSlot
+import org.michimusic.mobile.artist.artwork.CommonsImageInfo
+import org.michimusic.mobile.artist.artwork.OpenverseArtworkProvider
+import org.michimusic.mobile.artist.artwork.RoomArtistArtworkStore
+import org.michimusic.mobile.artist.artwork.WikidataArtworkLookup
+import org.michimusic.mobile.artist.artwork.artistIdentityAnchor
+import org.michimusic.mobile.artist.artwork.verifyCachedArtwork
 import org.michimusic.mobile.library.ArtistRoomBatchCommitLeaseFactory
 import org.michimusic.mobile.library.captureIndividualConfirmationLease
 import org.michimusic.mobile.library.captureVariantConfirmationLease
@@ -52,6 +73,7 @@ class ArtistRoomInterbaseIntegrationTest {
     private lateinit var store: RoomArtistEnrichmentSelectionStore
     private lateinit var receipt: ArtistDestinationReceipt
     private var now = 5L
+    private val artworkFiles = mutableListOf<File>()
 
     private fun openMusic(): MichiDatabase = Room.databaseBuilder(context, MichiDatabase::class.java, musicName)
         .addMigrations(
@@ -100,6 +122,8 @@ class ArtistRoomInterbaseIntegrationTest {
     @After fun tearDown() {
         if (::artist.isInitialized) runCatching { close() }
         context.deleteDatabase(musicName); context.deleteDatabase(artistName)
+        artworkFiles.forEach { runCatching { it.delete() } }
+        artworkFiles.clear()
     }
 
     private suspend fun seedMusic(albums: List<LocalAlbum> = visible) {
@@ -439,6 +463,151 @@ class ArtistRoomInterbaseIntegrationTest {
         )
         assertEquals(ArtistVariantConfirmationResult.BLOCKED, missingTags)
         assertEquals(persisted.associationGroupKey, store.load("lib", "a-ha", listOf("a"))?.associationGroupKey)
+    }
+
+    private fun g01PngBytes(): ByteArray {
+        val bitmap = Bitmap.createBitmap(960, 640, Bitmap.Config.ARGB_8888)
+        try {
+            bitmap.eraseColor(0xFF336699.toInt())
+            val output = ByteArrayOutputStream()
+            assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output))
+            return output.toByteArray()
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun g01ArtworkClient(imageBytes: ByteArray): OkHttpClient =
+        OkHttpClient.Builder().addInterceptor(Interceptor { chain ->
+            val url = chain.request().url
+            val json = when {
+                url.host == "www.wikidata.org" && url.queryParameter("action") == "wbgetentities" ->
+                    """{"entities":{"Q48284":{"sitelinks":{}}}}"""
+                url.host == "www.wikidata.org" && url.queryParameter("action") == "wbgetclaims" ->
+                    when (url.queryParameter("property")) {
+                        "P18" -> """{"claims":{"P18":[{"mainsnak":{"datavalue":{"value":"Artist G01.png"}}}]}}"""
+                        else -> """{"claims":{}}"""
+                    }
+                url.host == "commons.wikimedia.org" && url.queryParameter("prop") == "imageinfo" ->
+                    """{"query":{"pages":{"1":{"pageid":1,"ns":6,"title":"File:Artist G01.png","imageinfo":[{"thumburl":"https://upload.wikimedia.org/wikipedia/commons/a/a0/Artist_G01.png","url":"https://upload.wikimedia.org/wikipedia/commons/a/a0/Artist_G01.png","width":"960","height":"640","mime":"image/png","descriptionurl":"https://commons.wikimedia.org/wiki/File:Artist_G01.png","extmetadata":{"LicenseShortName":{"value":"CC BY-SA 4.0"},"LicenseUrl":{"value":"https://creativecommons.org/licenses/by-sa/4.0/"},"Attribution":{"value":"Fixture Author"}}}]}}}}"""
+                url.host == "commons.wikimedia.org" && url.queryParameter("list") == "search" ->
+                    """{"query":{"search":[]}}"""
+                url.host == "commons.wikimedia.org" && url.queryParameter("prop") == "info" ->
+                    """{"query":{"pages":{"1":{"pageid":1,"ns":6,"title":"File:Artist G01.png"}}}}"""
+                url.host == "commons.wikimedia.org" && url.queryParameter("action") == "wbgetentities" ->
+                    """{"entities":{}}"""
+                url.host == "api.openverse.org" -> """{"results":[]}"""
+                url.host == "upload.wikimedia.org" || url.host == "thumb.wikimedia.org" -> null
+                else -> """{"error":"unexpected host"}"""
+            }
+            val body = if (json == null) imageBytes.toResponseBody("image/png".toMediaType())
+                else json.toResponseBody("application/json".toMediaType())
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").header("Content-Type", body.contentType().toString())
+                .body(body).build()
+        }).build()
+
+    @Test fun g01DownloadPersistsProfileAndArtworkAcrossReopenOnFileBackedRoom() = runBlocking {
+        seedMusic()
+        store.confirmNewIdentity("lib", "Artist", listOf("a", "b"), mbid)
+        val snapshot = receipt.plan.snapshot
+        val stamp = ArtistBatchStamp(snapshot.rootSourceId, snapshot.rootEpoch,
+            snapshot.catalogueRevision, snapshot.scopeGeneration, "one:lib")
+        val plan = ArtistBatchPlan(stamp,
+            listOf(ArtistBatchTask(ArtistBatchKey("Artist", "lib"), receipt)))
+        val audit = ArtistBatchState(ArtistBatchPhase.FINISHED, listOf(
+            ArtistBatchRow(plan.tasks.single().key, ArtistBatchRowStatus.PARTIAL,
+                ArtistBatchCoverage(true, false, false, false), "MISSING_LOCAL_FIELDS"),
+        ))
+        val grants = ArtistBatchDownloadGrants(profile = true, artwork = true)
+        val page = requireNotNull(artistDownloadPage(plan, audit, ArtistBatchState(),
+            mode = ArtistBatchMode.INTELLIGENT, grants = grants))
+        val consent = requireNotNull(ArtistBatchDownloadConsent.explicit(
+            page, ArtistBatchMode.INTELLIGENT, grants, confirmed = true, now = 10L))
+        val artworkStore = RoomArtistArtworkStore(artist, context) { 20L }
+        val client = g01ArtworkClient(g01PngBytes())
+        val http = ArtworkHttp(client)
+        val coordinator = ArtistArtworkCoordinator(
+            wikidata = WikidataArtworkLookup(http),
+            commons = CommonsImageInfo(http),
+            openverse = OpenverseArtworkProvider(http),
+            http = http,
+            downloader = ArtworkDownloader(context, client),
+            store = artworkStore,
+        )
+        val profile = ArtistExternalProfile(
+            mbid = mbid,
+            name = "Artist",
+            biography = "Biografía verificada de prueba para G01.",
+            biographySourceUrl = "https://es.wikipedia.org/wiki/Artist",
+            wikidataQid = "Q48284",
+            biographyOutcome = ArtistMetadataOutcome.SUCCESS,
+            portraitOutcome = ArtistMetadataOutcome.NO_P18,
+        )
+        val gateway = object : ArtistEnrichmentGateway {
+            override suspend fun findCandidates(localCredit: String) =
+                error("research is not authorized in G01")
+            override suspend fun confirmedProfile(mbid: String) = profile
+            override suspend fun refreshProfile(mbid: String) = profile
+        }
+        val batch = ArtistForegroundBatch { 10L }
+        val admission = runArtistBatchDownload(
+            coordinator = batch,
+            full = plan,
+            audit = audit,
+            previous = ArtistBatchState(),
+            page = page,
+            retry = false,
+            consent = consent,
+            clock = { 10L },
+            foreground = { true },
+            currentStamp = { stamp },
+            currentDestination = { true },
+            store = store,
+            gateway = gateway,
+            artwork = coordinator.batchResolver(),
+            artworkStore = artworkStore,
+            verifySelection = { verifyCachedArtwork(context, it) },
+            leaseFactory = factory(),
+            profilePermitted = { true },
+            artworkPermitted = { true },
+            releaseGate = { ArtistBatchDownloadRelease.certified },
+        )
+        assertEquals(ArtistBatchAdmission.STARTED, admission)
+        val row = batch.state.value.rows.single()
+        assertEquals(ArtistBatchRowStatus.COMPLETE, row.status)
+        val coverage = requireNotNull(row.coverage)
+        assertTrue(coverage.identity && coverage.biography && coverage.thumb && coverage.hero)
+
+        close()
+        open()
+        val reopenedProfile = requireNotNull(store.load("lib", "Artist", listOf("a", "b")))
+        assertEquals(mbid, reopenedProfile.profile.mbid)
+        assertEquals(profile.biography, reopenedProfile.profile.biography)
+        assertEquals("Q48284", reopenedProfile.profile.wikidataQid)
+        assertTrue(reopenedProfile.profilePersisted)
+        val anchor = requireNotNull(artistIdentityAnchor("lib", "Artist",
+            listOf("a", "b"), reopenedProfile.profile, reopenedProfile.associationGroupKey))
+        val reopenedArtwork = RoomArtistArtworkStore(artist, context) { 30L }
+        val slots = reopenedArtwork.load(anchor).associateBy { it.slot }
+        val thumb = requireNotNull(slots[ArtworkSlot.ARTIST_THUMB])
+        val hero = requireNotNull(slots[ArtworkSlot.ARTIST_HERO])
+        for (selection in listOf(thumb, hero)) {
+            assertEquals(ArtworkLoadStatus.READY, selection.status)
+            assertEquals(ArtworkLoadStatus.READY, verifyCachedArtwork(context, selection).status)
+            assertFalse(selection.manuallyChosen)
+            val file = File(requireNotNull(selection.localImagePath))
+            assertTrue("downloaded artwork file must exist after reopen", file.isFile)
+            artworkFiles += file
+            val actualHash = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+                .joinToString("") { "%02x".format(it.toInt() and 255) }
+            assertEquals("sha256:$actualHash", selection.assetId)
+            assertTrue(file.length() > 0L)
+        }
+        assertEquals("Fixture Author", thumb.attribution)
+        assertEquals("CC BY-SA 4.0", thumb.licenseId)
+        assertNotNull(music.trackIdentityDao().getTrackIdentity("t1"))
+        assertNotNull(music.trackLocationDao().getLocationsForTrack("t2"))
     }
 
 }
