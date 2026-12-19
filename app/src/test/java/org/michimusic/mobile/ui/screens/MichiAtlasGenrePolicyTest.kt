@@ -1032,6 +1032,49 @@ class MichiAtlasGenrePolicyTest {
             localRows, localPlan.entries, listOf(atlasAlbum(local))))
     }
 
+    @Test fun atlasArtistProjectionSeparatesOccurrenceBudgetFromIdentityAmbiguity() {
+        fun largeGenre(count: Int) = LibraryGenre("pop", "Pop", List(count) { index ->
+            Track(id = "large-$index", title = "Track $index", artist = "Large Artist",
+                albumId = "large-album-$index", genre = "Pop", sourceId = "lib",
+                filepath = "content://lib/large-$index")
+        }, count)
+        val within = requireNotNull(atlasGenreSnapshot(largeGenre(2048))).artistProjections.single()
+        assertEquals(2048, within.occurrences.size)
+        assertFalse(within.ambiguous)
+        assertFalse(within.projectionLimitExceeded)
+        val over = requireNotNull(atlasGenreSnapshot(largeGenre(2049))).artistProjections.single()
+        assertEquals(2048, over.occurrences.size)
+        assertFalse(over.ambiguous)
+        assertTrue(over.projectionLimitExceeded)
+        val longKey = Track(id = "long", title = "Long", artist = "Large Artist",
+            albumId = "long-album", genre = "Pop", sourceId = "lib",
+            filepath = "content://lib/" + "x".repeat(2100))
+        val limitedKey = requireNotNull(atlasGenreSnapshot(
+            LibraryGenre("pop", "Pop", listOf(longKey), 1))).artistProjections.single()
+        assertFalse(limitedKey.ambiguous)
+        assertTrue(limitedKey.projectionLimitExceeded)
+        val t1 = Track(id = "same", title = "A", artist = "Conflict Artist",
+            albumId = "album-a", genre = "Pop", sourceId = "lib", filepath = "content://lib/same")
+        val t2 = Track(id = "same", title = "B", artist = "Conflict Artist",
+            albumId = "album-b", genre = "Pop", sourceId = "lib", filepath = "content://lib/same")
+        val contradictory = requireNotNull(atlasGenreSnapshot(
+            LibraryGenre("pop", "Pop", listOf(t1, t2), 2))).artistProjections.single()
+        assertTrue(contradictory.ambiguous)
+        assertFalse(contradictory.projectionLimitExceeded)
+    }
+
+    @Test fun atlasArtistRouteRejectsProjectionLimitExceededEvenWithExactRows() {
+        val track = Track(id = "t1", title = "One", artist = "Exact Artist", albumId = "album-a",
+            genre = "Pop", sourceId = "lib", filepath = "content://lib/1")
+        val albums = listOf(atlasAlbum(track))
+        val rows = listOf(atlasOccurrence(track))
+        val plan = org.michimusic.mobile.artist.planArtistMemberships(rows)
+        val projection = requireNotNull(atlasGenreSnapshot(
+            LibraryGenre("pop", "Pop", listOf(track), 1))).artistProjections.single()
+            .copy(projectionLimitExceeded = true)
+        assertNull(atlasRoute(projection, rows, plan.entries, albums))
+    }
+
     @Test fun atlasArtistRouteAllowsEntryWithOtherSongsOutsideGenre() {
         val t1 = Track(id = "t1", title = "Pop Song", artist = "Exact Artist", albumId = "album-a",
             genre = "Pop", sourceId = "lib", filepath = "content://lib/1")

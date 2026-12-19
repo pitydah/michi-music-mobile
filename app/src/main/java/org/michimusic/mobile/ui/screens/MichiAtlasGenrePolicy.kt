@@ -29,6 +29,7 @@ data class AtlasArtistProjection(
     val trackKeys: List<String>,
     val occurrences: List<AtlasArtistOccurrence> = emptyList(),
     val ambiguous: Boolean = false,
+    val projectionLimitExceeded: Boolean = false,
 )
 
 /** Read-only projection of the authoritative, already-scoped UI7 library. */
@@ -66,7 +67,7 @@ internal fun resolveAtlasArtistRoute(
     verifiedReady: Boolean,
     verifiedError: Boolean,
 ): AtlasArtistRoute? {
-    if (!verifiedReady || verifiedError || projection.ambiguous) return null
+    if (!verifiedReady || verifiedError || projection.ambiguous || projection.projectionLimitExceeded) return null
     val requested = projection.occurrences
     if (requested.isEmpty()) return null
     val lib = libraryId?.takeIf { it.isNotBlank() && it == it.trim() } ?: return null
@@ -164,25 +165,31 @@ private class AtlasArtistProjectionBuilder(private val credit: String) {
     private val byTrack = HashMap<String, Pair<String, String>>()
     var ambiguous = false
         private set
+    var projectionLimitExceeded = false
+        private set
 
     fun add(track: Track) {
         val literalCredit = track.artist.trim()
         val trackIdentity = exactArtistTrackIdentity(track)
         val albumId = track.albumId.trim()
-        if (literalCredit.isBlank() || trackIdentity.isBlank() ||
-            trackIdentity.length > ATLAS_ARTIST_TRACK_KEY_LIMIT) {
+        if (literalCredit.isBlank() || trackIdentity.isBlank()) {
             ambiguous = true
             return
         }
-        val prior = byTrack.putIfAbsent(trackIdentity, albumId to literalCredit)
+        if (trackIdentity.length > ATLAS_ARTIST_TRACK_KEY_LIMIT) {
+            projectionLimitExceeded = true
+            return
+        }
+        val prior = byTrack[trackIdentity]
         if (prior != null) {
             if (prior != (albumId to literalCredit)) ambiguous = true
             return
         }
         if (occurrences.size >= ATLAS_ARTIST_OCCURRENCE_LIMIT) {
-            ambiguous = true
+            projectionLimitExceeded = true
             return
         }
+        byTrack[trackIdentity] = albumId to literalCredit
         occurrences += AtlasArtistOccurrence(trackIdentity, albumId, literalCredit)
         trackKeys += trackIdentity
         if (albumId.isNotBlank()) albumIds += albumId
@@ -194,6 +201,7 @@ private class AtlasArtistProjectionBuilder(private val credit: String) {
         trackKeys = Collections.unmodifiableList(trackKeys.toList()),
         occurrences = Collections.unmodifiableList(occurrences.toList()),
         ambiguous = ambiguous,
+        projectionLimitExceeded = projectionLimitExceeded,
     )
 }
 

@@ -1006,10 +1006,14 @@ internal fun MichiAtlasGenreScreen(
                                 val canOpen = navigation != null && try {
                                     navigation.canOpen(artist)
                                 } catch (_: Exception) { false }
+                                val limited = artist.projectionLimitExceeded && !artist.ambiguous
                                 val needsReview = artist.ambiguous ||
-                                    (!canOpen && artist.occurrences.map { it.literalCredit }.distinct().size > 1)
-                                val label = if (needsReview) "• ${artist.credit} · Identidad por revisar"
-                                    else "• ${artist.credit}"
+                                    (!limited && !canOpen && artist.occurrences.map { it.literalCredit }.distinct().size > 1)
+                                val label = when {
+                                    needsReview -> "• ${artist.credit} · Identidad por revisar"
+                                    limited -> "• ${artist.credit} · Proyección demasiado grande"
+                                    else -> "• ${artist.credit}"
+                                }
                                 if (canOpen && navigation != null) {
                                     val rowGuard = rememberUI9RowGuard(
                                         listOf(scopeIdentity, pageGeneration, artist),
