@@ -1001,14 +1001,18 @@ internal fun MichiAtlasGenreScreen(
                             currentSnapshot.artists.map { AtlasArtistProjection(it, emptyList(), emptyList()) }
                         }
                         projections.forEach { artist ->
-                            key(scopeIdentity, currentId, artist.credit) {
+                            key(scopeIdentity, currentId, artist) {
                                 val navigation = artistNavigation
                                 val canOpen = navigation != null && try {
                                     navigation.canOpen(artist)
                                 } catch (_: Exception) { false }
+                                val needsReview = artist.ambiguous ||
+                                    (!canOpen && artist.occurrences.map { it.literalCredit }.distinct().size > 1)
+                                val label = if (needsReview) "• ${artist.credit} · Identidad por revisar"
+                                    else "• ${artist.credit}"
                                 if (canOpen && navigation != null) {
                                     val rowGuard = rememberUI9RowGuard(
-                                        listOf(scopeIdentity, pageGeneration, artist.credit, artist.albumIds, artist.trackKeys),
+                                        listOf(scopeIdentity, pageGeneration, artist),
                                         canOpen && dispatchAlive && pageIsCurrent(),
                                     )
                                     TextButton(
@@ -1022,12 +1026,12 @@ internal fun MichiAtlasGenreScreen(
                                             .then(rowGuard.modifier)
                                             .testTag("michi_atlas_artist_${artist.credit}"),
                                     ) {
-                                        Text("• ${artist.credit}", style = MichiTypography.metadata,
+                                        Text(label, style = MichiTypography.metadata,
                                             color = PureWhite, maxLines = 1,
                                             overflow = TextOverflow.Ellipsis)
                                     }
                                 } else {
-                                    Text("• ${artist.credit}", style = MichiTypography.metadata,
+                                    Text(label, style = MichiTypography.metadata,
                                         color = PureWhite, maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.testTag("michi_atlas_artist_${artist.credit}"))

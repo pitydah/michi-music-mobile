@@ -15,11 +15,20 @@ import org.michimusic.mobile.artist.canonicalArtistMbid
 import org.michimusic.mobile.artist.exactArtistTrackIdentity
 import org.michimusic.mobile.library.ArtistContextEpoch
 
+/** One exact occurrence retained by the in-memory Atlas artist projection. */
+data class AtlasArtistOccurrence(
+    val trackIdentity: String,
+    val albumId: String,
+    val literalCredit: String,
+)
+
 /** In-memory only: exact track/album keys from the current scoped projection. */
 data class AtlasArtistProjection(
     val credit: String,
     val albumIds: List<String>,
     val trackKeys: List<String>,
+    val occurrences: List<AtlasArtistOccurrence> = emptyList(),
+    val ambiguous: Boolean = false,
 )
 
 /** Read-only projection of the authoritative, already-scoped UI7 library. */
@@ -57,43 +66,78 @@ internal fun resolveAtlasArtistRoute(
     verifiedReady: Boolean,
     verifiedError: Boolean,
 ): AtlasArtistRoute? {
-    if (!verifiedReady || verifiedError) return null
-    val keys = projection.trackKeys.toSet()
-    if (keys.isEmpty() && projection.albumIds.isEmpty()) return null
-    val matching = verifiedRows.filter { row ->
-        row.literalCredit.trim() == projection.credit &&
-            if (keys.isNotEmpty()) row.trackIdentity in keys else row.albumId in projection.albumIds
+    if (!verifiedReady || verifiedError || projection.ambiguous) return null
+    val requested = projection.occurrences
+    if (requested.isEmpty()) return null
+    val lib = libraryId?.takeIf { it.isNotBlank() && it == it.trim() } ?: return null
+    when (scope) {
+        is LibraryScope.One -> if (scope.libraryId != lib || exactCollectionLibrary != lib) return null
+        is LibraryScope.All -> if (exactCollectionLibrary != lib || !memberships.ready || memberships.error ||
+            memberships.uniqueCollectionLibraryId(currentEpoch) != lib) return null
+        else -> return null
     }
-    if (matching.isEmpty()) return null
-    val mbids = matching.mapNotNull { canonicalArtistMbid(it.verifiedMbid) }.toSet()
-    if (mbids.size > 1) return null
-    val entries = presentationEntries.filter { entry ->
-        (entry.credit == projection.credit || projection.credit in entry.mergedCredits) &&
-            entry.albumIds.containsAll(projection.albumIds) &&
-            if (entry.mbid == null) mbids.isEmpty()
-            else entry.mbid in mbids && matching.all { canonicalArtistMbid(it.verifiedMbid) == entry.mbid }
+    val requestedKeys = HashSet<Triple<String, String, String>>()
+    val requestedByTrack = HashMap<String, Pair<String, String>>()
+    for (occurrence in requested) {
+        if (occurrence.trackIdentity.isBlank() || occurrence.trackIdentity.length > ATLAS_ARTIST_TRACK_KEY_LIMIT ||
+            occurrence.literalCredit.isBlank() ||
+            occurrence.literalCredit != occurrence.literalCredit.trim() ||
+            (occurrence.albumId.isNotEmpty() && occurrence.albumId != occurrence.albumId.trim())) return null
+        val key = Triple(occurrence.trackIdentity, occurrence.albumId, occurrence.literalCredit)
+        if (!requestedKeys.add(key)) return null
+        val prior = requestedByTrack.putIfAbsent(occurrence.trackIdentity,
+            occurrence.albumId to occurrence.literalCredit)
+        if (prior != null && prior != (occurrence.albumId to occurrence.literalCredit)) return null
     }
-    val entry = entries.singleOrNull() ?: return null
-    val lib = libraryId ?: return null
-    if (entry.libraryId != lib) return null
+    val ownerRows = verifiedRows.filter { it.libraryId == lib }
+    val matchedRows = ArrayList<ArtistMembershipOccurrence>(requested.size)
+    for (occurrence in requested) {
+        val rows = ownerRows.filter { row ->
+            row.trackIdentity == occurrence.trackIdentity &&
+                row.literalCredit == occurrence.literalCredit &&
+                (occurrence.albumId.isBlank() || row.albumId == occurrence.albumId)
+        }
+        if (rows.size != 1) return null
+        val row = rows.single()
+        if (row.albumId.isBlank() || row.trackIdentity.isBlank()) return null
+        matchedRows += row
+    }
+    if (matchedRows.map { Triple(it.trackIdentity, it.albumId, it.literalCredit) }.toSet().size != requested.size)
+        return null
+    val rowMbids = matchedRows.map { row ->
+        row.verifiedMbid?.let { canonicalArtistMbid(it) ?: return null }
+    }
+    val verifiedMbids = rowMbids.filterNotNull().toSet()
+    if ((rowMbids.any { it == null } && verifiedMbids.isNotEmpty()) || verifiedMbids.size > 1) return null
+    val expectedMbid = verifiedMbids.singleOrNull()
+    val candidates = presentationEntries.filter { entry ->
+        entry.libraryId == lib &&
+            if (expectedMbid == null) entry.mbid == null
+            else entry.mbid?.let(::canonicalArtistMbid) == expectedMbid &&
+            entry.mergedCredits.containsAll(matchedRows.map { it.literalCredit }) &&
+            entry.albumIds.containsAll(matchedRows.map { it.albumId })
+    }
+    val readyEntries = candidates.mapNotNull { entry ->
+        val relevantRows = ownerRows.filter { it.literalCredit in entry.mergedCredits }
+        val outcome = when (scope) {
+            is LibraryScope.One -> ArtistExactMembershipProjection.prepare(entry, relevantRows, lib)
+            is LibraryScope.All -> ArtistExactMembershipProjection.prepareAggregateRead(entry, relevantRows)
+            else -> return@mapNotNull null
+        }
+        val snapshot = (outcome as? ArtistExactMembershipResult.Ready)?.snapshot ?: return@mapNotNull null
+        val coversAll = matchedRows.all { row ->
+            snapshot.members.any { member ->
+                member.albumId == row.albumId && member.literalCredit == row.literalCredit &&
+                    member.trackIdentity == row.trackIdentity
+            }
+        }
+        entry.takeIf { coversAll }
+    }
+    val entry = readyEntries.singleOrNull() ?: return null
     return when (scope) {
-        is LibraryScope.One -> {
-            if (scope.libraryId != lib || exactCollectionLibrary != lib) return null
-            val relevantRows = verifiedRows.filter { it.literalCredit in entry.mergedCredits }
-            val outcome = ArtistExactMembershipProjection.prepare(entry, relevantRows, lib)
-            if (outcome !is ArtistExactMembershipResult.Ready) return null
-            if (ArtistExactNavigationPolicy.canUseStandardDetail(entry, scopedAlbums))
-                AtlasArtistRoute.StandardDetail(entry) else AtlasArtistRoute.ExactMembership(entry)
-        }
-        is LibraryScope.All -> {
-            if (exactCollectionLibrary != lib ||
-                !memberships.ready || memberships.error ||
-                memberships.uniqueCollectionLibraryId(currentEpoch) != lib) return null
-            val outcome = ArtistExactMembershipProjection.prepareAggregateRead(entry,
-                verifiedRows.filter { it.literalCredit in entry.mergedCredits })
-            if (outcome !is ArtistExactMembershipResult.Ready) return null
-            AtlasArtistRoute.ExactMembership(entry)
-        }
+        is LibraryScope.One -> if (ArtistExactNavigationPolicy.canUseStandardDetail(entry, scopedAlbums))
+            AtlasArtistRoute.StandardDetail(entry) else AtlasArtistRoute.ExactMembership(entry)
+        is LibraryScope.All -> AtlasArtistRoute.ExactMembership(entry)
         else -> null
     }
 }
@@ -102,40 +146,74 @@ internal fun resolveAtlasArtistRoute(
 internal fun atlasGenreIsEligible(genre: LibraryGenre): Boolean =
     atlasCanonicalIdShape(genre.id) && !genreIsUnclassified(genre.id)
 
+private const val ATLAS_ARTIST_OCCURRENCE_LIMIT = 2048
+private const val ATLAS_ARTIST_TRACK_KEY_LIMIT = 2048
+
+private class AtlasArtistProjectionBuilder(private val credit: String) {
+    val albumIds = LinkedHashSet<String>()
+    val trackKeys = LinkedHashSet<String>()
+    val occurrences = ArrayList<AtlasArtistOccurrence>()
+    private val byTrack = HashMap<String, Pair<String, String>>()
+    var ambiguous = false
+        private set
+
+    fun add(track: Track) {
+        val literalCredit = track.artist.trim()
+        val trackIdentity = exactArtistTrackIdentity(track)
+        val albumId = track.albumId.trim()
+        if (literalCredit.isBlank() || trackIdentity.isBlank() ||
+            trackIdentity.length > ATLAS_ARTIST_TRACK_KEY_LIMIT) {
+            ambiguous = true
+            return
+        }
+        val prior = byTrack.putIfAbsent(trackIdentity, albumId to literalCredit)
+        if (prior != null) {
+            if (prior != (albumId to literalCredit)) ambiguous = true
+            return
+        }
+        if (occurrences.size >= ATLAS_ARTIST_OCCURRENCE_LIMIT) {
+            ambiguous = true
+            return
+        }
+        occurrences += AtlasArtistOccurrence(trackIdentity, albumId, literalCredit)
+        trackKeys += trackIdentity
+        if (albumId.isNotBlank()) albumIds += albumId
+    }
+
+    fun build(): AtlasArtistProjection = AtlasArtistProjection(
+        credit = credit,
+        albumIds = Collections.unmodifiableList(albumIds.sorted()),
+        trackKeys = Collections.unmodifiableList(trackKeys.toList()),
+        occurrences = Collections.unmodifiableList(occurrences.toList()),
+        ambiguous = ambiguous,
+    )
+}
+
 /** Bounded artist projection. Never infers history, influence, or homonymous identities. */
 internal fun atlasGenreSnapshot(genre: LibraryGenre, checkpoint: () -> Unit = {}): AtlasGenreSnapshot? {
     checkpoint()
     if (!atlasGenreIsEligible(genre)) return null
-    val distinctArtists = LinkedHashMap<String, String>(6)
-    val albumIds = LinkedHashMap<String, LinkedHashSet<String>>()
-    val trackKeys = LinkedHashMap<String, LinkedHashSet<String>>()
+    val builders = LinkedHashMap<String, AtlasArtistProjectionBuilder>(6)
     for (track in genre.tracks) {
         checkpoint()
         val artist = track.artist.trim()
         if (artist.isBlank()) continue
         val key = artist.lowercase(Locale.ROOT)
-        if (key !in distinctArtists) {
-            if (distinctArtists.size >= 6) continue
-            distinctArtists[key] = artist
-            albumIds[key] = LinkedHashSet()
-            trackKeys[key] = LinkedHashSet()
+        val builder = builders[key]
+        val target = if (builder != null) builder else {
+            if (builders.size >= 6) continue
+            AtlasArtistProjectionBuilder(artist).also { builders[key] = it }
         }
-        if (track.albumId.isNotBlank()) albumIds.getValue(key).add(track.albumId)
-        trackKeys.getValue(key).add(exactArtistTrackIdentity(track))
+        target.add(track)
     }
+    val projections = builders.values.map(AtlasArtistProjectionBuilder::build)
     return AtlasGenreSnapshot(
         genreId = genre.id,
         title = genre.title,
         songCount = genre.tracks.size,
         albumCount = genre.albumCount,
-        artists = Collections.unmodifiableList(distinctArtists.values.toList()),
-        artistProjections = Collections.unmodifiableList(distinctArtists.map { (key, artist) ->
-            AtlasArtistProjection(
-                credit = artist,
-                albumIds = Collections.unmodifiableList(albumIds.getValue(key).sorted()),
-                trackKeys = Collections.unmodifiableList(trackKeys.getValue(key).toList()),
-            )
-        }),
+        artists = Collections.unmodifiableList(projections.map { it.credit }),
+        artistProjections = Collections.unmodifiableList(projections),
     )
 }
 

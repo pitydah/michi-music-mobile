@@ -827,5 +827,185 @@ class MichiAtlasGenrePolicyTest {
             "lib", org.michimusic.core.models.LibraryScope.All,
             unique.copy(contexts = mapOf("Exact Artist" to twoOwners)), epoch,
             "lib", true, false))
+        assertNull(resolveAtlasArtistRoute(projection, listOf(occurrence), plan.entries, albums,
+            "lib", org.michimusic.core.models.LibraryScope.All,
+            unique.copy(ready = false), epoch, "lib", true, false))
+        assertNull(resolveAtlasArtistRoute(projection, listOf(occurrence), plan.entries, albums,
+            "lib", org.michimusic.core.models.LibraryScope.All,
+            unique.copy(error = true), epoch, "lib", true, false))
+    }
+
+    private fun atlasOccurrence(
+        track: Track,
+        mbid: String? = exactMbid,
+        credit: String = track.artist,
+        albumId: String = track.albumId,
+        libraryId: String = "lib",
+    ) = org.michimusic.mobile.artist.ArtistMembershipOccurrence(
+        libraryId, albumId, credit,
+        org.michimusic.mobile.artist.exactArtistTrackIdentity(track), verifiedMbid = mbid,
+    )
+
+    private fun atlasAlbum(
+        track: Track,
+        albumId: String = track.albumId,
+        credit: String = track.artist,
+    ) = org.michimusic.data.repository.LocalMediaRepository.LocalAlbum(
+        org.michimusic.core.models.Album(albumId.ifBlank { "catalog-album" }, "Album", credit, trackCount = 1),
+        listOf(track),
+    )
+
+    private fun atlasRoute(
+        projection: AtlasArtistProjection,
+        rows: List<org.michimusic.mobile.artist.ArtistMembershipOccurrence>,
+        entries: List<org.michimusic.mobile.artist.ArtistPresentationEntry>,
+        albums: List<org.michimusic.data.repository.LocalMediaRepository.LocalAlbum>,
+        scope: org.michimusic.core.models.LibraryScope = org.michimusic.core.models.LibraryScope.One("lib"),
+        memberships: org.michimusic.mobile.library.ArtistIdentityMemberships =
+            org.michimusic.mobile.library.ArtistIdentityMemberships(true, emptyMap()),
+        epoch: org.michimusic.mobile.library.ArtistContextEpoch =
+            org.michimusic.mobile.library.ArtistContextEpoch("root", 1, 2, 3),
+        exactCollectionLibrary: String? = "lib",
+        libraryId: String? = "lib",
+        ready: Boolean = true,
+        error: Boolean = false,
+    ): AtlasArtistRoute? = resolveAtlasArtistRoute(
+        projection, rows, entries, albums, libraryId, scope, memberships, epoch,
+        exactCollectionLibrary, ready, error,
+    )
+
+    @Test fun atlasArtistRouteProvesEveryOccurrenceForVerifiedCreditVariants() {
+        val t1 = Track(id = "t1", title = "One", artist = "a-ha", album = "A",
+            albumId = "album-a", genre = "Pop", sourceId = "lib", filepath = "content://lib/1")
+        val t2 = Track(id = "t2", title = "Two", artist = "A-HA", album = "B",
+            albumId = "album-b", genre = "Pop", sourceId = "lib", filepath = "content://lib/2")
+        val genre = LibraryGenre("pop", "Pop", listOf(t1, t2), 2)
+        val rows = listOf(atlasOccurrence(t1), atlasOccurrence(t2))
+        val plan = org.michimusic.mobile.artist.planArtistMemberships(rows)
+        val projection = requireNotNull(atlasGenreSnapshot(genre)).artistProjections.single()
+        assertEquals(2, projection.occurrences.size)
+        assertEquals(listOf("a-ha", "A-HA"), projection.occurrences.map { it.literalCredit })
+        val route = atlasRoute(projection, rows, plan.entries, listOf(atlasAlbum(t1), atlasAlbum(t2)))
+        assertTrue(route is AtlasArtistRoute.ExactMembership)
+        assertEquals(exactMbid, route?.entry?.mbid)
+        assertEquals(setOf("a-ha", "A-HA"), route?.entry?.mergedCredits?.toSet())
+        assertEquals(listOf("album-a", "album-b"), route?.entry?.albumIds)
+    }
+
+    @Test fun atlasArtistRouteRejectsConflictingOrPartialCreditVariants() {
+        val t1 = Track(id = "t1", title = "One", artist = "a-ha", albumId = "album-a",
+            genre = "Pop", sourceId = "lib", filepath = "content://lib/1")
+        val t2 = Track(id = "t2", title = "Two", artist = "A-HA", albumId = "album-b",
+            genre = "Pop", sourceId = "lib", filepath = "content://lib/2")
+        val genre = LibraryGenre("pop", "Pop", listOf(t1, t2), 2)
+        val projection = requireNotNull(atlasGenreSnapshot(genre)).artistProjections.single()
+        val conflictRows = listOf(atlasOccurrence(t1, exactMbid), atlasOccurrence(t2, otherMbid))
+        assertNull(atlasRoute(projection, conflictRows,
+            org.michimusic.mobile.artist.planArtistMemberships(conflictRows).entries,
+            listOf(atlasAlbum(t1), atlasAlbum(t2))))
+        val mixedRows = listOf(atlasOccurrence(t1, exactMbid), atlasOccurrence(t2, null))
+        assertNull(atlasRoute(projection, mixedRows,
+            org.michimusic.mobile.artist.planArtistMemberships(mixedRows).entries,
+            listOf(atlasAlbum(t1), atlasAlbum(t2))))
+    }
+
+    @Test fun atlasArtistRouteRejectsMissingRequestedKeyEvenWhenBothAlbumsArePresent() {
+        val t1 = Track(id = "t1", title = "One", artist = "a-ha", albumId = "album-a",
+            genre = "Pop", sourceId = "lib", filepath = "content://lib/1")
+        val t2 = Track(id = "t2", title = "Two", artist = "A-HA", albumId = "album-b",
+            genre = "Pop", sourceId = "lib", filepath = "content://lib/2")
+        val otherKey = Track(id = "t2-other", title = "Two", artist = "A-HA", albumId = "album-b",
+            genre = "Pop", sourceId = "lib", filepath = "content://lib/2-other")
+        val genre = LibraryGenre("pop", "Pop", listOf(t1, t2), 2)
+        val projection = requireNotNull(atlasGenreSnapshot(genre)).artistProjections.single()
+        val rows = listOf(atlasOccurrence(t1), atlasOccurrence(otherKey))
+        val plan = org.michimusic.mobile.artist.planArtistMemberships(rows)
+        assertEquals(listOf("album-a", "album-b"), plan.entries.single().albumIds)
+        assertNull(atlasRoute(projection, rows, plan.entries,
+            listOf(atlasAlbum(t1), atlasAlbum(otherKey))))
+    }
+
+    @Test fun atlasArtistRouteRejectsMismatchedCreditAlbumOwnerAndDuplicateRows() {
+        val t1 = Track(id = "t1", title = "One", artist = "Exact Artist", albumId = "album-a",
+            genre = "Pop", sourceId = "lib", filepath = "content://lib/1")
+        val genre = LibraryGenre("pop", "Pop", listOf(t1), 1)
+        val projection = requireNotNull(atlasGenreSnapshot(genre)).artistProjections.single()
+        val expected = listOf(atlasOccurrence(t1))
+        val expectedPlan = org.michimusic.mobile.artist.planArtistMemberships(expected)
+        val baseAlbums = listOf(atlasAlbum(t1))
+
+        val wrongCredit = listOf(atlasOccurrence(t1, credit = "Other Artist"))
+        assertNull(atlasRoute(projection, wrongCredit,
+            org.michimusic.mobile.artist.planArtistMemberships(wrongCredit).entries, baseAlbums))
+        val wrongAlbum = listOf(atlasOccurrence(t1, albumId = "album-other"))
+        assertNull(atlasRoute(projection, wrongAlbum,
+            org.michimusic.mobile.artist.planArtistMemberships(wrongAlbum).entries,
+            listOf(atlasAlbum(t1, albumId = "album-other"))))
+        val foreignOwnerRows = listOf(atlasOccurrence(t1, libraryId = "other"))
+        assertNull(atlasRoute(projection, foreignOwnerRows,
+            org.michimusic.mobile.artist.planArtistMemberships(foreignOwnerRows).entries, baseAlbums))
+        val duplicateRows = listOf(atlasOccurrence(t1), atlasOccurrence(t1))
+        assertNull(atlasRoute(projection, duplicateRows,
+            org.michimusic.mobile.artist.planArtistMemberships(expected).entries, baseAlbums))
+        assertNull(atlasRoute(projection, expected, expectedPlan.entries, baseAlbums,
+            libraryId = "other", exactCollectionLibrary = "other"))
+
+        val duplicateTrack = Track(id = "t1", title = "Duplicate metadata", artist = "Exact Artist",
+            albumId = "album-b", genre = "Pop", sourceId = "lib", filepath = "content://lib/1")
+        val ambiguousProjection = requireNotNull(atlasGenreSnapshot(
+            LibraryGenre("pop", "Pop", listOf(t1, duplicateTrack), 2))).artistProjections.single()
+        assertTrue(ambiguousProjection.ambiguous)
+        assertNull(atlasRoute(ambiguousProjection, expected, expectedPlan.entries, baseAlbums))
+    }
+
+    @Test fun atlasArtistRouteAllowsExactLocalAndBlankAlbumIdOnlyWhenUnique() {
+        val local = Track(id = "t1", title = "One", artist = "Local Artist", albumId = "album-a",
+            genre = "Pop", sourceId = "lib", filepath = "content://lib/1")
+        val localGenre = LibraryGenre("pop", "Pop", listOf(local), 1)
+        val localRows = listOf(atlasOccurrence(local, mbid = null))
+        val localPlan = org.michimusic.mobile.artist.planArtistMemberships(localRows)
+        val localProjection = requireNotNull(atlasGenreSnapshot(localGenre)).artistProjections.single()
+        val localRoute = atlasRoute(localProjection, localRows, localPlan.entries,
+            listOf(atlasAlbum(local)))
+        assertTrue(localRoute is AtlasArtistRoute.StandardDetail)
+        assertNull(localRoute?.entry?.mbid)
+
+        val blankAlbum = Track(id = "blank", title = "Legacy", artist = "Local Artist",
+            albumId = "", genre = "Pop", sourceId = "lib", filepath = "content://lib/blank")
+        val blankGenre = LibraryGenre("pop", "Pop", listOf(blankAlbum), 1)
+        val blankRows = listOf(atlasOccurrence(blankAlbum, albumId = "catalog-a"))
+        val blankPlan = org.michimusic.mobile.artist.planArtistMemberships(blankRows)
+        val blankProjection = requireNotNull(atlasGenreSnapshot(blankGenre)).artistProjections.single()
+        assertEquals("", blankProjection.occurrences.single().albumId)
+        val blankRoute = atlasRoute(blankProjection, blankRows, blankPlan.entries,
+            listOf(atlasAlbum(blankAlbum, albumId = "catalog-a")))
+        assertTrue(blankRoute != null)
+        assertEquals(listOf("catalog-a"), blankRoute?.entry?.albumIds)
+
+        val ambiguousAlbumRows = listOf(
+            atlasOccurrence(blankAlbum, albumId = "catalog-a"),
+            atlasOccurrence(blankAlbum, albumId = "catalog-b"),
+        )
+        assertNull(atlasRoute(blankProjection, ambiguousAlbumRows,
+            org.michimusic.mobile.artist.planArtistMemberships(ambiguousAlbumRows).entries,
+            listOf(atlasAlbum(blankAlbum, albumId = "catalog-a"), atlasAlbum(blankAlbum, albumId = "catalog-b"))))
+        assertNull(atlasRoute(AtlasArtistProjection("Local Artist", listOf("album-a"), emptyList()),
+            localRows, localPlan.entries, listOf(atlasAlbum(local))))
+    }
+
+    @Test fun atlasArtistRouteAllowsEntryWithOtherSongsOutsideGenre() {
+        val t1 = Track(id = "t1", title = "Pop Song", artist = "Exact Artist", albumId = "album-a",
+            genre = "Pop", sourceId = "lib", filepath = "content://lib/1")
+        val otherGenre = Track(id = "t2", title = "Rock Song", artist = "Exact Artist",
+            albumId = "album-b", genre = "Rock", sourceId = "lib", filepath = "content://lib/2")
+        val genre = LibraryGenre("pop", "Pop", listOf(t1), 1)
+        val rows = listOf(atlasOccurrence(t1), atlasOccurrence(otherGenre))
+        val plan = org.michimusic.mobile.artist.planArtistMemberships(rows)
+        assertEquals(listOf("album-a", "album-b"), plan.entries.single().albumIds)
+        val projection = requireNotNull(atlasGenreSnapshot(genre)).artistProjections.single()
+        val route = atlasRoute(projection, rows, plan.entries,
+            listOf(atlasAlbum(t1), atlasAlbum(otherGenre)))
+        assertTrue(route != null)
+        assertEquals(listOf("album-a", "album-b"), route?.entry?.albumIds)
     }
 }
