@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -969,22 +970,95 @@ internal fun ArtistBatchCenterHost(
         val totals = displayResult.auditTotals()
         val pendingCoverage = remember(plan, result) { plan?.let { artistAuditPending(it, result) } }
         val visible = remember(displayResult, filter, query, libraryNames) { artistAuditVisibleRows(displayResult, filter, query, libraryNames) }
+        var centreTab by rememberSaveable { mutableStateOf("resumen") }
+        val activeLibraryId = scoped.identityLibraryId
+        val identityDao = remember(context) {
+            runCatching { org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(context).artistIdentityDao() }.getOrNull()
+        }
+        val identityCoordinator = remember(identityDao) {
+            identityDao?.let { org.michimusic.mobile.artist.ArtistIdentityMergeCoordinator(it) }
+        }
+        var identityGroups by remember { mutableStateOf<List<org.michimusic.data.artist.ArtistIdentityGroupRecord>>(emptyList()) }
+        var identityJournals by remember { mutableStateOf<List<org.michimusic.data.artist.ArtistIdentityMergeJournalRecord>>(emptyList()) }
+        var identityUndoNotice by remember { mutableStateOf<String?>(null) }
+        var identityRefresh by remember { mutableStateOf(0) }
+        LaunchedEffect(centreTab, activeLibraryId, identityDao, identityRefresh) {
+            if (centreTab == "identidades" && identityDao != null && !activeLibraryId.isNullOrBlank()) {
+                val (groups, journals) = withContext(Dispatchers.IO) {
+                    runCatching {
+                        identityDao.getGroups(activeLibraryId) to
+                            identityDao.getJournalForLibrary(activeLibraryId).filter { it.status == "APPLIED" }
+                    }.getOrDefault(emptyList<org.michimusic.data.artist.ArtistIdentityGroupRecord>() to emptyList())
+                }
+                identityGroups = groups
+                identityJournals = journals
+            }
+        }
         Column(Modifier.fillMaxSize().background(SurfaceObsidian)
             .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing)
-            .padding(16.dp).testTag("artist_batch_center"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            .padding(16.dp).testTag("artist_batch_center"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = ::closeOrCancel, modifier = Modifier.heightIn(min = 48.dp)) {
                     Text(if (busy) "Cancelar" else "Volver", color = TertiaryCyan)
                 }
-                Text("Enriquecimiento de artistas", color = PureWhite, fontFamily = InterFontFamily,
-                    fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text("Artist Enrichment", color = PureWhite, fontFamily = InterFontFamily,
+                        fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    val scopeLabel = plan?.stamp?.scope
+                    Text(if (scopeLabel == "all") "Todas las bibliotecas" else
+                        scopeLabel?.removePrefix("one:")?.let { libraryNames[it] } ?: "Biblioteca seleccionada",
+                        color = TextSecondary, fontSize = 12.sp, maxLines = 1)
+                }
             }
-            val scopeLabel = plan?.stamp?.scope
-            Text(if (scopeLabel == "all") "Todas las bibliotecas" else
-                scopeLabel?.removePrefix("one:")?.let { libraryNames[it] } ?: "Biblioteca seleccionada",
-                color = TextSecondary, fontSize = 14.sp)
+            // Annex C R4.2 / F05: unified 3-tab Aero Enrichment Centre sharing one runner/state.
+            Row(
+                Modifier.fillMaxWidth().testTag("artist_centre_tabs"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                listOf(
+                    "resumen" to "Resumen",
+                    "identidades" to "Identidades",
+                    "descargas" to "Descargas",
+                ).forEach { (tabId, tabLabel) ->
+                    AeroSegmentedChoice(
+                        label = tabLabel,
+                        selected = centreTab == tabId,
+                        onClick = { centreTab = tabId },
+                        treatment = AeroSegmentTreatment.Filter,
+                        testTag = "artist_centre_tab_$tabId",
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                    )
+                }
+            }
+            // Single primary CTA entry point (Annex C R4.2 / F04): starts the unified flow.
+            if (centreTab == "resumen") {
+                Button(
+                    onClick = { start(false) },
+                    enabled = valid && !busy && !historyBusy && plan?.tasks?.isNotEmpty() == true,
+                    colors = ButtonDefaults.buttonColors(containerColor = org.michimusic.mobile.ui.theme.PrimaryPinkContainer, contentColor = PureWhite),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("artist_batch_primary_cta"),
+                ) {
+                    Text(
+                        if (busy) "Enriquecimiento en curso…" else "Identificar y enriquecer biblioteca",
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { centreTab = "identidades" }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        Text("Identificar", color = TertiaryCyan, fontSize = 13.sp)
+                    }
+                    TextButton(onClick = { centreTab = "identidades" }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        Text("Unificar", color = TertiaryCyan, fontSize = 13.sp)
+                    }
+                    TextButton(onClick = { centreTab = "descargas" }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        Text("Descargar", color = TertiaryCyan, fontSize = 13.sp)
+                    }
+                }
+            }
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (centreTab == "resumen") {
                 item {
                     Column(Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1224,6 +1298,63 @@ internal fun ArtistBatchCenterHost(
                     TextButton(onClick = { removeHistory(true, downloads = true) }, enabled = !busy && !historyBusy,
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Eliminar historial de descargas ilegible", color = TertiaryCyan) }
                 }
+                } // end centreTab == "resumen"
+                if (centreTab == "identidades") {
+                    item {
+                        Column(
+                            Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp)
+                                .testTag("artist_identity_merges_section"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Identidades unificadas", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Las unificaciones locales o confirmadas son reversibles sin modificar archivos, etiquetas ni listas.",
+                                color = TextSecondary, fontSize = 12.sp,
+                            )
+                            identityUndoNotice?.let { Text(it, color = TertiaryCyan, fontSize = 12.sp) }
+                            if (activeLibraryId.isNullOrBlank()) {
+                                Text("Selecciona una biblioteca concreta para revisar identidades unificadas.", color = TextSecondary, fontSize = 13.sp)
+                            } else if (identityGroups.isEmpty()) {
+                                Text("Aún no hay identidades unificadas registradas en esta biblioteca.", color = TextSecondary, fontSize = 13.sp)
+                            } else {
+                                identityGroups.forEach { group ->
+                                    val activeJournal = identityJournals.firstOrNull { it.targetIdentityId == group.identityId }
+                                    Column(
+                                        Modifier.fillMaxWidth().background(SurfaceObsidian.copy(alpha = 0.55f), RoundedCornerShape(12.dp)).padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(group.preferredName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            if (group.externalMbid != null) "Identidad verificada · MBID ${group.externalMbid}"
+                                            else "Unificación local reversible (sin MBID externo)",
+                                            color = TextSecondary, fontSize = 12.sp,
+                                        )
+                                        if (activeJournal != null && identityCoordinator != null) {
+                                            TextButton(
+                                                onClick = {
+                                                    scope.launch {
+                                                        val undoResult = withContext(Dispatchers.IO) {
+                                                            identityCoordinator.undoMerge(activeJournal.journalId)
+                                                        }
+                                                        identityUndoNotice = when (undoResult) {
+                                                            is org.michimusic.mobile.artist.ArtistUndoResult.Undone ->
+                                                                "Unificación deshecha (${undoResult.restoredCredits} créditos restaurados)."
+                                                            is org.michimusic.mobile.artist.ArtistUndoResult.Conflict ->
+                                                                undoResult.reasonEs
+                                                        }
+                                                        identityRefresh++
+                                                    }
+                                                },
+                                                modifier = Modifier.heightIn(min = 48.dp).testTag("artist_identity_undo_${group.identityId}"),
+                                            ) {
+                                                Text("Deshacer unificación", color = TertiaryCyan)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 if (valid && plan != null && result.phase == ArtistBatchPhase.FINISHED) {
                     val nextPage = artistResearchPage(plan, result, research)
                     val retryPage = artistResearchRetry(plan, result, research)
@@ -1334,6 +1465,8 @@ internal fun ArtistBatchCenterHost(
                             .testTag("artist_batch_open_variants")) { Text("Comparar variantes", color = TertiaryCyan) }
                     }
                 }
+                } // end centreTab == "identidades"
+                if (centreTab == "descargas") {
                 item {
                     val controls = artistDownloadControls(plan, result, download, downloadOptions, valid,
                         !busy && !historyBusy && foreground(), pageIndex in auditRequiredPages,
@@ -1439,6 +1572,8 @@ internal fun ArtistBatchCenterHost(
                         }
                     }
                 }
+                } // end centreTab == "descargas"
+                if (centreTab == "resumen") {
                 if (result.rows.isNotEmpty()) item {
                     Text("Resultados de la comprobación", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     OutlinedTextField(value = query, onValueChange = { query = it.take(120) }, singleLine = true,
@@ -1486,6 +1621,7 @@ internal fun ArtistBatchCenterHost(
                         }
                     }
                 }
+                } // end centreTab == "resumen" results
             }
         }
     }

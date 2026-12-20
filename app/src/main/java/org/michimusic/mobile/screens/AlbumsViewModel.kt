@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
@@ -70,6 +71,20 @@ class AlbumsViewModel(
     private val metadataTransactions = LinkedHashSet<String>()
 
     init {
+        viewModelScope.launch(ioDispatcher) {
+            combine(_allTracks, _favoriteTrackIds) { tracks, favIds ->
+                tracks.filter { it.id in favIds }
+            }.collect { filtered ->
+                _favoriteTracks.value = filtered
+            }
+        }
+        if (favoritesRepo != null) {
+            viewModelScope.launch(ioDispatcher) {
+                favoritesRepo.observeFavoriteTrackIds().collect { favIds ->
+                    _favoriteTrackIds.value = favIds
+                }
+            }
+        }
         if (rootAuthority != null) {
             viewModelScope.launch {
                 rootAuthority.revision.drop(1).collect {

@@ -87,14 +87,12 @@ class UsbDacManagerTest {
     }
 
     @Test
-    fun initialState_hasFallbackSpeakerWhenNoManager() {
+    fun initialState_hasEmptyDevicesWhenNoManager_noSyntheticId1() {
         val manager = UsbDacManager(mockContext)
         val devices = manager.outputDevices.value
 
-        assertEquals(1, devices.size)
-        assertEquals("Altavoz del Dispositivo", devices[0].name)
-        assertTrue(devices[0].isSpeaker)
-        assertTrue(devices[0].isSelected)
+        // AOR-AUD-02: never fabricate a synthetic fallback speaker (id=1) when no device exists.
+        assertTrue(devices.isEmpty())
         assertFalse(manager.dacState.value.isConnected)
     }
 

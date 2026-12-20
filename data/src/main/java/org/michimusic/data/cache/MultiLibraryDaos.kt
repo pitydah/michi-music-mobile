@@ -178,6 +178,27 @@ interface LibraryMembershipDao {
         locationDao.insertLocation(location)
         addMembership(crossRef)
     }
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIdentitiesIfAbsent(identities: List<TrackIdentityEntity>)
+
+    @Transaction
+    suspend fun registerLocalTracksBatchAtomic(
+        libraryDao: LibraryDao,
+        identityDao: TrackIdentityDao,
+        locationDao: TrackLocationDao,
+        library: LibraryEntity,
+        identities: List<TrackIdentityEntity>,
+        locations: List<TrackLocationEntity>,
+        crossRefs: List<LibraryTrackCrossRef>,
+    ) {
+        if (identities.isEmpty()) return
+        libraryDao.insertLibraryIfAbsent(library)
+        // Preserve existing TrackIdentity rows (never overwrite non-null contentHash or identityScheme).
+        identities.forEach { identityDao.insertIdentityIfAbsent(it) }
+        locations.forEach { locationDao.insertLocation(it) }
+        addMemberships(crossRefs)
+    }
 }
 
 

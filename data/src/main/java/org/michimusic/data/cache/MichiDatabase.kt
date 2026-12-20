@@ -197,11 +197,22 @@ abstract class MichiDatabase : RoomDatabase() {
         val METADATA_REVISION_CALLBACK = object : Callback() {
             override fun onCreate(db: SupportSQLiteDatabase) {
                 createMetadataRevisionInfrastructure(db)
+                seedDefaultDeviceLibrary(db)
             }
 
             override fun onOpen(db: SupportSQLiteDatabase) {
                 createMetadataRevisionInfrastructure(db)
+                seedDefaultDeviceLibrary(db)
             }
+        }
+
+        /** Ensures DEFAULT_DEVICE_LIBRARY_ID exists on fresh v15 installs as well as upgraded DBs (F01). */
+        private fun seedDefaultDeviceLibrary(db: SupportSQLiteDatabase) {
+            val now = System.currentTimeMillis()
+            db.execSQL("""
+                INSERT OR IGNORE INTO `libraries`(`libraryId`, `name`, `type`, `ownerId`, `isWritable`, `createdAt`, `updatedAt`)
+                VALUES ('$DEFAULT_DEVICE_LIBRARY_ID', 'Este teléfono', 'DEVICE_LOCAL', NULL, 0, $now, $now)
+            """.trimIndent())
         }
 
         val MIGRATION_13_14 = Migration(13, 14) { db ->

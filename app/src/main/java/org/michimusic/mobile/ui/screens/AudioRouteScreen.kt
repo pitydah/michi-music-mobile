@@ -100,6 +100,9 @@ fun AudioRouteScreen(
     val selectedUsbId by (usbDacManager?.selectedDeviceId?.collectAsStateWithLifecycle() ?: remember {
         mutableStateOf<Int?>(null)
     })
+    val recoveryState by (usbDacManager?.recoveryStateFlow?.collectAsStateWithLifecycle() ?: remember {
+        mutableStateOf(org.michimusic.player.UsbDacManager.UsbRecoveryUiState())
+    })
 
     var pendingUsbConfirmation by remember { mutableStateOf<UsbPhysicalDescriptor?>(null) }
     val routeSession: org.michimusic.mobile.playback.PlaybackSessionManager? = runCatching {
@@ -113,6 +116,15 @@ fun AudioRouteScreen(
     val admitOutput = org.michimusic.mobile.ui.components.rememberUI9OutcomeAdmission()
     fun requestOutput(id: Int) {
         val manager = usbDacManager ?: return
+        if (manager.isRecoveryRequired || recoveryState.isRecoveryRequired) {
+            val staged = manager.selectRecoveryDestinationWhilePaused(id)
+            outputNotice = if (staged) {
+                "Destino listo: pulsa Continuar para reanudar"
+            } else {
+                "Esta salida ya no está disponible"
+            }
+            return
+        }
         outputAttempt?.finish?.invoke(null)
         val attempt = org.michimusic.mobile.ui.components.UI9PhysicalRouteAttempt(id, manager.routeStatus.value,
             routeSession?.currentSessionEpoch, System.currentTimeMillis(), admitOutput())
@@ -290,7 +302,17 @@ fun AudioRouteScreen(
                 Spacer(Modifier.height(16.dp))
             }
 
-            Text("SALIDAS DETECTADAS (${systemDevices.size})",
+            val eligibleSystemDevices = remember(systemDevices) {
+                systemDevices.filter {
+                    org.michimusic.mobile.playback.AeroAudioOutputPresentation.isEligibleMediaRoute(it.type)
+                }
+            }
+            val internalSystemDevices = remember(systemDevices) {
+                systemDevices.filterNot {
+                    org.michimusic.mobile.playback.AeroAudioOutputPresentation.isEligibleMediaRoute(it.type)
+                }
+            }
+            Text("SALIDAS DE AUDIO (${eligibleSystemDevices.size})",
                 style = MichiTypography.screenEyebrowTechnical,
                 modifier = Modifier.testTag("audio_route_inventory_heading"))
             Text("Detectada no significa en uso; solo AudioTrack confirma una ruta.",
@@ -299,13 +321,13 @@ fun AudioRouteScreen(
                 onClick = { showTechnicalSpecs = !showTechnicalSpecs },
                 modifier = Modifier.heightIn(min = 48.dp).testTag("audio_route_toggle_specs"),
             ) { Text(if (showTechnicalSpecs) "Ocultar especificaciones" else "Ver especificaciones") }
-            if (systemDevices.isEmpty()) {
-                Text("Android no comunica salidas en este momento.", color = TextSecondary,
+            if (eligibleSystemDevices.isEmpty()) {
+                Text("No hay una salida disponible. Conecta un dispositivo o revisa la conexión.", color = TextSecondary,
                     modifier = Modifier.testTag("audio_route_inventory_empty"))
             }
             Spacer(Modifier.height(8.dp))
 
-            systemDevices.forEach { device ->
+            eligibleSystemDevices.forEach { device ->
                 val usbType = device.type in setOf(AudioDeviceInfo.TYPE_USB_DEVICE,
                     AudioDeviceInfo.TYPE_USB_ACCESSORY, AudioDeviceInfo.TYPE_USB_HEADSET)
                 val canSelect = canRequestPhysicalUsbOutput(
@@ -403,6 +425,31 @@ fun AudioRouteScreen(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+            }
+
+            if (internalSystemDevices.isNotEmpty()) {
+                var showInternalRoutes by rememberSaveable { mutableStateOf(false) }
+                TextButton(
+                    onClick = { showInternalRoutes = !showInternalRoutes },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("audio_route_toggle_internal"),
+                ) {
+                    Text(
+                        if (showInternalRoutes) "Ocultar rutas internas del sistema (${internalSystemDevices.size})"
+                        else "Rutas internas del sistema (${internalSystemDevices.size})",
+                        color = TextSecondary,
+                    )
+                }
+                if (showInternalRoutes) {
+                    internalSystemDevices.forEach { internal ->
+                        val label = internal.productName?.toString()?.takeIf { it.isNotBlank() } ?: "Ruta interna"
+                        Text(
+                            "$label · tipo ${internal.type} (solo lectura)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary.copy(alpha = 0.7f),
+                            modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
+                        )
+                    }
+                }
             }
 
             Spacer(Modifier.height(16.dp))

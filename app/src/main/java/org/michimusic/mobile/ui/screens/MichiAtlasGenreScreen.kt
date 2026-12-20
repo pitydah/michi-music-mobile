@@ -44,7 +44,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import org.michimusic.mobile.ui.theme.TertiaryCyan
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -628,9 +635,36 @@ internal fun MichiAtlasGenreScreen(
                     AeroSurface(role = AeroSurfaceRole.Raised, finish = AeroFinish.Anodized,
                         modifier = Modifier.fillMaxWidth().height(artworkHeight)
                             .testTag("michi_atlas_genre_hero")) {
-                    // K15: local generative artwork has precedence INSIDE Atlas only.
-                    // Never generate a card for an unrelated/unclassified style.
-                    if (currentId in atlasPresentGenreIds) {
+                    // OMEGA R1 / F06: Prefer approved UI7 editorial/mosaic genre art in the Atlas hero
+                    // so Rock and other recognized genres show their iconic artwork instead of an
+                    // abstract dark slab. MichiAtlasGeneratedCard serves strictly as fallback when
+                    // no approved asset exists.
+                    val hasApprovedAsset = when (viewMode) {
+                        GenreViewMode.EDITORIAL -> activePoster != null
+                        GenreViewMode.FEATURED -> activeMosaic != null
+                    }
+                    if (hasApprovedAsset) {
+                        GenreArtworkPlaceholder(currentScopedGenre?.let(::genreAccent)
+                            ?: PrimaryPinkContainer)
+                        when (viewMode) {
+                            GenreViewMode.EDITORIAL -> if (activePoster != null) {
+                                GenreEditorialPosterArtwork(
+                                    poster = activePoster, modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop,
+                                    alignment = Alignment.TopCenter,
+                                )
+                                val guard = editorialTitleGuardDp(activePoster.ratio,
+                                    availableWidth.value, artworkHeight.value)
+                                if (guard > 0.5f) {
+                                    Box(Modifier.fillMaxWidth().height(guard.dp)
+                                        .background(SurfaceObsidian))
+                                }
+                            }
+                            GenreViewMode.FEATURED -> if (activeMosaic != null) {
+                                GenreHeaderMosaicArtwork(asset = activeMosaic)
+                            }
+                        }
+                    } else if (currentId in atlasPresentGenreIds) {
                         MichiAtlasGeneratedCard(
                             canonicalGenreId = currentId,
                             scopeIdentity = scopeIdentity,
@@ -641,24 +675,6 @@ internal fun MichiAtlasGenreScreen(
                     } else {
                         GenreArtworkPlaceholder(currentScopedGenre?.let(::genreAccent)
                             ?: PrimaryPinkContainer)
-                        when (viewMode) {
-                        GenreViewMode.EDITORIAL -> if (activePoster != null) {
-                            GenreEditorialPosterArtwork(
-                                poster = activePoster, modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop,
-                                alignment = Alignment.BottomCenter,
-                            )
-                            val guard = editorialTitleGuardDp(activePoster.ratio,
-                                availableWidth.value, artworkHeight.value)
-                            if (guard > 0.5f) {
-                                Box(Modifier.fillMaxWidth().height(guard.dp)
-                                    .background(SurfaceObsidian))
-                            }
-                        }
-                        GenreViewMode.FEATURED -> if (activeMosaic != null) {
-                            GenreHeaderMosaicArtwork(asset = activeMosaic)
-                        }
-                        }
                     }
                     }
                 }
@@ -1426,20 +1442,49 @@ private fun AtlasSection(
     }
 }
 
-/** Single explicit banner CTA; no second click target over the artwork. */
+/** Single explicit compact banner pill CTA (32–36dp visual inside >=48dp touch target);
+ *  does NOT alter global AeroActionButton. */
 @Composable
 internal fun AtlasBannerAction(genre: LibraryGenre, compact: Boolean, gestureIdentity: Any = genre.id, onOpenAtlas: () -> Unit) {
     if (!atlasGenreIsEligible(genre)) return
-    AeroActionButton(
-        label = if (compact) "Atlas" else "Explorar Atlas",
-        icon = Icons.Filled.Explore,
-        onClick = onOpenAtlas,
-        kind = AeroActionKind.Secondary,
-        modifier = Modifier.widthIn(max = if (compact) 128.dp else 176.dp),
-        testTag = "michi_atlas_open_${genre.id}",
-        accessibilityLabel = "Explorar Atlas de ${genre.title}",
-        gestureIdentity = listOf(gestureIdentity, genre.id, "atlas-banner"),
-    )
+    val label = "Atlas"
+    val touchMod = Modifier
+        .heightIn(min = 48.dp)
+        .widthIn(min = 88.dp, max = if (compact) 104.dp else 112.dp)
+        .testTag("michi_atlas_open_${genre.id}")
+        .semantics(mergeDescendants = true) {
+            contentDescription = "Explorar Atlas de ${genre.title}"
+            role = Role.Button
+        }
+        .ui9RowClickable(listOf(gestureIdentity, genre.id, "atlas-banner")) { onOpenAtlas() }
+    Box(modifier = touchMod, contentAlignment = Alignment.Center) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = SurfaceObsidian.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.28f)),
+            modifier = Modifier.height(34.dp),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Explore,
+                    contentDescription = null,
+                    tint = TertiaryCyan,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = label,
+                    color = PureWhite,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }
 
 /** Width is the available content width, not the physical device category. */

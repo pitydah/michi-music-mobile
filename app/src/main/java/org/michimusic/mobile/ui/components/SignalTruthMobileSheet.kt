@@ -509,7 +509,19 @@ fun SignalTruthMobileSheet(
                     SignalDestination.REMOTE_HOST -> "Qué sabemos del host remoto"
                 }
             val headerArtist = currentTrack?.artist?.takeIf { it.isNotBlank() }
-            val showHeaderConversion = headerSummary.contains("→")
+            val hasAccreditedSrcChange = remember(safeObservation, localDspRows, destination) {
+                if (destination != SignalDestination.LOCAL) return@remember false
+                val observedSrc = localDspRows.any {
+                    it.id == "src" && it.state == org.michimusic.mobile.playback.SignalTruthDspStageProjection.State.OBSERVED
+                }
+                if (observedSrc) return@remember true
+                val dec = safeObservation.decodedFormat
+                val out = safeObservation.outputConfig
+                safeObservation.decodedObservedAtMs > 0L && safeObservation.outputObservedAtMs > 0L &&
+                    dec != null && out != null && dec.sampleRate > 0 && out.sampleRate > 0 &&
+                    (dec.sampleRate != out.sampleRate || (dec.bitDepth > 0 && out.bitDepth > 0 && dec.bitDepth != out.bitDepth))
+            }
+            val showHeaderConversion = hasAccreditedSrcChange
             val prefs = LocalVisualPreferences.current
             val headerAccent = if (prefs.highContrast) PureWhite else MichiAuroraCyan
             @Composable
@@ -1623,10 +1635,21 @@ private fun SignalGroupedSettingsBody(
                                 else "Objetivo: ${formatSignalRateKhz(profileState.srcTargetHz)} · pendiente"
                             else -> null
                         }
+                        val visualStatus = resolveSignalSettingVisualStatus(
+                            stableId = stage.stableId,
+                            evidenceType = stage.evidenceType,
+                            isCurrentGeneration = stage.evidenceType != SignalEvidenceType.UNKNOWN && stage.freshnessMs >= 0L,
+                            replayGainEnabled = rgChecked,
+                            crossfeedEnabled = profileState.crossfeedEnabled,
+                            tpdfEnabled = profileState.tpdfEnabled,
+                            srcTargetHz = profileState.srcTargetHz,
+                            isError = stage.alertAnomaly,
+                        )
                         key(stage.stableId) {
                             SignalSettingRow(
                                 stage = stage,
                                 statusOverride = statusOverride,
+                                visualStatus = visualStatus,
                                 switchSpec = switchSpec,
                                 expanded = expandedStageId == stage.stableId,
                                 onExpand = { onExpand(stage.stableId) },
@@ -1643,20 +1666,61 @@ private fun SignalGroupedSettingsBody(
     }
 }
 
-private fun signalSettingStatusColor(summary: String, evidence: SignalEvidenceType, highContrast: Boolean): Pair<Color?, Color> {
+internal enum class SignalSettingVisualStatus {
+    OBSERVED_CURRENT,
+    ACTIVE_CURRENT,
+    REQUESTED_PENDING,
+    CONFIGURED_NOT_EFFECTIVE,
+    OFF,
+    UNAVAILABLE,
+    HISTORICAL,
+    UNKNOWN,
+    ERROR,
+}
+
+internal fun resolveSignalSettingVisualStatus(
+    stableId: String,
+    evidenceType: SignalEvidenceType,
+    isCurrentGeneration: Boolean = true,
+    replayGainEnabled: Boolean = false,
+    crossfeedEnabled: Boolean = false,
+    tpdfEnabled: Boolean = false,
+    srcTargetHz: Int = 0,
+    isError: Boolean = false,
+): SignalSettingVisualStatus {
+    if (isError) return SignalSettingVisualStatus.ERROR
+    if (!isCurrentGeneration) {
+        return if (evidenceType == SignalEvidenceType.OBSERVED) SignalSettingVisualStatus.HISTORICAL
+        else SignalSettingVisualStatus.UNKNOWN
+    }
+    return when (stableId) {
+        "settings:replaygain" -> if (replayGainEnabled) SignalSettingVisualStatus.REQUESTED_PENDING else SignalSettingVisualStatus.OFF
+        "settings:crossfeed" -> if (crossfeedEnabled) SignalSettingVisualStatus.REQUESTED_PENDING else SignalSettingVisualStatus.OFF
+        "settings:tpdf" -> if (tpdfEnabled) SignalSettingVisualStatus.REQUESTED_PENDING else SignalSettingVisualStatus.OFF
+        "settings:src" -> if (srcTargetHz > 0) SignalSettingVisualStatus.REQUESTED_PENDING else SignalSettingVisualStatus.OFF
+        else -> when (evidenceType) {
+            SignalEvidenceType.OBSERVED -> SignalSettingVisualStatus.OBSERVED_CURRENT
+            SignalEvidenceType.CONFIGURED -> SignalSettingVisualStatus.CONFIGURED_NOT_EFFECTIVE
+            SignalEvidenceType.DECLARED -> SignalSettingVisualStatus.UNKNOWN
+            SignalEvidenceType.UNKNOWN -> SignalSettingVisualStatus.UNKNOWN
+        }
+    }
+}
+
+internal fun signalSettingStatusColor(status: SignalSettingVisualStatus, highContrast: Boolean): Pair<Color?, Color> {
     if (highContrast) return null to PureWhite.copy(alpha = 0.9f)
-    return when {
-        summary.contains("Observado", ignoreCase = true) ||
-            (evidence == SignalEvidenceType.OBSERVED && !summary.contains("Desactivado", ignoreCase = true)) ->
-            Color(0xFF75E5EF) to Color(0xFF9BEBF2)
-        summary.contains("Activo", ignoreCase = true) && !summary.contains("Desactivado", ignoreCase = true) ->
-            Color(0xFFC6AAF8) to Color(0xFFD5C1FA)
-        summary.contains("Solicitado", ignoreCase = true) ||
-            summary.contains("Configurado", ignoreCase = true) ||
-            summary.contains("pendiente", ignoreCase = true) ||
-            summary.contains("Objetivo", ignoreCase = true) ->
-            Color(0xFFEFBA75) to Color(0xFFE7C79B)
-        else -> null to Color(0xFF98A8B8)
+    return when (status) {
+        SignalSettingVisualStatus.OBSERVED_CURRENT -> Color(0xFF75E5EF) to Color(0xFF9BEBF2)
+        SignalSettingVisualStatus.ACTIVE_CURRENT -> Color(0xFFC6AAF8) to Color(0xFFD5C1FA)
+        SignalSettingVisualStatus.REQUESTED_PENDING,
+        SignalSettingVisualStatus.CONFIGURED_NOT_EFFECTIVE,
+        -> Color(0xFFEFBA75) to Color(0xFFE7C79B)
+        SignalSettingVisualStatus.ERROR -> Color(0xFFF5A0B1) to Color(0xFFF5A0B1)
+        SignalSettingVisualStatus.OFF,
+        SignalSettingVisualStatus.UNAVAILABLE,
+        SignalSettingVisualStatus.HISTORICAL,
+        SignalSettingVisualStatus.UNKNOWN,
+        -> null to Color(0xFF98A8B8)
     }
 }
 
@@ -1671,6 +1735,7 @@ private fun SignalSettingRow(
     usbManager: UsbDacManager?,
     routeStatus: AudioRouteStatus,
     statusOverride: String? = null,
+    visualStatus: SignalSettingVisualStatus = resolveSignalSettingVisualStatus(stage.stableId, stage.evidenceType),
     switchSpec: Triple<Boolean, Boolean, (Boolean) -> Unit>? = null,
 ) {
     val prefs = LocalVisualPreferences.current
@@ -1724,7 +1789,7 @@ private fun SignalSettingRow(
                     lineHeight = 19.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                val (statusDotColor, statusTextColor) = signalSettingStatusColor(summary, stage.evidenceType, prefs.highContrast)
+                val (statusDotColor, statusTextColor) = signalSettingStatusColor(visualStatus, prefs.highContrast)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),

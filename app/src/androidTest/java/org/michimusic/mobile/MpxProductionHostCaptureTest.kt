@@ -146,13 +146,16 @@ class MpxProductionHostCaptureTest {
         }
         MichiTestFixtureCleanup.cleanup(context, "mpx_host_uris", "Music/MPXHost")
         org.michimusic.data.repository.MichiTestFixtureSession.allowStagingFolder("Music/MPXHost")
-        val uri = requireNotNull(context.contentResolver.insert(
-            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values,
-        ))
+        val uri = requireNotNull(
+            MichiTestFixtureCleanup.insertAndRegister(
+                context = context,
+                ledgerKey = "mpx_host_uris",
+                collectionUri = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                values = values,
+                stagingFolder = "Music/MPXHost",
+            ),
+        ) { "Failed to atomically insert and register fixture URI in mpx_host_uris ledger" }
         created = uri
-        check(MichiTestFixtureCleanup.register(context, "mpx_host_uris", uri)) {
-            "Failed to persist fixture URI in mpx_host_uris ledger"
-        }
         context.contentResolver.openFileDescriptor(uri, "rwt")!!.use { pfd ->
             ParcelFileDescriptor.AutoCloseOutputStream(pfd).use {
                 it.write(tagged); it.flush(); it.fd.sync()

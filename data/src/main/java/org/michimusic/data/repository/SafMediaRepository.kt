@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import org.michimusic.data.cache.CachedTrack
 import org.michimusic.data.cache.EmbeddedTagEvidence
 import org.michimusic.data.cache.TrackDao
+import org.michimusic.data.cache.toTrack
 
 /** Explicit outcome so a revoked grant is never reported as an empty library. */
 sealed interface TreeIndexResult {
@@ -41,6 +42,7 @@ class SafMediaRepository(
     private val trackDao: TrackDao,
     private val localMediaRepository: LocalMediaRepository? = null,
     private val catalogListener: LocalCatalogListener? = null,
+    private val musicLibraryRepository: MusicLibraryRepository? = null,
 ) {
 
     fun takePersistablePermission(uri: Uri): Boolean = try {
@@ -220,6 +222,19 @@ class SafMediaRepository(
             return@withContext TreeIndexResult.Failed(
                 "No se pudo guardar el índice de la carpeta. La biblioteca no cambió.",
             )
+        }
+        // F01: Register SAF-indexed local tracks into Room canonical ownership tables.
+        if (musicLibraryRepository != null && indexed.isNotEmpty()) {
+            try {
+                musicLibraryRepository.reconcileLocalLibraryTracks(
+                    tracks = indexed.map { it.toTrack() },
+                    libraryId = org.michimusic.data.cache.MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+                    origin = "SAF",
+                )
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                android.util.Log.w("SafMediaRepository", "SAF library reconciliation failed: ${error.javaClass.simpleName}")
+            }
         }
         // Index has COMMITTED. Optional artist observations never participate in its
         // transaction and cannot convert a successful SAF index into a false failure.

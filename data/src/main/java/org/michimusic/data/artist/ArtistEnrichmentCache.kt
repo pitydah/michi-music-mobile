@@ -1033,8 +1033,11 @@ interface ArtistEnrichmentDao {
         ArtistBulkProviderLeaseRecord::class,
         ArtistBulkProviderObservationRecord::class,
         ArtistExplicitTrackIdentityRecord::class,
+        ArtistIdentityGroupRecord::class,
+        ArtistIdentityAliasRecord::class,
+        ArtistIdentityMergeJournalRecord::class,
     ],
-    version = 19,
+    version = 20,
     exportSchema = true,
 )
 abstract class ArtistEnrichmentCacheDatabase : RoomDatabase() {
@@ -1044,6 +1047,7 @@ abstract class ArtistEnrichmentCacheDatabase : RoomDatabase() {
     abstract fun artistBulkTerminalDao(): ArtistBulkTerminalDao
     abstract fun artistBulkProviderLeaseDao(): ArtistBulkProviderLeaseDao
     abstract fun artistBulkProviderObservationDao(): ArtistBulkProviderObservationDao
+    abstract fun artistIdentityDao(): ArtistIdentityDao
 
     companion object {
         /** D43: explicitly reviewed local track identities; no implicit album/metadata write. */
@@ -1073,6 +1077,57 @@ abstract class ArtistEnrichmentCacheDatabase : RoomDatabase() {
         val MIGRATION_18_19 = Migration(18, 19) { db ->
             db.execSQL("ALTER TABLE `artist_explicit_track_identity` ADD COLUMN `sourceContentSha256` TEXT NOT NULL DEFAULT ''")
             db.execSQL("ALTER TABLE `artist_explicit_track_identity` ADD COLUMN `sourceContentBytes` INTEGER NOT NULL DEFAULT 0")
+        }
+
+        /** OMEGA R1 / F02–F03: durable scoped Artist Identity groups, aliases, and reversible merge journal. */
+        val MIGRATION_19_20 = Migration(19, 20) { db ->
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS `artist_identity_group` (
+                    `libraryId` TEXT NOT NULL,
+                    `identityId` TEXT NOT NULL,
+                    `preferredName` TEXT NOT NULL,
+                    `externalMbid` TEXT,
+                    `origin` TEXT NOT NULL,
+                    `provenance` TEXT NOT NULL,
+                    `evidenceLevel` TEXT NOT NULL,
+                    `userLocked` INTEGER NOT NULL,
+                    `revision` INTEGER NOT NULL,
+                    `updatedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`libraryId`, `identityId`)
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_artist_identity_group_libraryId_externalMbid` ON `artist_identity_group` (`libraryId`, `externalMbid`)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS `artist_identity_alias` (
+                    `libraryId` TEXT NOT NULL,
+                    `creditKey` TEXT NOT NULL,
+                    `literalCredit` TEXT NOT NULL,
+                    `identityId` TEXT NOT NULL,
+                    `occurrenceCount` INTEGER NOT NULL,
+                    `revision` INTEGER NOT NULL,
+                    PRIMARY KEY(`libraryId`, `creditKey`),
+                    FOREIGN KEY(`libraryId`, `identityId`) REFERENCES `artist_identity_group`(`libraryId`, `identityId`)
+                        ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_artist_identity_alias_libraryId_identityId` ON `artist_identity_alias` (`libraryId`, `identityId`)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS `artist_identity_merge_journal` (
+                    `journalId` TEXT NOT NULL,
+                    `libraryId` TEXT NOT NULL,
+                    `targetIdentityId` TEXT NOT NULL,
+                    `beforeBindingsJson` TEXT NOT NULL,
+                    `afterBindingsJson` TEXT NOT NULL,
+                    `affectedManualSlotsJson` TEXT NOT NULL,
+                    `catalogueEpoch` INTEGER NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `createdAtMs` INTEGER NOT NULL,
+                    `undoneAtMs` INTEGER,
+                    PRIMARY KEY(`journalId`)
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_artist_identity_merge_journal_libraryId_targetIdentityId` ON `artist_identity_merge_journal` (`libraryId`, `targetIdentityId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_artist_identity_merge_journal_libraryId_status` ON `artist_identity_merge_journal` (`libraryId`, `status`)")
         }
 
         /** D28: append-only untrusted observation notes, no HTTP execution authority. */

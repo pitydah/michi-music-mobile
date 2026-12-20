@@ -105,5 +105,12 @@ class HomeLibraryGhostTrackIsolationTest {
 
         assertEquals(listOf(liveA, liveCue, liveA), eligibleHomeCollectionAgainstCatalog(collection, catalog))
         assertTrue(eligibleHomeCollectionAgainstCatalog(collection, emptyList()).isEmpty())
+
+        // R13-02: stale secondary metadata MUST be replaced by the canonical live Track snapshot.
+        val staleCopy = liveA.copy(title = "Stale Title", artist = "Stale Artist")
+        val projected = eligibleHomeCollectionAgainstCatalog(listOf(staleCopy), catalog)
+        assertEquals(1, projected.size)
+        assertEquals("Live A", projected.single().title)
+        assertEquals("Artist", projected.single().artist)
     }
 }

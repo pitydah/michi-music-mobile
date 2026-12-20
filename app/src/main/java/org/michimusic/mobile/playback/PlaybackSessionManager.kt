@@ -2783,9 +2783,12 @@ class PlaybackSessionManager(
                 val liveState = _sessionState.value
                 _sessionState.value = liveState.copy(ui9LocalTransportOutcome = null)
             } else {
-                val status = if (outcome == UI9CommandObservation.REJECTED)
-                    "El motor no autorizó el cambio de reproducción"
-                else "No se pudo confirmar el cambio de reproducción"
+                val status = if (outcome == UI9CommandObservation.REJECTED) {
+                    audioController?.lastLocalPlayRejectionReason()?.userMessageEs
+                        ?: "El motor no autorizó el cambio de reproducción"
+                } else {
+                    "No se pudo confirmar el cambio de reproducción"
+                }
                 ui9PublishLocalOutcome(expected, action, sequence, queueIntent, occurrence, outcome, origin, status)
                 if (result == org.michimusic.player.UI9LocalControlResult.CONFIRMED && verified == null)
                     pendingLocalObservation = PendingLocalObservation(expected, action, sequence, queueIntent,

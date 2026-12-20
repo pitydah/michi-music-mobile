@@ -443,20 +443,19 @@ class Wave2NativeLosslessAndroidTest {
         fun sha(data: ByteArray) = java.security.MessageDigest.getInstance("SHA-256")
             .digest(data).joinToString("") { "%02x".format(it.toInt() and 255) }
         val manifest = JSONArray(String(bytes("manifest.json"), Charsets.UTF_8))
-        var verifiedAlac = false
-        var verifiedFlac32 = false
+        val verifiedNames = mutableListOf<String>()
 
         for (index in 0 until manifest.length()) {
             val e = manifest.getJSONObject(index)
             val name = e.getString("name")
             val codec = e.getInt("codec")
             val bits = e.getInt("bits")
-            // Run both ALAC and FLAC32 through the real operational Wave2PrecisionAudioSink.
+            // Run ALL manifest fixtures (flac16, flac24, flac32, alac16, alac24) through
+            // the real operational Wave2PrecisionAudioSink (FMT07/08).
             val isAlac = codec == 1
-            val isFlac32 = codec == 2 && bits == 32
-            if (!isAlac && !isFlac32) continue
-            if (isAlac && verifiedAlac) continue
-            if (isFlac32 && verifiedFlac32) continue
+            val isFlac = codec == 2
+            if (!isAlac && !isFlac) continue
+            verifiedNames += name
 
             val encoded = bytes(e.getString("container"))
             val expected = bytes("$name.pcm")
@@ -534,13 +533,19 @@ class Wave2NativeLosslessAndroidTest {
                     sha(expected.copyOfRange(rampBytes, expected.size)),
                     sha(actual.copyOfRange(rampBytes, actual.size)),
                 )
-                if (isAlac) verifiedAlac = true
-                if (isFlac32) verifiedFlac32 = true
+                android.util.Log.i(
+                    "Wave2OpSink",
+                    "PCM_CAPTURE_POST_RAMP fixture=$name rate=${e.getInt("rate")} ch=${e.getInt("channels")} bits=$bits rampBytes=$rampBytes totalBytes=${actual.size} postRampSha256=${sha(actual.copyOfRange(rampBytes, actual.size))}",
+                )
             } finally {
                 tempFile.delete()
             }
         }
-        assertTrue("Expected both ALAC and FLAC32 verified through operational Wave2PrecisionAudioSink", verifiedAlac && verifiedFlac32)
+        assertEquals(
+            "Expected ALL ${manifest.length()} manifest fixtures verified through operational Wave2PrecisionAudioSink, got=$verifiedNames",
+            manifest.length(),
+            verifiedNames.size,
+        )
     }
 
     private class CapturingAudioOutputProvider(

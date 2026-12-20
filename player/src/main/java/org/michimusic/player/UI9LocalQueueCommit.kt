@@ -150,10 +150,12 @@ internal class UI9LocalQueueCommit(
     private val epoch: UI9QueueRequestEpoch,
     private val preflightMutation: (PlayCommandOrigin) -> Boolean,
     private val admitPlay: (PlayCommandOrigin) -> LocalPlayAdmission,
+    private val rejectionReasonProvider: () -> LocalPlayRejectionReason? = { null },
     /** Direct UI9 transport commands bypass the MediaSession gate hooks, so the
      * service invalidates its controller-owned one-shot recovery context here. */
     private val onInterruption: () -> Unit,
 ) {
+    fun lastRejectionReason(): LocalPlayRejectionReason? = rejectionReasonProvider()
     private val observedOccurrences = UI9OccurrenceLedger<UI9CommitIdentity>()
     private val observationFence = UI9PlaybackObservationFence<UI9CommitIdentity>()
 
@@ -519,6 +521,8 @@ internal object UI9LocalQueueTransport {
         recoveryOwner = owner
         recoveryAwait = await
     }
+
+    fun lastRejectionReason(): LocalPlayRejectionReason? = endpoint?.lastRejectionReason()
 
     fun awaitRecoveryTerminal(transactionId: Long):
         kotlinx.coroutines.Deferred<SensitiveRecoveryTerminal>? =

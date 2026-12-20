@@ -179,8 +179,11 @@ class UsbDacManager(
 
     /** Stable across AudioTrack restarts; changes only on physical output or user selection. */
     private val manualStallRouteEpoch = java.util.concurrent.atomic.AtomicLong(0L)
-    private val lastManualStallPhysicalOutputs = java.util.concurrent.atomic.AtomicReference<Set<Int>>(emptySet())
+    private val lastManualStallPhysicalOutputs = java.util.concurrent.atomic.AtomicReference<Set<Triple<Int, Int, String>>>(emptySet())
+    private val attachGenerationCounter = java.util.concurrent.atomic.AtomicLong(0L)
     val manualStallRouteGeneration: Long get() = manualStallRouteEpoch.get()
+    /** Monotonic generation incremented whenever connected physical outputs change or USB detaches. */
+    val routeAttachGeneration: Long get() = attachGenerationCounter.get()
 
     /** Synchronous render admission revoke; Binder cleanup is exclusively on the owner worker. */
     internal fun revokeTier2OnFocusLoss(): Boolean {
@@ -229,14 +232,57 @@ class UsbDacManager(
 
     val routeStatus: StateFlow<AudioRouteStatus> = routeObserver.routeStatus
 
+    data class UsbStagedRecoveryTarget(
+        val id: Int,
+        val type: Int,
+        val address: String,
+        val name: String,
+        val attachGeneration: Long,
+    )
+
+    data class UsbRecoveryUiState(
+        val isRecoveryRequired: Boolean = false,
+        val stagedTarget: UsbStagedRecoveryTarget? = null,
+        val attachGeneration: Long = 0L,
+    )
+
+    enum class RecoveryAttemptResult {
+        ALREADY_CLEAR,
+        RECOVERED,
+        NO_MEDIA_DESTINATION,
+        DESTINATION_REMOVED,
+    }
+
+    private val _recoveryStateFlow = MutableStateFlow(UsbRecoveryUiState())
+    val recoveryStateFlow: StateFlow<UsbRecoveryUiState> = _recoveryStateFlow.asStateFlow()
+
+    private val _recoveryRequiredFlow = MutableStateFlow(false)
+    val recoveryRequiredFlow: StateFlow<Boolean> = _recoveryRequiredFlow.asStateFlow()
+
+    private fun publishRecoveryState() {
+        val state = UsbRecoveryUiState(
+            isRecoveryRequired = recoveryRequired,
+            stagedTarget = pendingRecoveryTarget,
+            attachGeneration = attachGenerationCounter.get(),
+        )
+        _recoveryStateFlow.value = state
+        _recoveryRequiredFlow.value = state.isRecoveryRequired
+    }
+
     /** True after a watched USB device disappears; never cleared by an automatic scan. */
     val isRecoveryRequired: Boolean get() = recoveryRequired
-    /** A one-shot native speaker preference must be applied before unpausing. */
-    private var pendingSpeakerRecoveryId: Int? = null
+    /** Optional user-chosen eligible route while paused after USB detach (never implies autoplay). */
+    @Volatile private var pendingRecoveryTarget: UsbStagedRecoveryTarget? = null
+    val selectedRecoveryDestinationId: Int? get() = pendingRecoveryTarget?.id
+    /** A one-shot native output preference must be applied before unpausing. */
+    @Volatile private var pendingSpeakerRecoveryId: Int? = null
     val speakerRecoveryPendingDeviceId: Int? get() = pendingSpeakerRecoveryId
-    /** Tracks the specific speaker requested, to detect a different observed sink. */
-    private var authorizedSpeakerId: Int? = null
+    /** Tracks the specific recovery target requested, to detect a different observed sink. */
+    @Volatile private var authorizedSpeakerId: Int? = null
     val recoveredSpeakerDeviceId: Int? get() = authorizedSpeakerId
+    /** Tracks the expected Android device type for the active recovery target. */
+    @Volatile private var authorizedRecoveryType: Int? = null
+    val recoveredOutputType: Int? get() = authorizedRecoveryType
 
     /**
      * Listener invocado cuando un dispositivo de salida USB se desconecta.
@@ -254,7 +300,7 @@ class UsbDacManager(
     private var preferredUsbDevice: AudioDeviceInfo? = null
     // Android device IDs are ephemeral. A missing selected USB route requires user recovery.
     private var lastKnownUsbDeviceId: Int? = null
-    private var recoveryRequired = false
+    @Volatile private var recoveryRequired = false
     // Repeated AudioDeviceCallback emissions must not erase observed routing truth.
     private var issuedRouteRequest = false
     private var lastIssuedDescriptor: OutputDescriptor? = null
@@ -704,8 +750,26 @@ class UsbDacManager(
         }
 
         val connectedIds = descriptors.map { it.androidDeviceId }.toSet()
-        if (lastManualStallPhysicalOutputs.getAndSet(connectedIds) != connectedIds) {
+        val connectedIdentities = descriptors.map { Triple(it.androidDeviceId, it.androidType, it.name) }.toSet()
+        var recoveryStateDirty = false
+        if (lastManualStallPhysicalOutputs.getAndSet(connectedIdentities) != connectedIdentities) {
             manualStallRouteEpoch.incrementAndGet()
+            attachGenerationCounter.incrementAndGet()
+            recoveryStateDirty = true
+        }
+        // Invalidate an explicitly staged recovery destination if its identity tuple disappeared or was recycled.
+        pendingRecoveryTarget?.let { staged ->
+            val stillSame = descriptors.any {
+                it.androidDeviceId == staged.id &&
+                    it.androidType == staged.type &&
+                    it.name == staged.name
+            } && (staged.address.isEmpty() || nativeDevices.isEmpty() || nativeDevices.any {
+                it.id == staged.id && it.type == staged.type && it.address.orEmpty() == staged.address
+            })
+            if (!stillSame) {
+                pendingRecoveryTarget = null
+                recoveryStateDirty = true
+            }
         }
         // A physically removed DAC invalidates its HAL preference and rejected-rate lease.
         lastMixerDevice?.takeIf { isUsbAudioType(it.type) && it.id !in connectedIds }?.let { lost ->
@@ -717,18 +781,26 @@ class UsbDacManager(
         if (lostId != null && !recoveryRequired) {
             // Pause BEFORE Android silently changes to a speaker or a different DAC.
             recoveryRequired = true
+            pendingRecoveryTarget = null
             pendingSpeakerRecoveryId = null
             authorizedSpeakerId = null
+            authorizedRecoveryType = null
             issuedRouteRequest = false
             lastIssuedDescriptor = null
             _selectedDeviceId.value = null
             _preferredDeviceFlow.value = null
+            attachGenerationCounter.incrementAndGet()
+            publishRecoveryState()
+            recoveryStateDirty = false
             routeObserver.onRoutingFailed(lostId, RouteFailure.DISCONNECTED)
             try {
                 onUsbDisconnectedListener?.invoke()
             } catch (e: Exception) {
                 Log.w(TAG, "Disconnect callback failed", e)
             }
+        }
+        if (recoveryStateDirty) {
+            publishRecoveryState()
         }
 
         val selectedId = _selectedDeviceId.value
@@ -800,15 +872,9 @@ class UsbDacManager(
                 sampleRates = desc.announcedSampleRates,
             )
         }
-        _outputDevices.value = if (deviceList.isEmpty()) {
-            listOf(AudioOutputDevice(
-                id = 1,
-                name = "Altavoz del Dispositivo",
-                type = AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
-                isSelected = !recoveryRequired,
-                isSpeaker = true,
-            ))
-        } else deviceList
+        // Never fabricate a synthetic fallback device (id=1). An empty inventory
+        // must surface honestly so the UI and recovery fail closed with NO_MEDIA_DESTINATION.
+        _outputDevices.value = deviceList
     }
 
     fun selectDevice(deviceId: Int) {
@@ -818,23 +884,149 @@ class UsbDacManager(
             return
         }
         recoveryRequired = false
+        pendingRecoveryTarget = null
         pendingSpeakerRecoveryId = null
         authorizedSpeakerId = null
+        authorizedRecoveryType = null
         issuedRouteRequest = false // explicit reselect is a genuine retry
         _selectedDeviceId.value = deviceId
         manualStallRouteEpoch.incrementAndGet()
+        publishRecoveryState()
         scanDevices()
+    }
+
+    /** Stage a user-chosen eligible route while paused after USB detach WITHOUT clearing
+     *  the recovery latch (selecting a route while paused never implies autoplay) and
+     *  WITHOUT overwriting AudioRouteStatus.Failed(DISCONNECTED). */
+    fun selectRecoveryDestinationWhilePaused(deviceId: Int): Boolean {
+        val owner = PlayerDependencies.outputAuthority.value
+        if (!recoveryRequired || !owner.isLocal || owner.endpointId != "local_phone") return false
+        val candidate = source.getOutputDevices().firstOrNull {
+            it.androidDeviceId == deviceId && isSelectableMediaRouteType(it.androidType)
+        } ?: return false
+        val nativeAddress = runCatching {
+            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.firstOrNull {
+                it.id == candidate.androidDeviceId && it.type == candidate.androidType
+            }?.address.orEmpty()
+        }.getOrDefault("")
+        pendingRecoveryTarget = UsbStagedRecoveryTarget(
+            id = candidate.androidDeviceId,
+            type = candidate.androidType,
+            address = nativeAddress,
+            name = candidate.name,
+            attachGeneration = attachGenerationCounter.get(),
+        )
+        manualStallRouteEpoch.incrementAndGet()
+        publishRecoveryState()
+        return true
     }
 
     fun clearDeviceSelection() {
         issuedRouteRequest = false // user deliberately returns to automatic routing
         recoveryRequired = false
+        pendingRecoveryTarget = null
         pendingSpeakerRecoveryId = null
         authorizedSpeakerId = null
+        authorizedRecoveryType = null
         _selectedDeviceId.value = null
         manualStallRouteEpoch.incrementAndGet()
+        publishRecoveryState()
         scanDevices()
     }
+
+    /** Resolve the display name of the destination that one manual Play tap will recover to. */
+    fun recoveryTargetDisplayName(): String? {
+        if (!recoveryRequired) return null
+        val devices = source.getOutputDevices()
+        val stagedTarget = pendingRecoveryTarget
+        val staged = stagedTarget?.let { t ->
+            devices.firstOrNull {
+                it.androidDeviceId == t.id && it.androidType == t.type && it.name == t.name &&
+                    isSelectableMediaRouteType(it.androidType)
+            }
+        }
+        if (stagedTarget != null && staged == null) return null
+        val target = staged ?: UsbHotplugResumePolicy.safePhoneSpeaker(devices) ?: return null
+        return if (target.androidType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
+            target.androidType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE
+        ) "este teléfono" else target.name.ifBlank { "salida seleccionada" }
+    }
+
+    /** Arms recovery fields BEFORE clearing recoveryRequired or publishing _preferredDeviceFlow,
+     *  so any synchronous callback observes the complete recovery target tuple. */
+    private fun commitRecoveryTarget(target: OutputDescriptor, native: AudioDeviceInfo): Boolean {
+        pendingSpeakerRecoveryId = target.androidDeviceId
+        recoveredSpeakerMinGeneration = SignalTruthAudioRouteGenerationPolicy.nextRecoveryGenerationFloor()
+        authorizedSpeakerId = target.androidDeviceId
+        authorizedRecoveryType = target.androidType
+        pendingRecoveryTarget = null
+        recoveryRequired = false
+        issuedRouteRequest = false
+        _selectedDeviceId.value = target.androidDeviceId
+        manualStallRouteEpoch.incrementAndGet()
+        publishRecoveryState()
+        scanDevices()
+        val selected = _preferredDeviceFlow.value
+        val accepted = !recoveryRequired && _selectedDeviceId.value == target.androidDeviceId &&
+            selected?.id == native.id && selected?.type == target.androidType
+        if (!accepted) {
+            failSpeakerRecovery()
+            return false
+        }
+        return true
+    }
+
+    /** Detailed recovery entry point distinguishing missing inventory vs disappeared staged route.
+     *  Never silently falls back to the built-in phone speaker when an explicit staged route vanished. */
+    fun recoverAfterManualPlayDetailed(requireStagedOrSpeaker: Boolean = true): RecoveryAttemptResult {
+        if (!recoveryRequired) return RecoveryAttemptResult.ALREADY_CLEAR
+        val devices = source.getOutputDevices()
+        val stagedTarget = pendingRecoveryTarget
+        val target = if (stagedTarget != null && requireStagedOrSpeaker) {
+            val matched = devices.firstOrNull {
+                it.androidDeviceId == stagedTarget.id &&
+                    it.androidType == stagedTarget.type &&
+                    it.name == stagedTarget.name &&
+                    isSelectableMediaRouteType(it.androidType)
+            }
+            if (matched == null) {
+                pendingRecoveryTarget = null
+                publishRecoveryState()
+                return RecoveryAttemptResult.DESTINATION_REMOVED
+            }
+            matched
+        } else {
+            UsbHotplugResumePolicy.safePhoneSpeaker(devices)
+                ?: return RecoveryAttemptResult.NO_MEDIA_DESTINATION
+        }
+        val native = runCatching {
+            audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.firstOrNull {
+                it.id == target.androidDeviceId && it.type == target.androidType &&
+                    (stagedTarget == null || stagedTarget.address.isEmpty() || it.address.orEmpty() == stagedTarget.address)
+            }
+        }.getOrNull() ?: return if (stagedTarget != null && requireStagedOrSpeaker) {
+            pendingRecoveryTarget = null
+            publishRecoveryState()
+            RecoveryAttemptResult.DESTINATION_REMOVED
+        } else {
+            RecoveryAttemptResult.NO_MEDIA_DESTINATION
+        }
+        return if (commitRecoveryTarget(target, native)) {
+            RecoveryAttemptResult.RECOVERED
+        } else {
+            RecoveryAttemptResult.DESTINATION_REMOVED
+        }
+    }
+
+    /** Only invoked by the app's dedicated user-gesture playback path.
+     * Targets the user-staged eligible alternative route if still present, failing closed if it vanished.
+     * Otherwise falls back to the validated built-in phone speaker. Never fabricates a device.
+     */
+    fun recoverToEligibleOutputAfterManualPlay(): Boolean =
+        when (recoverAfterManualPlayDetailed(requireStagedOrSpeaker = true)) {
+            RecoveryAttemptResult.ALREADY_CLEAR, RecoveryAttemptResult.RECOVERED -> true
+            RecoveryAttemptResult.NO_MEDIA_DESTINATION, RecoveryAttemptResult.DESTINATION_REMOVED -> false
+        }
 
     /** Only invoked by the app's dedicated user-gesture playback path.
      * No AudioDeviceInfo means no reliable selection: fail closed.
@@ -847,19 +1039,7 @@ class UsbDacManager(
                 UsbHotplugResumePolicy.nativeSpeakerMatches(speaker.androidDeviceId, it.id, it.type)
             }
         }.getOrNull() ?: return false
-        selectDevice(speaker.androidDeviceId)
-        val selected = _preferredDeviceFlow.value
-        val accepted = !recoveryRequired && _selectedDeviceId.value == speaker.androidDeviceId &&
-            UsbHotplugResumePolicy.nativeSpeakerMatches(_selectedDeviceId.value, selected?.id, selected?.type) &&
-            selected?.id == native.id
-        if (!accepted) {
-            failSpeakerRecovery()
-            return false
-        }
-        pendingSpeakerRecoveryId = speaker.androidDeviceId
-        recoveredSpeakerMinGeneration = SignalTruthAudioRouteGenerationPolicy.nextRecoveryGenerationFloor()
-        authorizedSpeakerId = speaker.androidDeviceId
-        return true
+        return commitRecoveryTarget(speaker, native)
     }
 
     /** This confirms only the ExoPlayer route preference request, NOT the AudioTrack. */
@@ -867,13 +1047,37 @@ class UsbDacManager(
 
     /** Restore the safety latch if the route request is rejected or routed elsewhere. */
     fun failSpeakerRecovery() {
-        val failureId = authorizedSpeakerId ?: pendingSpeakerRecoveryId
+        val failureId = authorizedSpeakerId ?: pendingSpeakerRecoveryId ?: pendingRecoveryTarget?.id
         recoveryRequired = true
+        pendingRecoveryTarget = null
         pendingSpeakerRecoveryId = null
         authorizedSpeakerId = null
+        authorizedRecoveryType = null
         _selectedDeviceId.value = null
         _preferredDeviceFlow.value = null
+        publishRecoveryState()
         routeObserver.onRoutingFailed(failureId, RouteFailure.ROUTING_REJECTED)
+    }
+
+    internal fun isSelectableMediaRouteType(type: Int): Boolean = when (type) {
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE,
+        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_USB_DEVICE,
+        AudioDeviceInfo.TYPE_USB_ACCESSORY,
+        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_HEARING_AID,
+        AudioDeviceInfo.TYPE_HDMI,
+        AudioDeviceInfo.TYPE_HDMI_ARC,
+        AudioDeviceInfo.TYPE_HDMI_EARC,
+        AudioDeviceInfo.TYPE_DOCK,
+        AudioDeviceInfo.TYPE_DOCK_ANALOG,
+        -> true
+        else -> (android.os.Build.VERSION.SDK_INT >= 31 &&
+            (type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER)) ||
+            (android.os.Build.VERSION.SDK_INT >= 33 && type == AudioDeviceInfo.TYPE_BLE_BROADCAST)
     }
 
     fun getPreferredUsbDevice(): AudioDeviceInfo? = preferredUsbDevice

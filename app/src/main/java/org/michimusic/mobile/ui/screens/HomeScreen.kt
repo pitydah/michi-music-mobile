@@ -281,7 +281,7 @@ fun HomeScreen(
     var feedbackRevision by remember { mutableStateOf(0) }
     // No composition-time IO and no provider access.
     LaunchedEffect(miScopedTracks, miScope, miRootRevision, miScopeReady,
-        recentTracks, currentTrack?.id, currentTrack?.sourceId,
+        eligibleRecent, currentTrack?.id, currentTrack?.sourceId,
         sessionState.activeEndpoint.id, sessionState.isRemoteActive, sessionState.handoffState,
         currentTrack?.filepath, mediaState, isLoading, intelligenceConsentRevision, feedbackRevision) {
         if (!isLoading && miScopeReady && miScopedTracks.isNotEmpty() &&
@@ -293,7 +293,7 @@ fun HomeScreen(
             mediaState == org.michimusic.mobile.screens.MediaLibraryState.READY) {
             // Keep the previous authorized snapshot visible while a new track is
             // evaluated. A change of library identity is filtered at render time.
-            intelligenceCoordinator.refresh(miScopedTracks, recentTracks, currentTrack)
+            intelligenceCoordinator.refresh(miScopedTracks, eligibleRecent, currentTrack)
         } else {
             // Losing authority/permission is a security invalidation, not a refresh.
             intelligenceCoordinator.invalidate()
@@ -524,7 +524,7 @@ fun HomeScreen(
                             },
                         )
                     }
-                } else if (recentTracks.isEmpty() && visibleLibraryFallback.isNotEmpty()) {
+                } else if (eligibleRecent.isEmpty() && visibleLibraryFallback.isNotEmpty()) {
                     item {
                         RecentlyPlayedSection(
                             title = "De tu biblioteca",
@@ -1106,9 +1106,18 @@ internal fun eligibleHomeCollectionAgainstCatalog(
     liveEligibleCatalog: List<Track>,
 ): List<Track> {
     if (tracks.isEmpty() || liveEligibleCatalog.isEmpty()) return emptyList()
-    val liveKeys = liveEligibleCatalog.mapTo(HashSet(liveEligibleCatalog.size), ::homeTrackIdentityKey)
-    return tracks.filter { track ->
-        isHomeTrackEligible(track) && homeTrackIdentityKey(track) in liveKeys
+    val liveByKey = LinkedHashMap<String, Track>(liveEligibleCatalog.size)
+    for (candidate in liveEligibleCatalog) {
+        if (isHomeTrackEligible(candidate)) {
+            liveByKey.putIfAbsent(homeTrackIdentityKey(candidate), candidate)
+        }
+    }
+    if (liveByKey.isEmpty()) return emptyList()
+    // Project each matching entry onto the canonical live Track snapshot so stale
+    // metadata (title, artist, album, cover, duration) from secondary history never leaks.
+    return tracks.mapNotNull { track ->
+        if (!isHomeTrackEligible(track)) null
+        else liveByKey[homeTrackIdentityKey(track)]
     }
 }
 

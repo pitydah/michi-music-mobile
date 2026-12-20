@@ -1,0 +1,351 @@
+package org.michimusic.player
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Looper
+import androidx.test.core.app.ApplicationProvider
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.michimusic.core.models.Track
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class AorRecoveryRootCauseTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+    private lateinit var appContext: Context
+    private lateinit var usbContext: Context
+    private lateinit var mockAudioManager: AudioManager
+    private lateinit var source: FakeDeviceSource
+    private lateinit var observer: FakeRouteObserver
+    private lateinit var usbManager: UsbDacManager
+    private lateinit var playerCtrl: PlayerController
+
+    private class FakeDeviceSource : AudioDeviceSource {
+        private val listeners = mutableListOf<AudioDeviceSource.DeviceChangeListener>()
+        private var current: List<OutputDescriptor> = emptyList()
+        fun update(list: List<OutputDescriptor>) {
+            current = list
+            listeners.toList().forEach { it.onDevicesChanged() }
+        }
+        override fun getOutputDevices(): List<OutputDescriptor> = current
+        override fun addListener(listener: AudioDeviceSource.DeviceChangeListener) { listeners.add(listener) }
+        override fun removeListener(listener: AudioDeviceSource.DeviceChangeListener) { listeners.remove(listener) }
+    }
+
+    private class FakeRouteObserver : AudioRouteObserver {
+        private val _status = MutableStateFlow<AudioRouteStatus>(AudioRouteStatus.NoDevice)
+        override val routeStatus = _status
+        override fun onDeviceRequested(descriptor: OutputDescriptor?) {
+            _status.value = descriptor?.let { AudioRouteStatus.Requested(it) } ?: AudioRouteStatus.NoDevice
+        }
+        override fun onDeviceDetected(descriptor: OutputDescriptor?) {
+            _status.value = descriptor?.let { AudioRouteStatus.Detected(it) } ?: AudioRouteStatus.NoDevice
+        }
+        override fun onRoutingFailed(deviceId: Int?, failure: RouteFailure) {
+            _status.value = AudioRouteStatus.Failed(deviceId, failure)
+        }
+        override fun attachAudioTrack(audioTrack: android.media.AudioTrack, generation: Long) = Unit
+        override fun detachAudioTrack(audioTrack: android.media.AudioTrack?, generation: Long?) = Unit
+        override fun release() = Unit
+    }
+
+    private fun nativeDevice(id: Int, type: Int): AudioDeviceInfo = mockk(relaxed = true) {
+        every { this@mockk.id } returns id
+        every { this@mockk.type } returns type
+    }
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(testDispatcher)
+        appContext = ApplicationProvider.getApplicationContext()
+        mockAudioManager = mockk(relaxed = true)
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns emptyArray()
+        usbContext = object : ContextWrapper(appContext) {
+            override fun getSystemService(name: String): Any? =
+                if (name == Context.AUDIO_SERVICE) mockAudioManager else super.getSystemService(name)
+        }
+        source = FakeDeviceSource()
+        observer = FakeRouteObserver()
+        usbManager = UsbDacManager(usbContext, source, observer)
+        PlayerDependencies.publishOutputAuthority("local_phone", true)
+        playerCtrl = PlayerController(context = appContext, usbDacManager = usbManager)
+    }
+
+    @After
+    fun tearDown() {
+        Wave2InAppManualPlayLease.invalidate()
+        playerCtrl.release()
+        usbManager.release()
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun `empty device inventory never fabricates synthetic id 1 speaker`() {
+        source.update(emptyList())
+        assertTrue(usbManager.outputDevices.value.isEmpty())
+    }
+
+    @Test
+    fun `admitLocalPlay with armed lease executes recovery transaction instead of bypassing`() {
+        val speakerDesc = OutputDescriptor(7, "Altavoz del teléfono", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val dacDesc = OutputDescriptor(101, "USB-Audio · HA01", AudioDeviceInfo.TYPE_USB_DEVICE)
+        val nativeSpeaker = nativeDevice(7, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val nativeDac = nativeDevice(101, AudioDeviceInfo.TYPE_USB_DEVICE)
+
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeDac)
+        source.update(listOf(speakerDesc, dacDesc))
+        usbManager.selectDevice(dacDesc.androidDeviceId)
+
+        playerCtrl.playQueue(
+            listOf(Track(id = "aor-1", title = "AOR Test", filepath = "http://fake.local/a.mp3", duration = 30_000L)),
+            0,
+        )
+
+        // Detach HA01 -> recoveryRequired = true, safe pause
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker)
+        source.update(listOf(speakerDesc))
+        assertTrue(usbManager.isRecoveryRequired)
+
+        // One human tap arms the lease and calls admitLocalPlay.
+        // Previously, admitLocalPlay returned Allowed without calling onAuthorizedSensitivePlayResult,
+        // causing the listener to fail recovery and reject playback!
+        Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
+        val admission = playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(LocalPlayAdmission.PlaybackHandled, admission)
+        assertFalse(usbManager.isRecoveryRequired)
+        assertEquals(speakerDesc.androidDeviceId, usbManager.selectedDeviceId.value)
+        assertNull(playerCtrl.lastLocalPlayRejectionReason)
+        val playerField = playerCtrl.javaClass.getDeclaredField("player").apply { isAccessible = true }
+        val exoPlayer = playerField.get(playerCtrl) as androidx.media3.common.Player
+        assertTrue("onPlayWhenReadyChanged must NOT re-pause after authorized recovery", exoPlayer.playWhenReady)
+    }
+
+    @Test
+    fun `admitLocalPlay with no eligible destination rejects with NO_MEDIA_DESTINATION`() {
+        val speakerDesc = OutputDescriptor(7, "Altavoz", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val dacDesc = OutputDescriptor(101, "HA01", AudioDeviceInfo.TYPE_USB_DEVICE)
+        val nativeSpeaker = nativeDevice(7, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val nativeDac = nativeDevice(101, AudioDeviceInfo.TYPE_USB_DEVICE)
+
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeDac)
+        source.update(listOf(speakerDesc, dacDesc))
+        usbManager.selectDevice(dacDesc.androidDeviceId)
+
+        playerCtrl.playQueue(
+            listOf(Track(id = "aor-2", title = "AOR Empty", filepath = "http://fake.local/b.mp3", duration = 30_000L)),
+            0,
+        )
+
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns emptyArray()
+        source.update(emptyList())
+        assertTrue(usbManager.isRecoveryRequired)
+
+        Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
+        val admission = playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON)
+        assertEquals(LocalPlayAdmission.Rejected, admission)
+        assertEquals(LocalPlayRejectionReason.NO_MEDIA_DESTINATION, playerCtrl.lastLocalPlayRejectionReason)
+        assertNotNull(playerCtrl.lastLocalPlayRejectionReason?.userMessageEs)
+    }
+
+    @Test
+    fun `staging alternative recovery route while paused never autoplays and recovers to it`() {
+        val speakerDesc = OutputDescriptor(7, "Altavoz", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val btDesc = OutputDescriptor(42, "Sony WH-1000XM5", AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        val dacDesc = OutputDescriptor(101, "HA01", AudioDeviceInfo.TYPE_USB_DEVICE)
+        val nativeSpeaker = nativeDevice(7, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val nativeBt = nativeDevice(42, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        val nativeDac = nativeDevice(101, AudioDeviceInfo.TYPE_USB_DEVICE)
+
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeBt, nativeDac)
+        source.update(listOf(speakerDesc, btDesc, dacDesc))
+        usbManager.selectDevice(dacDesc.androidDeviceId)
+
+        playerCtrl.playQueue(
+            listOf(Track(id = "aor-3", title = "AOR BT", filepath = "http://fake.local/c.mp3", duration = 30_000L)),
+            0,
+        )
+
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeBt)
+        source.update(listOf(speakerDesc, btDesc))
+        assertTrue(usbManager.isRecoveryRequired)
+
+        // Staging BT while paused must keep recoveryRequired = true (no autoplay).
+        assertTrue(usbManager.selectRecoveryDestinationWhilePaused(btDesc.androidDeviceId))
+        assertTrue(usbManager.isRecoveryRequired)
+        assertEquals(btDesc.androidDeviceId, usbManager.selectedRecoveryDestinationId)
+        assertEquals("Sony WH-1000XM5", usbManager.recoveryTargetDisplayName())
+
+        // Remote-submix must be rejected as a recovery destination.
+        val submix = OutputDescriptor(99, "remote-submix", AudioDeviceInfo.TYPE_REMOTE_SUBMIX)
+        source.update(listOf(speakerDesc, btDesc, submix))
+        assertFalse(usbManager.selectRecoveryDestinationWhilePaused(submix.androidDeviceId))
+
+        // One manual Play recovers cleanly to staged BT.
+        Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
+        val admission = playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON)
+        assertEquals(LocalPlayAdmission.PlaybackHandled, admission)
+        assertFalse(usbManager.isRecoveryRequired)
+        assertEquals(btDesc.androidDeviceId, usbManager.selectedDeviceId.value)
+    }
+
+    @Test
+    fun `20 deterministic hotplug cycles keep owner and attachGeneration monotonic`() {
+        val speakerDesc = OutputDescriptor(7, "Altavoz", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val dacDesc = OutputDescriptor(101, "HA01", AudioDeviceInfo.TYPE_USB_DEVICE)
+        val nativeSpeaker = nativeDevice(7, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val nativeDac = nativeDevice(101, AudioDeviceInfo.TYPE_USB_DEVICE)
+
+        playerCtrl.playQueue(
+            listOf(Track(id = "aor-cycle", title = "Cycle", filepath = "http://fake.local/d.mp3", duration = 30_000L)),
+            0,
+        )
+
+        var prevGen = usbManager.routeAttachGeneration
+        repeat(20) {
+            every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeDac)
+            source.update(listOf(speakerDesc, dacDesc))
+            usbManager.selectDevice(dacDesc.androidDeviceId)
+
+            every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker)
+            source.update(listOf(speakerDesc))
+            assertTrue(usbManager.isRecoveryRequired)
+            assertTrue(usbManager.routeAttachGeneration > prevGen)
+            prevGen = usbManager.routeAttachGeneration
+
+            Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
+            assertEquals(LocalPlayAdmission.PlaybackHandled, playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON))
+            assertFalse(usbManager.isRecoveryRequired)
+        }
+    }
+
+    @Test
+    fun `unarmed lease and double-tap after detach reject with GESTURE_REQUIRED`() {
+        val speakerDesc = OutputDescriptor(7, "Altavoz", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val dacDesc = OutputDescriptor(101, "HA01", AudioDeviceInfo.TYPE_USB_DEVICE)
+        val nativeSpeaker = nativeDevice(7, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val nativeDac = nativeDevice(101, AudioDeviceInfo.TYPE_USB_DEVICE)
+
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeDac)
+        source.update(listOf(speakerDesc, dacDesc))
+        usbManager.selectDevice(dacDesc.androidDeviceId)
+
+        playerCtrl.playQueue(
+            listOf(Track(id = "aor-lease", title = "AOR Lease", filepath = "http://fake.local/l.mp3", duration = 30_000L)),
+            0,
+        )
+
+        // Detach DAC -> recoveryRequired = true.
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker)
+        source.update(listOf(speakerDesc))
+        assertTrue(usbManager.isRecoveryRequired)
+
+        // Without an armed lease, IN_APP_UI_BUTTON must be demoted and fail closed with GESTURE_REQUIRED.
+        Wave2InAppManualPlayLease.invalidate()
+        assertEquals(LocalPlayAdmission.Rejected, playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON))
+        assertEquals(LocalPlayRejectionReason.GESTURE_REQUIRED, playerCtrl.lastLocalPlayRejectionReason)
+        assertTrue(usbManager.isRecoveryRequired)
+
+        // Armed Tap 1 consumes the lease and succeeds; immediate double-tap (unleased) rejects with GESTURE_REQUIRED.
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeDac)
+        source.update(listOf(speakerDesc, dacDesc))
+        usbManager.selectDevice(dacDesc.androidDeviceId)
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker)
+        source.update(listOf(speakerDesc))
+
+        Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
+        assertEquals(LocalPlayAdmission.PlaybackHandled, playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON))
+        assertFalse(usbManager.isRecoveryRequired)
+
+        // Trigger detach again and verify stale consumed lease cannot authorize recovery.
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeDac)
+        source.update(listOf(speakerDesc, dacDesc))
+        usbManager.selectDevice(dacDesc.androidDeviceId)
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker)
+        source.update(listOf(speakerDesc))
+        assertEquals(LocalPlayAdmission.Rejected, playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON))
+        assertEquals(LocalPlayRejectionReason.GESTURE_REQUIRED, playerCtrl.lastLocalPlayRejectionReason)
+    }
+
+    @Test
+    fun `vanished staged bluetooth route fails closed with DESTINATION_REMOVED instead of speaker fallback`() {
+        val speakerDesc = OutputDescriptor(7, "Altavoz", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val btDesc = OutputDescriptor(42, "Sony WH-1000XM5", AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        val dacDesc = OutputDescriptor(101, "HA01", AudioDeviceInfo.TYPE_USB_DEVICE)
+        val nativeSpeaker = nativeDevice(7, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val nativeBt = nativeDevice(42, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        val nativeDac = nativeDevice(101, AudioDeviceInfo.TYPE_USB_DEVICE)
+
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeBt, nativeDac)
+        source.update(listOf(speakerDesc, btDesc, dacDesc))
+        usbManager.selectDevice(dacDesc.androidDeviceId)
+
+        playerCtrl.playQueue(
+            listOf(Track(id = "aor-vanish", title = "AOR Vanish", filepath = "http://fake.local/v.mp3", duration = 30_000L)),
+            0,
+        )
+
+        // Detach DAC and stage BT while paused.
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeBt)
+        source.update(listOf(speakerDesc, btDesc))
+        assertTrue(usbManager.selectRecoveryDestinationWhilePaused(btDesc.androidDeviceId))
+
+        // BT disappears right before recoverAfterManualPlayDetailed runs (even without an extra scan).
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker)
+        val result = usbManager.recoverAfterManualPlayDetailed(requireStagedOrSpeaker = true)
+        assertEquals(UsbDacManager.RecoveryAttemptResult.DESTINATION_REMOVED, result)
+        assertTrue(usbManager.isRecoveryRequired)
+        assertEquals(null, usbManager.selectedRecoveryDestinationId)
+    }
+
+    @Test
+    fun `recycled nativeId with changed identity tuple bumps attachGeneration and invalidates staged target`() {
+        val speakerDesc = OutputDescriptor(7, "Altavoz", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val btDesc = OutputDescriptor(42, "Sony WH-1000XM5", AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        val dacDesc = OutputDescriptor(101, "HA01", AudioDeviceInfo.TYPE_USB_DEVICE)
+        val nativeSpeaker = nativeDevice(7, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val nativeBt = nativeDevice(42, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        val nativeDac = nativeDevice(101, AudioDeviceInfo.TYPE_USB_DEVICE)
+
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeBt, nativeDac)
+        source.update(listOf(speakerDesc, btDesc, dacDesc))
+        usbManager.selectDevice(dacDesc.androidDeviceId)
+
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeBt)
+        source.update(listOf(speakerDesc, btDesc))
+        assertTrue(usbManager.selectRecoveryDestinationWhilePaused(btDesc.androidDeviceId))
+        val genBefore = usbManager.routeAttachGeneration
+
+        // Device ID 42 is recycled by a DIFFERENT device (wired headset instead of Sony BT).
+        val recycled = OutputDescriptor(42, "Other Headset", AudioDeviceInfo.TYPE_WIRED_HEADPHONES)
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeDevice(42, AudioDeviceInfo.TYPE_WIRED_HEADPHONES))
+        source.update(listOf(speakerDesc, recycled))
+
+        assertTrue(usbManager.routeAttachGeneration > genBefore)
+        assertEquals(null, usbManager.selectedRecoveryDestinationId)
+        assertTrue(usbManager.isRecoveryRequired)
+    }
+}

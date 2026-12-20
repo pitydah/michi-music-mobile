@@ -65,7 +65,11 @@ val dataModule = module {
     // The local library is scoped to one root: Music/ by default or one SAF tree.
     // Exclusion DAO is metadata-only. It must be shared by all LocalMediaRepository callers.
     single {
-        LocalMediaRepository(androidContext(), get(), get(), get(), get(), getOrNull<org.michimusic.data.repository.LocalCatalogListener>())
+        LocalMediaRepository(
+            androidContext(), get(), get(), get(), get(),
+            getOrNull<org.michimusic.data.repository.LocalCatalogListener>(),
+            getOrNull<org.michimusic.data.repository.MusicLibraryRepository>(),
+        )
     }
     // Cold Room accessor; it performs no query unless the user opens song details.
     single { ExtendedTrackMetadataRepository(get(), androidContext()) }
@@ -77,6 +81,7 @@ val dataModule = module {
         org.michimusic.data.repository.SafMediaRepository(
             androidContext(), get(), get(),
             catalogListener = getOrNull<org.michimusic.data.repository.LocalCatalogListener>(),
+            musicLibraryRepository = getOrNull<org.michimusic.data.repository.MusicLibraryRepository>(),
         )
     }
 }

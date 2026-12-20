@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -379,8 +380,23 @@ internal fun mpxMiniPlayerTexts(model: MiniPlayerStableModel): MpxMiniPlayerText
     val unknownDestination = androidx.compose.ui.res.stringResource(R.string.mpx_unknown_destination)
     val title = track?.title?.trim()?.takeIf { it.isNotEmpty() } ?: unknownTitle
     val artist = track?.artist?.trim()?.takeIf { it.isNotEmpty() } ?: unknownArtist
+    val liveUsb = org.michimusic.player.PlayerDependencies.usbDacManager
+    val liveDac by (liveUsb?.dacState?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(org.michimusic.player.UsbDacInfo()) })
+    val liveRecovery by (liveUsb?.recoveryStateFlow?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(org.michimusic.player.UsbDacManager.UsbRecoveryUiState()) })
+    val liveRouteStatus by (liveUsb?.routeStatus?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(org.michimusic.player.AudioRouteStatus.NoDevice) })
+    val usbConfirmed = liveDac.isConnected && liveDac.deviceName.isNotBlank() &&
+        liveRouteStatus is org.michimusic.player.AudioRouteStatus.Confirmed &&
+        (liveRouteStatus as org.michimusic.player.AudioRouteStatus.Confirmed).device.androidDeviceId == liveDac.deviceId
     val destination = when (destinationSpec.role) {
-        MpxDestinationRole.LOCAL_PHONE -> localPhoneLabel
+        MpxDestinationRole.LOCAL_PHONE -> when {
+            liveRecovery.isRecoveryRequired -> "DAC desconectado · Pausa"
+            usbConfirmed -> "${liveDac.deviceName} · USB"
+            liveDac.isConnected && liveDac.deviceName.isNotBlank() -> "${liveDac.deviceName} · USB (detectado)"
+            else -> localPhoneLabel
+        }
         else -> sequenceOf(model.endpoint.name, model.endpointDescription)
             .map { it.trim() }
             .firstOrNull { it.isNotEmpty() } ?: unknownDestination

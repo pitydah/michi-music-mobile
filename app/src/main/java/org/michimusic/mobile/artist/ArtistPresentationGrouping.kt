@@ -273,13 +273,8 @@ private fun ArtistCreditOccurrence.asMemberships(): List<ArtistMembershipOccurre
  * Orthographic discovery key. It exists only to find candidates; it is never used to
  * decide that two credits are the same artist.
  */
-internal fun artistCreditDiscoveryKey(credit: String): String = credit
-    .trim()
-    .lowercase(Locale.ROOT)
-    .replace(Regex("[\\u2018\\u2019\\u0060\\u00B4]"), "'")
-    .replace(Regex("[\\u2010\\u2011\\u2012\\u2013\\u2014\\u2015\\u2212]"), "-")
-    // Separators carry no identity: "A-ha", "a ha" and "A. Ha" are the same discovery key.
-    .replace(Regex("[^\\p{L}\\p{N}]"), "")
+internal fun artistCreditDiscoveryKey(credit: String): String =
+    ArtistIdentityResolutionEngine.discoveryKey(credit)
 
 private fun ArtistMembershipOccurrence.normalizedMbid(): String? =
     verifiedMbid?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }

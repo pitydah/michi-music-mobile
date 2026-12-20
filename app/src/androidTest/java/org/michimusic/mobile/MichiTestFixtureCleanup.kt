@@ -16,6 +16,7 @@ import org.michimusic.data.repository.MichiTestFixtureSession.FixtureUriAction
  */
 internal object MichiTestFixtureCleanup {
     private const val PREFS_NAME = "michi_test_fixture_ledger"
+    private val LEDGER_LOCK = Any()
 
     data class CleanupResult(
         val confirmedRemoved: Int = 0,
@@ -24,12 +25,12 @@ internal object MichiTestFixtureCleanup {
         val ledgerCommitted: Boolean = true,
     )
 
-    fun readLedger(context: Context, ledgerKey: String): Set<String> {
+    fun readLedger(context: Context, ledgerKey: String): Set<String> = synchronized(LEDGER_LOCK) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getStringSet(ledgerKey, emptySet()).orEmpty().toSet()
+        prefs.getStringSet(ledgerKey, emptySet()).orEmpty().toSet()
     }
 
-    fun register(context: Context, ledgerKey: String, uri: Uri): Boolean {
+    fun register(context: Context, ledgerKey: String, uri: Uri): Boolean = synchronized(LEDGER_LOCK) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val target = uri.toString()
         repeat(2) {
@@ -38,10 +39,53 @@ internal object MichiTestFixtureCleanup {
             val committed = prefs.edit().putStringSet(ledgerKey, HashSet(current)).commit()
             if (committed) {
                 val readback = prefs.getStringSet(ledgerKey, emptySet()).orEmpty()
-                if (target in readback) return true
+                if (target in readback) return@synchronized true
             }
         }
-        return false
+        false
+    }
+
+    /**
+     * Synchronized MediaStore fixture insert followed by durable ledger persistence.
+     * If ledger persistence fails or throws, retries verified rollback deletion up to 2 times
+     * so staging rows do not linger. Note: Android MediaStore IPC and SharedPreferences.commit()
+     * cannot be made atomic across an OS process-kill occurring strictly between the two calls.
+     */
+    fun insertAndRegister(
+        context: Context,
+        ledgerKey: String,
+        collectionUri: Uri,
+        values: android.content.ContentValues,
+        stagingFolder: String,
+    ): Uri? = synchronized(LEDGER_LOCK) {
+        val relPath = values.getAsString(MediaStore.Audio.Media.RELATIVE_PATH)
+        if (!MichiTestFixtureSession.matchesStagingFolder(relPath, stagingFolder)) {
+            return@synchronized null
+        }
+        val inserted = context.contentResolver.insert(collectionUri, values) ?: return@synchronized null
+        val registered = runCatching { register(context, ledgerKey, inserted) }.getOrDefault(false)
+        if (!registered) {
+            // Fail-closed: delete ONLY when MediaStore confirms the row belongs to stagingFolder.
+            var removedConfirmed = false
+            repeat(2) {
+                if (removedConfirmed) return@repeat
+                val preAction = queryAction(context, inserted, stagingFolder)
+                if (preAction == FixtureUriAction.DELETE_ALLOWED) {
+                    val deleted = runCatching { context.contentResolver.delete(inserted, null, null) }.getOrDefault(0)
+                    if (deleted > 0) {
+                        val postAction = queryAction(context, inserted, stagingFolder)
+                        removedConfirmed = postAction == FixtureUriAction.CONFIRMED_GONE
+                    }
+                } else if (preAction == FixtureUriAction.CONFIRMED_GONE) {
+                    removedConfirmed = true
+                }
+            }
+            if (!removedConfirmed) {
+                android.util.Log.w("MichiTestFixtureCleanup", "Rollback deletion not confirmed for staging fixture")
+            }
+            return@synchronized null
+        }
+        inserted
     }
 
     private fun queryAction(context: Context, uri: Uri, stagingFolder: String): FixtureUriAction {
@@ -72,11 +116,11 @@ internal object MichiTestFixtureCleanup {
         ledgerKey: String,
         stagingFolder: String,
         currentUri: Uri? = null,
-    ): CleanupResult {
+    ): CleanupResult = synchronized(LEDGER_LOCK) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val pending = HashSet(prefs.getStringSet(ledgerKey, emptySet()).orEmpty())
         currentUri?.let { pending.add(it.toString()) }
-        if (pending.isEmpty()) return CleanupResult()
+        if (pending.isEmpty()) return@synchronized CleanupResult()
         val retain = mutableSetOf<String>()
         var confirmedRemoved = 0
         var reusedProtected = 0
@@ -123,7 +167,7 @@ internal object MichiTestFixtureCleanup {
             }
             verified
         }
-        return CleanupResult(
+        CleanupResult(
             confirmedRemoved = confirmedRemoved,
             reusedProtected = reusedProtected,
             retained = retain.size,

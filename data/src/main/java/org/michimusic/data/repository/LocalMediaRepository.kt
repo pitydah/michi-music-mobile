@@ -38,6 +38,7 @@ open class LocalMediaRepository(
     private val rootPreferences: MusicRootPreferences? = null,
     private val libraryExclusionDao: LibraryExclusionDao? = null,
     private val catalogListener: LocalCatalogListener? = null,
+    private val musicLibraryRepository: MusicLibraryRepository? = null,
 ) {
 
     private data class PendingTrack(val track: Track)
@@ -109,13 +110,13 @@ open class LocalMediaRepository(
     open suspend fun fetchTracksResult(): MediaResult<List<Track>> {
         // Construct only one notification from an actual fresh query; callback is invoked
         // AFTER cacheMutex releases, never during MediaStore/SAF traversal or composition.
-        val (resolved, notification) = cacheMutex.withLock {
+        val (resolved, notification, scannedRoot) = cacheMutex.withLock {
             withContext(Dispatchers.IO) {
                 val now = System.currentTimeMillis()
                 val stamp = playbackRootStamp()
                 val cached = cachedTracks
                 if (cached != null && cacheRootStamp == stamp && now - cacheTime < CACHE_TTL_MS) {
-                    return@withContext MediaResult.Success(cached, cachedCoverage) to null
+                    return@withContext Triple(MediaResult.Success(cached, cachedCoverage), null, null)
                 }
                 val root = rootPreferences?.currentRoot() ?: MusicRoot.Default
                 val query = queryTracksResult()
@@ -128,36 +129,55 @@ open class LocalMediaRepository(
                         isLibraryTrackHidden(excluded[track.id], source, track)
                     }
                     if (stamp != playbackRootStamp()) {
-                        return@withContext MediaResult.QueryFailed(
-                            IllegalStateException("La biblioteca cambió durante la lectura")) to null
+                        return@withContext Triple(
+                            MediaResult.QueryFailed(IllegalStateException("La biblioteca cambió durante la lectura")),
+                            null,
+                            null,
+                        )
                     }
                     cachedTracks = visible
                     cacheRootStamp = stamp
                     cachedCoverage = query.coverage
                     cacheTime = now
-                    val event = if (query.coverage == MediaCoverage.FULL &&
-                        catalogListener?.isEnabled() == true &&
+                    val isCurrentFullRoot = query.coverage == MediaCoverage.FULL &&
                         root == (rootPreferences?.currentRoot() ?: MusicRoot.Default)
-                    ) {
+                    val event = if (isCurrentFullRoot && catalogListener?.isEnabled() == true) {
                         val rows = LocalCatalogProjection.fromTracks(deduped)
                         LocalCatalogObservation(
                             if (root.isDefault) DEFAULT_LOCAL_CATALOG_SOURCE else root.sourceId.orEmpty(),
                             rows,
                         )
                     } else null
-                    MediaResult.Success(visible, query.coverage) to event
+                    Triple(MediaResult.Success(visible, query.coverage), event, if (isCurrentFullRoot) root else null)
                 } else {
                     cachedTracks = null
                     cacheRootStamp = null
-                    query to null
+                    Triple(query, null, null)
                 }
             }
         }
-        if (notification != null &&
-            (rootPreferences?.currentRoot() ?: MusicRoot.Default).let { current ->
-                (if (current.isDefault) DEFAULT_LOCAL_CATALOG_SOURCE else current.sourceId.orEmpty()) == notification.sourceId
-            }
+        val activeRoot = rootPreferences?.currentRoot() ?: MusicRoot.Default
+        val activeSourceId = if (activeRoot.isDefault) DEFAULT_LOCAL_CATALOG_SOURCE else activeRoot.sourceId.orEmpty()
+        // F01: Register scanned local tracks independently of catalogListener?.isEnabled()
+        // so Artist Enrichment, Artist Identity, and Atlas always see verified ownership.
+        if (musicLibraryRepository != null &&
+            resolved is MediaResult.Success &&
+            resolved.coverage == MediaCoverage.FULL &&
+            scannedRoot != null &&
+            activeRoot == scannedRoot
         ) {
+            try {
+                musicLibraryRepository.reconcileLocalLibraryTracks(
+                    tracks = resolved.data,
+                    libraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+                    origin = if (activeSourceId.startsWith("saf_")) "SAF" else "LOCAL",
+                )
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                android.util.Log.w("LocalMediaRepository", "Local library reconciliation failed: ${error.javaClass.simpleName}")
+            }
+        }
+        if (notification != null && activeSourceId == notification.sourceId) {
             try { catalogListener?.onCatalogRead(notification) }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { /* library load succeeds even when optional scheduling fails */ }

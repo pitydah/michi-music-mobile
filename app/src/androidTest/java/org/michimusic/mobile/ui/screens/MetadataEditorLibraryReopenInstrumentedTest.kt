@@ -97,12 +97,16 @@ class MetadataEditorLibraryReopenInstrumentedTest {
         }
         org.michimusic.mobile.MichiTestFixtureCleanup.cleanup(context, "me13_t48_uris", "Music/ME13T48")
         org.michimusic.data.repository.MichiTestFixtureSession.allowStagingFolder("Music/ME13T48")
-        val uri = requireNotNull(context.contentResolver.insert(
-            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values))
+        val uri = requireNotNull(
+            org.michimusic.mobile.MichiTestFixtureCleanup.insertAndRegister(
+                context = context,
+                ledgerKey = "me13_t48_uris",
+                collectionUri = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                values = values,
+                stagingFolder = "Music/ME13T48",
+            ),
+        ) { "Failed to atomically insert and register fixture URI in me13_t48_uris ledger" }
         created = uri
-        check(org.michimusic.mobile.MichiTestFixtureCleanup.register(context, "me13_t48_uris", uri)) {
-            "Failed to persist fixture URI in me13_t48_uris ledger"
-        }
         context.contentResolver.openFileDescriptor(uri, "rwt")!!.use { pfd ->
             ParcelFileDescriptor.AutoCloseOutputStream(pfd).use {
                 it.write(originalBytes); it.flush(); it.fd.sync()

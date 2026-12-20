@@ -374,9 +374,17 @@ class AudioController(
         return result
     }
 
+    /** Typed rejection reason from the most recent local play/recovery attempt. */
+    fun lastLocalPlayRejectionReason(): LocalPlayRejectionReason? =
+        UI9LocalQueueTransport.lastRejectionReason()
+
     /** Only a direct Michi UI gesture may request recovery from USB hot-unplug.
      * True means MediaController accepted a local play request, not that AudioTrack
      * confirmed an audible route. All physical observations remain separate.
+     *
+     * Recovery state mutation belongs exclusively to PlayerController.admitLocalPlay
+     * -> onAuthorizedSensitivePlayResult inside the serialized speakerRecoveryRearming
+     * transaction (never mutate UsbDacManager recovery state eagerly here).
      */
     override fun playFromUserGesture(): Boolean = playFromUserGesture({ true })
 
@@ -388,24 +396,18 @@ class AudioController(
         if (!owner.isLocal || owner.endpointId != "local_phone" || ctrl.mediaItemCount <= 0) {
             return false
         }
-        val manager = PlayerDependencies.usbDacManager
-        if (manager?.isRecoveryRequired == true && !manager.recoverToSpeakerAfterManualPlay()) {
-            Log.w(TAG, "USB: salida local segura no disponible; conserva pausa")
-            return false
-        }
         return try {
-            // Only this dedicated UI path proves an in-app human gesture to MediaSession.
+            // Only this dedicated UI path proves an in-app human gesture to PlayerController
+            // and MediaSession. PlayerController owns the atomic USB detach recovery transaction.
             Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
             val accepted = resumeObserved(ctrl, PlayCommandOrigin.IN_APP_UI_BUTTON) {
                 current() && PlayerDependencies.outputAuthority.value == owner
             }
             if (!accepted) Wave2InAppManualPlayLease.invalidate()
-            if (!accepted && manager?.recoveredSpeakerDeviceId != null) manager.failSpeakerRecovery()
             accepted
         } catch (error: RuntimeException) {
             Wave2InAppManualPlayLease.invalidate()
             onDispatchUncertain() // The service may already have applied play.
-            if (manager?.recoveredSpeakerDeviceId != null) manager.failSpeakerRecovery()
             Log.w(TAG, "Play no aceptado por MediaController", error)
             false
         }
@@ -867,9 +869,17 @@ class AudioController(
             }
             var playbackProof: (() -> Boolean)? = null
             val receiveProof: ((() -> Boolean) -> Unit)? = if (feedback == null) null else { proof -> playbackProof = proof }
-            val installed = UI9LocalQueueTransport.submit(
-                entries, index, positionMs, autoPlay, reservation, origin, receiveProof, ::current,
-            )
+            val armedLease = autoPlay && origin == PlayCommandOrigin.IN_APP_UI_BUTTON
+            if (armedLease) Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
+            val installed = try {
+                UI9LocalQueueTransport.submit(
+                    entries, index, positionMs, autoPlay, reservation, origin, receiveProof, ::current,
+                )
+            } catch (error: Throwable) {
+                if (armedLease) Wave2InAppManualPlayLease.invalidate()
+                throw error
+            }
+            if (!installed && armedLease) Wave2InAppManualPlayLease.invalidate()
             if (!installed && current()) reportSelectionRejection()
             if (installed && current()) {
                 UI9LocalDiagnostics.record(UI9DiagnosticEvent.SELECTION_INSTALLED)

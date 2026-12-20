@@ -63,7 +63,10 @@ internal fun artistAuditVisibleRows(
 /** Human explanation, never expose a raw storage/provider exception. */
 internal fun artistAuditReason(reason: String?): String? = when (reason) {
     null -> null
-    "NO_DESTINATION", "NO_MEMBERSHIP", "PARTIAL_ALBUM", "PARTIAL_CREDIT" -> "Pertenencia musical incompleta o sin propietario verificable."
+    "NO_DESTINATION" -> "No hay destino verificable para este artista en el alcance actual."
+    "NO_MEMBERSHIP" -> "Canciones locales sin registro canónico de propietario; usa Reconciliar biblioteca local."
+    "PARTIAL_ALBUM" -> "Álbum incompleto o con pistas de distintos propietarios; revisa las ocurrencias."
+    "PARTIAL_CREDIT" -> "Crédito parcial o compartido; revisa la atribución antes de escribir."
     "ALBUM_BUDGET" -> "Demasiados álbumes para una comprobación segura."
     "RESEARCH_IDENTITY_CHANGED" -> "Existe evidencia de identidad local; vuelve a comprobar la ficha."
     "RESEARCH_MEMBERSHIP_CHANGED" -> "La pertenencia cambió antes de publicar candidatos."

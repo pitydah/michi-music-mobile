@@ -358,6 +358,7 @@ class MichiPlaybackService : MediaLibraryService() {
                 callback.queueRequestEpoch,
                 preflightMutation = controller::preflightLocalQueueMutation,
                 admitPlay = controller::admitLocalPlay,
+                rejectionReasonProvider = { controller.lastLocalPlayRejectionReason },
                 onInterruption = controller::invalidateManualStallTicket,
             )
             UI9LocalQueueTransport.attach(this, localCommit)

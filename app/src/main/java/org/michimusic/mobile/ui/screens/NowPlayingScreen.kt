@@ -823,12 +823,60 @@ fun NowPlayingScreen(
                             Spacer(modifier = Modifier.height(6.dp))
                         }
 
+                        val liveUsbManager = org.michimusic.player.PlayerDependencies.usbDacManager
+                        val liveRouteStatus by (liveUsbManager?.routeStatus?.collectAsStateWithLifecycle()
+                            ?: remember { mutableStateOf(org.michimusic.player.AudioRouteStatus.NoDevice) })
+                        val liveOutputs by (liveUsbManager?.outputDevices?.collectAsStateWithLifecycle()
+                            ?: remember { mutableStateOf(emptyList()) })
+                        val liveSelectedId by (liveUsbManager?.selectedDeviceId?.collectAsStateWithLifecycle()
+                            ?: remember { mutableStateOf(null) })
+                        val liveDacInfo by (liveUsbManager?.dacState?.collectAsStateWithLifecycle()
+                            ?: remember { mutableStateOf(org.michimusic.player.UsbDacInfo()) })
+                        val liveRecovery by (liveUsbManager?.recoveryStateFlow?.collectAsStateWithLifecycle()
+                            ?: remember { mutableStateOf(org.michimusic.player.UsbDacManager.UsbRecoveryUiState()) })
+                        val sessionEpoch = sessionManager.currentSessionEpoch
+                        val outputUiState = remember(
+                            activeEndpoint.id, activeEndpoint.name, activeEndpoint.isLocal, sessionEpoch,
+                            liveOutputs, liveSelectedId, liveRouteStatus, liveDacInfo, isPlaying,
+                            liveRecovery,
+                        ) {
+                            org.michimusic.mobile.playback.AeroAudioOutputPresentation.build(
+                                host = org.michimusic.mobile.playback.AeroHostIdentity(
+                                    id = activeEndpoint.id,
+                                    name = activeEndpoint.name,
+                                    isLocal = activeEndpoint.isLocal,
+                                    ownerEpoch = sessionEpoch,
+                                ),
+                                rawDevices = liveOutputs,
+                                selectedDeviceId = liveSelectedId,
+                                stagedRecoveryDeviceId = liveRecovery.stagedTarget?.id,
+                                routeStatus = liveRouteStatus,
+                                dacInfo = liveDacInfo,
+                                mixerState = null,
+                                isPlaying = isPlaying,
+                                isRecoveryRequired = liveRecovery.isRecoveryRequired,
+                                attachGeneration = liveRecovery.attachGeneration,
+                            )
+                        }
+                        if (activeEndpoint.isLocal && liveRecovery.isRecoveryRequired) {
+                            org.michimusic.mobile.ui.components.AeroUsbRecoveryNoticeCard(
+                                targetDisplayName = outputUiState.recovery?.targetDisplayName ?: "este teléfono",
+                                onContinue = {
+                                    sessionManager.dispatchTransportIfCurrent(
+                                        transportTarget,
+                                        org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE,
+                                        displayedPlaying = isPlaying,
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth(0.95f).padding(bottom = 8.dp),
+                            )
+                        }
                         AeroSignalRouteStrip(
                             signalLabel = fileSummary ?: "Formato original no verificado",
                             signalDescription = if (pcmLabel != null)
                                 "Decodificación interna: PCM $pcmLabel. No determina la calidad del archivo ni del DAC."
                             else "PCM interno no observado; la salida física no está verificada.",
-                            destination = presentation.endpointDescription,
+                            destination = if (activeEndpoint.isLocal) outputUiState.compactPillLabel else presentation.endpointDescription,
                             onSignalClick = { showSignalTruthDialog = true },
                             onDestinationClick = { showAudioRouteDialog = true },
                             modifier = Modifier.testTag("m60_now_playing_signal_footer"),
@@ -871,10 +919,17 @@ fun NowPlayingScreen(
             }
         }
         if (showAudioRouteDialog) {
-            org.michimusic.mobile.ui.components.AudioRouteDialog(onDismiss = {
-                showAudioRouteDialog = false
-                restoreSignalTruthIfCompatible()
-            })
+            org.michimusic.mobile.ui.components.AudioRouteDialog(
+                onDismiss = {
+                    showAudioRouteDialog = false
+                    restoreSignalTruthIfCompatible()
+                },
+                onOpenSignalTruth = {
+                    signalTruthReturnLease = null
+                    showAudioRouteDialog = false
+                    showSignalTruthDialog = true
+                },
+            )
         }
 
         if (showQueueDialog) {

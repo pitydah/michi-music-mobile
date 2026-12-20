@@ -7,9 +7,10 @@ import java.security.MessageDigest
  * Metadata edits do not change this key. Physical replacement at the same URI is TOUCH-44.
  */
 fun ui9HistoryOwnerKey(track: Track): String? {
-    if (track.id.isBlank() || track.filepath.isBlank()) return null
+    val trimmedPath = track.filepath.trim()
+    if (track.id.isBlank() || trimmedPath.isBlank()) return null
     val digest = MessageDigest.getInstance("SHA-256")
-    for (field in listOf("ui9-history-v1", track.id, track.sourceId, track.source.name, track.filepath)) {
+    for (field in listOf("ui9-history-v1", track.id, track.sourceId, track.source.name, trimmedPath)) {
         for (shift in listOf(24, 16, 8, 0)) digest.update((field.length ushr shift).toByte())
         for (char in field) {
             digest.update((char.code ushr 8).toByte())

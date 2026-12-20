@@ -1270,6 +1270,7 @@ fun CreatePlaylistDialog(
 @Composable
 fun AudioRouteDialog(
     onDismiss: () -> Unit,
+    onOpenSignalTruth: (() -> Unit)? = null,
 ) {
     val sessionManager: org.michimusic.mobile.playback.PlaybackSessionManager? = runCatching {
         org.koin.compose.koinInject<org.michimusic.mobile.playback.PlaybackSessionManager>()
@@ -1282,17 +1283,59 @@ fun AudioRouteDialog(
         org.koin.compose.koinInject<org.michimusic.player.UsbDacManager>()
     }.getOrNull()
     val outputDevices by (usbDacManager?.outputDevices?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(emptyList()) })
-    val friendlyOutputNames = remember(outputDevices) { audioOutputDisambiguatedNames(outputDevices) }
     val dacInfo by (usbDacManager?.dacState?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(org.michimusic.player.UsbDacInfo()) })
     val selectedId by (usbDacManager?.selectedDeviceId?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(null) })
     val routeStatus by (usbDacManager?.routeStatus?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(org.michimusic.player.AudioRouteStatus.NoDevice) })
+    val mixerState by (usbDacManager?.mixerState?.collectAsStateWithLifecycle() ?: remember { mutableStateOf(org.michimusic.player.UsbMixerState()) })
+    val visualPrefs = LocalVisualPreferences.current
+    val recoveryState by (usbDacManager?.recoveryStateFlow?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(org.michimusic.player.UsbDacManager.UsbRecoveryUiState()) })
+    val isRecoveryRequired = recoveryState.isRecoveryRequired
+    val presentationState = remember(
+        sessionState.activeEndpoint.id, sessionState.activeEndpoint.name, sessionState.activeEndpoint.isLocal,
+        sessionManager?.currentSessionEpoch, outputDevices, selectedId, routeStatus, dacInfo, mixerState,
+        sessionState.isPlaying, recoveryState, visualPrefs.reducedMotion,
+    ) {
+        org.michimusic.mobile.playback.AeroAudioOutputPresentation.build(
+            host = org.michimusic.mobile.playback.AeroHostIdentity(
+                id = sessionState.activeEndpoint.id,
+                name = sessionState.activeEndpoint.name,
+                isLocal = sessionState.activeEndpoint.isLocal,
+                ownerEpoch = sessionManager?.currentSessionEpoch ?: 0L,
+            ),
+            rawDevices = outputDevices,
+            selectedDeviceId = selectedId,
+            stagedRecoveryDeviceId = recoveryState.stagedTarget?.id,
+            routeStatus = routeStatus,
+            dacInfo = dacInfo,
+            mixerState = mixerState,
+            isPlaying = sessionState.isPlaying,
+            isRecoveryRequired = isRecoveryRequired,
+            attachGeneration = recoveryState.attachGeneration,
+            reducedMotion = visualPrefs.reducedMotion,
+        )
+    }
+
+    var showUsbMixerDetail by remember { mutableStateOf(false) }
+    var showDiagnosticInternal by remember { mutableStateOf(false) }
+    // Auto-return from USB mixer drill-in if the DAC is physically detached while open.
+    androidx.compose.runtime.LaunchedEffect(presentationState.mixer) {
+        if (showUsbMixerDetail && presentationState.mixer == null) {
+            showUsbMixerDetail = false
+        }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         AeroFloatingSurface(
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(24.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(4.dp)
+                .background(
+                    Brush.verticalGradient(listOf(AeroOutputColors.SheetTop, AeroOutputColors.SheetBottom)),
+                    RoundedCornerShape(24.dp),
+                )
+                .border(1.dp, AeroOutputColors.SheetBorder, RoundedCornerShape(24.dp))
                 .testTag("audio_route_dialog"),
         ) {
             val transferGate = remember { UI9ModalGate() }
@@ -1315,7 +1358,6 @@ fun AudioRouteDialog(
                 val token = transferAttempt ?: return@LaunchedEffect
                 kotlinx.coroutines.delay(10000L)
                 if (transferAttempt === token && transferGate.isBusy) {
-                    // The handoff may still finish. Do not resend or call it rejected.
                     routeNotice = "Traspaso aún no confirmado; puedes cerrar este panel"
                 }
             }
@@ -1346,90 +1388,223 @@ fun AudioRouteDialog(
                     attempt.finish(null)
                 }
             }
-            UI9ModalListViewport(listTag = "ui9_audio_route_list", header = {
-                Column(Modifier.fillMaxWidth()) {
-                // Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+
+            val mixer = presentationState.mixer
+            if (showUsbMixerDetail && mixer != null) {
+                AeroUsbMixerDetailView(
+                    deviceName = presentationState.heroOption?.displayName ?: dacInfo.deviceName,
+                    mixer = mixer,
+                    onRequestRate = { hz -> usbDacManager?.requestMixerRate(hz) },
+                    onBack = { showUsbMixerDetail = false },
+                    onClose = onDismiss,
+                )
+            } else {
+                UI9ModalListViewport(listTag = "ui9_audio_route_list", header = {
                     Row(
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("audio_output_header"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(TertiaryCyan.copy(alpha = 0.15f)),
-                            contentAlignment = Alignment.Center,
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(AeroOutputColors.HeroIconBgActive),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.GraphicEq,
+                                    contentDescription = null,
+                                    tint = AeroOutputColors.CyanRail,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Salida de audio",
+                                    color = AeroOutputColors.TextPrimary,
+                                    fontSize = 20.sp,
+                                    lineHeight = 24.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = if (presentationState.host.isLocal) "Reproducción local"
+                                    else "Reproducción en ${presentationState.host.name}",
+                                    color = AeroOutputColors.TextMuted,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(48.dp).testTag("audio_output_close"),
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Headphones,
-                                contentDescription = null,
-                                tint = TertiaryCyan,
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Cerrar",
+                                tint = AeroOutputColors.TextSub,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
+                    }
+                }, footer = {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        routeNotice?.let { notice ->
+                            Text(notice, color = AeroOutputColors.TextSub, fontSize = 12.sp,
+                                modifier = ui9LiveStatusModifier().testTag("ui9_audio_route_notice"))
+                        }
+                        if (onOpenSignalTruth != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        onOpenSignalTruth()
+                                    }
+                                    .padding(horizontal = 8.dp)
+                                    .testTag("audio_output_signal_truth"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.GraphicEq,
+                                    contentDescription = null,
+                                    tint = AeroOutputColors.CyanRail,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Ver Signal Truth", color = AeroOutputColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    Text("Recorrido de la señal", color = AeroOutputColors.TextMuted, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ui9_audio_route_done"),
+                        ) {
+                            Text("Cerrar", color = AeroOutputColors.TextSub, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }) {
+                    // Protagonist current/observed/recovery card
+                    item(key = "hero_output") {
+                        AeroAudioOutputHeroCard(
+                            state = presentationState,
+                            onOpenMixer = { showUsbMixerDetail = true },
+                            onContinueRecovery = if (isRecoveryRequired && sessionManager != null) {
+                                {
+                                    val capture = sessionManager.ui9CapturePlaybackPresentation()
+                                    val target = org.michimusic.mobile.playback.ui9TransportTarget(capture.epoch, capture.presentation)
+                                    sessionManager.dispatchTransportIfCurrent(
+                                        target,
+                                        org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE,
+                                        displayedPlaying = capture.presentation.isPlaying,
+                                    )
+                                }
+                            } else null,
+                        )
+                    }
 
-                        Column {
+                    // Other eligible physical outputs (excluding active hero & internal/virtual routes)
+                    if (presentationState.host.isLocal && presentationState.otherEligibleOptions.isNotEmpty()) {
+                        item(key = "other_header") {
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Enrutamiento de Audio",
-                                color = PureWhite,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = "Endpoints Michi & Salidas Locales",
-                                color = TextSecondary,
+                                text = "OTRAS SALIDAS DISPONIBLES",
+                                color = AeroOutputColors.TextMuted,
                                 fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.6.sp,
+                            )
+                        }
+                        items(presentationState.otherEligibleOptions, key = { "audio_output_${it.stableUiId}" }) { option ->
+                            AeroOutputOptionRow(
+                                option = option,
+                                enabled = usbDacManager != null && transferAttempt == null,
+                                onClick = {
+                                    val manager = usbDacManager ?: return@AeroOutputOptionRow
+                                    if (sessionManager?.sessionState?.value?.activeEndpoint?.isLocal == false ||
+                                        sessionManager?.sessionState?.value?.isRemoteActive == true || transferGate.isBusy) return@AeroOutputOptionRow
+                                    if (manager.isRecoveryRequired) {
+                                        // Stage alternative route while paused; NEVER autoplay!
+                                        val staged = manager.selectRecoveryDestinationWhilePaused(option.nativeId)
+                                        routeNotice = if (staged) "Destino listo: pulsa Continuar para reanudar"
+                                        else "Esta salida ya no está disponible"
+                                        return@AeroOutputOptionRow
+                                    }
+                                    val finish = admitOutcome()
+                                    physicalAttempt?.finish?.invoke(null)
+                                    handoffReceipt = null
+                                    val prior = manager.routeStatus.value
+                                    val attempt = UI9PhysicalRouteAttempt(option.nativeId, prior, sessionManager?.currentSessionEpoch,
+                                        System.currentTimeMillis(), finish)
+                                    physicalAttempt = attempt
+                                    routeNotice = "Solicitando salida; esperando observación de Android"
+                                    try {
+                                        manager.selectDevice(option.nativeId)
+                                    } catch (_: Exception) {
+                                        if (physicalAttempt === attempt) {
+                                            physicalAttempt = null
+                                            routeNotice = "No se pudo verificar el cambio de salida"
+                                            finish(null)
+                                        }
+                                    }
+                                },
                             )
                         }
                     }
 
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Cerrar",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
+                    // Collapsed read-only diagnostic internal routes (remote-submix, earpiece, telephony)
+                    if (presentationState.host.isLocal && presentationState.diagnosticInternalOptions.isNotEmpty()) {
+                        item(key = "diagnostic_toggle") {
+                            TextButton(
+                                onClick = { showDiagnosticInternal = !showDiagnosticInternal },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) {
+                                Text(
+                                    text = if (showDiagnosticInternal) {
+                                        "Ocultar rutas internas (${presentationState.diagnosticInternalOptions.size})"
+                                    } else {
+                                        "Rutas internas del sistema (${presentationState.diagnosticInternalOptions.size})"
+                                    },
+                                    color = AeroOutputColors.TextMuted,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                        if (showDiagnosticInternal) {
+                            items(presentationState.diagnosticInternalOptions, key = { "diag_${it.stableUiId}" }) { diag ->
+                                Text(
+                                    text = "• ${diag.displayName} (solo diagnóstico, no seleccionable)",
+                                    color = AeroOutputColors.TextMuted,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                     }
-                }
 
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "Reproductor y salida física son controles diferentes.",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                )
-                }
-            }, footer = {
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ui9_audio_route_done"),
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryPinkContainer),
-                    shape = RoundedCornerShape(12.dp),
-                ) { Text("Listo", color = PureWhite, fontWeight = FontWeight.Bold) }
-                routeNotice?.let { notice ->
-                    Text(notice, color = TextSecondary, fontSize = 12.sp,
-                        modifier = ui9LiveStatusModifier().testTag("ui9_audio_route_notice"))
-                }
-            }) {
-                    // Section 1: Endpoints Michi
-                    item {
+                    // Section: Host endpoints (clearly separated from physical outputs)
+                    item(key = "host_header") {
+                        Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "REPRODUCIR EN",
-                            color = PrimaryPink,
+                            text = "REPRODUCTOR",
+                            color = AeroOutputColors.TextMuted,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = 0.6.sp,
+                            modifier = Modifier.testTag("audio_output_host"),
                         )
                     }
-
-                    items(sessionState.availableEndpoints) { endpoint ->
+                    items(sessionState.availableEndpoints, key = { "host_${it.id}" }) { endpoint ->
                         val isCurrent = sessionState.activeEndpoint.id == endpoint.id
                         val icon = when (endpoint.type) {
                             org.michimusic.mobile.playback.EndpointType.LOCAL_PHONE -> Icons.Filled.Headphones
@@ -1438,18 +1613,13 @@ fun AudioRouteDialog(
                             org.michimusic.mobile.playback.EndpointType.STREAM_RECEIVER, org.michimusic.mobile.playback.EndpointType.ROOM -> Icons.Filled.Speaker
                             org.michimusic.mobile.playback.EndpointType.UNKNOWN -> Icons.Filled.Speaker
                         }
-
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 56.dp)
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (isCurrent) PrimaryPinkContainer.copy(alpha = 0.095f) else GlassFillLow)
-                                .border(
-                                    0.75.dp,
-                                    if (isCurrent) PrimaryPink else GlassBorderLow,
-                                    RoundedCornerShape(14.dp),
-                                )
-                                .heightIn(min = 48.dp)
+                                .background(if (isCurrent) PrimaryPinkContainer.copy(alpha = 0.12f) else AeroOutputColors.RowFill)
+                                .border(1.dp, if (isCurrent) PrimaryPink.copy(alpha = 0.6f) else AeroOutputColors.RowBorder, RoundedCornerShape(14.dp))
                                 .ui9RowClickable(listOf("output_host", endpoint, sessionManager?.currentSessionEpoch),
                                     enabled = sessionManager != null && transferAttempt == null) {
                                     val manager = sessionManager ?: return@ui9RowClickable
@@ -1467,11 +1637,11 @@ fun AudioRouteDialog(
                                                 val current = manager.ui9HandoffReceiptCurrent(receipt)
                                                 handoffReceipt = receipt.takeIf { current }
                                                 routeNotice = if (current) ui9TypedHandoffNotice(receipt)
-                                                    else "Traspaso sustituido; resultado retirado"
+                                                else "Traspaso sustituido; resultado retirado"
                                                 finish(if (current) manager.ui9HandoffFeedback(receipt) else null)
                                             }
                                         }
-                                    } catch (error: Exception) {
+                                    } catch (_: Exception) {
                                         if (transferGate.finish(token, success = false)) {
                                             transferAttempt = null
                                             routeNotice = ui9HandoffNotice(false, "")
@@ -1479,236 +1649,22 @@ fun AudioRouteDialog(
                                         }
                                     }
                                 }
-                                .padding(12.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isCurrent) PrimaryPink.copy(alpha = 0.25f) else GlassFillHigh),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = icon,
-                                            contentDescription = null,
-                                            tint = if (isCurrent) PrimaryPink else PureWhite,
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                    }
-
-                                    Column {
-                                        Text(
-                                            text = endpoint.name,
-                                            color = if (isCurrent) PrimaryPink else PureWhite,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        Text(
-                                            text = if (endpoint.isLocal) "Reproductor local de este teléfono" else "Nodo remoto en red local",
-                                            color = TextMuted,
-                                            fontSize = 10.sp,
-                                        )
-                                    }
-                                }
-
-                                if (isCurrent) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(24.dp)
-                                            .clip(CircleShape)
-                                            .background(PrimaryPink),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Check,
-                                            contentDescription = "Activo",
-                                            tint = SurfaceObsidian,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
-                                }
+                            Icon(imageVector = icon, contentDescription = null, tint = if (isCurrent) PrimaryPink else AeroOutputColors.TextSub, modifier = Modifier.size(20.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(endpoint.name, color = AeroOutputColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(if (endpoint.isLocal) "Reproductor local de este teléfono" else "Dispositivo Michi en red local",
+                                    color = AeroOutputColors.TextMuted, fontSize = 11.sp)
+                            }
+                            if (isCurrent) {
+                                Icon(Icons.Filled.Check, contentDescription = "Reproductor activo", tint = PrimaryPink, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
-
-                    // Section 2: Salida Física de Audio de Este Teléfono (si está activo localmente)
-                    if (sessionState.activeEndpoint.isLocal) {
-                        item {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "SALIDA DE AUDIO DE ESTE TELÉFONO",
-                                color = TertiaryCyan,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 1.5.sp,
-                            )
-                        }
-
-                        if (dacInfo.isConnected) {
-                            item {
-                                val statusLabel = usbDacRouteLabel(routeStatus, dacInfo.deviceId)
-                                val ratesStr = if (dacInfo.sampleRates.isNotEmpty()) {
-                                    "Frecuencias declaradas: " + dacInfo.sampleRates.joinToString(", ") { "${it / 1000.0} kHz" }
-                                } else {
-                                    "Frecuencias: No especificadas"
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(TertiaryCyan.copy(alpha = 0.12f))
-                                        .border(1.dp, TertiaryCyan.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                        .padding(10.dp),
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Usb,
-                                            contentDescription = null,
-                                            tint = TertiaryCyan,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Column {
-                                            Text(
-                                                text = "DAC USB: ${dacInfo.deviceName} ($statusLabel)",
-                                                color = TertiaryCyan,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                            )
-                                            Text(
-                                                text = ratesStr,
-                                                color = TextSecondary,
-                                                fontSize = 9.sp,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        if (dacInfo.isConnected) {
-                            item { UsbMixerStudioSection() }
-                        }
-                        items(outputDevices, key = { "audio_output_${it.id}" }) { device ->
-                            val isCurrentSelected = (selectedId == device.id) || (selectedId == null && device.isSelected)
-                            val isObservedActive = isObservedOutputInUse(routeStatus, device.id)
-                            val icon = when {
-                                device.isUsbDac -> Icons.Filled.Usb
-                                device.isUsbHeadset -> Icons.Filled.Headphones
-                                device.isBluetooth -> Icons.Filled.Bluetooth
-                                device.isWired -> Icons.Filled.Headphones
-                                else -> Icons.Filled.Speaker
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (isCurrentSelected) TertiaryCyan.copy(alpha = 0.15f) else GlassFillLow)
-                                    .border(
-                                        1.dp,
-                                        if (isCurrentSelected) TertiaryCyan else GlassBorderLow,
-                                        RoundedCornerShape(14.dp),
-                                    )
-                                    .heightIn(min = 48.dp)
-                                    .ui9RowClickable(listOf("output_usb", device, sessionManager?.currentSessionEpoch),
-                                        enabled = usbDacManager != null && transferAttempt == null) {
-                                        val manager = usbDacManager ?: return@ui9RowClickable
-                                        if (sessionManager?.sessionState?.value?.activeEndpoint?.isLocal == false ||
-                                            sessionManager?.sessionState?.value?.isRemoteActive == true || transferGate.isBusy) return@ui9RowClickable
-                                        val finish = admitOutcome()
-                                        physicalAttempt?.finish?.invoke(null)
-                                        handoffReceipt = null
-                                        val prior = manager.routeStatus.value
-                                        val attempt = UI9PhysicalRouteAttempt(device.id, prior, sessionManager?.currentSessionEpoch,
-                                            System.currentTimeMillis(), finish)
-                                        physicalAttempt = attempt
-                                        routeNotice = "Salida solicitada; esperando observación de Android"
-                                        try {
-                                            manager.selectDevice(device.id)
-                                        } catch (error: Exception) {
-                                            if (physicalAttempt === attempt) {
-                                                physicalAttempt = null
-                                                routeNotice = "No se pudo verificar el cambio de salida"
-                                                finish(null)
-                                            }
-                                        }
-                                    }
-                                    .padding(12.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.weight(1f),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isCurrentSelected) TertiaryCyan.copy(alpha = 0.25f) else GlassFillHigh),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = icon,
-                                                contentDescription = null,
-                                                tint = if (isCurrentSelected) TertiaryCyan else PureWhite,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-
-                                        Column {
-                                            Text(
-                                                text = friendlyOutputNames[device.id] ?: audioOutputFriendlyName(device),
-                                                color = if (isCurrentSelected || isObservedActive) TertiaryCyan else PureWhite,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                            )
-                                            Text(
-                                                text = if (isObservedActive) "En uso · AudioTrack" else if (isCurrentSelected) "Solicitado · pendiente" else "Disponible · no activo",
-                                                color = TextMuted,
-                                                fontSize = 12.sp,
-                                            )
-                                        }
-                                    }
-
-                                    if (isObservedActive || isCurrentSelected) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isObservedActive) TertiaryCyan else GlassFillHigh),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Check,
-                                                contentDescription = if (isObservedActive) "En uso confirmado" else "Salida solicitada",
-                                                tint = if (isObservedActive) SurfaceObsidian else TertiaryCyan,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                }
             }
         }
     }

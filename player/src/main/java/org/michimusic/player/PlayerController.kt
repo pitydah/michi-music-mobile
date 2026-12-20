@@ -1978,27 +1978,57 @@ class PlayerController(
      * "pause": sensitive recovery or a one-shot manual-stall retry may own the
      * final Play, and the caller must not overwrite it.
      */
+    @Volatile internal var lastLocalPlayRejectionReason: LocalPlayRejectionReason? = null
+        private set
+
+    private fun logRecovery(message: String) {
+        if (BuildConfig.DEBUG) Log.d(TAG, message)
+    }
+
+    private fun rejectLocalPlay(reason: LocalPlayRejectionReason): LocalPlayAdmission {
+        lastLocalPlayRejectionReason = reason
+        logRecovery("AOR_RECOVERY_REJECT reason=${reason.name} t=${android.os.SystemClock.elapsedRealtime()}")
+        return LocalPlayAdmission.Rejected
+    }
+
+    private fun revokeLocalPlay(reason: LocalPlayRejectionReason): LocalPlayAdmission {
+        lastLocalPlayRejectionReason = reason
+        logRecovery("AOR_RECOVERY_REVOKE reason=${reason.name} t=${android.os.SystemClock.elapsedRealtime()}")
+        return LocalPlayAdmission.Revoked
+    }
+
     internal fun admitLocalPlay(origin: PlayCommandOrigin): LocalPlayAdmission {
-        if (controllerReleased) return LocalPlayAdmission.Revoked
+        if (!speakerRecoveryRearming) lastLocalPlayRejectionReason = null
+        if (controllerReleased) return revokeLocalPlay(LocalPlayRejectionReason.SERVICE_DISCONNECTED)
         val owner = PlayerDependencies.outputAuthority.value
         val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
-        if (!owner.isLocal || owner.endpointId != "local_phone" ||
-            !intent.localAllowed || intent.pending || player.mediaItemCount <= 0) {
-            return LocalPlayAdmission.Rejected
+        if (!owner.isLocal || owner.endpointId != "local_phone") {
+            return rejectLocalPlay(LocalPlayRejectionReason.OWNER_CHANGED)
+        }
+        if (!intent.localAllowed || intent.pending) {
+            return rejectLocalPlay(LocalPlayRejectionReason.QUEUE_SNAPSHOT_STALE)
+        }
+        if (player.mediaItemCount <= 0) {
+            return rejectLocalPlay(LocalPlayRejectionReason.OCCURRENCE_CHANGED)
         }
         if (requiresSensitivePlayAuthorization()) {
-            // playFromUserGesture arms this lease only after its explicit recovery
-            // transaction. Automatic callbacks and unknown controllers must never
-            // borrow a gesture that never happened.
-            if (originMayConsumeSensitivePlayLease(origin) &&
-                Wave2InAppManualPlayLease.consume(android.os.SystemClock.elapsedRealtime())) {
-                return LocalPlayAdmission.Allowed
+            // AOR-AUD-01: Consuming Wave2InAppManualPlayLease proves a genuine in-app
+            // human tap — if false, demote origin (matching Wave2MediaSessionPlayGatePlayer)
+            // so double-taps or unleased internal callers fail closed with GESTURE_REQUIRED.
+            val effectiveOrigin = if (originMayConsumeSensitivePlayLease(origin) &&
+                !Wave2InAppManualPlayLease.consume(android.os.SystemClock.elapsedRealtime())
+            ) {
+                PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK
+            } else {
+                origin
             }
-            // Production recovery owns the final Play (or its rejection). The
-            // caller must not issue another Play, even when this transaction declines.
-            return when (val outcome = onAuthorizedSensitivePlayResult(origin)) {
+            logRecovery("AOR_RECOVERY_ADMIT origin=${effectiveOrigin.name} recoveryRequired=${usbDacManager?.isRecoveryRequired} pendingSpeaker=${usbDacManager?.speakerRecoveryPendingDeviceId} t=${android.os.SystemClock.elapsedRealtime()}")
+            return when (val outcome = onAuthorizedSensitivePlayResult(effectiveOrigin)) {
                 SensitivePlayOutcome.Dispatched,
-                SensitivePlayOutcome.Handled -> LocalPlayAdmission.PlaybackHandled
+                SensitivePlayOutcome.Handled -> {
+                    lastLocalPlayRejectionReason = null
+                    LocalPlayAdmission.PlaybackHandled
+                }
                 SensitivePlayOutcome.Rejected -> LocalPlayAdmission.Rejected
                 SensitivePlayOutcome.Revoked -> LocalPlayAdmission.Revoked
                 is SensitivePlayOutcome.RecoveryPending ->
@@ -2006,9 +2036,15 @@ class PlayerController(
             }
         }
         return when (onAuthorizedManualStallPlay(origin)) {
-            ManualStallPlayOutcome.NO_TICKET -> LocalPlayAdmission.Allowed
-            ManualStallPlayOutcome.RETRY_SUCCEEDED -> LocalPlayAdmission.PlaybackHandled
-            ManualStallPlayOutcome.RETRY_REJECTED -> LocalPlayAdmission.Rejected
+            ManualStallPlayOutcome.NO_TICKET -> {
+                lastLocalPlayRejectionReason = null
+                LocalPlayAdmission.Allowed
+            }
+            ManualStallPlayOutcome.RETRY_SUCCEEDED -> {
+                lastLocalPlayRejectionReason = null
+                LocalPlayAdmission.PlaybackHandled
+            }
+            ManualStallPlayOutcome.RETRY_REJECTED -> rejectLocalPlay(LocalPlayRejectionReason.PREPARE_FAILED)
         }
     }
 
@@ -2141,17 +2177,41 @@ class PlayerController(
     }
 
     internal fun onAuthorizedSensitivePlayResult(origin: PlayCommandOrigin): SensitivePlayOutcome {
-        val manager = usbDacManager ?: return SensitivePlayOutcome.Rejected
+        val manager = usbDacManager ?: run {
+            lastLocalPlayRejectionReason = LocalPlayRejectionReason.SERVICE_DISCONNECTED
+            return SensitivePlayOutcome.Rejected
+        }
         val owner = PlayerDependencies.outputAuthority.value
         val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
-        if (controllerReleased) return SensitivePlayOutcome.Revoked
-        if (halQualificationBlocked() || speakerRecoveryRearming || player.mediaItemCount <= 0 || !intent.localAllowed ||
+        if (controllerReleased) {
+            lastLocalPlayRejectionReason = LocalPlayRejectionReason.SERVICE_DISCONNECTED
+            return SensitivePlayOutcome.Revoked
+        }
+        if (speakerRecoveryRearming) {
+            lastLocalPlayRejectionReason = LocalPlayRejectionReason.RECOVERY_IN_PROGRESS
+            return SensitivePlayOutcome.Rejected
+        }
+        if (halQualificationBlocked()) {
+            lastLocalPlayRejectionReason = LocalPlayRejectionReason.UNSUPPORTED_MODE
+            return SensitivePlayOutcome.Rejected
+        }
+        if (player.mediaItemCount <= 0) {
+            lastLocalPlayRejectionReason = LocalPlayRejectionReason.OCCURRENCE_CHANGED
+            return SensitivePlayOutcome.Rejected
+        }
+        if (!intent.localAllowed ||
             !UsbHotplugMediaSessionPlayPolicy.authorizesSpeakerRecoveryAfterUsbDetach(
                 origin, owner.isLocal && owner.endpointId == "local_phone", intent.pending)) {
+            lastLocalPlayRejectionReason = if (!owner.isLocal || owner.endpointId != "local_phone") {
+                LocalPlayRejectionReason.OWNER_CHANGED
+            } else {
+                LocalPlayRejectionReason.GESTURE_REQUIRED
+            }
             return SensitivePlayOutcome.Rejected
         }
         if (usbAlbumContinuation?.pendingBoundary() != null) {
             invalidateManualStallTicket()
+            lastLocalPlayRejectionReason = LocalPlayRejectionReason.MODE_RELEASE_PENDING
             return SensitivePlayOutcome.Rejected
         }
         if (usbResumeInProgress) {
@@ -2161,28 +2221,61 @@ class PlayerController(
             val occurrence = captureStallOccurrence()
             val sameOccurrence = boundary != null && occurrence != null &&
                 (boundary.from.remainsTheSame(occurrence) || boundary.target.remainsTheSame(occurrence))
+            if (!sameOccurrence) lastLocalPlayRejectionReason = LocalPlayRejectionReason.RECOVERY_IN_PROGRESS
             return if (sameOccurrence) SensitivePlayOutcome.Handled else SensitivePlayOutcome.Rejected
         }
         // A lab transition by itself does not prove that this request belongs to
         // an acquired recovery transaction. Never report it as handled.
-        if (exclusiveLabTransition) return SensitivePlayOutcome.Rejected
+        if (exclusiveLabTransition) {
+            lastLocalPlayRejectionReason = LocalPlayRejectionReason.MODE_RELEASE_PENDING
+            return SensitivePlayOutcome.Rejected
+        }
         val expectedUsbEntry = usbLabEntry
         if (exclusiveLabRevoked()) {
             if (expectedUsbEntry != null && tier2LabEntry == null && !manager.isRecoveryRequired &&
                 manager.speakerRecoveryPendingDeviceId == null) {
                 val transaction = resumeUsbAfterControlledPause(origin, expectedUsbEntry)
-                    ?: return SensitivePlayOutcome.Rejected
+                    ?: run {
+                        lastLocalPlayRejectionReason = LocalPlayRejectionReason.MODE_RELEASE_PENDING
+                        return SensitivePlayOutcome.Rejected
+                    }
                 return SensitivePlayOutcome.RecoveryPending(transaction)
             }
+            lastLocalPlayRejectionReason = LocalPlayRejectionReason.MODE_RELEASE_PENDING
             return SensitivePlayOutcome.Rejected // never route this request to AudioTrack or the speaker
         }
         if (expectedUsbEntry != null && (!usbLabInstalled || !usbLabCurrent() || manager.isRecoveryRequired ||
-            manager.speakerRecoveryPendingDeviceId != null)) return SensitivePlayOutcome.Revoked
+            manager.speakerRecoveryPendingDeviceId != null)) {
+            lastLocalPlayRejectionReason = LocalPlayRejectionReason.DESTINATION_REMOVED
+            return SensitivePlayOutcome.Revoked
+        }
         // Claim the single transaction before the manager can emit route callbacks.
         speakerRecoveryRearming = true
+        logRecovery("AOR_RECOVERY_BEGIN gen=${manager.routeAttachGeneration} recoveryRequired=${manager.isRecoveryRequired} t=${android.os.SystemClock.elapsedRealtime()}")
         try {
-            if (manager.isRecoveryRequired && !manager.recoverToSpeakerAfterManualPlay()) {
-                return SensitivePlayOutcome.Rejected
+            if (manager.isRecoveryRequired) {
+                val hadStaged = manager.selectedRecoveryDestinationId != null
+                val recoveryResult = if (hadStaged) {
+                    manager.recoverAfterManualPlayDetailed(requireStagedOrSpeaker = true)
+                } else {
+                    if (manager.recoverToSpeakerAfterManualPlay()) {
+                        UsbDacManager.RecoveryAttemptResult.RECOVERED
+                    } else {
+                        UsbDacManager.RecoveryAttemptResult.NO_MEDIA_DESTINATION
+                    }
+                }
+                if (recoveryResult != UsbDacManager.RecoveryAttemptResult.RECOVERED &&
+                    recoveryResult != UsbDacManager.RecoveryAttemptResult.ALREADY_CLEAR
+                ) {
+                    val reason = if (recoveryResult == UsbDacManager.RecoveryAttemptResult.DESTINATION_REMOVED) {
+                        LocalPlayRejectionReason.DESTINATION_REMOVED
+                    } else {
+                        LocalPlayRejectionReason.NO_MEDIA_DESTINATION
+                    }
+                    lastLocalPlayRejectionReason = reason
+                    logRecovery("AOR_RECOVERY_END result=${reason.name} t=${android.os.SystemClock.elapsedRealtime()}")
+                    return SensitivePlayOutcome.Rejected
+                }
             }
             val pendingSpeaker = manager.speakerRecoveryPendingDeviceId
             if (pendingSpeaker == null) {
@@ -2224,6 +2317,7 @@ class PlayerController(
                 } catch (error: RuntimeException) {
                     sensitiveResumeRequiresGesture = true
                     player.pause()
+                    lastLocalPlayRejectionReason = LocalPlayRejectionReason.PREPARE_FAILED
                     Log.w(TAG, "Sensitive route resume aborted", error)
                     return SensitivePlayOutcome.Revoked
                 }
@@ -2231,9 +2325,13 @@ class PlayerController(
             // A PLAY request after USB detach is the only entry point. Never
             // re-arm a stale AudioTrack on an automatic route/focus callback.
             val native = manager.preferredDeviceFlow.value
-            if (!UsbHotplugResumePolicy.nativeSpeakerMatches(pendingSpeaker, native?.id, native?.type)) {
+            val expectedType = manager.recoveredOutputType ?: AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+            val targetMatchesNative = native != null && native.id == pendingSpeaker && native.type == expectedType
+            if (!targetMatchesNative) {
                 manager.failSpeakerRecovery()
                 player.pause()
+                lastLocalPlayRejectionReason = LocalPlayRejectionReason.DESTINATION_REMOVED
+                logRecovery("AOR_RECOVERY_END result=DESTINATION_REMOVED t=${android.os.SystemClock.elapsedRealtime()}")
                 return SensitivePlayOutcome.Rejected
             }
             try {
@@ -2281,13 +2379,18 @@ class PlayerController(
                             manager.speakerRecoveryPendingDeviceId == expectedSpeaker &&
                             manager.recoveredSpeakerDeviceId == expectedSpeaker &&
                             !manager.isRecoveryRequired &&
-                            UsbHotplugResumePolicy.nativeSpeakerMatches(
-                                expectedSpeaker, manager.preferredDeviceFlow.value?.id,
-                                manager.preferredDeviceFlow.value?.type,
-                            ) && owner.isLocal && owner.endpointId == "local_phone"
+                            manager.preferredDeviceFlow.value?.let { it.id == expectedSpeaker && it.type == expectedType } == true &&
+                            owner.isLocal && owner.endpointId == "local_phone"
                     },
                 )
                 if (!recovered) {
+                    val ownerNow = PlayerDependencies.outputAuthority.value
+                    lastLocalPlayRejectionReason = when {
+                        !ownerNow.isLocal || ownerNow.endpointId != "local_phone" -> LocalPlayRejectionReason.OWNER_CHANGED
+                        manualStallCancellationGeneration.get() != cancellationEpoch -> LocalPlayRejectionReason.REVOKED_BY_PAUSE
+                        manager.manualStallRouteGeneration != routeEpoch -> LocalPlayRejectionReason.DESTINATION_REMOVED
+                        else -> LocalPlayRejectionReason.PREPARE_FAILED
+                    }
                     manager.failSpeakerRecovery()
                     player.pause()
                     return SensitivePlayOutcome.Rejected
@@ -2313,10 +2416,7 @@ class PlayerController(
                             manager.speakerRecoveryPendingDeviceId,
                             manager.recoveredSpeakerDeviceId,
                             manager.isRecoveryRequired,
-                            UsbHotplugResumePolicy.nativeSpeakerMatches(
-                                expectedSpeaker, manager.preferredDeviceFlow.value?.id,
-                                manager.preferredDeviceFlow.value?.type,
-                            ),
+                            manager.preferredDeviceFlow.value?.let { it.id == expectedSpeaker && it.type == expectedType } == true,
                             owner.isLocal && owner.endpointId == "local_phone" &&
                                 owner.revision == expected.track.ownerRevision,
                             org.michimusic.core.intelligence.MichiPlaybackIntentFence.permits(
@@ -2329,6 +2429,14 @@ class PlayerController(
                     )
                 }
                 if (player.playWhenReady || !resumeStillAuthorized()) {
+                    val ownerNow = PlayerDependencies.outputAuthority.value
+                    lastLocalPlayRejectionReason = when {
+                        !ownerNow.isLocal || ownerNow.endpointId != "local_phone" -> LocalPlayRejectionReason.OWNER_CHANGED
+                        manager.manualStallRouteGeneration != routeEpoch -> LocalPlayRejectionReason.DESTINATION_REMOVED
+                        player.playWhenReady || manualStallCancellationGeneration.get() != cancellationEpoch ->
+                            LocalPlayRejectionReason.REVOKED_BY_PAUSE
+                        else -> LocalPlayRejectionReason.OCCURRENCE_CHANGED
+                    }
                     manager.failSpeakerRecovery()
                     player.pause()
                     return SensitivePlayOutcome.Revoked
@@ -2337,19 +2445,30 @@ class PlayerController(
                 sensitiveResumeRequiresGesture = false
                 player.play()
                 if (sensitiveResumeRequiresGesture || !resumeStillAuthorized()) {
+                    val ownerNow = PlayerDependencies.outputAuthority.value
+                    lastLocalPlayRejectionReason = when {
+                        !ownerNow.isLocal || ownerNow.endpointId != "local_phone" -> LocalPlayRejectionReason.OWNER_CHANGED
+                        manager.manualStallRouteGeneration != routeEpoch -> LocalPlayRejectionReason.DESTINATION_REMOVED
+                        sensitiveResumeRequiresGesture || manualStallCancellationGeneration.get() != cancellationEpoch ->
+                            LocalPlayRejectionReason.REVOKED_BY_PAUSE
+                        else -> LocalPlayRejectionReason.OCCURRENCE_CHANGED
+                    }
                     manager.failSpeakerRecovery()
                     player.pause()
                     return SensitivePlayOutcome.Revoked
                 }
+                lastLocalPlayRejectionReason = null
                 return SensitivePlayOutcome.Dispatched
             } catch (error: RuntimeException) {
                 Log.w(TAG, "USB: no se pudo reconstruir AudioTrack en altavoz", error)
+                lastLocalPlayRejectionReason = LocalPlayRejectionReason.PREPARE_FAILED
                 manager.failSpeakerRecovery()
                 player.pause()
                 return SensitivePlayOutcome.Revoked
             }
         } catch (error: RuntimeException) {
             sensitiveResumeRequiresGesture = true
+            lastLocalPlayRejectionReason = LocalPlayRejectionReason.PREPARE_FAILED
             manager.failSpeakerRecovery()
             player.pause()
             Log.w(TAG, "Sensitive route authorization aborted", error)

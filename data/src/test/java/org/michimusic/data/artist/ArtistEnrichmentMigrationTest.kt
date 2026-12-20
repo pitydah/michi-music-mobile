@@ -35,7 +35,7 @@ class ArtistEnrichmentMigrationTest {
             close()
         }
         val migrated = helper.runMigrationsAndValidate(
-            name, 19, true,
+            name, 20, true,
             ArtistEnrichmentCacheDatabase.MIGRATION_11_12,
             ArtistEnrichmentCacheDatabase.MIGRATION_12_13,
             ArtistEnrichmentCacheDatabase.MIGRATION_13_14,
@@ -44,6 +44,7 @@ class ArtistEnrichmentMigrationTest {
             ArtistEnrichmentCacheDatabase.MIGRATION_16_17,
             ArtistEnrichmentCacheDatabase.MIGRATION_17_18,
             ArtistEnrichmentCacheDatabase.MIGRATION_18_19,
+            ArtistEnrichmentCacheDatabase.MIGRATION_19_20,
         )
         try {
             migrated.query(
@@ -110,7 +111,8 @@ class ArtistEnrichmentMigrationTest {
                 ArtistEnrichmentCacheDatabase.MIGRATION_15_16,
                 ArtistEnrichmentCacheDatabase.MIGRATION_16_17,
                 ArtistEnrichmentCacheDatabase.MIGRATION_17_18,
-                ArtistEnrichmentCacheDatabase.MIGRATION_18_19)
+                ArtistEnrichmentCacheDatabase.MIGRATION_18_19,
+                ArtistEnrichmentCacheDatabase.MIGRATION_19_20)
             .build()
         try {
             assertEquals("bd6d4f63-5cd0-4d78-a292-167997794c21",
@@ -175,7 +177,8 @@ class ArtistEnrichmentMigrationTest {
                 ArtistEnrichmentCacheDatabase.MIGRATION_15_16,
                 ArtistEnrichmentCacheDatabase.MIGRATION_16_17,
                 ArtistEnrichmentCacheDatabase.MIGRATION_17_18,
-                ArtistEnrichmentCacheDatabase.MIGRATION_18_19)
+                ArtistEnrichmentCacheDatabase.MIGRATION_18_19,
+                ArtistEnrichmentCacheDatabase.MIGRATION_19_20)
             .build()
         try {
             assertEquals("bd6d4f63-5cd0-4d78-a292-167997794c21",

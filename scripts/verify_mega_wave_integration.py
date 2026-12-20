@@ -67,14 +67,14 @@ player_controller=read('player/src/main/java/org/michimusic/player/PlayerControl
 runner=read('player/src/main/java/org/michimusic/player/UsbHotplugRendererRecovery.kt')
 recovery_tests=read('player/src/test/java/org/michimusic/player/UsbHotplugRendererRecoveryTest.kt')
 sensitive_play = player_controller[player_controller.index('internal fun onAuthorizedSensitivePlayResult('):]
-assert 'if (controllerReleased) return SensitivePlayOutcome.Revoked' in sensitive_play
-assert 'halQualificationBlocked() || speakerRecoveryRearming' in sensitive_play
+assert 'LocalPlayRejectionReason.SERVICE_DISCONNECTED' in sensitive_play and 'return SensitivePlayOutcome.Revoked' in sensitive_play
+assert 'if (speakerRecoveryRearming)' in sensitive_play and 'if (halQualificationBlocked())' in sensitive_play
 assert 'onPerformSensitivePlay = controller::onAuthorizedSensitivePlay' in service
 assert player_controller.index('speakerRecoveryRearming = true', player_controller.index('internal fun onAuthorizedSensitivePlay')) < player_controller.index('manager.recoverToSpeakerAfterManualPlay()')
 assert 'UsbHotplugRendererRecovery.reinitializePaused(' in player_controller
 assert player_controller.index('UsbHotplugRendererRecovery.reinitializePaused(') < player_controller.index('manager.markSpeakerPreferenceRequested()')
 assert 'val native = manager.preferredDeviceFlow.value' in player_controller
-assert 'UsbHotplugResumePolicy.nativeSpeakerMatches(pendingSpeaker, native?.id, native?.type)' in player_controller
+assert ('native != null && native.id == pendingSpeaker && native.type == expectedType' in player_controller) or ('UsbHotplugResumePolicy.nativeSpeakerMatches(pendingSpeaker, native?.id, native?.type)' in player_controller)
 body = runner[runner.index('if (mediaItemCount <= 0'):]; assert body.index('requestSpeaker()') < body.index('resetRenderer()') < body.index('restorePosition(mediaItemIndex') < body.index('prepare()')
 assert 'mediaItemIndex !in 0 until mediaItemCount' in runner
 assert recovery_tests.count('@Test fun ') == 13

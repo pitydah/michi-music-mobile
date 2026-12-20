@@ -43,6 +43,17 @@ interface MusicLibraryRepository {
         libraryId: String = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
         origin: String = "LOCAL",
     ): Result<Unit>
+
+    /**
+     * Idempotently registers scanned local (MediaStore/SAF) tracks into the canonical
+     * `track_identities`, `track_locations`, and `library_tracks` tables under
+     * [libraryId] without modifying audio files, tags, playlists, or synced/remote rows (F01).
+     */
+    suspend fun reconcileLocalLibraryTracks(
+        tracks: List<Track>,
+        libraryId: String = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+        origin: String = "LOCAL",
+    ): Result<Int> = Result.success(0)
 }
 
 class DefaultMusicLibraryRepository(
@@ -161,13 +172,23 @@ class DefaultMusicLibraryRepository(
                 libraryDao = libraryDao,
                 identityDao = identityDao,
                 locationDao = locationDao,
-                library = LibraryEntity(
-                    libraryId = libraryId,
-                    name = libraryId,
-                    type = if (libraryId.startsWith("lib_synced_")) "SYNCED" else "USER_CUSTOM",
-                    ownerId = null,
-                    isWritable = false,
-                ),
+                library = if (libraryId == MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID) {
+                    LibraryEntity(
+                        libraryId = libraryId,
+                        name = "Este teléfono",
+                        type = "DEVICE_LOCAL",
+                        ownerId = null,
+                        isWritable = false,
+                    )
+                } else {
+                    LibraryEntity(
+                        libraryId = libraryId,
+                        name = libraryId,
+                        type = if (libraryId.startsWith("lib_synced_")) "SYNCED" else "USER_CUSTOM",
+                        ownerId = null,
+                        isWritable = false,
+                    )
+                },
                 identity = identity.toEntity(),
                 location = location.toEntity(),
                 crossRef = LibraryTrackCrossRef(
@@ -190,6 +211,87 @@ class DefaultMusicLibraryRepository(
             }
         }
         return committed
+    }
+
+    override suspend fun reconcileLocalLibraryTracks(
+        tracks: List<Track>,
+        libraryId: String,
+        origin: String,
+    ): Result<Int> = try {
+        val eligible = tracks.filter { it.id.isNotBlank() && it.filepath.isNotBlank() && it.source == TrackSource.LOCAL }
+        if (eligible.isEmpty()) {
+            Result.success(0)
+        } else {
+            val library = if (libraryId == MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID) {
+                LibraryEntity(
+                    libraryId = libraryId,
+                    name = "Este teléfono",
+                    type = "DEVICE_LOCAL",
+                    ownerId = null,
+                    isWritable = false,
+                )
+            } else {
+                LibraryEntity(
+                    libraryId = libraryId,
+                    name = libraryId,
+                    type = if (libraryId.startsWith("lib_synced_")) "SYNCED" else "USER_CUSTOM",
+                    ownerId = null,
+                    isWritable = false,
+                )
+            }
+            val now = System.currentTimeMillis()
+            var registered = 0
+            eligible.distinctBy { it.id }.chunked(200).forEach { chunk ->
+                val identities = chunk.map { t ->
+                    TrackIdentityEntity(
+                        trackId = t.id,
+                        title = t.title,
+                        artist = t.artist,
+                        album = t.album,
+                        durationMs = t.duration.coerceAtLeast(0L),
+                        albumTrackNumber = t.trackNumber.takeIf { it > 0 },
+                        contentHash = null,
+                        identityScheme = "CANONICAL_V1",
+                    )
+                }
+                val locations = chunk.map { t ->
+                    val isSaf = t.filepath.startsWith("content://") && t.sourceId.startsWith("saf_")
+                    val locKind = if (isSaf || origin == "SAF") "SAF" else "MEDIASTORE"
+                    TrackLocationEntity(
+                        locationId = "loc_${locKind.lowercase()}_${t.id}",
+                        trackId = t.id,
+                        kind = locKind,
+                        uri = t.filepath.trim(),
+                        sourceDeviceId = null,
+                        remoteTrackId = null,
+                        availability = "AVAILABLE",
+                    )
+                }
+                val crossRefs = chunk.map { t ->
+                    LibraryTrackCrossRef(
+                        libraryId = libraryId,
+                        trackId = t.id,
+                        addedAt = now,
+                        origin = origin,
+                    )
+                }
+                membershipDao.registerLocalTracksBatchAtomic(
+                    libraryDao = libraryDao,
+                    identityDao = identityDao,
+                    locationDao = locationDao,
+                    library = library,
+                    identities = identities,
+                    locations = locations,
+                    crossRefs = crossRefs,
+                )
+                registered += chunk.size
+            }
+            Result.success(registered)
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Throwable) {
+        Result.failure(error)
     }
 
     private fun selectPreferredLocation(locations: List<TrackLocation>): PlayableLocation? {
