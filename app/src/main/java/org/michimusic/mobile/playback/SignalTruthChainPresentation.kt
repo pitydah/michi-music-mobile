@@ -41,9 +41,7 @@ internal object SignalTruthChainPresentation {
         "source" -> "Archivo original"
         "decode" -> "Decodificación PCM"
         "audio-track" -> "AudioTrack Android"
-        "route" -> if (stage.evidenceType == SignalEvidenceType.OBSERVED &&
-            stage.summary.isNotBlank() && stage.summary != "Ruta actual no confirmada") stage.summary
-            else "Salida de audio"
+        "route" -> "Salida de audio"
         "physical" -> "Dispositivo final"
         else -> stage.label
     }
@@ -126,7 +124,11 @@ internal object SignalTruthChainPresentation {
                 SignalStageDisplay(title, value, context)
             }
             "route" -> when (stage.evidenceType) {
-                SignalEvidenceType.OBSERVED -> SignalStageDisplay(title, "Ruta observada", null)
+                SignalEvidenceType.OBSERVED -> SignalStageDisplay(
+                    title = "Salida de audio",
+                    value = raw.ifBlank { "Salida Android sin identificar" },
+                    context = "Ruta observada",
+                )
                 else -> SignalStageDisplay(
                     title = title,
                     value = raw.ifBlank { "Salida Android sin identificar" },

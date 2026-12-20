@@ -442,7 +442,7 @@ fun Wave2SignalTruthBackendSection(
                 value = if (isLocal) "Media3 · Disponible" else "Solo local",
             )
             SignalTruthSpecPair(
-                label = "USB Exclusive",
+                label = "Michi USB Audio Exclusive",
                 value = usbStatusLabel,
             )
             Text(

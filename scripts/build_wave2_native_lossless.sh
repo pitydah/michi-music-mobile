@@ -49,11 +49,12 @@ for abi in "${abis[@]}"; do
     *) echo "Unsupported ABI: $abi" >&2; exit 2 ;;
   esac
   prefix="$out/$abi"; mkdir -p "$prefix"
+  # API 31 provides fseeko/ftello via __RENAME(fseeko64) on 32-bit Bionic; check_function_exists misses it without <stdio.h>.
   cmake -S "$flac" -B "$work/flac-$abi" -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" \
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM="android-$api" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_INSTALL_LIBDIR=lib -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
     -DBUILD_SHARED_LIBS=OFF -DBUILD_PROGRAMS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF \
-    -DBUILD_DOCS=OFF -DBUILD_CXXLIBS=OFF -DWITH_OGG=OFF
+    -DBUILD_DOCS=OFF -DINSTALL_MANPAGES=OFF -DBUILD_CXXLIBS=OFF -DWITH_OGG=OFF -DHAVE_FSEEKO=1
   cmake --build "$work/flac-$abi" --parallel "${WAVE2_JOBS:-4}"
   cmake --install "$work/flac-$abi"
   mkdir -p "$work/ffmpeg-$abi"

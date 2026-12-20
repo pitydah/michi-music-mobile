@@ -197,7 +197,41 @@ class SignalTruthGraphProjectorTest {
         assertEquals(SignalEvidenceType.CONFIGURED,
             peq.nodes.first { it.stableId == "main:peq" }.evidenceType)
         assertEquals(SignalStageAction.HEADPHONE_PROFILE,
+            peq.controls.single { it.stableId == "settings:headphones" }.action)
+        assertEquals(SignalStageAction.HEADPHONE_PROFILE,
             graph().controls.single { it.stableId == "settings:headphones" }.action)
+        // AUD06: eligible controls remain visible in Ajustes even when stages are active.
+        val allActive = SignalTruthGraphProjector.project(
+            provenance = legacy,
+            observation = AudioSignalObservation(
+                dspStatus = DspPipelineStatus(
+                    isReplayGainActive = true,
+                    headphonePeqActive = true,
+                    isEqActive = true,
+                ),
+            ),
+            destination = SignalDestination.LOCAL,
+            ownerKey = "owner/all-active",
+            dspStageRows = listOf(
+                SignalTruthDspStageProjection.Row("crossfeed", "Crossfeed",
+                    SignalTruthDspStageProjection.State.OBSERVED, "20 % · 128 frames"),
+                SignalTruthDspStageProjection.Row("src", "SRC",
+                    SignalTruthDspStageProjection.State.CONFIGURED, "96000 Hz solicitado"),
+                SignalTruthDspStageProjection.Row("quantization", "TPDF",
+                    SignalTruthDspStageProjection.State.CONFIGURED, "TPDF solicitado"),
+            ),
+        )
+        assertEquals(
+            listOf(
+                "settings:replaygain",
+                "settings:headphones",
+                "settings:crossfeed",
+                "settings:src",
+                "settings:tpdf",
+                "settings:eq",
+            ),
+            allActive.controls.map { it.stableId },
+        )
         assertFalse(graph(destination = SignalDestination.MICHI_STREAM,
             dsp = DspPipelineStatus(headphonePeqActive = true)).nodes.any {
                 it.action == SignalStageAction.HEADPHONE_PROFILE

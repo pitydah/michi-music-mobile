@@ -259,9 +259,15 @@ internal object SignalTruthGraphProjector {
                     SignalStageAction.REPLAY_GAIN else SignalStageAction.NONE,
                 effective = observed && transforms,
                 flowAccredited = observed)
-        } else if (destination == SignalDestination.LOCAL) {
-            inactiveControl("replaygain", "ReplayGain", "Desactivado · ajuste disponible",
-                SignalStageAction.REPLAY_GAIN)
+        }
+        if (destination == SignalDestination.LOCAL) {
+            val rgSummary = when {
+                (dsp.isReplayGainActive || rowObserved) && (rowObserved || (replayGainRow == null && dsp.replayGainPcmObserved && dsp.replayGainFramesProcessed > 0L && dsp.replayGainRampPendingFrames == 0 && dsp.replayGainAppliedDb.isFinite())) ->
+                    replayGainRow?.detail?.takeIf { it.isNotBlank() } ?: "Observado · ajuste disponible"
+                dsp.isReplayGainActive || rowConfigured -> "Solicitado · pendiente de recibo PCM"
+                else -> "Desactivado · ajuste disponible"
+            }
+            inactiveControl("replaygain", "ReplayGain", rgSummary, SignalStageAction.REPLAY_GAIN)
         }
         val preamp = dsp.preampAppliedDb.takeIf { it.isFinite() }
         if (preamp != null && abs(preamp) > 0.001f) {
@@ -328,10 +334,16 @@ internal object SignalTruthGraphProjector {
                 action = SignalStageAction.HEADPHONE_PROFILE,
                 effective = peqObserved,
                 flowAccredited = peqObserved)
-        } else {
-            inactiveControl("headphones", "Perfil de auriculares",
-                if (dsp.headphonePeqConfigured) "Perfil seleccionado · aplicación pendiente de ruta"
-                else "Sin perfil PEQ aplicado", SignalStageAction.HEADPHONE_PROFILE)
+        }
+        if (destination == SignalDestination.LOCAL) {
+            val hpSummary = when {
+                dsp.headphonePeqActive || peqRow?.state == SignalTruthDspStageProjection.State.OBSERVED ->
+                    peqRow?.detail?.takeIf { it.isNotBlank() } ?: "Perfil activo · ajuste disponible"
+                dsp.headphonePeqConfigured -> "Perfil seleccionado · aplicación pendiente de ruta"
+                else -> "Sin perfil PEQ aplicado"
+            }
+            inactiveControl("headphones", "Perfil de auriculares", hpSummary,
+                SignalStageAction.HEADPHONE_PROFILE)
         }
         fun addDspRow(id: String, stageId: String, label: String, action: SignalStageAction,
             visible: (SignalTruthDspStageProjection.Row) -> Boolean) {
@@ -362,18 +374,12 @@ internal object SignalTruthGraphProjector {
                     it.detail.startsWith("TPDF solicitado"))
         }
         if (destination == SignalDestination.LOCAL) {
-            if (nodes.none { it.stableId == "main:crossfeed" }) {
-                val cfDetail = dspRows["crossfeed"]?.detail?.takeIf { it.isNotBlank() } ?: "Desactivado"
-                inactiveControl("crossfeed", "Crossfeed", cfDetail, SignalStageAction.CROSSFEED)
-            }
-            if (nodes.none { it.stableId == "main:src" }) {
-                val srcDetail = dspRows["src"]?.detail?.takeIf { it.isNotBlank() } ?: "Sin conversión configurada"
-                inactiveControl("src", "Conversión de frecuencia", srcDetail, SignalStageAction.SRC)
-            }
-            if (nodes.none { it.stableId == "main:quantization" }) {
-                val tpdfDetail = dspRows["quantization"]?.detail?.takeIf { it.isNotBlank() } ?: "Desactivado"
-                inactiveControl("tpdf", "Dither TPDF", tpdfDetail, SignalStageAction.TPDF)
-            }
+            val cfDetail = dspRows["crossfeed"]?.detail?.takeIf { it.isNotBlank() } ?: "Desactivado"
+            inactiveControl("crossfeed", "Crossfeed", cfDetail, SignalStageAction.CROSSFEED)
+            val srcDetail = dspRows["src"]?.detail?.takeIf { it.isNotBlank() } ?: "Sin conversión configurada"
+            inactiveControl("src", "Conversión de frecuencia", srcDetail, SignalStageAction.SRC)
+            val tpdfDetail = dspRows["quantization"]?.detail?.takeIf { it.isNotBlank() } ?: "Desactivado"
+            inactiveControl("tpdf", "Dither TPDF", tpdfDetail, SignalStageAction.TPDF)
         }
         val postDsp = dsp.postDspPcmObserved &&
             org.michimusic.core.models.SignalTruthRuntimeEvidenceGate.isCurrentlyObserved(

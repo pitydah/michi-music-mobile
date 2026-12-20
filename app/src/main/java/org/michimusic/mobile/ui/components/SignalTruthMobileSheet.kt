@@ -1058,17 +1058,26 @@ private fun SignalGraphList(
                                 val prev = previous
                                 if (prev != null && (intensity > 0.015f || previousIntensity > 0.015f)) {
                                     val alpha = maxOf(intensity, previousIntensity)
+                                    // Dual-layer localized A-R13 halo (total <=7dp) + crisp core.
                                     drawLine(
-                                        color = lerp(toneColor, highlight, alpha * 0.4f)
-                                            .copy(alpha = alpha * 0.20f),
+                                        color = lerp(toneColor, highlight, alpha * 0.35f)
+                                            .copy(alpha = alpha * 0.24f),
                                         start = prev,
                                         end = point,
                                         strokeWidth = haloWidth,
                                         cap = StrokeCap.Round,
                                     )
                                     drawLine(
+                                        color = lerp(toneColor, highlight, alpha * 0.60f)
+                                            .copy(alpha = alpha * 0.40f),
+                                        start = prev,
+                                        end = point,
+                                        strokeWidth = (coreWidth + haloWidth) * 0.5f,
+                                        cap = StrokeCap.Round,
+                                    )
+                                    drawLine(
                                         color = lerp(toneColor, highlight, alpha * 0.85f)
-                                            .copy(alpha = 0.22f + alpha * 0.78f),
+                                            .copy(alpha = 0.30f + alpha * 0.70f),
                                         start = prev,
                                         end = point,
                                         strokeWidth = coreWidth,
@@ -1190,7 +1199,7 @@ private fun SignalGraphList(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 SignalTruthFourAxisPanel(fourAxis)
-                if (destination == SignalDestination.LOCAL) {
+                if (showTechnicalDetails && destination == SignalDestination.LOCAL) {
                     Wave2SignalTruthBackendSection(isLocal = true)
                     localDspStagePanel?.invoke()
                     captureDiagnostic?.let { SignalTruthDiagnosticsExportControls(it) }
@@ -1484,7 +1493,9 @@ private fun SignalGroupedSettingsBody(
                     "settings:replaygain" -> Triple(rgChecked, rgSwitchEnabled) { checked ->
                         val live = PlayerDependencies.outputAuthority.value
                         if (live == outputAuthority && live.isLocal && live.endpointId == "local_phone") {
-                            val nextMode = if (checked) ReplayGainMode.TRACK else ReplayGainMode.OFF
+                            val restoreMode = rgSaved?.lastEnabledMode?.takeIf { it != ReplayGainMode.OFF }
+                                ?: ReplayGainMode.TRACK
+                            val nextMode = if (checked) restoreMode else ReplayGainMode.OFF
                             scope.launch { runCatching { rgGateway.saveWithReadback(SettingsReplayGainEdit.Mode(nextMode)) } }
                         }
                     }
@@ -1505,7 +1516,10 @@ private fun SignalGroupedSettingsBody(
                     else -> null
                 }
                 val statusOverride: String? = when (stage.stableId) {
-                    "settings:replaygain" -> if (rgChecked) "Solicitado · pendiente" else "Desactivado"
+                    "settings:replaygain" -> if (rgChecked) {
+                        val modeLabel = if (rgSaved?.mode == ReplayGainMode.ALBUM) "Álbum" else "Pista"
+                        "Solicitado ($modeLabel) · pendiente"
+                    } else "Desactivado"
                     "settings:crossfeed" -> if (profileState.crossfeedEnabled) "Solicitado · pendiente" else "Desactivado"
                     "settings:tpdf" -> if (profileState.tpdfEnabled) "Solicitado · pendiente" else "Desactivado"
                     "settings:src" -> if (profileState.srcTargetHz == 0) "Sin conversión configurada"

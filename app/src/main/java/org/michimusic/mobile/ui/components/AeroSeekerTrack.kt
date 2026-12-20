@@ -1,14 +1,14 @@
 package org.michimusic.mobile.ui.components
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -18,7 +18,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import org.michimusic.mobile.ui.seeker.waveformContinuousForWidth
 import org.michimusic.mobile.ui.seeker.ContinuousWaveformPresentation
 import org.michimusic.mobile.ui.seeker.WaveformMeasuredPreview
@@ -31,6 +35,25 @@ import org.michimusic.mobile.ui.theme.MichiAuroraBlue
 import org.michimusic.mobile.ui.theme.MichiAuroraCyan
 import org.michimusic.mobile.ui.theme.MichiAuroraLavender
 import org.michimusic.mobile.ui.theme.aeroWavyMotionAllowed
+
+internal const val AERO_WAVY_PERIOD_MS = 1600L
+
+/** Pure normalized phase in [0f, 1f) derived from accumulated active monotonic nanos. */
+internal fun aeroWavyPhase(elapsedActiveNanos: Long, periodMs: Long = AERO_WAVY_PERIOD_MS): Float {
+    if (periodMs <= 0L || elapsedActiveNanos <= 0L) return 0f
+    val periodNanos = periodMs * 1_000_000L
+    val mod = ((elapsedActiveNanos % periodNanos) + periodNanos) % periodNanos
+    return (mod.toDouble() / periodNanos.toDouble()).toFloat()
+}
+
+private fun aeroWavySystemAnimationsEnabled(context: android.content.Context): Boolean =
+    runCatching {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) > 0f
+    }.getOrDefault(true)
 
 /**
  * Draw-only treatment: the parent GradientProgressBar retains its sole semantic
@@ -49,14 +72,29 @@ internal fun AeroSeekerTrack(
     modifier: Modifier,
     barsPreview: WaveformMeasuredPreview? = null,
 ) {
-    val phase = remember { Animatable(0f) }
-    LaunchedEffect(style, playing, reducedMotion, dragging) {
-        phase.snapTo(0f)
-        if (aeroWavyMotionAllowed(style, playing, reducedMotion, dragging)) {
-            phase.animateTo(
-                1f,
-                infiniteRepeatable(animation = tween(1600, easing = LinearEasing), repeatMode = RepeatMode.Restart),
-            )
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var activeElapsedNanos by remember(style) { mutableLongStateOf(0L) }
+    var phase by remember(style) { mutableFloatStateOf(0f) }
+    val wavyPath = remember { Path() }
+    val activeBrush = remember {
+        Brush.horizontalGradient(listOf(MichiAuroraBlue, MichiAuroraCyan, MichiAuroraLavender))
+    }
+    val animEnabled = aeroWavyMotionAllowed(style, playing, reducedMotion, dragging)
+    LaunchedEffect(animEnabled, lifecycleOwner, context) {
+        if (!animEnabled) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (!aeroWavySystemAnimationsEnabled(context)) return@repeatOnLifecycle
+            var lastNanos = 0L
+            while (true) {
+                val frameNanos = withFrameNanos { it }
+                if (lastNanos != 0L) {
+                    val delta = (frameNanos - lastNanos).coerceIn(0L, 100_000_000L)
+                    activeElapsedNanos += delta
+                    phase = aeroWavyPhase(activeElapsedNanos)
+                }
+                lastNanos = frameNanos
+            }
         }
     }
     val fraction = progress.coerceIn(0f, 1f)
@@ -68,21 +106,24 @@ internal fun AeroSeekerTrack(
         val playedWidth = w * fraction
         val hairline = 2.dp.toPx()
         val quiet = Color.White.copy(alpha = 0.24f)
-        val active = Brush.horizontalGradient(listOf(MichiAuroraBlue, MichiAuroraCyan, MichiAuroraLavender))
+        val active = activeBrush
         when (style) {
             AeroSeekerStyle.WAVY -> {
-                // Always a recognizable sine. Paused, reduced-motion and dragging
-                // runs simply keep phase at zero instead of flattening the control.
-                val path = Path()
+                // Always a recognizable sine. Pause/reduced-motion/dragging freeze
+                // phase at its current accumulated value instead of snapping/flattening.
+                wavyPath.reset()
+                val path = wavyPath
                 val amplitude = 2.7.dp.toPx()
                 val period = 42.dp.toPx().coerceAtLeast(1f)
+                val step = 2.dp.toPx().coerceAtLeast(1f)
+                val currentPhase = phase
                 var x = 0f
                 while (x <= w) {
-                    val py = y + amplitude * sin((x / period + phase.value) * (2.0 * PI)).toFloat()
+                    val py = y + amplitude * sin((x / period - currentPhase) * (2.0 * PI)).toFloat()
                     if (x == 0f) path.moveTo(0f, py) else path.lineTo(x, py)
-                    x += 2.dp.toPx().coerceAtLeast(1f)
+                    x += step
                 }
-                path.lineTo(w, y + amplitude * sin((w / period + phase.value) * (2.0 * PI)).toFloat())
+                path.lineTo(w, y + amplitude * sin((w / period - currentPhase) * (2.0 * PI)).toFloat())
                 drawPath(path, quiet, style = Stroke(width = hairline, cap = StrokeCap.Round))
                 clipRect(right = playedWidth) {
                     drawPath(path, active, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round))

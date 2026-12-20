@@ -123,11 +123,10 @@ open class LocalMediaRepository(
                     val source = libraryVisibilitySource(root)
                     val excluded = libraryExclusionDao?.forSource(source)
                         ?.associateBy { it.trackId }.orEmpty()
-                    val visible = deduplicateCatalogAliases(
-                        query.data.filterNot { track ->
-                            isLibraryTrackHidden(excluded[track.id], source, track)
-                        },
-                    )
+                    val deduped = deduplicateCatalogAliases(query.data)
+                    val visible = deduped.filterNot { track ->
+                        isLibraryTrackHidden(excluded[track.id], source, track)
+                    }
                     if (stamp != playbackRootStamp()) {
                         return@withContext MediaResult.QueryFailed(
                             IllegalStateException("La biblioteca cambió durante la lectura")) to null
@@ -140,7 +139,7 @@ open class LocalMediaRepository(
                         catalogListener?.isEnabled() == true &&
                         root == (rootPreferences?.currentRoot() ?: MusicRoot.Default)
                     ) {
-                        val rows = LocalCatalogProjection.fromTracks(query.data)
+                        val rows = LocalCatalogProjection.fromTracks(deduped)
                         LocalCatalogObservation(
                             if (root.isDefault) DEFAULT_LOCAL_CATALOG_SOURCE else root.sourceId.orEmpty(),
                             rows,
@@ -1284,12 +1283,19 @@ internal fun isReplayGainPersistable(data: ReplayGainReader.ReplayGainData): Boo
 
 /**
  * Canonical catalog alias key based strictly on owner + source + exact URI/path.
- * Never collapses distinct files, remixes, live versions, lossless vs lossy editions,
- * or playlist occurrences by title, artist, album, duration, or MBID.
+ * Virtual CUE segments (`cue-v1-...`) preserve their distinct track ID so multiple
+ * segments backed by the same physical file never collapse. Never collapses distinct
+ * files, remixes, live versions, lossless vs lossy editions, or playlist occurrences
+ * by title, artist, album, duration, or MBID.
  */
 internal fun canonicalTrackAliasKey(track: Track): String {
     val path = track.filepath.trim()
-    val identity = if (path.isNotEmpty()) path else track.id
+    val isVirtualCue = track.id.startsWith("cue-v1-")
+    val identity = when {
+        isVirtualCue -> "${track.id}|$path"
+        path.isNotEmpty() -> path
+        else -> track.id
+    }
     return "${track.source.name}|${track.sourceId}|$identity"
 }
 

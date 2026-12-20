@@ -216,8 +216,8 @@ class HomeScreenTest {
 
     @Test
     fun `shows recent and top tracks`() {
-        val t1 = Track(id = "t1", title = "Recent Song", artist = "Artist 1", duration = 100, coverId = "")
-        val t2 = Track(id = "t2", title = "Top Song", artist = "Artist 2", duration = 100, coverId = "")
+        val t1 = Track(id = "t1", title = "Recent Song", artist = "Artist 1", duration = 100, coverId = "", filepath = "/music/recent.flac")
+        val t2 = Track(id = "t2", title = "Top Song", artist = "Artist 2", duration = 100, coverId = "", filepath = "/music/top.flac")
         
         val mockViewModel = mockk<AlbumsViewModel>(relaxed = true)
         every { mockViewModel.mediaState } returns MutableStateFlow(MediaLibraryState.READY)

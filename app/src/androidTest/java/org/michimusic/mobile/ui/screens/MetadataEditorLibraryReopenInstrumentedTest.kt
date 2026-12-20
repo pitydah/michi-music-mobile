@@ -95,16 +95,12 @@ class MetadataEditorLibraryReopenInstrumentedTest {
             put(MediaStore.Audio.Media.IS_MUSIC, 1)
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
-        val fixtureLedger = context.getSharedPreferences("michi_test_fixture_ledger", android.content.Context.MODE_PRIVATE)
-        fixtureLedger.getStringSet("me13_t48_uris", emptySet()).orEmpty().forEach { raw ->
-            runCatching { context.contentResolver.delete(android.net.Uri.parse(raw), null, null) }
-        }
-        fixtureLedger.edit().remove("me13_t48_uris").commit()
+        org.michimusic.mobile.MichiTestFixtureCleanup.cleanup(context, "me13_t48_uris", "Music/ME13T48")
         org.michimusic.data.repository.MichiTestFixtureSession.allowStagingFolder("Music/ME13T48")
         val uri = requireNotNull(context.contentResolver.insert(
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values))
         created = uri
-        fixtureLedger.edit().putStringSet("me13_t48_uris", setOf(uri.toString())).commit()
+        org.michimusic.mobile.MichiTestFixtureCleanup.register(context, "me13_t48_uris", uri)
         context.contentResolver.openFileDescriptor(uri, "rwt")!!.use { pfd ->
             ParcelFileDescriptor.AutoCloseOutputStream(pfd).use {
                 it.write(originalBytes); it.flush(); it.fd.sync()
@@ -119,11 +115,7 @@ class MetadataEditorLibraryReopenInstrumentedTest {
     @After fun tearDown() {
         runBlocking {
             trackDao.getTrackBySource(sourceId, trackId)?.let { trackDao.delete(it) }
-            created?.let { runCatching { context.contentResolver.delete(it, null, null) } }
-            runCatching {
-                context.getSharedPreferences("michi_test_fixture_ledger", android.content.Context.MODE_PRIVATE)
-                    .edit().remove("me13_t48_uris").commit()
-            }
+            org.michimusic.mobile.MichiTestFixtureCleanup.cleanup(context, "me13_t48_uris", "Music/ME13T48", created)
             org.michimusic.data.repository.MichiTestFixtureSession.revokeStagingFolder("Music/ME13T48")
             journalRoot.deleteRecursively()
         }

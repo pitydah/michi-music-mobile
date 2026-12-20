@@ -661,12 +661,17 @@ fun MichiNavHost(
                                 dockVisible = chrome.showDock,
                                 onOpen = {
                                     val liveEntry = navController.currentBackStackEntry
-                                    if (ui9MayOpenNowPlaying(
+                                    if (chromeLease.current() && ui9MayOpenNowPlaying(
                                             originEntry, liveEntry, liveEntry?.destination?.route,
                                             sessionManager.currentTransportPresentation().hasActiveTrack,
                                         )
                                     ) {
-                                        chromeLease.navigate("nowplaying", singleTop = true)
+                                        // Navigate directly after verifying live entry identity and
+                                        // Activity RESUMED (via MichiMiniPlayerChrome.mayInteract) so a
+                                        // stale NavBackStackEntry lifecycle cannot swallow a valid tap.
+                                        navController.navigate("nowplaying") {
+                                            launchSingleTop = true
+                                        }
                                     }
                                 },
                                 onVisualNotice = { event ->

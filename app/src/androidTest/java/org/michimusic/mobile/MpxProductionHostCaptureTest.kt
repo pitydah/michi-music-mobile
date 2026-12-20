@@ -144,18 +144,13 @@ class MpxProductionHostCaptureTest {
             put(MediaStore.Audio.Media.IS_MUSIC, 1)
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
-        val fixtureLedger = context.getSharedPreferences("michi_test_fixture_ledger", Context.MODE_PRIVATE)
-        val staleUris = fixtureLedger.getStringSet("mpx_host_uris", emptySet()).orEmpty()
-        staleUris.forEach { raw ->
-            runCatching { context.contentResolver.delete(android.net.Uri.parse(raw), null, null) }
-        }
-        fixtureLedger.edit().remove("mpx_host_uris").commit()
+        MichiTestFixtureCleanup.cleanup(context, "mpx_host_uris", "Music/MPXHost")
         org.michimusic.data.repository.MichiTestFixtureSession.allowStagingFolder("Music/MPXHost")
         val uri = requireNotNull(context.contentResolver.insert(
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values,
         ))
         created = uri
-        fixtureLedger.edit().putStringSet("mpx_host_uris", setOf(uri.toString())).commit()
+        MichiTestFixtureCleanup.register(context, "mpx_host_uris", uri)
         context.contentResolver.openFileDescriptor(uri, "rwt")!!.use { pfd ->
             ParcelFileDescriptor.AutoCloseOutputStream(pfd).use {
                 it.write(tagged); it.flush(); it.fd.sync()
@@ -197,11 +192,7 @@ class MpxProductionHostCaptureTest {
                 trackDao.getTrackBySource(sourceId, trackId)?.let { trackDao.delete(it) }
             }
         }
-        created?.let { runCatching { context.contentResolver.delete(it, null, null) } }
-        runCatching {
-            context.getSharedPreferences("michi_test_fixture_ledger", Context.MODE_PRIVATE)
-                .edit().remove("mpx_host_uris").commit()
-        }
+        MichiTestFixtureCleanup.cleanup(context, "mpx_host_uris", "Music/MPXHost", created)
         org.michimusic.data.repository.MichiTestFixtureSession.revokeStagingFolder("Music/MPXHost")
         runCatching {
             context.stopService(android.content.Intent(

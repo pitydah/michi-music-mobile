@@ -37,7 +37,12 @@ internal class SettingsReplayGainGateway(context: Context) {
     }
 
     private val prefs = context.applicationContext.getSharedPreferences("michi_settings", Context.MODE_PRIVATE)
-    private val keys = setOf("replaygain_mode", "replaygain_preamp_with", "replaygain_preamp_without")
+    private val keys = setOf(
+        "replaygain_mode",
+        "replaygain_last_enabled_mode",
+        "replaygain_preamp_with",
+        "replaygain_preamp_without",
+    )
 
     // Serialize the save and its PCM revision receipt together, including saves from Settings.
     private val saveMutex = Mutex()
@@ -51,7 +56,12 @@ internal class SettingsReplayGainGateway(context: Context) {
         override suspend fun persist(edit: SettingsReplayGainEdit): Boolean = withContext(Dispatchers.IO) {
             val editor = prefs.edit()
             when (edit) {
-                is SettingsReplayGainEdit.Mode -> editor.putString("replaygain_mode", edit.value.name)
+                is SettingsReplayGainEdit.Mode -> {
+                    editor.putString("replaygain_mode", edit.value.name)
+                    if (edit.value != ReplayGainMode.OFF) {
+                        editor.putString("replaygain_last_enabled_mode", edit.value.name)
+                    }
+                }
                 is SettingsReplayGainEdit.WithTags -> editor.putFloat("replaygain_preamp_with", edit.value)
                 is SettingsReplayGainEdit.WithoutTags -> editor.putFloat("replaygain_preamp_without", edit.value)
             }
@@ -94,11 +104,18 @@ internal class SettingsReplayGainGateway(context: Context) {
         awaitClose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }.conflate().map { readSnapshot() }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
-    private fun readSnapshot() = SettingsReplayGainSnapshot(
-        mode = settingsReplayGainMode(prefs.all["replaygain_mode"]),
-        withTagsDb = prefs.getFloat("replaygain_preamp_with", 0f),
-        withoutTagsDb = prefs.getFloat("replaygain_preamp_without", 0f),
-    )
+    private fun readSnapshot(): SettingsReplayGainSnapshot {
+        val mode = settingsReplayGainMode(prefs.all["replaygain_mode"])
+        val storedLast = settingsReplayGainMode(prefs.all["replaygain_last_enabled_mode"])
+            .takeIf { it != ReplayGainMode.OFF }
+        val lastEnabled = if (mode != ReplayGainMode.OFF) mode else (storedLast ?: ReplayGainMode.TRACK)
+        return SettingsReplayGainSnapshot(
+            mode = mode,
+            withTagsDb = prefs.getFloat("replaygain_preamp_with", 0f),
+            withoutTagsDb = prefs.getFloat("replaygain_preamp_without", 0f),
+            lastEnabledMode = lastEnabled,
+        )
+    }
 
     /** One bounded critical save. If the view is dismissed mid-commit, finish
      * the atomic update rather than leaving a preference ahead of the processor.

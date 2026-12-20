@@ -126,9 +126,9 @@ internal fun SignalTruthAudioModeControls() {
             val modes = listOf(AudioProcessingMode.AUTO, AudioProcessingMode.TRANSPARENT,
                 AudioProcessingMode.DSP)
             @Composable fun Choice(mode: AudioProcessingMode, modifier: Modifier) {
-                OutlinedButton(
-                    enabled = enabled, modifier = modifier.heightIn(min = 48.dp)
-                        .semantics { selected = current == mode },
+                val isSelected = current == mode
+                androidx.compose.material3.Surface(
+                    enabled = enabled,
                     onClick = {
                         modeTicket = null
                         proof = null
@@ -141,12 +141,41 @@ internal fun SignalTruthAudioModeControls() {
                             captured.isLocalPhoneOwner && liveContext() == captured && deviceId != null)
                             proof = Triple(ticket, captured, deviceId)
                     },
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+                    color = when {
+                        !enabled -> androidx.compose.ui.graphics.Color(0x1825323E)
+                        isSelected -> androidx.compose.ui.graphics.Color(0x2B64D5E3)
+                        else -> androidx.compose.ui.graphics.Color(0x241C2833)
+                    },
+                    border = androidx.compose.foundation.BorderStroke(
+                        width = if (isSelected) 1.25.dp else 1.dp,
+                        color = when {
+                            !enabled -> androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f)
+                            isSelected -> androidx.compose.ui.graphics.Color(0xCC77D9E6)
+                            else -> androidx.compose.ui.graphics.Color(0x368196A6)
+                        },
+                    ),
+                    modifier = modifier.heightIn(min = 48.dp)
+                        .semantics { selected = isSelected },
                 ) {
-                    Text((if (current == mode) "✓ " else "") + when (mode) {
-                        AudioProcessingMode.AUTO -> "Auto"
-                        AudioProcessingMode.TRANSPARENT -> "Sin efectos"
-                        AudioProcessingMode.DSP -> "DSP"
-                    })
+                    androidx.compose.foundation.layout.Box(
+                        contentAlignment = androidx.compose.ui.Alignment.Center,
+                    ) {
+                        Text(
+                            text = (if (isSelected) "✓ " else "") + when (mode) {
+                                AudioProcessingMode.AUTO -> "Auto"
+                                AudioProcessingMode.TRANSPARENT -> "Sin efectos"
+                                AudioProcessingMode.DSP -> "DSP"
+                            },
+                            color = when {
+                                !enabled -> androidx.compose.ui.graphics.Color(0xFF7D8E9E)
+                                isSelected -> androidx.compose.ui.graphics.Color(0xFFEAFDFF)
+                                else -> androidx.compose.ui.graphics.Color(0xFFC9D7E3)
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
             if (stacked) {

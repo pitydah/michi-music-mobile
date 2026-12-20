@@ -30,6 +30,18 @@ object MichiTestFixtureSession {
         ?.trim('/')
         ?.lowercase(Locale.ROOT)
         ?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Strict ownership guard before deleting any ledger-recorded MediaStore URI.
+     * Returns true ONLY when the queried `RELATIVE_PATH` sits inside the exact
+     * dedicated staging folder registered for that test.
+     */
+    fun matchesStagingFolder(relativePath: String?, expectedFolder: String): Boolean {
+        val normalizedExpected = normalizeFolder(expectedFolder) ?: return false
+        if (normalizedExpected !in TEST_FIXTURE_STAGING_FOLDERS) return false
+        val normalizedPath = normalizeFolder(relativePath) ?: return false
+        return normalizedPath == normalizedExpected || normalizedPath.startsWith("$normalizedExpected/")
+    }
 }
 
 /**

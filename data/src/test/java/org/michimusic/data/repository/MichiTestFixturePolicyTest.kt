@@ -95,4 +95,35 @@ class MichiTestFixturePolicyTest {
         assertTrue(canonicalTrackAliasKey(primary) != canonicalTrackAliasKey(sameTitleDifferentUri))
         assertTrue(canonicalTrackAliasKey(primary) != canonicalTrackAliasKey(sameTitleDifferentOwner))
     }
+
+    @Test
+    fun deduplicateCatalogAliasesPreservesDistinctVirtualCueSegmentsOnSameFile() {
+        val cue1 = Track(
+            id = "cue-v1-0123456789abcdef0123456789abcdef-1",
+            title = "Movement I",
+            artist = "Artist",
+            source = TrackSource.LOCAL,
+            sourceId = "",
+            filepath = "content://media/external/audio/media/77",
+        )
+        val cue2 = cue1.copy(
+            id = "cue-v1-fedcba9876543210fedcba9876543210-2",
+            title = "Movement II",
+        )
+        val cue1Alias = cue1.copy()
+
+        val deduped = deduplicateCatalogAliases(listOf(cue1, cue2, cue1Alias))
+        assertEquals(2, deduped.size)
+        assertEquals(listOf(cue1.id, cue2.id), deduped.map { it.id })
+    }
+
+    @Test
+    fun matchesStagingFolderRefusesReusedUserUriAndUnlistedFolders() {
+        assertTrue(MichiTestFixtureSession.matchesStagingFolder("Music/MPXHost", "Music/MPXHost"))
+        assertTrue(MichiTestFixtureSession.matchesStagingFolder("Music/MPXHost/sub/", "Music/MPXHost"))
+        assertFalse(MichiTestFixtureSession.matchesStagingFolder("Music/Propaganda", "Music/MPXHost"))
+        assertFalse(MichiTestFixtureSession.matchesStagingFolder("Music/MyMPXHost", "Music/MPXHost"))
+        assertFalse(MichiTestFixtureSession.matchesStagingFolder(null, "Music/MPXHost"))
+        assertFalse(MichiTestFixtureSession.matchesStagingFolder("Music/UserFolder", "Music/UserFolder"))
+    }
 }

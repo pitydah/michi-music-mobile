@@ -74,8 +74,8 @@ internal fun SignalTruthSpecPair(
 ) {
     val highContrast = LocalVisualPreferences.current.highContrast
     val fontScale = LocalDensity.current.fontScale
-    val labelColor = if (highContrast) PureWhite.copy(alpha = 0.85f) else Color(0xFFB7C3D0)
-    val valueColor = if (highContrast) PureWhite else Color(0xFFE7EEF6)
+    val labelColor = if (highContrast) PureWhite.copy(alpha = 0.85f) else Color(0xFF93A6B8)
+    val valueColor = if (highContrast) PureWhite else Color(0xFFECF3FA)
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -93,7 +93,7 @@ internal fun SignalTruthSpecPair(
                 Text(
                     text = label,
                     color = labelColor,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     lineHeight = 17.sp,
                     fontWeight = FontWeight.Normal,
                     modifier = Modifier.weight(0.36f),
@@ -101,9 +101,9 @@ internal fun SignalTruthSpecPair(
                 Text(
                     text = value,
                     color = valueColor,
-                    fontSize = 13.sp,
+                    fontSize = 13.5.sp,
                     lineHeight = 18.sp,
-                    fontWeight = FontWeight.Normal,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(0.64f),
                 )
             }

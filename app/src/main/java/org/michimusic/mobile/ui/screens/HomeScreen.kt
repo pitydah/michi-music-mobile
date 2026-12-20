@@ -224,32 +224,35 @@ fun HomeScreen(
     val presentation = resolvePlaybackPresentation(sessionState, playerState)
     val currentTrack = presentation.currentTrack
     val isPlaying = presentation.isPlaying
-    // The hero already represents the active song. Avoid repeating it below.
-    val visibleRecent = remember(recentTracks, currentTrack?.id) {
-        recentTracks.filterNot { it.id == currentTrack?.id }.distinctBy { track ->
-            "${track.source.name}|${track.sourceId}|${track.id}|${track.filepath}"
-        }.take(8)
-    }
-    val visibleLibraryFallback = remember(allTracks, currentTrack?.id) {
-        allTracks.asSequence()
-            .filter { it.id.isNotBlank() && it.id != currentTrack?.id }
+    val currentIdentityKey = currentTrack?.let(::homeTrackIdentityKey)
+    val eligibleQueue = remember(allTracks) { eligibleHomePlaybackSnapshot(allTracks) }
+    // The hero already represents the active song. Avoid repeating it below using
+    // full canonical identity (never bare ID across different sources/owners/URIs).
+    val visibleRecent = remember(recentTracks, currentIdentityKey) {
+        recentTracks.asSequence()
+            .filter { it.id.isNotBlank() }
             .filter { it.source != org.michimusic.core.models.TrackSource.LOCAL || it.filepath.isNotBlank() }
-            .distinctBy { track ->
-                val identity = track.filepath.trim().ifEmpty { track.id }
-                "${track.source.name}|${track.sourceId}|$identity"
-            }
+            .filterNot { currentIdentityKey != null && homeTrackIdentityKey(it) == currentIdentityKey }
+            .distinctBy(::homeTrackIdentityKey)
+            .take(8)
+            .toList()
+    }
+    val visibleLibraryFallback = remember(eligibleQueue, currentIdentityKey) {
+        eligibleQueue.asSequence()
+            .filterNot { currentIdentityKey != null && homeTrackIdentityKey(it) == currentIdentityKey }
             .take(8)
             .toList()
     }
     // No recommendation engine is wired to this screen yet. Present honest library picks,
     // never replay the active or recently-played tracks as fake suggestions.
-    val libraryPicks = remember(allTracks, recentTracks, currentTrack?.id) {
-        val excluded = recentTracks.mapTo(mutableSetOf()) { it.id }
-        currentTrack?.id?.let(excluded::add)
+    val libraryPicks = remember(eligibleQueue, recentTracks, currentIdentityKey) {
+        val excludedKeys = recentTracks.mapTo(mutableSetOf(), ::homeTrackIdentityKey)
+        currentIdentityKey?.let(excludedKeys::add)
+        val eligiblePool = eligibleQueue.filterNot { homeTrackIdentityKey(it) in excludedKeys }
         val ids = variedHomeLibraryPickIds(
-            allTracks.map { HomeEditorialCandidate(it.id, it.artist, it.album) }, excluded,
+            eligiblePool.map { HomeEditorialCandidate(it.id, it.artist, it.album) }, emptySet(),
         )
-        val indexed = allTracks.associateBy { it.id }
+        val indexed = eligiblePool.associateBy { it.id }
         ids.mapNotNull { indexed[it] }
     }
     val homeHeroItems = remember(allTracks, albums, playlists, recentTracks, currentTrack?.id) {
@@ -498,10 +501,10 @@ fun HomeScreen(
                             currentTrack = currentTrack,
                             isPlaying = isPlaying,
                             onTrackClick = { track ->
-                                val index = resolveHomeTrackQueueIndex(allTracks, track)
-                                // A stale or ambiguous suggestion must never play an unrelated track.
+                                val index = resolveHomeTrackQueueIndex(eligibleQueue, track)
+                                // A stale, relocated or ambiguous suggestion must never play an unrelated track.
                                 if (index >= 0) {
-                                    sessionManager.playQueue(allTracks, index)
+                                    sessionManager.playQueue(eligibleQueue, index)
                                 } else {
                                     scope.launch { snackbarHostState.showSnackbar("Esta canción ya no está disponible en la biblioteca") }
                                 }
@@ -516,10 +519,10 @@ fun HomeScreen(
                             currentTrack = currentTrack,
                             isPlaying = isPlaying,
                             onTrackClick = { track ->
-                                val index = resolveHomeTrackQueueIndex(allTracks, track)
-                                // A stale or ambiguous suggestion must never play an unrelated track.
+                                val index = resolveHomeTrackQueueIndex(eligibleQueue, track)
+                                // A stale, relocated or ambiguous suggestion must never play an unrelated track.
                                 if (index >= 0) {
-                                    sessionManager.playQueue(allTracks, index)
+                                    sessionManager.playQueue(eligibleQueue, index)
                                 } else {
                                     scope.launch { snackbarHostState.showSnackbar("Esta canción ya no está disponible en la biblioteca") }
                                 }
@@ -1063,26 +1066,37 @@ private fun ActionButtonsSection(
     }
 }
 
+/** Canonical Home identity separating source, owner, track/CUE ID, and URI. */
+internal fun homeTrackIdentityKey(track: Track): String =
+    "${track.source.name}|${track.sourceId}|${track.id}|${track.filepath.trim()}"
+
 /**
- * Resolves the exact queue index for a clicked Home track card.
- * Prefers exact (id, source, sourceId, filepath) identity; falls back to
- * (id, source, sourceId) only when unique. Never guesses on collision or absence.
+ * Single eligible queue snapshot shared by Home suggestions and `playQueue`.
+ * Excludes blank IDs, LOCAL rows without a reproducible filepath, and exact
+ * canonical duplicate aliases while preserving remote tracks and virtual CUE IDs.
+ */
+internal fun eligibleHomePlaybackSnapshot(tracks: List<Track>): List<Track> {
+    if (tracks.isEmpty()) return emptyList()
+    val seen = HashSet<String>(tracks.size)
+    return tracks.filter { track ->
+        track.id.isNotBlank() &&
+            (track.source != org.michimusic.core.models.TrackSource.LOCAL || track.filepath.isNotBlank()) &&
+            seen.add(homeTrackIdentityKey(track))
+    }
+}
+
+/**
+ * Resolves the exact queue index for a clicked Home track card inside the same
+ * snapshot handed to `playQueue`. Requires exact (id, source, sourceId, filepath)
+ * identity; never guesses across substituted URIs or ambiguous collisions.
  */
 internal fun resolveHomeTrackQueueIndex(snapshot: List<Track>, clicked: Track): Int {
     if (clicked.id.isBlank()) return -1
-    val exact = snapshot.indexOfFirst { candidate ->
-        candidate.id == clicked.id &&
-            candidate.source == clicked.source &&
-            candidate.sourceId == clicked.sourceId &&
-            candidate.filepath == clicked.filepath
+    val targetKey = homeTrackIdentityKey(clicked)
+    val matches = snapshot.withIndex().filter { (_, candidate) ->
+        homeTrackIdentityKey(candidate) == targetKey
     }
-    if (exact >= 0) return exact
-    val sameOwnerId = snapshot.withIndex().filter { (_, candidate) ->
-        candidate.id == clicked.id &&
-            candidate.source == clicked.source &&
-            candidate.sourceId == clicked.sourceId
-    }
-    return if (sameOwnerId.size == 1) sameOwnerId[0].index else -1
+    return if (matches.size == 1) matches[0].index else -1
 }
 
 @Composable
@@ -1114,9 +1128,10 @@ private fun RecentlyPlayedSection(
         ) {
             items(
                 items = tracks,
-                key = { track -> "${track.source.name}|${track.sourceId}|${track.id}|${track.filepath}" },
+                key = ::homeTrackIdentityKey,
             ) { track ->
-                val isCurrent = currentTrack?.id == track.id
+                val isCurrent = currentTrack != null &&
+                    homeTrackIdentityKey(track) == homeTrackIdentityKey(currentTrack)
                 RecentTrackCard(
                     track = track,
                     isCurrent = isCurrent,

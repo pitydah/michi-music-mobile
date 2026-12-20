@@ -12,6 +12,7 @@ internal data class SettingsReplayGainSnapshot(
     val mode: ReplayGainMode,
     val withTagsDb: Float,
     val withoutTagsDb: Float,
+    val lastEnabledMode: ReplayGainMode = if (mode != ReplayGainMode.OFF) mode else ReplayGainMode.TRACK,
 )
 
 internal sealed interface SettingsReplayGainEdit {
@@ -21,7 +22,10 @@ internal sealed interface SettingsReplayGainEdit {
 }
 
 internal fun SettingsReplayGainEdit.applyTo(before: SettingsReplayGainSnapshot): SettingsReplayGainSnapshot = when (this) {
-    is SettingsReplayGainEdit.Mode -> before.copy(mode = value)
+    is SettingsReplayGainEdit.Mode -> before.copy(
+        mode = value,
+        lastEnabledMode = if (value != ReplayGainMode.OFF) value else before.lastEnabledMode,
+    )
     is SettingsReplayGainEdit.WithTags -> before.copy(withTagsDb = value)
     is SettingsReplayGainEdit.WithoutTags -> before.copy(withoutTagsDb = value)
 }

@@ -37,13 +37,35 @@ internal class UI9RowGesturePolicy(initialIdentity: Any, initialEnabled: Boolean
                                    private val requireMeasuredHitbox: Boolean = false) {
     private var hitbox: UI9Hitbox? = null
 
-    /** Geometry changes revoke the physical lease, even if the target returns to its old bounds. */
+    /** Geometry changes revoke the physical lease, tolerating <=0.5px subpixel rounding only. */
     fun updateHitbox(next: UI9Hitbox?): Boolean {
         val measured = next?.takeIf { it.valid }
-        if (hitbox == measured) return false
+        val prev = hitbox
+        if (prev == measured) return false
+        if (prev != null && measured != null &&
+            kotlin.math.abs(prev.x - measured.x) <= 0.5f &&
+            kotlin.math.abs(prev.y - measured.y) <= 0.5f &&
+            prev.width == measured.width &&
+            prev.height == measured.height &&
+            ((prev.window == null && measured.window == null) ||
+                (prev.window != null && measured.window != null &&
+                    sameSubpixel(prev.window.topRight, measured.window.topRight) &&
+                    sameSubpixel(prev.window.bottomLeft, measured.window.bottomLeft) &&
+                    sameSubpixel(prev.window.bottomRight, measured.window.bottomRight) &&
+                    kotlin.math.abs(prev.window.left - measured.window.left) <= 0.5f &&
+                    kotlin.math.abs(prev.window.top - measured.window.top) <= 0.5f &&
+                    kotlin.math.abs(prev.window.right - measured.window.right) <= 0.5f &&
+                    kotlin.math.abs(prev.window.bottom - measured.window.bottom) <= 0.5f))
+        ) {
+            hitbox = measured
+            return false
+        }
         hitbox = measured
         return invalidate()
     }
+
+    private fun sameSubpixel(a: UI9WindowPoint, b: UI9WindowPoint): Boolean =
+        kotlin.math.abs(a.x - b.x) <= 0.5f && kotlin.math.abs(a.y - b.y) <= 0.5f
     private var identity = initialIdentity
     private var enabled = initialEnabled
     private var active = false
