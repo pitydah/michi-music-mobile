@@ -72,6 +72,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
+import org.michimusic.mobile.playback.formatSignalDisplayUnits
+import org.michimusic.mobile.playback.formatSignalRateKhz
 import org.michimusic.mobile.ui.components.SignalTruthSpecCard
 import org.michimusic.mobile.ui.components.SignalTruthSpecPair
 import org.michimusic.mobile.ui.theme.LocalVisualPreferences
@@ -488,7 +490,7 @@ fun Wave2SignalTruthBackendSection(
                 }
             }
             usbSnapshot.transport?.let { receipt ->
-                Text("${receipt.sampleRateHz} Hz · ${receipt.channels} ch · ${receipt.validBits}/${receipt.wireBits} bits · ${receipt.cadence}",
+                Text(formatSignalDisplayUnits("${formatSignalRateKhz(receipt.sampleRateHz)} · ${receipt.channels} ch · ${receipt.validBits}/${receipt.wireBits} bits · ${receipt.cadence}"),
                     color = OnSurfaceVariant, style = MichiTypography.microLabel)
                 Text("Frames host: ${receipt.acceptedFrames} admitidos / ${receipt.submittedFrames} enviados / ${receipt.completedFrames} completados · ${receipt.pendingOutUrbs} URBs pendientes",
                     color = OnSurfaceVariant, style = MichiTypography.microLabel)
@@ -599,9 +601,9 @@ fun Wave2SignalTruthBackendSection(
                     title = { Text(if (offer.production) "Preparar USB Exclusive · experimental" else "Preparar USB Exclusive · laboratorio") },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("${offer.sampleRateHz} Hz · ${offer.channels} ch · ${offer.validBits}/${offer.wireBits} bits. " +
+                            Text(formatSignalDisplayUnits("${formatSignalRateKhz(offer.sampleRateHz)} · ${offer.channels} ch · ${offer.validBits}/${offer.wireBits} bits. " +
                                 "Se detendrá el audio y se permitirá conservar o reducir la ganancia maestra hasta el límite del registro UAC de ${offer.ceilingDb} dB. " +
-                                "No solicita ganancia superior a la leída, no inicia Play ni certifica la salida física.")
+                                "No solicita ganancia superior a la leída, no inicia Play ni certifica la salida física."))
                             if (offer.production) Text("DAC seleccionado: ${offer.deviceLabel}. El límite inicial es del registro UAC, no de SPL; verifica el control físico y la conexión antes de un Play separado. " +
                                 "Play autoriza el orden local actual, incluida repetición o shuffle ya seleccionados: al fin confirmado de una pista puede renegociarse el DAC, con una pausa de transición. Pause, Seek, cambio de orden/ruta o error cancelan esa continuidad; no se habilita con ISO IN.")
                             if (offer.offlineCharacterization) Text("Caracterización firmada de banco sin escucha; " +
@@ -663,14 +665,16 @@ fun Wave2SignalTruthBackendSection(
                     modifier = Modifier.testTag("wave2_wireless_diagnostics"))
             }
             if (ownerCurrent) {
-                HorizontalDivider(color = Color.White.copy(alpha = 0.09f), modifier = Modifier.padding(top = 4.dp))
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), modifier = Modifier.padding(top = 4.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clickable(role = Role.Button) { surveyRevision++ }
-                        .testTag("wave2_usb_probe_refresh"),
+                        .testTag("wave2_usb_probe_refresh")
+                        .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
                         text = "Actualizar inventario",
@@ -678,21 +682,35 @@ fun Wave2SignalTruthBackendSection(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
+                    Text(
+                        text = "›",
+                        color = accent.copy(alpha = 0.72f),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
                 }
-                HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
+                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clickable(role = Role.Button) { exclusiveProbeRevision++ }
-                        .testTag("wave2_uac2_authorized_diagnostic"),
+                        .testTag("wave2_uac2_authorized_diagnostic")
+                        .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
                         text = "Inspeccionar perfiles UAC1/UAC2",
                         color = accent,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "›",
+                        color = accent.copy(alpha = 0.72f),
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Medium,
                     )
                 }
                 if (exclusiveProbeRevision > 0) {
@@ -712,8 +730,8 @@ fun Wave2SignalTruthBackendSection(
                             color = noteColor, fontSize = 12.sp)
                         item.exclusiveProfiles.take(8).forEach { profile ->
                             val rateLabel = if (profile.rateRequiresReadback && profile.discreteRates.isEmpty() && profile.continuousRates == null)
-                                "frecuencia por negociar" else (profile.discreteRates.take(8).joinToString("/") { "$it Hz" } +
-                                (profile.continuousRates?.let { " ${it.first}–${it.last} Hz" } ?: "")).trim()
+                                "frecuencia por negociar" else (profile.discreteRates.take(8).joinToString("/") { formatSignalRateKhz(it) } +
+                                (profile.continuousRates?.let { " ${formatSignalRateKhz(it.first)}–${formatSignalRateKhz(it.last)}" } ?: "")).trim()
                             Text("${profile.protocol} · ${profile.channels} ch · ${profile.validBits} bits/${profile.subslotBytes * 8} · " +
                                 "${profile.cadence} · $rateLabel · volumen/mute maestro " +
                                 "${if (profile.masterVolumeWritable) "sí" else "no"}/${if (profile.masterMuteWritable) "sí" else "no"}" +
@@ -776,7 +794,7 @@ fun Wave2SignalTruthBackendSection(
                 val cap = capabilities
                 val sw = softwarePcm?.takeIf { manager?.getAudioRouteObserver()?.isCurrentRouteObservation(routeStatus, it.trackGeneration) == true }
                 if (sw != null) {
-                    Text("AudioTrack configurado: ${sw.rate} Hz · encoding ${sw.encoding} · ${sw.channels} canales",
+                    Text(formatSignalDisplayUnits("AudioTrack configurado: ${formatSignalRateKhz(sw.rate)} · encoding ${sw.encoding} · ${sw.channels} canales"),
                         color = OnSurfaceVariant, style = MichiTypography.microLabel)
                     Text("Buffer: ${sw.bufferFrames}/${sw.capacityFrames} frames · underruns acumulados de esta instancia: ${sw.underruns}",
                         color = OnSurfaceVariant, style = MichiTypography.microLabel)
@@ -796,10 +814,12 @@ fun Wave2SignalTruthBackendSection(
                         else -> "encoding Android $value"
                     }
                     fun mixerLabel(p: Wave2PlatformRouteCapabilities.MixerProfile) =
-                        "${p.rateHz} Hz · ${encLabel(p.encoding)} · máscara 0x${p.channelMask.toString(16)}" +
+                        formatSignalDisplayUnits("${formatSignalRateKhz(p.rateHz)} · ${encLabel(p.encoding)} · máscara 0x${p.channelMask.toString(16)}" +
                         (if (p.indexMask != 0) " · índice 0x${p.indexMask.toString(16)}" else "") +
-                        " · " + when (p.behavior) { android.media.AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT -> "DEFAULT"; android.media.AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT -> "BIT_PERFECT anunciado"; else -> "comportamiento ${p.behavior}" }
-                    Text("Frecuencias anunciadas: ${listed(cap.sampleRates, " Hz")}", color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                        " · " + when (p.behavior) { android.media.AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT -> "DEFAULT"; android.media.AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT -> "BIT_PERFECT anunciado"; else -> "comportamiento ${p.behavior}" })
+                    val listedRates = if (cap.sampleRates.isEmpty()) "No especificado"
+                        else cap.sampleRates.take(12).joinToString(" / ") { formatSignalRateKhz(it) } + if (cap.sampleRates.size > 12) " …" else ""
+                    Text(formatSignalDisplayUnits("Frecuencias anunciadas: $listedRates"), color = OnSurfaceVariant, style = MichiTypography.microLabel)
                     Text("Canales anunciados: ${listed(cap.channelCounts)}", color = OnSurfaceVariant, style = MichiTypography.microLabel)
                     Text("Encodings anunciados: " + (if (cap.encodings.isEmpty()) "No especificado" else
                         cap.encodings.take(12).joinToString(" / ",transform=::encLabel) + (if (cap.encodings.size>12) " …" else "")),
@@ -810,7 +830,9 @@ fun Wave2SignalTruthBackendSection(
                             cap.deviceProfiles.take(8).forEach { p ->
                                 fun masks(values: List<Int>) = if (values.isEmpty()) "No especificado"
                                     else values.take(8).joinToString(" / ") { "0x${it.toUInt().toString(16)}" } + if (values.size > 8) " …" else ""
-                                Text("${encLabel(p.encoding)} · ${listed(p.rates, " Hz")} · máscaras ${masks(p.masks)} · índices ${masks(p.indexMasks)} · encapsulación ${p.encapsulation}",
+                                val profileRates = if (p.rates.isEmpty()) "No especificado"
+                                    else p.rates.take(12).joinToString(" / ") { formatSignalRateKhz(it) } + if (p.rates.size > 12) " …" else ""
+                                Text(formatSignalDisplayUnits("${encLabel(p.encoding)} · $profileRates · máscaras ${masks(p.masks)} · índices ${masks(p.indexMasks)} · encapsulación ${p.encapsulation}"),
                                     color = OnSurfaceVariant, style = MichiTypography.microLabel)
                             }
                             if (cap.deviceProfiles.size > 8) Text("Se muestran los primeros 8 perfiles Android.", color = OnSurfaceVariant, style = MichiTypography.microLabel)
@@ -837,7 +859,7 @@ fun Wave2SignalTruthBackendSection(
                         android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED,android.media.AudioFormat.ENCODING_PCM_32BIT,
                         android.media.AudioFormat.ENCODING_PCM_FLOAT)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { matrixRate = rates[(rates.indexOf(matrixRate)+1)%rates.size] }) { Text("$matrixRate Hz") }
+                        TextButton(onClick = { matrixRate = rates[(rates.indexOf(matrixRate)+1)%rates.size] }) { Text(formatSignalDisplayUnits(formatSignalRateKhz(matrixRate))) }
                         TextButton(onClick = { matrixEncoding = encodings[(encodings.indexOf(matrixEncoding)+1)%encodings.size] }) { Text(encLabel(matrixEncoding)) }
                         TextButton(onClick = { matrixMono = !matrixMono }) { Text(if (matrixMono) "Mono" else "Estéreo") }
                     }

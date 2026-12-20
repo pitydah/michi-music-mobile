@@ -179,3 +179,16 @@ No se declara `100%`, `RELEASE_GO` ni aceptación visual del propietario; este l
   - `Tramo C`: `TramoCIntegrationVerificationTest` + autoridad **5/5** API 31; flags deterministas CMake (`-ffile-prefix-map`, `-fdebug-prefix-map`, `-Wl,--build-id=none`).
   - Suite amplia multimódulo (`0013.log`): **2086 suites / 16516 tests / 0 fail / 0 err / 28 skip opt-in**.
 - **Bloqueos físicos/externos genuinos vigentes:** `arm-none-eabi-gcc`/`pico-sdk` (`USB12`), Xiaomi `26dfb91d` (`LIB-GHOST-01`, TalkBack/60 FPS/16 KiB físicos), DAC USB físico, receptor Stream real (`RTP05`/`RTP06`), videos `244154/244155`, `kotlinc` legado AIFF, provisión Tier2, revisión humana QA05 (278 coordenadas `unreviewed`), política QA06 v2 independiente, keystore/firma release y aceptación visual del propietario (`ST_VISUAL_OWNER_ACCEPTANCE_PENDING`).
+
+## Actualización MW-T13 R1.4 (Signal Truth Signature, `R13-01`..`R13-06`, toolchains `USB12`/`kotlinc` — 2026-12-20)
+
+- **Cerrado en software/AVD/toolchains en `master`:**
+  - Signal Truth Signature + `R13-04`: `SignalTruthDisplayFormatting.kt` (`kb/\u2060s`, `\u00A0`, `kHz`), gradiente diagonal Aero glass, discos semánticos (`32dp`/`36dp` exactos) con halo activo selectivo, Neon Flow 3 capas causal (`5,098` px delta activo vs `0` px estático), tarjetas Aero con puntos de estado en `Ajustes de audio`, ficha Hi-Fi `Detalles técnicos` (`8 kHz hasta entrada de AudioTrack`). **48/48 PNGs** PASS (`SignalTruthR26VisualMatrixTest` 16/16).
+  - `R13-01`: `MichiTestFixtureCleanup.kt` con copia defensiva `HashSet`, `readLedger` y readback verificado en `register`/`cleanup` (+3 callers verificados).
+  - `R13-02`: `eligibleHomeCollectionAgainstCatalog` en `HomeScreen.kt` (Favoritos/Recientes/Top intersectados contra catálogo vivo por identidad canónica) + `HomeLibraryGhostTrackIsolationTest` + `HomeScreenTest`.
+  - `R13-03`: `MiniPlayerHostNowPlayingIntegrationTest.kt` con tokens de ocurrencia no nulos/distintos y `now_playing_seeker` incondicional > 2 s (**OK 1/1, 30.111 s**).
+  - `R13-05`: `Wave2NativeLosslessAndroidTest` (**5/5**, `Wave2PrecisionAudioSink` operacional real en `alac`/`flac32` post-rampa 20 ms) y `TramoCIntegrationVerificationTest` (**6/6**, `FMT10` gapless 2 pistas + Media3, USB/BT/RTP positivos, `R13-01`).
+  - **Toolchains resueltos (ya NO bloqueos de entorno):** `kotlinc 2.1.21` ejecutó `scripts/mega-wave-aiff-jvm/run.sh` (**57/57 + 8/8 + 149 PASS**); `arm-none-eabi-gcc 13.3.1` + `pico-sdk 2.0.0` + `tinyusb` compilaron `wave2_source_commit_firmware.{elf,uf2,bin}` tras corregir 3 bugs reales de TinyUSB (`run_host.sh` **4194/1185/32 PASS**).
+  - Suite JVM 7 tareas distintas: **1,896 suites / 14,964 tests / 0 fail / 0 err / 26 skip opt-in**.
+  - Registro individualizado de 64 IDs bloqueados en `build/verification/mega-wave-t13/r14_64_blocked_ids_reconciliation.md` y `r14_ledger.json`.
+- **Bloqueos físicos/externos genuinos vigentes (64 IDs):** hardware Xiaomi `26dfb91d` (`LIB-GHOST-01`, TalkBack/60 FPS/16 KiB físicos), DAC USB físico, placa RP2040/AD5545 + revisión de pines + VID/PID USB-IF (`USB12`), receptor Stream real 2 nodos (`RTP05`/`RTP06`), videos `244154/244155`, provisión MW2V Tier2, revisión legal humana QA05 (278 coordenadas `unreviewed`), política QA06 v2 independiente, keystore/firma release y aprobación estética del propietario (`ST_VISUAL_GO`).

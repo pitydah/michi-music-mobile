@@ -162,8 +162,10 @@ class SignalTruthPopupTest {
         compose.onNodeWithTag("signal_truth_header_summary").assertDoesNotExist()
         assertTrue(compose.onAllNodesWithText("FLAC", substring = true)
             .fetchSemanticsNodes().isNotEmpty())
-        assertTrue(compose.onAllNodesWithText("96 kHz", substring = true)
-            .fetchSemanticsNodes().isNotEmpty())
+        assertTrue(
+            compose.onAllNodesWithText("96\u00A0kHz", substring = true)
+                .fetchSemanticsNodes().isNotEmpty(),
+        )
         compose.onNodeWithText("PCM después del DSP").assertDoesNotExist()
     }
 

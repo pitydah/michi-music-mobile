@@ -51,9 +51,7 @@ internal object SignalTruthFourAxisProjector {
                     else -> format.codec.trim().uppercase(java.util.Locale.ROOT)
                 }
                 val hz = format.sampleRate.takeIf { it > 0 }?.let { rate ->
-                    if (rate % 1000 == 0) " · ${rate / 1000} kHz"
-                    else if (rate % 100 == 0) " · ${rate / 1000},${(rate % 1000) / 100} kHz"
-                    else " · $rate Hz"
+                    " · ${formatSignalRateKhz(rate)}"
                 } ?: ""
                 val bits = format.bitDepth.takeIf { it > 0 }?.let { " · $it bits" } ?: ""
                 "$codec$hz$bits"
@@ -149,12 +147,12 @@ internal object SignalTruthFourAxisProjector {
                 "Se requieren ambas observaciones actuales de formato.",
             )
             decoded!!.sampleRate != output!!.sampleRate -> SignalTruthAxis(
-                "Conversión", "${decoded.sampleRate} → ${output.sampleRate} Hz · causa no atribuida",
+                "Conversión", "${formatSignalRateRange(decoded.sampleRate, output.sampleRate)} · causa no atribuida",
                 SignalEvidenceType.OBSERVED,
                 "Diferencia entre formatos observados; no identifica qué etapa remuestreó ni el DAC físico.",
             )
             else -> SignalTruthAxis(
-                "Conversión", "${decoded.sampleRate} Hz hasta entrada de AudioTrack",
+                "Conversión", "${formatSignalRateKhz(decoded.sampleRate)} hasta entrada de AudioTrack",
                 SignalEvidenceType.OBSERVED,
                 run {
                     val (bdState, bdNote) = org.michimusic.player.SignalTruthE2eIntegrityAuditor.evaluateBitDepthIntegrity(

@@ -100,7 +100,9 @@ class MetadataEditorLibraryReopenInstrumentedTest {
         val uri = requireNotNull(context.contentResolver.insert(
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values))
         created = uri
-        org.michimusic.mobile.MichiTestFixtureCleanup.register(context, "me13_t48_uris", uri)
+        check(org.michimusic.mobile.MichiTestFixtureCleanup.register(context, "me13_t48_uris", uri)) {
+            "Failed to persist fixture URI in me13_t48_uris ledger"
+        }
         context.contentResolver.openFileDescriptor(uri, "rwt")!!.use { pfd ->
             ParcelFileDescriptor.AutoCloseOutputStream(pfd).use {
                 it.write(originalBytes); it.flush(); it.fd.sync()

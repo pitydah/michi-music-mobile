@@ -24,11 +24,24 @@ internal object MichiTestFixtureCleanup {
         val ledgerCommitted: Boolean = true,
     )
 
+    fun readLedger(context: Context, ledgerKey: String): Set<String> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getStringSet(ledgerKey, emptySet()).orEmpty().toSet()
+    }
+
     fun register(context: Context, ledgerKey: String, uri: Uri): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val current = prefs.getStringSet(ledgerKey, emptySet()).orEmpty().toMutableSet()
-        current.add(uri.toString())
-        return prefs.edit().putStringSet(ledgerKey, current).commit()
+        val target = uri.toString()
+        repeat(2) {
+            val current = HashSet(prefs.getStringSet(ledgerKey, emptySet()).orEmpty())
+            current.add(target)
+            val committed = prefs.edit().putStringSet(ledgerKey, HashSet(current)).commit()
+            if (committed) {
+                val readback = prefs.getStringSet(ledgerKey, emptySet()).orEmpty()
+                if (target in readback) return true
+            }
+        }
+        return false
     }
 
     private fun queryAction(context: Context, uri: Uri, stagingFolder: String): FixtureUriAction {
@@ -61,7 +74,7 @@ internal object MichiTestFixtureCleanup {
         currentUri: Uri? = null,
     ): CleanupResult {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val pending = prefs.getStringSet(ledgerKey, emptySet()).orEmpty().toMutableSet()
+        val pending = HashSet(prefs.getStringSet(ledgerKey, emptySet()).orEmpty())
         currentUri?.let { pending.add(it.toString()) }
         if (pending.isEmpty()) return CleanupResult()
         val retain = mutableSetOf<String>()
@@ -94,9 +107,22 @@ internal object MichiTestFixtureCleanup {
                 }
             }
         }
-        val editor = prefs.edit()
-        if (retain.isEmpty()) editor.remove(ledgerKey) else editor.putStringSet(ledgerKey, retain)
-        val committed = editor.commit()
+        val committed = run {
+            var verified = false
+            repeat(2) {
+                if (verified) return@run true
+                val editor = prefs.edit()
+                if (retain.isEmpty()) editor.remove(ledgerKey) else editor.putStringSet(ledgerKey, HashSet(retain))
+                if (editor.commit()) {
+                    verified = if (retain.isEmpty()) {
+                        !prefs.contains(ledgerKey)
+                    } else {
+                        prefs.getStringSet(ledgerKey, null)?.toSet() == retain.toSet()
+                    }
+                }
+            }
+            verified
+        }
         return CleanupResult(
             confirmedRemoved = confirmedRemoved,
             reusedProtected = reusedProtected,

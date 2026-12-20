@@ -43,7 +43,7 @@ class SignalTruthFourAxisProjectorTest {
                 stage("main:audio-track", SignalEvidenceType.OBSERVED),
                 stage("main:route", SignalEvidenceType.OBSERVED)))
         assertEquals(SignalEvidenceType.OBSERVED, s.conversion.evidence)
-        assertTrue(s.conversion.value.contains("96000 → 48000 Hz"))
+        assertTrue(s.conversion.value.contains("96 → 48 kHz"))
         assertTrue(s.conversion.value.contains("causa no atribuida"))
         assertTrue(s.boundary.caveat.contains("DAC físico"))
         assertFalse(s.boundary.value.contains("bit-perfect", ignoreCase = true))
@@ -54,7 +54,7 @@ class SignalTruthFourAxisProjectorTest {
             graph(SignalDestination.LOCAL,
                 stage("main:source", SignalEvidenceType.DECLARED),
                 stage("main:audio-track", SignalEvidenceType.OBSERVED)))
-        assertTrue(s.conversion.value.contains("44100 Hz"))
+        assertTrue(s.conversion.value.contains("44,1 kHz"))
         assertTrue(s.conversion.caveat.contains("no identidad de bits"))
         assertTrue(s.boundary.caveat.contains("DAC físico"))
     }
@@ -143,5 +143,19 @@ class SignalTruthFourAxisProjectorTest {
         assertEquals(SignalEvidenceType.UNKNOWN, s.source.evidence)
         assertEquals(SignalEvidenceType.UNKNOWN, s.conversion.evidence)
         assertEquals(SignalEvidenceType.UNKNOWN, s.boundary.evidence)
+    }
+
+    @Test fun lowSampleRatesAndDisplayUnitsNormalizeCleanlyWithoutSplitting() {
+        val s = SignalTruthFourAxisProjector.project(observation(8000, 8000),
+            graph(SignalDestination.LOCAL,
+                stage("main:source", SignalEvidenceType.DECLARED),
+                stage("main:audio-track", SignalEvidenceType.OBSERVED)))
+        assertEquals("8 kHz hasta entrada de AudioTrack", s.conversion.value)
+        assertEquals("8 kHz", formatSignalRateKhz(8000))
+        assertEquals("44,1 kHz", formatSignalRateKhz(44100))
+        assertEquals("96 → 48 kHz", formatSignalRateRange(96000, 48000))
+        assertEquals("MP3 · 44,1\u00A0kHz · 320\u00A0kb/\u2060s", formatSignalDisplayUnits("MP3 · 44,1 kHz · 320 kb/s"))
+        assertEquals("8\u00A0kHz hasta entrada", formatSignalDisplayUnits("8000 Hz hasta entrada"))
+        assertEquals("96 → 48\u00A0kHz", formatSignalDisplayUnits("96000 → 48000 Hz"))
     }
 }

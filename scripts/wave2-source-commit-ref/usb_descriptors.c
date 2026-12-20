@@ -1,4 +1,5 @@
 #include "tusb.h"
+#include "tinyusb_ingress.h"
 
 /* Deterministic FS UAC2 PCM16 stereo 8 kHz descriptors for the reference fixture.
  * VID/PID are reserved placeholder IDs for lab isolation only; production or
@@ -9,7 +10,6 @@
 #define MW2P_ITF_AUDIO_STREAMING 1u
 #define MW2P_EP_AUDIO_OUT 0x01u
 #define MW2P_EP_AUDIO_FB  0x81u
-#define MW2P_CLOCK_ENTITY_ID 0x04u
 #define MW2P_SAMPLE_RATE_HZ 8000u
 
 /* Compile-time contract guards: descriptors and tusb_config.h MUST agree (MW-T13 R1.3 B02). */
@@ -49,20 +49,47 @@ uint8_t const *tud_descriptor_device_cb(void) {
     return (uint8_t const *)&desc_device;
 }
 
-/* Minimal UAC2 speaker topology: Clock Source -> Input Terminal -> Output Terminal. */
-#define MW2P_CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + TUD_AUDIO_SPEAKER_STEREO_FB_DESC_LEN)
+/* Minimal UAC2 speaker topology using real TinyUSB descriptor primitives:
+ * Clock Source -> Input Terminal (USB Streaming) -> Output Terminal (Speaker),
+ * plus AS Alt 0 (zero-bandwidth) and AS Alt 1 (Async ISO OUT + Explicit Feedback IN). */
+#define MW2P_AC_CS_TOTAL_LEN (TUD_AUDIO_DESC_CLK_SRC_LEN \
+    + TUD_AUDIO_DESC_INPUT_TERM_LEN \
+    + TUD_AUDIO_DESC_OUTPUT_TERM_LEN)
+#define MW2P_ACTUAL_AUDIO_FUNC_DESC_LEN ( \
+    TUD_AUDIO_DESC_IAD_LEN \
+    + TUD_AUDIO_DESC_STD_AC_LEN \
+    + TUD_AUDIO_DESC_CS_AC_LEN \
+    + MW2P_AC_CS_TOTAL_LEN \
+    + TUD_AUDIO_DESC_STD_AS_INT_LEN \
+    + TUD_AUDIO_DESC_STD_AS_INT_LEN \
+    + TUD_AUDIO_DESC_CS_AS_INT_LEN \
+    + TUD_AUDIO_DESC_TYPE_I_FORMAT_LEN \
+    + TUD_AUDIO_DESC_STD_AS_ISO_EP_LEN \
+    + TUD_AUDIO_DESC_CS_AS_ISO_EP_LEN \
+    + TUD_AUDIO_DESC_STD_AS_ISO_FB_EP_LEN)
+_Static_assert(MW2P_ACTUAL_AUDIO_FUNC_DESC_LEN == CFG_TUD_AUDIO_FUNC_1_DESC_LEN,
+               "CFG_TUD_AUDIO_FUNC_1_DESC_LEN must match the exact UAC2 descriptor byte length");
+
+#define MW2P_CONFIG_TOTAL_LEN (TUD_CONFIG_DESC_LEN + CFG_TUD_AUDIO_FUNC_1_DESC_LEN)
 
 uint8_t const desc_configuration[] = {
     TUD_CONFIG_DESCRIPTOR(1, 2, 0, MW2P_CONFIG_TOTAL_LEN, 0x00, 100),
-    TUD_AUDIO_SPEAKER_STEREO_FB_DESCRIPTOR(
-        /* _itfnum */ MW2P_ITF_AUDIO_CONTROL,
-        /* _stridx */ 0,
-        /* _nBytesPerSample */ CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX,
-        /* _nBitsUsedPerSample */ 16,
-        /* _epout */ MW2P_EP_AUDIO_OUT,
-        /* _epsize */ CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_FS,
-        /* _epfb */ MW2P_EP_AUDIO_FB),
+    TUD_AUDIO_DESC_IAD(MW2P_ITF_AUDIO_CONTROL, 0x02, 0x00),
+    TUD_AUDIO_DESC_STD_AC(MW2P_ITF_AUDIO_CONTROL, 0x00, 0x00),
+    TUD_AUDIO_DESC_CS_AC(0x0200, AUDIO_FUNC_DESKTOP_SPEAKER, MW2P_AC_CS_TOTAL_LEN, AUDIO_CS_AS_INTERFACE_CTRL_LATENCY_POS),
+    TUD_AUDIO_DESC_CLK_SRC(MW2P_CLOCK_ENTITY_ID, AUDIO_CLOCK_SOURCE_ATT_INT_FIX_CLK, (AUDIO_CTRL_RW << AUDIO_CLOCK_SOURCE_CTRL_CLK_FRQ_POS), 0x01, 0x00),
+    TUD_AUDIO_DESC_INPUT_TERM(0x01, AUDIO_TERM_TYPE_USB_STREAMING, 0x00, MW2P_CLOCK_ENTITY_ID, 0x02, AUDIO_CHANNEL_CONFIG_FRONT_LEFT | AUDIO_CHANNEL_CONFIG_FRONT_RIGHT, 0x00, 0x0000, 0x00),
+    TUD_AUDIO_DESC_OUTPUT_TERM(0x03, AUDIO_TERM_TYPE_OUT_DESKTOP_SPEAKER, 0x01, 0x01, MW2P_CLOCK_ENTITY_ID, 0x0000, 0x00),
+    TUD_AUDIO_DESC_STD_AS_INT(MW2P_ITF_AUDIO_STREAMING, 0x00, 0x00, 0x00),
+    TUD_AUDIO_DESC_STD_AS_INT(MW2P_ITF_AUDIO_STREAMING, 0x01, 0x02, 0x00),
+    TUD_AUDIO_DESC_CS_AS_INT(0x01, AUDIO_CTRL_NONE, AUDIO_FORMAT_TYPE_I, AUDIO_DATA_FORMAT_TYPE_I_PCM, 0x02, AUDIO_CHANNEL_CONFIG_FRONT_LEFT | AUDIO_CHANNEL_CONFIG_FRONT_RIGHT, 0x00),
+    TUD_AUDIO_DESC_TYPE_I_FORMAT(CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX, 16),
+    TUD_AUDIO_DESC_STD_AS_ISO_EP(MW2P_EP_AUDIO_OUT, (uint8_t)((uint8_t)TUSB_XFER_ISOCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_ASYNCHRONOUS | (uint8_t)TUSB_ISO_EP_ATT_DATA), CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_FS, 0x01),
+    TUD_AUDIO_DESC_CS_AS_ISO_EP(AUDIO_CS_AS_ISO_DATA_EP_ATT_NON_MAX_PACKETS_OK, AUDIO_CTRL_NONE, AUDIO_CS_AS_ISO_DATA_EP_LOCK_DELAY_UNIT_UNDEFINED, 0x0000),
+    TUD_AUDIO_DESC_STD_AS_ISO_FB_EP(MW2P_EP_AUDIO_FB, 0x01),
 };
+_Static_assert(sizeof(desc_configuration) == MW2P_CONFIG_TOTAL_LEN,
+               "Configuration descriptor array size must equal MW2P_CONFIG_TOTAL_LEN");
 
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index) {
     (void)index;

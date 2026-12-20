@@ -131,9 +131,9 @@ static int ingress_tests(void){
     memset(&s,0,sizeof s);cold(&s.ref,&f);mw2p_io io={&f,drv,sns,inter,arm,us,delay};
     CHECK(mw2p_stream_init(&s,io,17,scope,9));CHECK(mw2p_tinyusb_bind(&s,0,1,1));CHECK(!mw2p_tinyusb_bind(&s,0,1,1));
     tud_mount_cb();tusb_control_request_t req={0,1,1,0};CHECK(tud_audio_set_itf_cb(0,&req));
-    /* B02: feedback params match 8 kHz FS FIFO-count method; never advance PCM commits. */
-    audio_feedback_params_t fb={0,0}; tud_audio_feedback_params_cb(0,1,&fb);
-    CHECK(fb.method==AUDIO_FEEDBACK_METHOD_FIFO_COUNT && fb.sample_freq==8000u && f.commits==0);
+    /* B02: feedback params match 8 kHz FS fixed-frequency method; never advance PCM commits. */
+    audio_feedback_params_t fb={0}; tud_audio_feedback_params_cb(0,1,&fb);
+    CHECK(fb.method==AUDIO_FEEDBACK_METHOD_FREQUENCY_FIXED && fb.sample_freq==8000u && fb.frequency.mclk_freq==2048000u && f.commits==0);
     /* B02: clock entity GET CUR / RANGE return exact 8000 Hz; SET 8000 succeeds. */
     tusb_control_request_t gcur={AUDIO_CS_REQ_CUR,(uint16_t)(MW2P_CLOCK_ENTITY_ID<<8),(uint16_t)(AUDIO_CS_CTRL_SAM_FREQ<<8),4};
     CHECK(tud_audio_get_req_entity_cb(0,&gcur) && last_ctrl_len==4u);

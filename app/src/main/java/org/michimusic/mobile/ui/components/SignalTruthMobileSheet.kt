@@ -115,6 +115,8 @@ import org.michimusic.mobile.playback.SignalTruthUsbBackend
 import org.michimusic.mobile.playback.SignalTruthSurfaceReader
 import org.michimusic.mobile.playback.SignalTruthResolver
 import org.michimusic.mobile.playback.SignalSourcePresentation
+import org.michimusic.mobile.playback.formatSignalDisplayUnits
+import org.michimusic.mobile.playback.formatSignalRateKhz
 import org.michimusic.mobile.playback.SignalTruthFlowModel
 import org.michimusic.mobile.playback.SignalFlowTone
 import org.michimusic.mobile.playback.SignalTruthUiSnapshot
@@ -447,14 +449,47 @@ fun SignalTruthMobileSheet(
                         .fillMaxWidth()
                         .widthIn(max = 420.dp)
                         .heightIn(max = maxPopupHeight)
+                        .then(
+                            if (LocalVisualPreferences.current.highContrast) Modifier
+                            else Modifier.border(
+                                width = 1.dp,
+                                color = Color(0x4E6F7F91),
+                                shape = RoundedCornerShape(26.dp),
+                            ),
+                        )
                         .testTag("signal_truth_popup"),
                 ) {
+        val sheetPrefs = LocalVisualPreferences.current
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(max = maxPopupHeight)
+                .then(
+                    if (sheetPrefs.highContrast) Modifier.background(SurfaceObsidian)
+                    else Modifier.background(
+                        Brush.linearGradient(
+                            colorStops = arrayOf(
+                                0.00f to Color(0xEF35404B),
+                                0.31f to Color(0xFA2D3743),
+                                1.00f to Color(0xFC252E38),
+                            ),
+                        ),
+                    ),
+                )
                 .navigationBarsPadding(),
         ) {
+            if (!sheetPrefs.highContrast) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color.Transparent, Color(0x1CFFFFFF), Color.Transparent),
+                            ),
+                        ),
+                )
+            }
             val modeLabel = when {
                 !modeAuthorityAvailable -> "Modo N/D"
                 modeDiffers -> "${audioModeShortLabel(currentMode!!)}*"
@@ -537,7 +572,14 @@ fun SignalTruthMobileSheet(
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xF0343E49))
+                    .then(
+                        if (prefs.highContrast) Modifier.background(SurfaceObsidian)
+                        else Modifier.background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xF536414C), Color(0xEC343E49)),
+                            ),
+                        ),
+                    )
                     .padding(start = 16.dp, end = 8.dp, top = 7.dp, bottom = 6.dp),
             ) {
                 val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
@@ -597,11 +639,12 @@ fun SignalTruthMobileSheet(
                             }
                             if (showHeaderConversion) {
                                 Text(
-                                    text = headerSummary,
+                                    text = formatSignalDisplayUnits(headerSummary),
                                     color = headerAccent,
                                     fontSize = 12.sp,
                                     lineHeight = 16.sp,
                                     fontWeight = FontWeight.Medium,
+                                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.testTag("signal_truth_header_summary"),
@@ -639,11 +682,12 @@ fun SignalTruthMobileSheet(
                                 }
                                 if (showHeaderConversion) {
                                     Text(
-                                        text = headerSummary,
+                                        text = formatSignalDisplayUnits(headerSummary),
                                         color = headerAccent,
                                         fontSize = 12.sp,
                                         lineHeight = 16.sp,
                                         fontWeight = FontWeight.Medium,
+                                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.testTag("signal_truth_header_summary"),
@@ -784,16 +828,17 @@ private data class SignalDiscColors(
     val glyph: Color,
     val border: Color,
     val background: Color,
+    val innerGlow: Color,
 )
 
 private fun signalDiscColors(tone: SignalFlowTone, highContrast: Boolean): SignalDiscColors =
-    if (highContrast) SignalDiscColors(PureWhite, PureWhite, SurfaceObsidian)
+    if (highContrast) SignalDiscColors(PureWhite, PureWhite, SurfaceObsidian, SurfaceObsidian)
     else when (tone) {
-        SignalFlowTone.LOSSY -> SignalDiscColors(Color(0xFFF3C587), Color(0xFFDFAE6F), Color(0xFF414039))
-        SignalFlowTone.DSP -> SignalDiscColors(Color(0xFFA5F4FA), Color(0xFF77D9E6), Color(0xFF28434B))
-        SignalFlowTone.PRESERVATION -> SignalDiscColors(Color(0xFFDBC7FF), Color(0xFFAE96D9), Color(0xFF3C354A))
-        SignalFlowTone.ALERT -> SignalDiscColors(Color(0xFFF7B4C0), Color(0xFFE88A9C), Color(0xFF472E35))
-        SignalFlowTone.NEUTRAL -> SignalDiscColors(Color(0xFFC0CFDF), Color(0xFF8999A9), Color(0xFF34404D))
+        SignalFlowTone.LOSSY -> SignalDiscColors(Color(0xFFF5C98E), Color(0xFFE3B170), Color(0xFF39362F), Color(0xFF544C3D))
+        SignalFlowTone.DSP -> SignalDiscColors(Color(0xFFAAF6FC), Color(0xFF79DCE9), Color(0xFF213A42), Color(0xFF315A65))
+        SignalFlowTone.PRESERVATION -> SignalDiscColors(Color(0xFFE0CDFF), Color(0xFFB39BDE), Color(0xFF332D42), Color(0xFF4B4063))
+        SignalFlowTone.ALERT -> SignalDiscColors(Color(0xFFF8B8C4), Color(0xFFEB8E9F), Color(0xFF3E262D), Color(0xFF5A343E))
+        SignalFlowTone.NEUTRAL -> SignalDiscColors(Color(0xFFC4D2E1), Color(0xFF8C9CAE), Color(0xFF2E3945), Color(0xFF404E5D))
     }
 
 private fun signalFlowToneColor(tone: SignalFlowTone, highContrast: Boolean): Color = when {
@@ -1021,21 +1066,35 @@ private fun SignalGraphList(
                             geometry.path,
                             color = when {
                                 prefs.highContrast && active -> PureWhite.copy(alpha = 0.88f)
-                                active -> toneColor.copy(alpha = 0.90f)
-                                tone != SignalFlowTone.NEUTRAL && !prefs.highContrast -> toneColor.copy(alpha = 0.58f)
+                                active -> toneColor.copy(alpha = 0.92f)
+                                tone != SignalFlowTone.NEUTRAL && !prefs.highContrast -> toneColor.copy(alpha = 0.56f)
                                 else -> baseNeutral
                             },
                             style = Stroke(
-                                width = 2.25.dp.toPx(),
+                                width = if (active) 2.4.dp.toPx() else 2.15.dp.toPx(),
                                 cap = StrokeCap.Round,
                             ),
                         )
+                        if (active && !motionAllowed && !prefs.highContrast) {
+                            // Subtle static luminous sheen for accredited edges when motion is paused/reduced.
+                            drawPath(
+                                geometry.path,
+                                color = toneColor.copy(alpha = 0.16f),
+                                style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                            drawPath(
+                                geometry.path,
+                                color = Color(0xFFEAFFFC).copy(alpha = 0.28f),
+                                style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round),
+                            )
+                        }
                     }
                     if (motionAllowed) {
                         val phasePx = phaseDp * density
                         val patternPx = 132.dp.toPx()
-                        val haloWidth = 7.dp.toPx()
-                        val coreWidth = 2.75.dp.toPx()
+                        val outerHazeWidth = 9.dp.toPx()
+                        val haloWidth = 5.8.dp.toPx()
+                        val coreWidth = 2.65.dp.toPx()
                         val highlight = Color(0xFFEAFFFC)
                         railEdges.forEach { geometry ->
                             if (geometry.key !in activeEdgeKeys) return@forEach
@@ -1058,26 +1117,26 @@ private fun SignalGraphList(
                                 val prev = previous
                                 if (prev != null && (intensity > 0.015f || previousIntensity > 0.015f)) {
                                     val alpha = maxOf(intensity, previousIntensity)
-                                    // Dual-layer localized A-R13 halo (total <=7dp) + crisp core.
+                                    // 3-layer Aero Neon Flow: soft diffuse bloom + mid halo + crisp #EAFFFC core.
                                     drawLine(
-                                        color = lerp(toneColor, highlight, alpha * 0.35f)
-                                            .copy(alpha = alpha * 0.24f),
+                                        color = lerp(toneColor, highlight, alpha * 0.22f)
+                                            .copy(alpha = alpha * 0.16f),
+                                        start = prev,
+                                        end = point,
+                                        strokeWidth = outerHazeWidth,
+                                        cap = StrokeCap.Round,
+                                    )
+                                    drawLine(
+                                        color = lerp(toneColor, highlight, alpha * 0.52f)
+                                            .copy(alpha = alpha * 0.36f),
                                         start = prev,
                                         end = point,
                                         strokeWidth = haloWidth,
                                         cap = StrokeCap.Round,
                                     )
                                     drawLine(
-                                        color = lerp(toneColor, highlight, alpha * 0.60f)
-                                            .copy(alpha = alpha * 0.40f),
-                                        start = prev,
-                                        end = point,
-                                        strokeWidth = (coreWidth + haloWidth) * 0.5f,
-                                        cap = StrokeCap.Round,
-                                    )
-                                    drawLine(
-                                        color = lerp(toneColor, highlight, alpha * 0.85f)
-                                            .copy(alpha = 0.30f + alpha * 0.70f),
+                                        color = lerp(toneColor, highlight, alpha * 0.88f)
+                                            .copy(alpha = 0.34f + alpha * 0.66f),
                                         start = prev,
                                         end = point,
                                         strokeWidth = coreWidth,
@@ -1277,8 +1336,12 @@ private fun SignalGraphStage(
     val actionable = stage.action != SignalStageAction.NONE || destinationAction
     val info = remember(stage) { SignalTruthChainPresentation.display(stage) }
     val titleColor = if (actionable && !prefs.highContrast) MichiAuroraCyan else PureWhite
-    val valueColor = if (prefs.highContrast) PureWhite else Color(0xFFD8E2ED)
-    val contextColor = if (prefs.highContrast) PureWhite.copy(alpha = 0.88f) else Color(0xFFAAB8C7)
+    val valueColor = if (prefs.highContrast) PureWhite else Color(0xFFE7F0F9)
+    val contextColor = if (prefs.highContrast) PureWhite.copy(alpha = 0.88f) else Color(0xFF98A8B8)
+    val hasActiveNodeGlow = !prefs.highContrast &&
+        tone != SignalFlowTone.NEUTRAL &&
+        stage.evidenceType != SignalEvidenceType.UNKNOWN &&
+        (stage.evidenceType == SignalEvidenceType.OBSERVED || stage.effectiveTransformation)
     fun onClick() {
         when {
             destinationAction -> onOpenOutputRoutes()
@@ -1300,12 +1363,37 @@ private fun SignalGraphStage(
                 modifier = Modifier.width(laneWidth),
                 contentAlignment = Alignment.Center,
             ) {
+                if (hasActiveNodeGlow) {
+                    Box(
+                        modifier = Modifier
+                            .size(discSize + 8.dp)
+                            .background(
+                                Brush.radialGradient(
+                                    colors = listOf(disc.border.copy(alpha = 0.24f), Color.Transparent),
+                                ),
+                                CircleShape,
+                            ),
+                    )
+                }
                 Box(
                     modifier = nodeModifier
                         .size(discSize)
-                        .background(disc.background, CircleShape)
+                        .background(
+                            if (prefs.highContrast) {
+                                Brush.radialGradient(listOf(disc.background, disc.background))
+                            } else {
+                                Brush.radialGradient(listOf(disc.innerGlow, disc.background))
+                            },
+                            CircleShape,
+                        )
                         .border(1.25.dp, disc.border, CircleShape)
-                        .testTag("signal_stage_node_${stage.stableId}"),
+                        .testTag("signal_stage_node_${stage.stableId}")
+                        .padding(1.25.dp)
+                        .border(
+                            width = 0.75.dp,
+                            color = if (prefs.highContrast) Color.Transparent else Color.White.copy(alpha = 0.08f),
+                            shape = CircleShape,
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     SignalTruthGlyph(
@@ -1353,15 +1441,16 @@ private fun SignalGraphStage(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    text = info.value,
+                    text = formatSignalDisplayUnits(info.value),
                     color = valueColor,
                     fontSize = 14.sp,
                     lineHeight = 19.sp,
-                    fontWeight = FontWeight.Normal,
+                    fontWeight = FontWeight.Medium,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                 )
                 info.context?.takeIf { it.isNotBlank() }?.let { ctx ->
                     Text(
-                        text = ctx,
+                        text = formatSignalDisplayUnits(ctx),
                         color = contextColor,
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
@@ -1465,82 +1554,109 @@ private fun SignalGroupedSettingsBody(
     ).filter { it.second.isNotEmpty() }
 
     Column(
-        modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 10.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        families.forEachIndexed { fIdx, (familyTitle, items) ->
-            if (fIdx > 0) {
-                Box(
-                    Modifier.fillMaxWidth().padding(top = 10.dp).height(1.dp)
-                        .background(if (prefs.highContrast) PureWhite.copy(alpha = 0.3f) else Color.White.copy(alpha = 0.09f)),
-                )
-            }
-            Text(
-                text = familyTitle,
-                color = if (prefs.highContrast) PureWhite else Color(0xFFC9D7E3),
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = if (fIdx == 0) 4.dp else 10.dp, bottom = 4.dp),
-            )
-            items.forEachIndexed { idx, stage ->
-                if (idx > 0) {
-                    Box(
-                        Modifier.fillMaxWidth().height(1.dp)
-                            .background(Color.White.copy(alpha = 0.05f)),
+        families.forEach { (familyTitle, items) ->
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (prefs.highContrast) SurfaceObsidian else Color(0x281B2732),
+                border = BorderStroke(
+                    1.dp,
+                    if (prefs.highContrast) PureWhite.copy(alpha = 0.6f) else Color(0x228499A9),
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = familyTitle,
+                        color = if (prefs.highContrast) PureWhite else Color(0xFFC9D7E3),
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.1.sp,
+                        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
                     )
-                }
-                val switchSpec: Triple<Boolean, Boolean, (Boolean) -> Unit>? = when (stage.stableId) {
-                    "settings:replaygain" -> Triple(rgChecked, rgSwitchEnabled) { checked ->
-                        val live = PlayerDependencies.outputAuthority.value
-                        if (live == outputAuthority && live.isLocal && live.endpointId == "local_phone") {
-                            val restoreMode = rgSaved?.lastEnabledMode?.takeIf { it != ReplayGainMode.OFF }
-                                ?: ReplayGainMode.TRACK
-                            val nextMode = if (checked) restoreMode else ReplayGainMode.OFF
-                            scope.launch { runCatching { rgGateway.saveWithReadback(SettingsReplayGainEdit.Mode(nextMode)) } }
+                    items.forEachIndexed { idx, stage ->
+                        if (idx > 0) {
+                            Box(
+                                Modifier.fillMaxWidth().height(1.dp)
+                                    .background(if (prefs.highContrast) PureWhite.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f)),
+                            )
+                        }
+                        val switchSpec: Triple<Boolean, Boolean, (Boolean) -> Unit>? = when (stage.stableId) {
+                            "settings:replaygain" -> Triple(rgChecked, rgSwitchEnabled) { checked ->
+                                val live = PlayerDependencies.outputAuthority.value
+                                if (live == outputAuthority && live.isLocal && live.endpointId == "local_phone") {
+                                    val restoreMode = rgSaved?.lastEnabledMode?.takeIf { it != ReplayGainMode.OFF }
+                                        ?: ReplayGainMode.TRACK
+                                    val nextMode = if (checked) restoreMode else ReplayGainMode.OFF
+                                    scope.launch { runCatching { rgGateway.saveWithReadback(SettingsReplayGainEdit.Mode(nextMode)) } }
+                                }
+                            }
+                            "settings:crossfeed" -> Triple(profileState.crossfeedEnabled, cfSwitchEnabled) { checked ->
+                                val live = PlayerDependencies.outputAuthority.value
+                                if (live == outputAuthority && live.isLocal && live.endpointId == "local_phone" &&
+                                    PlayerDependencies.headphoneProfileStore === store) {
+                                    store?.setCrossfeedEnabled(checked)
+                                }
+                            }
+                            "settings:tpdf" -> Triple(profileState.tpdfEnabled, tpdfSwitchEnabled) { checked ->
+                                val live = PlayerDependencies.outputAuthority.value
+                                if (live == outputAuthority && live.isLocal && live.endpointId == "local_phone" &&
+                                    PlayerDependencies.headphoneProfileStore === store) {
+                                    store?.setTpdfEnabled(checked)
+                                }
+                            }
+                            else -> null
+                        }
+                        val statusOverride: String? = when (stage.stableId) {
+                            "settings:replaygain" -> if (rgChecked) {
+                                val modeLabel = if (rgSaved?.mode == ReplayGainMode.ALBUM) "Álbum" else "Pista"
+                                "Solicitado ($modeLabel) · pendiente"
+                            } else "Desactivado"
+                            "settings:crossfeed" -> if (profileState.crossfeedEnabled) "Solicitado · pendiente" else "Desactivado"
+                            "settings:tpdf" -> if (profileState.tpdfEnabled) "Solicitado · pendiente" else "Desactivado"
+                            "settings:src" -> if (profileState.srcTargetHz == 0) "Sin conversión configurada"
+                                else "Objetivo: ${formatSignalRateKhz(profileState.srcTargetHz)} · pendiente"
+                            else -> null
+                        }
+                        key(stage.stableId) {
+                            SignalSettingRow(
+                                stage = stage,
+                                statusOverride = statusOverride,
+                                switchSpec = switchSpec,
+                                expanded = expandedStageId == stage.stableId,
+                                onExpand = { onExpand(stage.stableId) },
+                                onOpenEqualizer = onOpenEqualizer,
+                                onOpenOutputRoutes = onOpenOutputRoutes,
+                                usbManager = usbManager,
+                                routeStatus = routeStatus,
+                            )
                         }
                     }
-                    "settings:crossfeed" -> Triple(profileState.crossfeedEnabled, cfSwitchEnabled) { checked ->
-                        val live = PlayerDependencies.outputAuthority.value
-                        if (live == outputAuthority && live.isLocal && live.endpointId == "local_phone" &&
-                            PlayerDependencies.headphoneProfileStore === store) {
-                            store?.setCrossfeedEnabled(checked)
-                        }
-                    }
-                    "settings:tpdf" -> Triple(profileState.tpdfEnabled, tpdfSwitchEnabled) { checked ->
-                        val live = PlayerDependencies.outputAuthority.value
-                        if (live == outputAuthority && live.isLocal && live.endpointId == "local_phone" &&
-                            PlayerDependencies.headphoneProfileStore === store) {
-                            store?.setTpdfEnabled(checked)
-                        }
-                    }
-                    else -> null
-                }
-                val statusOverride: String? = when (stage.stableId) {
-                    "settings:replaygain" -> if (rgChecked) {
-                        val modeLabel = if (rgSaved?.mode == ReplayGainMode.ALBUM) "Álbum" else "Pista"
-                        "Solicitado ($modeLabel) · pendiente"
-                    } else "Desactivado"
-                    "settings:crossfeed" -> if (profileState.crossfeedEnabled) "Solicitado · pendiente" else "Desactivado"
-                    "settings:tpdf" -> if (profileState.tpdfEnabled) "Solicitado · pendiente" else "Desactivado"
-                    "settings:src" -> if (profileState.srcTargetHz == 0) "Sin conversión configurada"
-                        else "Objetivo: ${profileState.srcTargetHz} Hz · pendiente"
-                    else -> null
-                }
-                key(stage.stableId) {
-                    SignalSettingRow(
-                        stage = stage,
-                        statusOverride = statusOverride,
-                        switchSpec = switchSpec,
-                        expanded = expandedStageId == stage.stableId,
-                        onExpand = { onExpand(stage.stableId) },
-                        onOpenEqualizer = onOpenEqualizer,
-                        onOpenOutputRoutes = onOpenOutputRoutes,
-                        usbManager = usbManager,
-                        routeStatus = routeStatus,
-                    )
                 }
             }
         }
+    }
+}
+
+private fun signalSettingStatusColor(summary: String, evidence: SignalEvidenceType, highContrast: Boolean): Pair<Color?, Color> {
+    if (highContrast) return null to PureWhite.copy(alpha = 0.9f)
+    return when {
+        summary.contains("Observado", ignoreCase = true) ||
+            (evidence == SignalEvidenceType.OBSERVED && !summary.contains("Desactivado", ignoreCase = true)) ->
+            Color(0xFF75E5EF) to Color(0xFF9BEBF2)
+        summary.contains("Activo", ignoreCase = true) && !summary.contains("Desactivado", ignoreCase = true) ->
+            Color(0xFFC6AAF8) to Color(0xFFD5C1FA)
+        summary.contains("Solicitado", ignoreCase = true) ||
+            summary.contains("Configurado", ignoreCase = true) ||
+            summary.contains("pendiente", ignoreCase = true) ||
+            summary.contains("Objetivo", ignoreCase = true) ->
+            Color(0xFFEFBA75) to Color(0xFFE7C79B)
+        else -> null to Color(0xFF98A8B8)
     }
 }
 
@@ -1608,12 +1724,26 @@ private fun SignalSettingRow(
                     lineHeight = 19.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Text(
-                    text = summary,
-                    color = if (prefs.highContrast) PureWhite.copy(alpha = 0.9f) else Color(0xFFAAB8C7),
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                )
+                val (statusDotColor, statusTextColor) = signalSettingStatusColor(summary, stage.evidenceType, prefs.highContrast)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (statusDotColor != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .background(statusDotColor, CircleShape),
+                        )
+                    }
+                    Text(
+                        text = formatSignalDisplayUnits(summary),
+                        color = statusTextColor,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
             }
             if (switchSpec != null) {
                 val (checked, enabled, onCheckedChange) = switchSpec

@@ -42,8 +42,9 @@ uint32_t mw2p_tinyusb_configured_sample_rate_hz(void) {
 void tud_audio_feedback_params_cb(uint8_t func_id, uint8_t alt_itf, audio_feedback_params_t *params) {
     (void)alt_itf;
     if (!params) { (void)fault(); return; }
-    params->method = (func_id == 0u) ? AUDIO_FEEDBACK_METHOD_FIFO_COUNT : AUDIO_FEEDBACK_METHOD_DISABLED;
+    params->method = (func_id == 0u) ? AUDIO_FEEDBACK_METHOD_FREQUENCY_FIXED : AUDIO_FEEDBACK_METHOD_DISABLED;
     params->sample_freq = MW2P_FIXED_SAMPLE_RATE_HZ;
+    params->frequency.mclk_freq = MW2P_FIXED_SAMPLE_RATE_HZ * 256u;
 }
 bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const *req) {
     if (!stream || !req || rhport != port) return fault();

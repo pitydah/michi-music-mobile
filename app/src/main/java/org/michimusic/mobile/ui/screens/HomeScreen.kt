@@ -226,9 +226,9 @@ fun HomeScreen(
     val isPlaying = presentation.isPlaying
     val currentIdentityKey = currentTrack?.let(::homeTrackIdentityKey)
     val eligibleQueue = remember(allTracks) { eligibleHomePlaybackSnapshot(allTracks) }
-    val eligibleRecent = remember(recentTracks) { eligibleHomeCollectionTracks(recentTracks) }
-    val eligibleTop = remember(topTracks) { eligibleHomeCollectionTracks(topTracks) }
-    val eligibleFavorites = remember(favoriteTracks) { eligibleHomeCollectionTracks(favoriteTracks) }
+    val eligibleRecent = remember(recentTracks, eligibleQueue) { eligibleHomeCollectionAgainstCatalog(recentTracks, eligibleQueue) }
+    val eligibleTop = remember(topTracks, eligibleQueue) { eligibleHomeCollectionAgainstCatalog(topTracks, eligibleQueue) }
+    val eligibleFavorites = remember(favoriteTracks, eligibleQueue) { eligibleHomeCollectionAgainstCatalog(favoriteTracks, eligibleQueue) }
     // The hero already represents the active song. Avoid repeating it below using
     // full canonical identity (never bare ID across different sources/owners/URIs).
     val visibleRecent = remember(eligibleRecent, currentIdentityKey) {
@@ -1094,6 +1094,23 @@ internal fun homeTrackIdentityKey(track: Track): String =
  */
 internal fun eligibleHomeCollectionTracks(tracks: List<Track>): List<Track> =
     if (tracks.isEmpty()) emptyList() else tracks.filter(::isHomeTrackEligible)
+
+/**
+ * Filters a secondary Home collection (favorites, recent, top) against both row-level
+ * eligibility and the current live eligible catalog snapshot by canonical identity
+ * (source + sourceId + id + trimmed URI/CUE), preserving intentional repeats while
+ * blocking deleted, hidden, or stale ghost tracks (MW-T13 R1.4 / R13-02).
+ */
+internal fun eligibleHomeCollectionAgainstCatalog(
+    tracks: List<Track>,
+    liveEligibleCatalog: List<Track>,
+): List<Track> {
+    if (tracks.isEmpty() || liveEligibleCatalog.isEmpty()) return emptyList()
+    val liveKeys = liveEligibleCatalog.mapTo(HashSet(liveEligibleCatalog.size), ::homeTrackIdentityKey)
+    return tracks.filter { track ->
+        isHomeTrackEligible(track) && homeTrackIdentityKey(track) in liveKeys
+    }
+}
 
 /**
  * Single eligible queue snapshot shared by Home suggestions and `playQueue`.

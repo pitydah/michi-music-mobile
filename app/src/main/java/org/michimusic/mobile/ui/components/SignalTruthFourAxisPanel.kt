@@ -1,27 +1,33 @@
 package org.michimusic.mobile.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.michimusic.mobile.playback.SignalTruthFourAxisSummary
+import org.michimusic.mobile.playback.formatSignalDisplayUnits
 import org.michimusic.mobile.ui.theme.LocalVisualPreferences
 import org.michimusic.mobile.ui.theme.PureWhite
 import org.michimusic.mobile.ui.theme.SurfaceObsidian
@@ -36,32 +42,50 @@ internal fun SignalTruthSpecCard(
     val highContrast = LocalVisualPreferences.current.highContrast
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (highContrast) SurfaceObsidian else Color(0x291C2833),
+        color = Color.Transparent,
         border = BorderStroke(
             1.dp,
-            if (highContrast) PureWhite.copy(alpha = 0.65f) else Color(0x248196A6),
+            if (highContrast) PureWhite.copy(alpha = 0.65f) else Color(0x288499A9),
         ),
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    if (highContrast) {
+                        Brush.verticalGradient(listOf(SurfaceObsidian, SurfaceObsidian))
+                    } else {
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0f to Color(0x3624323F),
+                                1f to Color(0x2C18232D),
+                            ),
+                        )
+                    },
+                ),
         ) {
-            Text(
-                text = title,
-                color = if (highContrast) PureWhite else Color(0xFFF1F4F7),
-                fontSize = 14.sp,
-                lineHeight = 19.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(bottom = 3.dp),
-            )
-            content()
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = title,
+                    color = if (highContrast) PureWhite else Color(0xFFF1F5F9),
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.15).sp,
+                    modifier = Modifier.padding(bottom = 2.dp),
+                )
+                content()
+            }
         }
     }
 }
 
 /**
- * Responsive label-value pair matching R1.5 §17.7:
+ * Responsive label-value pair matching R1.5 §17.7 + R1.4 Hi-Fi spec-sheet finish:
  * 2-column grid (36% / 64%) only when width >= 264dp and fontScale < 1.30;
  * stacks label over value otherwise so units never wrap/clip on narrow viewports.
  */
@@ -74,12 +98,14 @@ internal fun SignalTruthSpecPair(
 ) {
     val highContrast = LocalVisualPreferences.current.highContrast
     val fontScale = LocalDensity.current.fontScale
-    val labelColor = if (highContrast) PureWhite.copy(alpha = 0.85f) else Color(0xFF93A6B8)
-    val valueColor = if (highContrast) PureWhite else Color(0xFFECF3FA)
+    val displayValue = formatSignalDisplayUnits(value)
+    val labelColor = if (highContrast) PureWhite.copy(alpha = 0.85f) else Color(0xFF96A9BB)
+    val valueColor = if (highContrast) PureWhite else Color(0xFFEEF4FA)
+    val valueStyle = TextStyle(fontFeatureSettings = "tnum")
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 2.dp)
+            .padding(vertical = 3.dp)
             .semantics(mergeDescendants = true) {
                 contentDescription = contentDescriptionOverride ?: "$label: $value"
             },
@@ -99,11 +125,12 @@ internal fun SignalTruthSpecPair(
                     modifier = Modifier.weight(0.36f),
                 )
                 Text(
-                    text = value,
+                    text = displayValue,
                     color = valueColor,
                     fontSize = 13.5.sp,
                     lineHeight = 18.sp,
                     fontWeight = FontWeight.Medium,
+                    style = valueStyle,
                     modifier = Modifier.weight(0.64f),
                 )
             }
@@ -120,39 +147,45 @@ internal fun SignalTruthSpecPair(
                     fontWeight = FontWeight.Normal,
                 )
                 Text(
-                    text = value,
+                    text = displayValue,
                     color = valueColor,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
-                    fontWeight = FontWeight.Normal,
+                    fontWeight = FontWeight.Medium,
+                    style = valueStyle,
                 )
             }
         }
     }
 }
 
-/** Compact summary card at the top of Detalles técnicos; matches R1.5 HTML/PNG. */
+/** Compact Hi-Fi summary card at the top of Detalles técnicos; matches R1.5 HTML/PNG. */
 @Composable
 internal fun SignalTruthFourAxisPanel(summary: SignalTruthFourAxisSummary) {
     val highContrast = LocalVisualPreferences.current.highContrast
-    val noteColor = if (highContrast) PureWhite.copy(alpha = 0.85f) else Color(0xFFAFBDCC)
+    val noteColor = if (highContrast) PureWhite.copy(alpha = 0.85f) else Color(0xFFAAB8C7)
+    val dividerColor = if (highContrast) PureWhite.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.06f)
     SignalTruthSpecCard(
         title = "Resumen de la señal",
         modifier = Modifier.testTag("signal_truth_four_axes"),
     ) {
-        summary.axes.forEach { axis ->
+        summary.axes.forEachIndexed { index, axis ->
+            if (index > 0) {
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(dividerColor))
+            }
             SignalTruthSpecPair(
                 label = axis.title,
                 value = axis.value,
                 contentDescriptionOverride = "${axis.title}. ${axis.value}. ${axis.caveat}",
             )
         }
+        Box(modifier = Modifier.fillMaxWidth().padding(top = 2.dp).height(1.dp).background(dividerColor))
         Text(
             text = "Formato físico no medido.",
             color = noteColor,
             fontSize = 12.sp,
             lineHeight = 17.sp,
-            modifier = Modifier.padding(top = 4.dp),
+            modifier = Modifier.padding(top = 2.dp),
         )
     }
 }

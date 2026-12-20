@@ -91,4 +91,19 @@ class HomeLibraryGhostTrackIsolationTest {
         assertEquals(3, resolveHomeTrackQueueIndex(eligible, cue2))
         assertTrue(homeTrackIdentityKey(cue1) != homeTrackIdentityKey(cue2))
     }
+
+    @Test
+    fun eligibleHomeCollectionAgainstCatalogBlocksStaleAndCrossSourceRowsButKeepsRepeatsAndCue() {
+        val liveA = track("1", "Live A", source = TrackSource.LOCAL, sourceId = "dev-a", filepath = "content://media/1")
+        val liveCue = track("cue-v1-aaaa-1", "Cue 1", source = TrackSource.LOCAL, sourceId = "dev-a", filepath = "content://media/album.flac")
+        val deletedFav = track("2", "Deleted", source = TrackSource.LOCAL, sourceId = "dev-a", filepath = "content://media/2")
+        val crossSource = liveA.copy(sourceId = "dev-b")
+        val relocatedUri = liveA.copy(filepath = "content://media/1-relocated")
+
+        val catalog = eligibleHomePlaybackSnapshot(listOf(liveA, liveCue))
+        val collection = listOf(liveA, deletedFav, crossSource, relocatedUri, liveCue, liveA)
+
+        assertEquals(listOf(liveA, liveCue, liveA), eligibleHomeCollectionAgainstCatalog(collection, catalog))
+        assertTrue(eligibleHomeCollectionAgainstCatalog(collection, emptyList()).isEmpty())
+    }
 }

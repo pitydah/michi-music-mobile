@@ -150,7 +150,9 @@ class MpxProductionHostCaptureTest {
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values,
         ))
         created = uri
-        MichiTestFixtureCleanup.register(context, "mpx_host_uris", uri)
+        check(MichiTestFixtureCleanup.register(context, "mpx_host_uris", uri)) {
+            "Failed to persist fixture URI in mpx_host_uris ledger"
+        }
         context.contentResolver.openFileDescriptor(uri, "rwt")!!.use { pfd ->
             ParcelFileDescriptor.AutoCloseOutputStream(pfd).use {
                 it.write(tagged); it.flush(); it.fd.sync()

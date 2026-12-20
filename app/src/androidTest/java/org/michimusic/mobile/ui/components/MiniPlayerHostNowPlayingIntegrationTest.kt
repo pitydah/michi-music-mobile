@@ -25,6 +25,7 @@ import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -251,14 +252,25 @@ class MiniPlayerHostNowPlayingIntegrationTest {
 
             val before = sessionManager.ui9CapturePlaybackPresentation()
             if (cycle == 0) {
-                firstTrackAOccurrence = before.presentation.occurrenceId ?: before.signalQueueEntryId
+                val occ0 = requireNotNull(before.presentation.occurrenceId ?: before.signalQueueEntryId) {
+                    "A#1 must expose non-null occurrenceId or signalQueueEntryId"
+                }
+                assertTrue("A#1 occurrence token must be non-blank", occ0.isNotBlank())
+                firstTrackAOccurrence = occ0
             }
-            if (targetIdx == 2 && firstTrackAOccurrence != null) {
-                val currentOcc = before.presentation.occurrenceId ?: before.signalQueueEntryId
-                assertTrue(
-                    "Duplicate queue entry A#2 must remain distinct from A#1 (index=${before.presentation.queueIndex})",
-                    before.presentation.queueIndex == 2 &&
-                        (currentOcc == null || currentOcc != firstTrackAOccurrence),
+            if (targetIdx == 2) {
+                val firstOcc = requireNotNull(firstTrackAOccurrence) {
+                    "Missing A#1 baseline occurrence token"
+                }
+                val currentOcc = requireNotNull(before.presentation.occurrenceId ?: before.signalQueueEntryId) {
+                    "A#2 must expose non-null occurrenceId or signalQueueEntryId"
+                }
+                assertTrue("A#2 occurrence token must be non-blank", currentOcc.isNotBlank())
+                assertEquals("Duplicate queue entry A#2 must sit at queueIndex 2", 2, before.presentation.queueIndex)
+                assertNotEquals(
+                    "Duplicate queue entry A#2 occurrence token must differ from A#1",
+                    firstOcc,
+                    currentOcc,
                 )
             }
             compose.onNodeWithTag("mini_player_open").performTouchInput {
@@ -331,18 +343,48 @@ class MiniPlayerHostNowPlayingIntegrationTest {
             compose.onAllNodesWithTag("now_playing_screen").fetchSemanticsNodes().isEmpty(),
         )
 
-        // 4. Seek gesture inside NowPlaying must NOT dismiss or duplicate-navigate.
+        // 4. Seek gesture inside NowPlaying must unconditionally exist, advance position,
+        //    and NOT dismiss or duplicate-navigate.
+        compose.runOnIdle { sessionManager.playQueue(queue, startIndex = 0) }
+        try {
+            compose.waitUntil(10_000) {
+                val pres = sessionManager.ui9CapturePlaybackPresentation().presentation
+                pres.currentTrack?.id == realA.id && pres.duration >= 5_000L
+            }
+        } catch (t: Throwable) {
+            val pres = sessionManager.ui9CapturePlaybackPresentation().presentation
+            throw AssertionError(
+                "Seek setup did not load realA with duration>=5s: track=${pres.currentTrack?.id} " +
+                    "duration=${pres.duration} pos=${pres.position} playing=${pres.isPlaying}",
+                t,
+            )
+        }
+        compose.runOnIdle {
+            sessionManager.pause()
+            sessionManager.seekTo(0L)
+        }
+        compose.waitUntil(10_000) {
+            val pres = sessionManager.ui9CapturePlaybackPresentation().presentation
+            pres.currentTrack?.id == realA.id && !pres.isPlaying && pres.position <= 1_500L
+        }
         compose.onNodeWithTag("mini_player_open").performTouchInput { click(Offset(width * 0.55f, height * 0.50f)) }
         compose.waitUntil(15_000) {
             compose.onAllNodesWithTag("now_playing_screen").fetchSemanticsNodes().isNotEmpty()
         }
         compose.waitForIdle()
-        if (compose.onAllNodesWithTag("now_playing_seeker").fetchSemanticsNodes().isNotEmpty()) {
-            compose.onNodeWithTag("now_playing_seeker").performTouchInput {
-                swipeRight(startX = width * 0.2f, endX = width * 0.7f)
-            }
-            compose.waitForIdle()
+        val beforeSeekPos = sessionManager.ui9CapturePlaybackPresentation().presentation.position
+        compose.onNodeWithTag("now_playing_seeker").assertIsDisplayed().performTouchInput {
+            click(Offset(width * 0.65f, height * 0.50f))
         }
+        try {
+            compose.waitUntil(10_000) {
+                sessionManager.ui9CapturePlaybackPresentation().presentation.position > beforeSeekPos + 2_000L
+            }
+        } catch (t: Throwable) {
+            val afterPos = sessionManager.ui9CapturePlaybackPresentation().presentation.position
+            throw AssertionError("Seek did not advance position (before=$beforeSeekPos, after=$afterPos)", t)
+        }
+        compose.waitForIdle()
         compose.onNodeWithTag("now_playing_screen").assertIsDisplayed()
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.waitUntil(15_000) {
@@ -374,7 +416,10 @@ class MiniPlayerHostNowPlayingIntegrationTest {
                 values,
             ),
         )
-        MichiTestFixtureCleanup.register(context, ledgerKey, uri)
+        assertTrue(
+            "Failed to persist fixture URI in $ledgerKey ledger",
+            MichiTestFixtureCleanup.register(context, ledgerKey, uri),
+        )
         context.contentResolver.openFileDescriptor(uri, "rwt")!!.use { pfd ->
             ParcelFileDescriptor.AutoCloseOutputStream(pfd).use {
                 it.write(tagged)

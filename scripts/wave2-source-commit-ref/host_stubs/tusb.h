@@ -3,11 +3,17 @@
 #include <stdbool.h>
 #include <stdint.h>
 typedef struct { uint8_t bRequest; uint16_t wIndex, wValue, wLength; } tusb_control_request_t;
-typedef struct { uint8_t method; uint32_t sample_freq; } audio_feedback_params_t;
+typedef struct {
+    uint8_t method;
+    uint32_t sample_freq;
+    union {
+        struct { uint32_t mclk_freq; } frequency;
+    };
+} audio_feedback_params_t;
 typedef struct { int32_t bCur; } audio_control_cur_4_t;
 #define TUSB_SPEED_FULL 1
 #define AUDIO_FEEDBACK_METHOD_DISABLED 0u
-#define AUDIO_FEEDBACK_METHOD_FIFO_COUNT 1u
+#define AUDIO_FEEDBACK_METHOD_FREQUENCY_FIXED 1u
 #define AUDIO_CS_CTRL_SAM_FREQ 1u
 #define AUDIO_CS_REQ_CUR 1u
 #define AUDIO_CS_REQ_RANGE 2u

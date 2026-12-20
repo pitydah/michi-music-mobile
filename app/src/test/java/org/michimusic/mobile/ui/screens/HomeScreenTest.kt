@@ -221,7 +221,7 @@ class HomeScreenTest {
         
         val mockViewModel = mockk<AlbumsViewModel>(relaxed = true)
         every { mockViewModel.mediaState } returns MutableStateFlow(MediaLibraryState.READY)
-        every { mockViewModel.allTracks } returns MutableStateFlow(listOf(t2))
+        every { mockViewModel.allTracks } returns MutableStateFlow(listOf(t1, t2))
         every { mockViewModel.albums } returns MutableStateFlow(emptyList())
         every { mockViewModel.playlists } returns MutableStateFlow(emptyList())
         every { mockViewModel.isLoading } returns MutableStateFlow(false)
