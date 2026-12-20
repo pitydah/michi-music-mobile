@@ -9,13 +9,17 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.test.platform.app.InstrumentationRegistry
 import android.graphics.Bitmap
 import java.io.File
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.michimusic.core.models.AudioSignalObservation
 import org.michimusic.core.models.SignalFormat
@@ -78,8 +82,9 @@ class SignalTruthR26VisualMatrixTest {
         sourceFormat = SignalFormat("mp3", 0, 44_100, 2, bitrateBps = 320_000, bitrateKind = "AVERAGE"),
     )
 
-    private fun assertPopupGeometryAndComposition() {
+    private fun assertPopupGeometryAndComposition(verifyClick: Boolean = false, routeCalls: (() -> Int)? = null) {
         val density = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics.density
+        val popupNode = compose.onNodeWithTag("signal_truth_popup").fetchSemanticsNode()
         compose.onNodeWithTag("signal_truth_popup").assertExists()
         compose.onNodeWithTag("signal_truth_change_output").assertExists()
         compose.onNodeWithTag("signal_truth_chain").assertExists()
@@ -96,13 +101,28 @@ class SignalTruthR26VisualMatrixTest {
         val destinationNode = compose.onNodeWithTag("signal_truth_change_output").fetchSemanticsNode()
         assertTrue("close target must be >=48dp: ${closeNode.size.width / density}x${closeNode.size.height / density}",
             closeNode.size.width >= 48f * density && closeNode.size.height >= 48f * density)
-        assertTrue("destination target must be >=48dp tall: ${destinationNode.size.height / density}",
-            destinationNode.size.height >= 48f * density && destinationNode.size.width > 0)
+        assertTrue("destination target must be >=48dp both axes: ${destinationNode.size.width / density}x${destinationNode.size.height / density}",
+            destinationNode.size.height >= 48f * density && destinationNode.size.width >= 48f * density)
+        val args = InstrumentationRegistry.getArguments()
+        val widthDp = args.getString("matrix_width_dp")?.toIntOrNull()
+        val fontScale = args.getString("matrix_font_scale")?.toFloatOrNull()
+        if (widthDp == 393 && (fontScale == null || kotlin.math.abs(fontScale - 1.0f) < 0.05f)) {
+            compose.onNodeWithTag("signal_truth_change_output").assertIsDisplayed()
+            assertTrue("destination must lie inside popup bounds at 393dp/1.0x",
+                destinationNode.boundsInRoot.bottom <= popupNode.boundsInRoot.bottom + 1f &&
+                    destinationNode.boundsInRoot.top >= popupNode.boundsInRoot.top - 1f)
+        }
         compose.onNodeWithText("Matrix Track").assertExists()
-        compose.onAllNodesWithText("MP3", substring = true).fetchSemanticsNodes().isNotEmpty()
+        assertTrue("MP3 source format must be rendered",
+            compose.onAllNodesWithText("MP3", substring = true).fetchSemanticsNodes().isNotEmpty())
+        if (verifyClick && routeCalls != null) {
+            compose.onNodeWithTag("signal_truth_change_output").performScrollTo().performClick()
+            compose.runOnIdle { assertEquals("destination click must invoke route callback once", 1, routeCalls()) }
+        }
     }
 
     @Test fun functionalAeroPopupHasOneCompactRouteAndNoFabricatedPostDspWithoutReceipt() {
+        var routeCalls = 0
         compose.setContent {
             MichiTheme {
                 Box(Modifier.fillMaxSize()) {
@@ -112,12 +132,12 @@ class SignalTruthR26VisualMatrixTest {
                         currentTrack = fixtureTrack,
                         isRemote = false,
                         streamSelectedBySession = false,
-                        onOpenEqualizer = {}, onOpenOutputRoutes = {}, onDismiss = {},
+                        onOpenEqualizer = {}, onOpenOutputRoutes = { routeCalls++ }, onDismiss = {},
                     )
                 }
             }
         }
-        assertPopupGeometryAndComposition()
+        assertPopupGeometryAndComposition(verifyClick = true, routeCalls = { routeCalls })
         capturePopup("compact")
     }
 
@@ -134,6 +154,9 @@ class SignalTruthR26VisualMatrixTest {
             }
         }
         assertPopupGeometryAndComposition()
-        capturePopup("system_font")
+        compose.onNodeWithTag("signal_truth_settings_toggle").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("signal_action_settings:replaygain").assertExists()
+        capturePopup("expanded_settings")
     }
 }

@@ -46,8 +46,11 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -102,6 +105,8 @@ import org.michimusic.mobile.playback.SignalTruthResolver
 import org.michimusic.mobile.playback.SignalSourcePresentation
 import org.michimusic.mobile.playback.SignalTruthFlowModel
 import org.michimusic.mobile.playback.SignalFlowTone
+import org.michimusic.mobile.playback.SignalTruthUiSnapshot
+import org.michimusic.mobile.playback.signalTruthHeaderSummary
 import org.michimusic.mobile.ui.components.wave2.Wave2SignalTruthBackendSection
 import org.michimusic.mobile.ui.components.premium.AeroFloatingSurface
 import org.michimusic.mobile.ui.theme.AeroGraphite
@@ -159,6 +164,8 @@ fun SignalTruthMobileSheet(
     queueEntryId: String? = null,
     evidenceNowMsOverride: Long? = null,
     playbackActive: Boolean = false,
+    initialSnapshot: SignalTruthUiSnapshot? = null,
+    onUiSnapshotChanged: ((SignalTruthUiSnapshot) -> Unit)? = null,
     onOpenEqualizer: () -> Unit,
     onOpenOutputRoutes: () -> Unit,
     onDismiss: () -> Unit,
@@ -340,34 +347,43 @@ fun SignalTruthMobileSheet(
     val fourAxis = remember(safeObservation, graph) {
         SignalTruthFourAxisProjector.project(safeObservation, graph)
     }
-    // Optional source summary only: declared file metadata, never a fake stage endpoint.
+    // Optional source summary or compatible accredited PCM endpoints only (AG-AUD-05).
     val sourceSummary = SignalSourcePresentation.describe(
         if (destination == SignalDestination.REMOTE_HOST) null else safeObservation.sourceFormat,
         currentTrack,
     )
-    val transformationIds = setOf(
-        "main:replaygain", "main:peq", "main:crossfeed", "main:src",
-        "main:quantization", "main:post-dsp-pcm",
-    )
-    val effectiveProcessing = graph.nodes
-        .filter { it.stableId in transformationIds &&
-            it.evidenceType == SignalEvidenceType.OBSERVED && it.effectiveTransformation }
-        .map { SignalTruthChainPresentation.label(it) }
-        .distinct()
-        .takeIf { it.isNotEmpty() }
-        ?.joinToString(" + ")
-    // Only include a transformation summary when an effective receipt exists.
-    val headerSummary = listOfNotNull(sourceSummary, effectiveProcessing).joinToString(" → ")
+    val headerSummary = remember(sourceSummary, safeObservation, localDspRows, destination) {
+        signalTruthHeaderSummary(sourceSummary, safeObservation, localDspRows, destination)
+    }
+    val outputAuthority by PlayerDependencies.outputAuthority.collectAsStateWithLifecycle()
     val modeManager = PlayerDependencies.audioModeManager
-    val currentMode by (modeManager?.currentMode?.collectAsStateWithLifecycle() ?: remember {
-        mutableStateOf(org.michimusic.core.models.AudioProcessingMode.DSP)
-    })
-    var showModeControls by remember { mutableStateOf(false) }
-    // Technical explanations and settings are progressive disclosure, closed initially.
-    var showTechnicalDetails by remember(graph.ownerKey) { mutableStateOf(false) }
-    var showSettings by remember(graph.ownerKey) { mutableStateOf(false) }
+    val currentMode: org.michimusic.core.models.AudioProcessingMode? =
+        if (modeManager != null) modeManager.currentMode.collectAsStateWithLifecycle().value else null
+    val modeAuthorityAvailable = destination == SignalDestination.LOCAL &&
+        modeManager != null &&
+        outputAuthority.isLocal &&
+        outputAuthority.endpointId == "local_phone" &&
+        currentMode != null
+    val effectiveModeRow = localDspRows.firstOrNull {
+        it.id == "mode" && it.state == org.michimusic.mobile.playback.SignalTruthDspStageProjection.State.OBSERVED
+    }
+    val modeDiffers = effectiveModeRow != null && currentMode != null &&
+        !effectiveModeRow.detail.startsWith(currentMode.name, ignoreCase = true)
+    var showModeControls by remember(graph.ownerKey, outputAuthority.revision, modeAuthorityAvailable) {
+        mutableStateOf(false)
+    }
+    // Technical explanations and settings are progressive disclosure, closed initially
+    // unless restored from an identity-compatible return lease.
+    var showTechnicalDetails by remember(graph.ownerKey) {
+        mutableStateOf(initialSnapshot?.showTechnicalDetails ?: false)
+    }
+    var showSettings by remember(graph.ownerKey) {
+        mutableStateOf(initialSnapshot?.showSettings ?: false)
+    }
     // Only one stage/setting can be expanded. A new track/epoch drops old expansion.
-    var expandedStageId by remember(graph.ownerKey) { mutableStateOf<String?>(null) }
+    var expandedStageId by remember(graph.ownerKey) {
+        mutableStateOf(initialSnapshot?.expandedStageId)
+    }
     LaunchedEffect(graph.nodes.map { it.stableId }, graph.controls.map { it.stableId }) {
         if (expandedStageId != null && (graph.nodes + graph.controls).none { it.stableId == expandedStageId }) {
             expandedStageId = null
@@ -420,55 +436,140 @@ fun SignalTruthMobileSheet(
                 .heightIn(max = maxPopupHeight)
                 .navigationBarsPadding(),
         ) {
-            Row(
+            val modeLabel = when {
+                !modeAuthorityAvailable -> "Modo N/D"
+                modeDiffers -> "${audioModeShortLabel(currentMode!!)}*"
+                else -> audioModeShortLabel(currentMode!!)
+            }
+            val modeContentDescription = when {
+                !modeAuthorityAvailable ->
+                    "Modo de audio no disponible sin autoridad local"
+                modeDiffers ->
+                    "Modo solicitado ${currentMode!!.name}; el modo efectivo observado difiere"
+                else -> "Cambiar modo de audio (${currentMode!!.name})"
+            }
+            val headerContext = currentTrack?.title?.takeIf { it.isNotBlank() }
+                ?: when (destination) {
+                    SignalDestination.LOCAL -> "Cómo llega la música a tu salida"
+                    SignalDestination.MICHI_STREAM -> "Qué sale del teléfono hacia Michi Stream"
+                    SignalDestination.REMOTE_HOST -> "Qué sabemos del host remoto"
+                }
+            BoxWithConstraints(
                 modifier = Modifier.fillMaxWidth()
                     .padding(start = 18.dp, end = 8.dp, top = 10.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Signal Truth", color = PureWhite,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 19.sp, lineHeight = 23.sp,
-                            fontWeight = FontWeight.SemiBold, letterSpacing = 0.15.sp,
-                        ))
-                    Text(currentTrack?.title?.takeIf { it.isNotBlank() }
-                        ?: when (destination) {
-                            SignalDestination.LOCAL -> "Cómo llega la música a tu salida"
-                            SignalDestination.MICHI_STREAM -> "Qué sale del teléfono hacia Michi Stream"
-                            SignalDestination.REMOTE_HOST -> "Qué sabemos del host remoto"
-                        }, color = OnSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (headerSummary.isNotBlank()) {
-                        Text(headerSummary, color = MichiAuroraCyan,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("signal_truth_header_summary"))
-                    }
-                }
-                if (destination == SignalDestination.LOCAL) {
-                    TextButton(
-                        onClick = { showModeControls = !showModeControls },
-                        modifier = Modifier.heightIn(min = 48.dp)
-                            .testTag("signal_truth_mode_toggle"),
+                val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+                val wrapHeader = maxWidth < 340.dp || fontScale >= 1.35f
+                if (wrapHeader) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        Text(
-                            text = audioModeShortLabel(currentMode),
-                            color = MichiAuroraCyan,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text("Signal Truth", color = PureWhite,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 19.sp, lineHeight = 23.sp,
+                                    fontWeight = FontWeight.SemiBold, letterSpacing = 0.15.sp,
+                                ),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.size(48.dp).testTag("signal_truth_close"),
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Cerrar Signal Truth",
+                                    tint = PureWhite)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(headerContext, color = OnSurfaceVariant,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (headerSummary.isNotBlank()) {
+                                    Text(headerSummary, color = MichiAuroraCyan,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("signal_truth_header_summary"))
+                                }
+                            }
+                            if (destination == SignalDestination.LOCAL) {
+                                TextButton(
+                                    onClick = { showModeControls = !showModeControls },
+                                    enabled = modeAuthorityAvailable,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                        .semantics { contentDescription = modeContentDescription }
+                                        .testTag("signal_truth_mode_toggle"),
+                                ) {
+                                    Text(
+                                        text = modeLabel,
+                                        color = if (modeAuthorityAvailable) MichiAuroraCyan else OnSurfaceVariant,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1, softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
                     }
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.size(48.dp).testTag("signal_truth_close"),
-                ) {
-                    Icon(Icons.Filled.Close, contentDescription = "Cerrar Signal Truth",
-                        tint = PureWhite)
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Signal Truth", color = PureWhite,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 19.sp, lineHeight = 23.sp,
+                                    fontWeight = FontWeight.SemiBold, letterSpacing = 0.15.sp,
+                                ))
+                            Text(headerContext, color = OnSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (headerSummary.isNotBlank()) {
+                                Text(headerSummary, color = MichiAuroraCyan,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("signal_truth_header_summary"))
+                            }
+                        }
+                        if (destination == SignalDestination.LOCAL) {
+                            TextButton(
+                                onClick = { showModeControls = !showModeControls },
+                                enabled = modeAuthorityAvailable,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                                    .semantics { contentDescription = modeContentDescription }
+                                    .testTag("signal_truth_mode_toggle"),
+                            ) {
+                                Text(
+                                    text = modeLabel,
+                                    color = if (modeAuthorityAvailable) MichiAuroraCyan else OnSurfaceVariant,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1, softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(48.dp).testTag("signal_truth_close"),
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = "Cerrar Signal Truth",
+                                tint = PureWhite)
+                        }
+                    }
                 }
             }
-            if (showModeControls && destination == SignalDestination.LOCAL) {
+            if (showModeControls && modeAuthorityAvailable) {
                 Column(
                     modifier = Modifier.fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 4.dp)
@@ -500,6 +601,8 @@ fun SignalTruthMobileSheet(
                 onToggleTechnicalDetails = { showTechnicalDetails = !showTechnicalDetails },
                 usbManager = usbManager, routeStatus = routeStatus,
                 destination = destination, playbackActive = playbackActive,
+                initialScrollPosition = initialSnapshot?.scrollPosition ?: 0,
+                onUiSnapshotChanged = onUiSnapshotChanged,
                 modifier = Modifier.fillMaxWidth(),
                 fourAxis = fourAxis,
                 localDspStagePanel = if (destination == SignalDestination.LOCAL) {
@@ -652,6 +755,8 @@ private fun SignalGraphList(
     routeStatus: AudioRouteStatus,
     destination: SignalDestination,
     playbackActive: Boolean,
+    initialScrollPosition: Int = 0,
+    onUiSnapshotChanged: ((SignalTruthUiSnapshot) -> Unit)? = null,
     modifier: Modifier = Modifier,
     fourAxis: org.michimusic.mobile.playback.SignalTruthFourAxisSummary,
     captureDiagnostic: (() -> String?)?,
@@ -741,10 +846,31 @@ private fun SignalGraphList(
     }
     val activeEdgeKeys = remember(activeEdges) { activeEdges }
     val nodesById = remember(graph.nodes) { graph.nodes.associateBy { it.stableId } }
+    val destinationStageId = remember(destination, graph.nodes) {
+        if (destination == SignalDestination.LOCAL) {
+            graph.nodes.firstOrNull { it.stableId == "main:route" }?.stableId
+                ?: graph.nodes.firstOrNull { it.stableId == "main:usbfs-host" }?.stableId
+        } else null
+    }
+    val scrollState = rememberScrollState(initial = initialScrollPosition)
+    val latestSnapshotCallback by rememberUpdatedState(onUiSnapshotChanged)
+    LaunchedEffect(expandedStageId, showSettings, showTechnicalDetails, scrollState) {
+        if (latestSnapshotCallback == null) return@LaunchedEffect
+        snapshotFlow { scrollState.value }.distinctUntilChanged().collect { scroll ->
+            latestSnapshotCallback?.invoke(
+                SignalTruthUiSnapshot(
+                    expandedStageId = expandedStageId,
+                    showSettings = showSettings,
+                    showTechnicalDetails = showTechnicalDetails,
+                    scrollPosition = scroll,
+                ),
+            )
+        }
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 28.dp)
             .testTag("signal_truth_chain"),
         verticalArrangement = Arrangement.spacedBy(0.dp),
@@ -760,8 +886,11 @@ private fun SignalGraphList(
                 if (railEdges.isNotEmpty()) {
                     railEdges.forEach { geometry ->
                         val active = geometry.key in activeEdgeKeys
-                        val tone = nodesById[geometry.toId]?.let(SignalTruthFlowModel::tone)
-                            ?: SignalFlowTone.NEUTRAL
+                        val fromNode = nodesById[geometry.fromId]
+                        val toNode = nodesById[geometry.toId]
+                        val tone = if (fromNode != null && toNode != null) {
+                            SignalTruthFlowModel.edgeTone(fromNode, toNode)
+                        } else toNode?.let(SignalTruthFlowModel::tone) ?: SignalFlowTone.NEUTRAL
                         val toneColor = signalFlowToneColor(tone, prefs.highContrast)
                         if (active) {
                             drawPath(
@@ -791,8 +920,11 @@ private fun SignalGraphList(
                         val coreRange = 1.1.dp.toPx()
                         railEdges.forEach { geometry ->
                             if (geometry.key !in activeEdgeKeys) return@forEach
-                            val tone = nodesById[geometry.toId]?.let(SignalTruthFlowModel::tone)
-                                ?: SignalFlowTone.NEUTRAL
+                            val fromNode = nodesById[geometry.fromId]
+                            val toNode = nodesById[geometry.toId]
+                            val tone = if (fromNode != null && toNode != null) {
+                                SignalTruthFlowModel.edgeTone(fromNode, toNode)
+                            } else toNode?.let(SignalTruthFlowModel::tone) ?: SignalFlowTone.NEUTRAL
                             val toneColor = signalFlowToneColor(tone, prefs.highContrast)
                             val points = geometry.points
                             var previous: Offset? = null
@@ -850,8 +982,8 @@ private fun SignalGraphList(
                                 showTechnicalDetails = showTechnicalDetails,
                                 usbManager = usbManager,
                                 routeStatus = routeStatus,
-                                destinationAction = destination == SignalDestination.LOCAL &&
-                                    stage.stableId == "main:route",
+                                destinationAction = destinationStageId != null &&
+                                    stage.stableId == destinationStageId,
                                 nodeModifier = Modifier.onGloballyPositioned { coordinates ->
                                     val center = coordinates.positionInRoot() +
                                         Offset(coordinates.size.width / 2f, coordinates.size.height / 2f) -
@@ -865,6 +997,33 @@ private fun SignalGraphList(
                                 },
                             )
                         }
+                    }
+                }
+                if (destination == SignalDestination.LOCAL && destinationStageId == null) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                            .widthIn(min = 48.dp)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = ripple(color = MichiAuroraCyan.copy(alpha = 0.18f)),
+                                role = Role.Button,
+                                onClick = onOpenOutputRoutes,
+                            )
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = "Cambiar salida de audio"
+                            }
+                            .testTag("signal_truth_change_output")
+                            .padding(horizontal = 6.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text("Salida de audio",
+                            color = if (prefs.highContrast) PureWhite else MichiAuroraCyan,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                        Text("Seleccionar ruta de salida",
+                            color = if (prefs.highContrast) PureWhite.copy(alpha = 0.92f) else TextSecondary,
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 if (graph.controls.isNotEmpty() || destination == SignalDestination.LOCAL) {
@@ -966,13 +1125,6 @@ private fun signalEvidenceWord(evidenceType: SignalEvidenceType): String = when 
     SignalEvidenceType.UNKNOWN -> "Sin verificar"
 }
 
-private fun signalEvidenceTint(evidenceType: SignalEvidenceType): Color = when (evidenceType) {
-    SignalEvidenceType.OBSERVED -> MichiAuroraCyan
-    SignalEvidenceType.DECLARED -> MichiAuroraLavender
-    SignalEvidenceType.CONFIGURED -> SecondaryPurple
-    SignalEvidenceType.UNKNOWN -> Color(0xFFE8BB75)
-}
-
 /** Compact stage row: one circular semantic node, one textual block, one hitbox.
  * The rail is drawn behind this layer from measured node centres; no card or
  * durable transform is created per row. */
@@ -990,14 +1142,14 @@ private fun SignalGraphStage(
     nodeModifier: Modifier = Modifier,
 ) {
     val prefs = LocalVisualPreferences.current
-    val passThrough = stage.evidenceType == SignalEvidenceType.OBSERVED && !stage.effectiveTransformation
-    val tint = if (passThrough) MichiAuroraLavender else signalEvidenceTint(stage.evidenceType)
+    val tint = signalFlowToneColor(SignalTruthFlowModel.tone(stage), prefs.highContrast)
     val stateWord = signalEvidenceWord(stage.evidenceType)
-    val actionLabel = SignalTruthChainPresentation.actionLabel(stage.action)
+    val actionLabel = if (destinationAction) "Cambiar salida de audio"
+        else SignalTruthChainPresentation.actionLabel(stage.action)
     val actionable = stage.action != SignalStageAction.NONE || destinationAction
     val title = SignalTruthChainPresentation.label(stage)
     val summary = SignalTruthChainPresentation.summary(stage)
-    val titleColor = if (actionable && !passThrough && !prefs.highContrast) MichiAuroraCyan else PureWhite
+    val titleColor = if (actionable && !prefs.highContrast) MichiAuroraCyan else PureWhite
     val detailColor = if (prefs.highContrast) PureWhite.copy(alpha = 0.92f) else TextSecondary
     fun onClick() {
         when {

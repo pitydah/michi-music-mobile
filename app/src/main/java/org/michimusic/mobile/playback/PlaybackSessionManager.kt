@@ -2673,9 +2673,16 @@ class PlaybackSessionManager(
                 val emptyNotice = ui9EmptyPlaybackNotice(presentation.hasActiveTrack,
                     presentation.isRemoteActive, before.pending,
                     (before.local?.playbackStatus as? org.michimusic.player.PlaybackStatus.Error)?.message)
+                val signalQueueEntryId = SignalTruthSurfaceReader.visibleQueueEntryId(
+                    isRemoteHost = presentation.isRemoteActive && !presentation.isStreamReceiver,
+                    currentTrackId = presentation.currentTrack?.id,
+                    entries = before.local?.queueEntries.orEmpty(),
+                    queueIndex = before.local?.queueIndex ?: -1,
+                )
                 return ui9BuildPlaybackCapture(before.epoch, before.state, presentation,
                     emptyNotice = emptyNotice, queueIntent = before.queueIntent, coherent = true,
-                    seekTarget = ui9SeekTarget(before.epoch, before.state, before.local))
+                    seekTarget = ui9SeekTarget(before.epoch, before.state, before.local),
+                    signalQueueEntryId = signalQueueEntryId)
             }
         }
         val snapshot = ui9CaptureOwnerOnce()
@@ -2688,7 +2695,8 @@ class PlaybackSessionManager(
             (snapshot.local?.playbackStatus as? org.michimusic.player.PlaybackStatus.Error)?.message)
         return ui9BuildPlaybackCapture(snapshot.epoch, snapshot.state, presentation,
             forceTemporalInvalid = true, emptyNotice = emptyNotice,
-            queueIntent = snapshot.queueIntent, coherent = false, seekTarget = null)
+            queueIntent = snapshot.queueIntent, coherent = false, seekTarget = null,
+            signalQueueEntryId = null)
     }
 
     internal fun dispatchTransportIfCurrent(expected: UI9TransportTarget?, action: UI9TransportAction,

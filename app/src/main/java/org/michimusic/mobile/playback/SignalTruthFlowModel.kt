@@ -24,10 +24,10 @@ internal object SignalTruthFlowModel {
         return graph.edges.mapNotNull { edge ->
             val from = nodes[edge.fromId] ?: return@mapNotNull null
             val to = nodes[edge.toId] ?: return@mapNotNull null
-            val valid = from.evidenceType != SignalEvidenceType.UNKNOWN &&
-                to.evidenceType == SignalEvidenceType.OBSERVED &&
-                to.effectiveTransformation
-            if (valid) edge.fromId to edge.toId else null
+            val fromCanFeed = from.flowAccredited ||
+                (from.stableId == "main:source" && from.evidenceType == SignalEvidenceType.DECLARED)
+            val toReceivesFlow = to.evidenceType == SignalEvidenceType.OBSERVED && to.flowAccredited
+            if (fromCanFeed && toReceivesFlow) edge.fromId to edge.toId else null
         }.toSet()
     }
 
@@ -106,8 +106,9 @@ internal object SignalTruthFlowModel {
     }
 
     fun tone(stage: SignalStageUi): SignalFlowTone = when {
-        stage.evidenceType == SignalEvidenceType.UNKNOWN -> SignalFlowTone.NEUTRAL
-        stage.evidenceType == SignalEvidenceType.CONFIGURED -> SignalFlowTone.PRESERVATION
+        stage.alertAnomaly -> SignalFlowTone.ALERT
+        stage.evidenceType == SignalEvidenceType.UNKNOWN ||
+            stage.evidenceType == SignalEvidenceType.CONFIGURED -> SignalFlowTone.NEUTRAL
         stage.evidenceType == SignalEvidenceType.DECLARED -> {
             val lossy = listOf("MP3", "AAC", "Opus", "Vorbis", "WMA", "ADPCM")
                 .any { stage.summary.contains(it, ignoreCase = true) }
@@ -115,5 +116,12 @@ internal object SignalTruthFlowModel {
         }
         stage.effectiveTransformation -> SignalFlowTone.DSP
         else -> SignalFlowTone.PRESERVATION
+    }
+
+    fun edgeTone(from: SignalStageUi, to: SignalStageUi): SignalFlowTone = when {
+        to.alertAnomaly -> SignalFlowTone.ALERT
+        to.effectiveTransformation -> SignalFlowTone.DSP
+        from.stableId == "main:source" && tone(from) == SignalFlowTone.LOSSY -> SignalFlowTone.LOSSY
+        else -> tone(to)
     }
 }

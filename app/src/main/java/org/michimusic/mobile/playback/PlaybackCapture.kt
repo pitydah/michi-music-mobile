@@ -25,6 +25,8 @@ internal data class UI9PlaybackCapture(
     val coherent: Boolean = true,
     /** Seek target built from the same owner snapshot, never from a second read. */
     val seekTarget: UI9SeekTarget? = null,
+    /** Local decoder queue entry id resolved from the exact same owner snapshot. */
+    val signalQueueEntryId: String? = null,
 ) {
     override fun toString(): String = "UI9PlaybackCapture(redacted)"
 }
@@ -83,7 +85,7 @@ internal fun ui9TemporalReading(
     val fresh = if (capture.coherent && capture.temporalValid) {
         ui9AccreditedTemporalPair(capture.positionMs, capture.durationMs)
     } else null
-    val frozen = if (capture.stale && lastAccredited?.first == capture.identityKey) {
+    val frozen = if (capture.coherent && capture.stale && lastAccredited?.first == capture.identityKey) {
         ui9AccreditedTemporalPair(lastAccredited.second.first, lastAccredited.second.second)
     } else null
     val effective = when {
@@ -312,6 +314,7 @@ internal fun ui9BuildPlaybackCapture(
     queueIntent: String? = null,
     coherent: Boolean = true,
     seekTarget: UI9SeekTarget? = null,
+    signalQueueEntryId: String? = null,
 ): UI9PlaybackCapture {
     val authority = ui9TemporalAuthority(presentation)
     val evidence = when (authority) {
@@ -341,5 +344,6 @@ internal fun ui9BuildPlaybackCapture(
         emptyNotice = emptyNotice,
         coherent = coherent,
         seekTarget = seekTarget,
+        signalQueueEntryId = signalQueueEntryId,
     )
 }

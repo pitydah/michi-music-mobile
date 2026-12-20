@@ -10,7 +10,9 @@ class SignalTruthFlowModelTest {
     private fun stage(
         id: String,
         evidence: SignalEvidenceType,
-        effective: Boolean = evidence == SignalEvidenceType.OBSERVED,
+        effective: Boolean = false,
+        flowAccredited: Boolean = false,
+        alertAnomaly: Boolean = false,
         summary: String = "PCM 16 bit · 44.1 kHz",
     ) = SignalStageUi(
         stableId = id,
@@ -21,39 +23,75 @@ class SignalTruthFlowModelTest {
         origin = "local_phone",
         freshnessMs = 100L,
         effectiveTransformation = effective,
+        flowAccredited = flowAccredited,
+        alertAnomaly = alertAnomaly,
     )
 
-    private fun graph(vararg stages: SignalStageUi, edges: List<SignalEdgeUi> = listOf(
+    private fun chainEdges() = listOf(
         SignalEdgeUi("main:source", "main:decode", "main"),
-        SignalEdgeUi("main:decode", "main:audio-track", "main"),
+        SignalEdgeUi("main:decode", "main:replaygain", "main"),
+        SignalEdgeUi("main:replaygain", "main:audio-track", "main"),
         SignalEdgeUi("main:audio-track", "main:route", "main"),
-    )) = SignalGraphUi("owner", SignalDestination.LOCAL, stages.toList(), edges)
+        SignalEdgeUi("main:route", "main:physical", "main"),
+    )
+
+    private fun graph(
+        vararg stages: SignalStageUi,
+        edges: List<SignalEdgeUi> = chainEdges(),
+    ) = SignalGraphUi("owner", SignalDestination.LOCAL, stages.toList(), edges)
 
     @Test fun pausedPlaybackNeverAnimatesEvenWithObservedEdges() {
         val g = graph(
             stage("main:source", SignalEvidenceType.DECLARED),
-            stage("main:decode", SignalEvidenceType.OBSERVED),
-            stage("main:audio-track", SignalEvidenceType.OBSERVED),
-            stage("main:route", SignalEvidenceType.OBSERVED),
+            stage("main:decode", SignalEvidenceType.OBSERVED, flowAccredited = true),
+            stage("main:replaygain", SignalEvidenceType.OBSERVED, effective = true, flowAccredited = true),
+            stage("main:audio-track", SignalEvidenceType.OBSERVED, flowAccredited = true),
+            stage("main:route", SignalEvidenceType.OBSERVED, flowAccredited = false),
+            stage("main:physical", SignalEvidenceType.UNKNOWN),
         )
         assertTrue(SignalTruthFlowModel.eligibleEdges(g, playbackActive = false).isEmpty())
-        assertEquals(3, SignalTruthFlowModel.eligibleEdges(g, playbackActive = true).size)
+        val eligible = SignalTruthFlowModel.eligibleEdges(g, playbackActive = true)
+        assertTrue(("main:source" to "main:decode") in eligible)
+        assertTrue(("main:decode" to "main:replaygain") in eligible)
+        assertTrue(("main:replaygain" to "main:audio-track") in eligible)
+        // Route observation alone never proves incoming PCM edge flow.
+        assertFalse(("main:audio-track" to "main:route") in eligible)
+        assertFalse(("main:route" to "main:physical") in eligible)
     }
 
-    @Test fun unknownConfiguredAndPassThroughDestinationsStayStatic() {
-        val g = graph(
-            stage("main:source", SignalEvidenceType.DECLARED),
-            stage("main:decode", SignalEvidenceType.UNKNOWN),
-            stage("main:replaygain", SignalEvidenceType.OBSERVED, effective = false),
-            stage("main:audio-track", SignalEvidenceType.CONFIGURED),
-            stage("main:route", SignalEvidenceType.OBSERVED),
+    @Test fun unknownConfiguredAndUnaccreditedDestinationsStayStaticWhilePassThroughKeepsPreservationTone() {
+        val passThroughGraph = graph(
+            stage("main:source", SignalEvidenceType.DECLARED, summary = "FLAC · 24 bit · 96 kHz"),
+            stage("main:decode", SignalEvidenceType.OBSERVED, flowAccredited = true),
+            stage("main:replaygain", SignalEvidenceType.OBSERVED, effective = false, flowAccredited = true),
+            stage("main:audio-track", SignalEvidenceType.CONFIGURED, flowAccredited = false),
+            stage("main:route", SignalEvidenceType.OBSERVED, flowAccredited = false),
+            stage("main:physical", SignalEvidenceType.UNKNOWN),
         )
-        val eligible = SignalTruthFlowModel.eligibleEdges(graph = g, playbackActive = true)
-        assertFalse(("main:source" to "main:decode") in eligible)
-        assertTrue(eligible.none { (_, to) -> to == "main:decode" })
-        assertTrue(eligible.none { (_, to) -> to == "main:replaygain" })
-        assertTrue(eligible.none { (_, to) -> to == "main:audio-track" })
-        assertTrue(eligible.any { (_, to) -> to == "main:route" })
+        val passThroughEligible = SignalTruthFlowModel.eligibleEdges(passThroughGraph, playbackActive = true)
+        assertTrue(("main:decode" to "main:replaygain") in passThroughEligible)
+        assertEquals(
+            SignalFlowTone.PRESERVATION,
+            SignalTruthFlowModel.edgeTone(
+                passThroughGraph.nodes.single { it.stableId == "main:decode" },
+                passThroughGraph.nodes.single { it.stableId == "main:replaygain" },
+            ),
+        )
+        assertFalse(("main:replaygain" to "main:audio-track") in passThroughEligible)
+        assertFalse(("main:audio-track" to "main:route") in passThroughEligible)
+
+        val configuredRgGraph = graph(
+            stage("main:source", SignalEvidenceType.DECLARED),
+            stage("main:decode", SignalEvidenceType.OBSERVED, flowAccredited = true),
+            stage("main:replaygain", SignalEvidenceType.CONFIGURED, effective = false, flowAccredited = false),
+            stage("main:audio-track", SignalEvidenceType.OBSERVED, flowAccredited = true),
+            stage("main:route", SignalEvidenceType.OBSERVED, flowAccredited = false),
+            stage("main:physical", SignalEvidenceType.UNKNOWN),
+        )
+        val configuredEligible = SignalTruthFlowModel.eligibleEdges(configuredRgGraph, playbackActive = true)
+        assertFalse(("main:decode" to "main:replaygain") in configuredEligible)
+        assertFalse(("main:replaygain" to "main:audio-track") in configuredEligible)
+        assertFalse(("main:audio-track" to "main:route") in configuredEligible)
     }
 
     @Test fun contiguousEdgesSharePhaseAtTheirCommonNode() {
@@ -87,26 +125,39 @@ class SignalTruthFlowModelTest {
         assertEquals(30f, starts["fork" to "left"]!!, 0f)
         assertEquals(30f, starts["fork" to "right"]!!, 0f)
 
-        val earlyPeak = generateSequence(0f) { it + 1f }.take(133)
-            .maxByOrNull { SignalTruthFlowModel.pulseIntensity(0f, 0f, it, 132f) }!!
-        // Peak at local distance d occurs when phase == d modulo the pattern.
         val peakAt40 = generateSequence(0f) { it + 1f }.take(133)
             .first { SignalTruthFlowModel.pulseIntensity(0f, 40f, it, 132f) > 0.999f }
         assertEquals(40f, peakAt40, 0.01f)
-        assertTrue(earlyPeak >= 0f)
         assertEquals(0f, SignalTruthFlowModel.pulseIntensity(0f, 0f, 0f, 0f), 0f)
     }
 
-    @Test fun toneSeparatesLossySourceObservedTransformationAndUnknown() {
-        assertEquals(SignalFlowTone.LOSSY,
-            SignalTruthFlowModel.tone(stage("main:source", SignalEvidenceType.DECLARED,
-                summary = "MP3 · 44.1 kHz · 320 kb/s")))
-        assertEquals(SignalFlowTone.PRESERVATION,
-            SignalTruthFlowModel.tone(stage("main:source", SignalEvidenceType.DECLARED,
-                summary = "FLAC · 24 bit · 96 kHz")))
-        assertEquals(SignalFlowTone.DSP,
-            SignalTruthFlowModel.tone(stage("main:replaygain", SignalEvidenceType.OBSERVED)))
-        assertEquals(SignalFlowTone.NEUTRAL,
-            SignalTruthFlowModel.tone(stage("main:route", SignalEvidenceType.UNKNOWN)))
+    @Test fun toneSeparatesLossyPreservationDspNeutralAndAlert() {
+        val lossySource = stage("main:source", SignalEvidenceType.DECLARED,
+            summary = "MP3 · 44.1 kHz · 320 kb/s")
+        val losslessSource = stage("main:source", SignalEvidenceType.DECLARED,
+            summary = "FLAC · 24 bit · 96 kHz")
+        val decodeObserved = stage("main:decode", SignalEvidenceType.OBSERVED, flowAccredited = true)
+        val audioTrackObserved = stage("main:audio-track", SignalEvidenceType.OBSERVED, flowAccredited = true)
+        val routeObserved = stage("main:route", SignalEvidenceType.OBSERVED)
+        val peqApplied = stage("main:peq", SignalEvidenceType.OBSERVED, effective = true, flowAccredited = true)
+        val configured = stage("main:replaygain", SignalEvidenceType.CONFIGURED)
+        val unknown = stage("main:physical", SignalEvidenceType.UNKNOWN)
+        val postDspAlert = stage("main:post-dsp-pcm", SignalEvidenceType.OBSERVED,
+            flowAccredited = true, alertAnomaly = true)
+
+        assertEquals(SignalFlowTone.LOSSY, SignalTruthFlowModel.tone(lossySource))
+        assertEquals(SignalFlowTone.PRESERVATION, SignalTruthFlowModel.tone(losslessSource))
+        assertEquals(SignalFlowTone.PRESERVATION, SignalTruthFlowModel.tone(decodeObserved))
+        assertEquals(SignalFlowTone.PRESERVATION, SignalTruthFlowModel.tone(audioTrackObserved))
+        assertEquals(SignalFlowTone.PRESERVATION, SignalTruthFlowModel.tone(routeObserved))
+        assertEquals(SignalFlowTone.DSP, SignalTruthFlowModel.tone(peqApplied))
+        assertEquals(SignalFlowTone.NEUTRAL, SignalTruthFlowModel.tone(configured))
+        assertEquals(SignalFlowTone.NEUTRAL, SignalTruthFlowModel.tone(unknown))
+        assertEquals(SignalFlowTone.ALERT, SignalTruthFlowModel.tone(postDspAlert))
+
+        assertEquals(SignalFlowTone.LOSSY, SignalTruthFlowModel.edgeTone(lossySource, decodeObserved))
+        assertEquals(SignalFlowTone.PRESERVATION, SignalTruthFlowModel.edgeTone(losslessSource, decodeObserved))
+        assertEquals(SignalFlowTone.DSP, SignalTruthFlowModel.edgeTone(decodeObserved, peqApplied))
+        assertEquals(SignalFlowTone.ALERT, SignalTruthFlowModel.edgeTone(peqApplied, postDspAlert))
     }
 }

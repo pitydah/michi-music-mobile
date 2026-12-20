@@ -84,9 +84,10 @@ class MpxProductionHostCaptureTest {
     @Before
     fun setUp() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val args = InstrumentationRegistry.getArguments()
         assumeTrue(
             "MPX production host capture is an explicit local/emulator run",
-            InstrumentationRegistry.getArguments().getString("mpxHostCapture") == "1",
+            args.getString("mpxHostCapture") == "1" || args.getString("mpxMotionClip") == "1",
         )
         context = instrumentation.targetContext
         runCatching {
@@ -418,18 +419,167 @@ class MpxProductionHostCaptureTest {
         FileOutputStream(File(outRoot, "signal_truth_production_details.png")).use {
             detailsBmp.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
+        // Verify mode panel toggles cleanly without changing playback.
+        compose.onNodeWithTag("signal_truth_mode_toggle").performClick()
+        compose.waitForIdle()
+        val modePanelShown = compose.onAllNodesWithTag("signal_truth_mode_panel").fetchSemanticsNodes().isNotEmpty()
+        if (modePanelShown) {
+            compose.onNodeWithTag("signal_truth_mode_toggle").performClick()
+            compose.waitForIdle()
+        }
+        // Verify return lease: opening Output Routes closes Signal Truth (single modal)
+        // and dismissing restores Signal Truth with expanded disclosures intact.
+        compose.onNodeWithTag("signal_truth_change_output").performScrollTo()
+        compose.onNodeWithTag("signal_truth_change_output").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("signal_truth_popup").fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithTag("audio_route_dialog").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("ui9_audio_route_done").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("signal_truth_popup").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+        val restoredSettingsVisible = compose.onAllNodesWithTag("signal_action_settings:headphones")
+            .fetchSemanticsNodes().isNotEmpty() &&
+            compose.onAllNodesWithTag("signal_action_settings:eq")
+                .fetchSemanticsNodes().isNotEmpty()
+        // Capture Signal Truth with motion enabled (Profile A active rail) showing
+        // the top accredited chain edges without calling waitForIdle() while active.
+        compose.onNodeWithTag("signal_stage_main:source").performScrollTo()
+        compose.waitForIdle()
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        prefsRepo.setReducedMotion(false)
+        Thread.sleep(350L)
+        val motionBmpA = automation.takeScreenshot()
+        Thread.sleep(450L)
+        val motionBmpB = automation.takeScreenshot()
+        prefsRepo.setReducedMotion(true)
+        compose.waitForIdle()
+        if (motionBmpA != null) {
+            FileOutputStream(File(outRoot, "signal_truth_production_motion_a.png")).use {
+                motionBmpA.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        if (motionBmpB != null) {
+            FileOutputStream(File(outRoot, "signal_truth_production_motion_b.png")).use {
+                motionBmpB.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
         val density = context.resources.displayMetrics.density
         manifest.appendText(
             "signal_truth_production\t${"%.2f".format(openBmp.width / density)}\t" +
                 "${"%.2f".format(openBmp.height / density)}\t${openBmp.width}\t${openBmp.height}\t" +
                 "${openBmp.width}\t${openBmp.height}\t${"%.2f".format(density)}\t" +
                 "${"%.1f".format(context.resources.configuration.fontScale)}\t" +
-                "reducedMotion=true\t${artworkSamples.get()}\t0\t" +
-                "real playback route: MPX Host Track via MainActivity/NavHost/Media3/NowPlaying\n",
+                "reducedMotion=true+false\t${artworkSamples.get()}\t0\t" +
+                "real playback route: MPX Host Track via MainActivity/NavHost/Media3/NowPlaying; modePanel=$modePanelShown; returnRestored=$restoredSettingsVisible\n",
         )
+        assertTrue("Signal Truth return lease must restore expanded settings", restoredSettingsVisible)
         assertTrue("production Signal Truth PNGs", openBmp.width > 0 && openBmp.height > 0 &&
             File(outRoot, "signal_truth_production_settings.png").length() > 0 &&
-            File(outRoot, "signal_truth_production_details.png").length() > 0)
+            File(outRoot, "signal_truth_production_details.png").length() > 0 &&
+            File(outRoot, "signal_truth_production_motion_a.png").length() > 0)
+    }
+
+    @Test
+    fun productionSignalTruthMotionEvidenceAndProfilePerf() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue("Run with -e mpxMotionClip 1", args.getString("mpxMotionClip") == "1")
+        // Keep reducedMotion=true while navigating so Compose idling settles normally,
+        // then switch to Profile A live once Signal Truth is visible on screen.
+        prefsRepo.setReducedMotion(true)
+        prefsRepo.setHighContrast(false)
+        startPlaybackFromLibrary()
+        compose.onNodeWithTag("mini_player_open").performClick()
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithTag("now_playing_screen").fetchSemanticsNodes().isNotEmpty()
+        }
+        // Enable repeat-one if available so the 30s fixture keeps playing across perf windows.
+        compose.onNodeWithTag("now_playing_repeat").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("signal_truth_button").performClick()
+        compose.waitUntil(30_000) {
+            compose.onAllNodesWithTag("signal_truth_popup").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.waitForIdle()
+        val motionDir = File(outRoot, "motion").apply { mkdirs() }
+        val diag = "sysScale=" + runCatching {
+            android.provider.Settings.Global.getFloat(
+                context.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
+            )
+        }.getOrDefault(-1f) +
+            " animEnabled=${android.animation.ValueAnimator.areAnimatorsEnabled()}" +
+            " activityState=${compose.activity.lifecycle.currentState.name}"
+        android.util.Log.i("AG_ST_MOTION", diag)
+        File(motionDir, "diag.txt").writeText(diag + "\n")
+
+        fun railPixelsDiff(a: Bitmap, b: Bitmap): Int {
+            val w = minOf(a.width, b.width)
+            val h = minOf(a.height, b.height)
+            val xEnd = (w * 0.22f).toInt().coerceAtLeast(1)
+            val yStart = (h * 0.14f).toInt().coerceAtLeast(0)
+            val yEnd = (h * 0.72f).toInt().coerceAtMost(h)
+            var changed = 0
+            for (y in yStart until yEnd) {
+                for (x in 0 until xEnd) {
+                    val pa = a.getPixel(x, y)
+                    val pb = b.getPixel(x, y)
+                    val dr = kotlin.math.abs(Color.red(pa) - Color.red(pb))
+                    val dg = kotlin.math.abs(Color.green(pa) - Color.green(pb))
+                    val db = kotlin.math.abs(Color.blue(pa) - Color.blue(pb))
+                    if (maxOf(dr, maxOf(dg, db)) > 3) changed++
+                }
+            }
+            return changed
+        }
+
+        fun savePopup(name: String): Bitmap {
+            val bmp = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
+            FileOutputStream(File(motionDir, "$name.png")).use {
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+            return bmp
+        }
+
+        compose.mainClock.autoAdvance = false
+        try {
+            // Profile C (reducedMotion=true): must stay static across clock advances.
+            val cFrames = (0 until 3).map { i ->
+                compose.mainClock.advanceTimeBy(350L)
+                savePopup("profile_c_${i.toString().padStart(2, '0')}")
+            }
+            val cDiffMax = (0 until cFrames.size - 1).maxOf { railPixelsDiff(cFrames[it], cFrames[it + 1]) }
+
+            // Profile A (reducedMotion=false): advance TestMonotonicFrameClock cleanly.
+            compose.runOnUiThread { prefsRepo.setReducedMotion(false) }
+            compose.mainClock.advanceTimeBy(120L)
+            val aFrames = (0 until 12).map { i ->
+                compose.mainClock.advanceTimeBy(250L)
+                savePopup("profile_a_${i.toString().padStart(2, '0')}")
+            }
+            val aDiffs = (0 until aFrames.size - 1).map { railPixelsDiff(aFrames[it], aFrames[it + 1]) }
+            val aDiffMax = aDiffs.maxOrNull() ?: 0
+
+            // Revoke back to reducedMotion=true: rail must freeze immediately.
+            compose.runOnUiThread { prefsRepo.setReducedMotion(true) }
+            compose.mainClock.advanceTimeBy(120L)
+            val rFrames = (0 until 2).map { i ->
+                compose.mainClock.advanceTimeBy(350L)
+                savePopup("revoked_${i.toString().padStart(2, '0')}")
+            }
+            val rDiff = railPixelsDiff(rFrames[0], rFrames[1])
+
+            val summary = "cDiffMax=$cDiffMax aDiffMax=$aDiffMax aDiffs=$aDiffs rDiff=$rDiff"
+            android.util.Log.i("AG_ST_MOTION", summary)
+            File(motionDir, "diffs.txt").writeText(summary + "\n")
+            assertTrue("Profile C must stay static (cDiffMax=$cDiffMax)", cDiffMax == 0)
+            assertTrue("Profile A Neon Flow must advance along rail (aDiffs=$aDiffs)", aDiffMax > 0)
+            assertTrue("Revoked reducedMotion must freeze rail (rDiff=$rDiff)", rDiff == 0)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
     }
 
     private fun id3(

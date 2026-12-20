@@ -137,9 +137,13 @@ class SignalTruthGraphProjectorTest {
     }
 
     @Test fun usbControlRequiresObservedRoute() {
-        assertEquals(SignalStageAction.NONE, graph(usb = true).nodes.first { it.stableId == "main:route" }.action)
+        val unconfirmed = graph(usb = true)
+        assertEquals(SignalStageAction.NONE, unconfirmed.nodes.first { it.stableId == "main:route" }.action)
+        assertTrue(unconfirmed.controls.none { it.action == SignalStageAction.USB_MIXER })
+        val confirmed = graph(routeObserved = true, usb = true)
+        assertEquals(SignalStageAction.NONE, confirmed.nodes.first { it.stableId == "main:route" }.action)
         assertEquals(SignalStageAction.USB_MIXER,
-            graph(routeObserved = true, usb = true).nodes.first { it.stableId == "main:route" }.action)
+            confirmed.controls.single { it.stableId == "settings:usb-mixer" }.action)
     }
     @Test fun localBypassStagesRemainEditableWithoutFakeProcessing() {
         val local = graph()

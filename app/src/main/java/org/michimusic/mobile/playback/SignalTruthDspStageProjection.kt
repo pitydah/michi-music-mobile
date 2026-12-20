@@ -50,13 +50,15 @@ internal object SignalTruthDspStageProjection {
         add("replaygain", "ReplayGain / preamp", gain?.let {
             if (it.bypassed && it.gain == 1f && it.rampFrames == 0) "Bypass PCM observado"
             else "${it.mode} · ganancia neta ${it.gain}× · ${it.frames} frames" + if(it.rampFrames > 0) " · rampa en curso" else ""
-        }, requested.replayGain, transforms = gain?.let { !(it.gain == 1f && it.rampFrames == 0) } ?: true)
+        }, requested.replayGain, transforms = gain?.let { !(it.gain == 1f && it.rampFrames == 0) } ?: false)
         add("peq", "PEQ / OPRA", facts.peq?.takeIf { requested.peq && it.frames > 0 && it.headroomDb.isFinite() && it.headroomDb >= 0f }
             ?.let { "${it.frames} frames · reserva ${it.headroomDb} dB${if(it.transient) " · cota transitoria" else ""}" },
-            if(requested.peq) "Perfil solicitado" else "Perfil omitido por configuración")
+            if(requested.peq) "Perfil solicitado" else "Perfil omitido por configuración",
+            transforms = facts.peq != null && requested.peq)
         add("crossfeed", "Crossfeed", facts.crossfeed?.takeIf { requested.crossfeed && it.frames > 0 && it.amount in 0.0..0.30 }
             ?.let { "${(it.amount * 100).toInt()} % · ${it.frames} frames${if(it.settled) "" else " · transición"}" },
-            if(requested.crossfeed) "Solicitado" else "Desactivado")
+            if(requested.crossfeed) "Solicitado" else "Desactivado",
+            transforms = facts.crossfeed?.let { it.amount > 0.0 } ?: false)
         add("src", "SRC", facts.src?.takeIf { it.frames > 0 && it.outputRate == requested.srcHz && it.inputRate > 0 &&
             it.inputRate != it.outputRate && it.saturated >= 0 && it.encoding in setOf("PCM16", "PCM24", "PCM32", "Float32") }
             ?.let { "${it.inputRate} → ${it.outputRate} Hz · ${it.encoding} · ${it.frames} frames" +
@@ -68,7 +70,7 @@ internal object SignalTruthDspStageProjection {
             else "${it.bits} bits ${if(it.dither) "con" else "sin"} TPDF · ${it.frames} frames · ${it.overRange} sobre-rango"
         }, if(requested.dither) "TPDF solicitado para PCM16/24" else "TPDF desactivado")
         add("post-dsp", "PCM después del DSP", facts.postDspPeak?.takeIf { it.isFinite() && facts.postDspFrames > 0 }
-            ?.let { "$it dBFS pico de muestras · ${facts.postDspFrames} frames" }, null)
+            ?.let { "$it dBFS pico de muestras · ${facts.postDspFrames} frames" }, null, transforms = false)
         // Android effects are NOT part of our measured PCM bus.
         add("android-effects", "Efectos de sesión Android", null, requested.androidEffects?.let { if(it) "Habilitados según sesión; PCM no medido" else "Sin efecto activo reportado; PCM no medido" })
         return rows

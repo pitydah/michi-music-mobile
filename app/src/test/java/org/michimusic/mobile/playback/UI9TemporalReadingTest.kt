@@ -93,8 +93,68 @@ class UI9TemporalReadingTest {
         val local = local(10_000L, 200_000L)
         val presentation = resolvePlaybackPresentation(session, local, sessionEpoch = 7)
         val target = ui9SeekTarget(7, session, local)!!
-        val built = ui9BuildPlaybackCapture(7, session, presentation, seekTarget = target)
+        val built = ui9BuildPlaybackCapture(7, session, presentation, seekTarget = target,
+            signalQueueEntryId = "entry-a")
         assertEquals(target, built.seekTarget)
+        assertEquals("entry-a", built.signalQueueEntryId)
         assertNull(ui9BuildPlaybackCapture(7, session, presentation).seekTarget)
+        assertNull(ui9BuildPlaybackCapture(7, session, presentation).signalQueueEntryId)
+    }
+
+    @Test fun incoherentStaleSnapshotNeverFreezesPreviousSample() {
+        val live = capture(40_000L, 200_000L, playing = true)
+        val previous = live.identityKey to (40_000L to 200_000L)
+        val incoherentStale = live.copy(coherent = false, stale = true, temporalValid = false)
+        val reading = ui9TemporalReading(incoherentStale, previous)
+        assertFalse(reading.positionKnown)
+        assertFalse(reading.durationKnown)
+        assertNull(reading.positionMs)
+        assertNull(reading.durationMs)
+        assertNull(reading.fraction)
+        assertTrue(reading.stale)
+    }
+
+    @Test fun headerSummaryAndReturnLeaseRespectDomainPurityAndIdentity() {
+        val mp3Summary = signalTruthHeaderSummary(
+            sourceSummary = "MP3 · 44,1 kHz · 320 kb/s",
+            observation = org.michimusic.core.models.AudioSignalObservation(
+                dspStatus = org.michimusic.core.models.DspPipelineStatus(
+                    postDspPcmObserved = true,
+                    postDspPeakSinceEpochDbfs = -1.2f,
+                    postDspFramesProcessed = 48_000L,
+                ),
+            ),
+            localDspRows = emptyList(),
+            destination = SignalDestination.LOCAL,
+        )
+        assertEquals("MP3 · 44,1 kHz · 320 kb/s", mp3Summary)
+        assertFalse(mp3Summary.contains("→"))
+
+        val srcSummary = signalTruthHeaderSummary(
+            sourceSummary = "FLAC · 24 bit · 96 kHz",
+            observation = org.michimusic.core.models.AudioSignalObservation(),
+            localDspRows = listOf(
+                SignalTruthDspStageProjection.Row(
+                    "src", "SRC", SignalTruthDspStageProjection.State.OBSERVED,
+                    "96000 → 48000 Hz · PCM24 · 480 frames", transforms = true,
+                ),
+            ),
+            destination = SignalDestination.LOCAL,
+        )
+        assertEquals("96 kHz → 48 kHz", srcSummary)
+
+        val lease = SignalTruthReturnLease(
+            epoch = 7L,
+            endpointId = "local_phone",
+            trackId = "track-a",
+            occurrenceId = "entry-a",
+            snapshot = SignalTruthUiSnapshot("main:replaygain", true, false, 120),
+        )
+        assertTrue(lease.isCompatibleWith(true, 7L, "local_phone", "track-a", "entry-a"))
+        assertFalse(lease.isCompatibleWith(false, 7L, "local_phone", "track-a", "entry-a"))
+        assertFalse(lease.isCompatibleWith(true, 8L, "local_phone", "track-a", "entry-a"))
+        assertFalse(lease.isCompatibleWith(true, 7L, "remote-1", "track-a", "entry-a"))
+        assertFalse(lease.isCompatibleWith(true, 7L, "local_phone", "track-b", "entry-a"))
+        assertFalse(lease.isCompatibleWith(true, 7L, "local_phone", "track-a", "entry-b"))
     }
 }

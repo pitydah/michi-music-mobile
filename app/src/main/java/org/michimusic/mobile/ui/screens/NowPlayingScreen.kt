@@ -59,9 +59,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
@@ -70,6 +73,8 @@ import androidx.compose.ui.unit.sp
 import org.koin.compose.koinInject
 import org.michimusic.mobile.playback.EndpointType
 import org.michimusic.mobile.playback.PlaybackSessionManager
+import org.michimusic.mobile.playback.SignalTruthReturnLease
+import org.michimusic.mobile.playback.SignalTruthUiSnapshot
 import org.michimusic.mobile.ui.components.AlbumArtView
 import org.michimusic.mobile.ui.components.AeroArtworkEmphasis
 import org.michimusic.mobile.ui.components.AeroArtworkMat
@@ -128,6 +133,9 @@ private data class SeekerWaveformState(
     val measuredBars: WaveformMeasuredPreview? = null,
 )
 
+/** Tracks discrete transport binding changes without snapshot writes on ticks. */
+private class DiscreteTransportRevision(var key: Any? = null, var rev: Long = 0L)
+
 private fun cycleSleepTimer(current: Long): Long = when {
     current <= 0L -> 15 * 60_000L
     current <= 15 * 60_000L -> 30 * 60_000L
@@ -151,32 +159,42 @@ fun NowPlayingScreen(
     val favoriteIds by favoritesRepo.observeFavoriteTrackIds().collectAsStateWithLifecycle(initialValue = emptySet())
     val playerState by audioController.state.collectAsStateWithLifecycle()
 
+    val nowPlayingLifecycle = LocalLifecycleOwner.current.lifecycle
+    val nowPlayingView = LocalView.current
+    fun mayInteract(): Boolean =
+        nowPlayingLifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
+            nowPlayingView.isAttachedToWindow &&
+            nowPlayingView.hasWindowFocus()
+
     // One coherent owner capture supplies metadata, capabilities, binding and
     // musical time. The other flows remain auxiliary UI data only.
     val captureState = remember(sessionManager) {
         mutableStateOf(sessionManager.ui9CapturePlaybackPresentation())
     }
     val capture = captureState.value
-    LaunchedEffect(sessionManager, audioController) {
-        coroutineScope {
-            launch {
-                sessionManager.sessionState.collect {
-                    captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+    LaunchedEffect(sessionManager, audioController, nowPlayingLifecycle) {
+        nowPlayingLifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+            coroutineScope {
+                launch {
+                    sessionManager.sessionState.collect {
+                        captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+                    }
                 }
-            }
-            launch {
-                audioController.state.collect {
-                    captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+                launch {
+                    audioController.state.collect {
+                        captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+                    }
                 }
-            }
-            launch {
-                audioController.selectionPending.collect {
-                    captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+                launch {
+                    audioController.selectionPending.collect {
+                        captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+                    }
                 }
-            }
-            launch {
-                sessionManager.presentationInvalidation.collect {
-                    captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+                launch {
+                    sessionManager.presentationInvalidation.collect {
+                        captureState.value = sessionManager.ui9CapturePlaybackPresentation()
+                    }
                 }
             }
         }
@@ -193,6 +211,10 @@ fun NowPlayingScreen(
         mutableStateOf<Pair<String, Pair<Long, Long>>?>(null)
     }
     LaunchedEffect(capture) {
+        if (lastAccreditedTemporal != null && lastAccreditedTemporal?.first != capture.identityKey) {
+            // Clear immediately on identity change so A -> B -> A never resurrects old A.
+            lastAccreditedTemporal = null
+        }
         if (capture.coherent && capture.temporalValid) {
             val pair = org.michimusic.mobile.playback.ui9AccreditedTemporalPair(
                 capture.positionMs, capture.durationMs,
@@ -201,7 +223,8 @@ fun NowPlayingScreen(
         }
     }
     val temporalReading = org.michimusic.mobile.playback.ui9TemporalReading(
-        capture, lastAccreditedTemporal,
+        capture,
+        lastAccreditedTemporal?.takeIf { it.first == capture.identityKey },
     )
     val timelineValid = temporalReading.positionKnown && temporalReading.durationKnown &&
         temporalReading.fraction != null && currentTrack != null
@@ -300,7 +323,6 @@ fun NowPlayingScreen(
     }
     // Expire receipts even when no new observation event arrives, without refreshing
     // any producer timestamp; the sheet receives this exact instant below.
-    val nowPlayingLifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(nowPlayingLifecycle) {
         nowPlayingLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
@@ -314,6 +336,9 @@ fun NowPlayingScreen(
     var showEqualizerDialog by remember { mutableStateOf(false) }
     var showAudioRouteDialog by remember { mutableStateOf(false) }
     var showSignalTruthDialog by remember { mutableStateOf(false) }
+    var latestStSnapshot by remember { mutableStateOf(SignalTruthUiSnapshot()) }
+    var signalTruthReturnLease by remember { mutableStateOf<SignalTruthReturnLease?>(null) }
+    var pendingRestoreSnapshot by remember { mutableStateOf<SignalTruthUiSnapshot?>(null) }
     var showMichiControlMenu by remember { mutableStateOf(false) }
     var michiControlError by remember { mutableStateOf<String?>(null) }
     var trackMenu by remember { mutableStateOf<org.michimusic.mobile.ui.components.UI9MenuLease<UI9NowPlayingMenuIdentity>?>(null) }
@@ -325,6 +350,14 @@ fun NowPlayingScreen(
         val track = live.presentation.currentTrack ?: return null
         val target = org.michimusic.mobile.playback.ui9TransportTarget(live.epoch, live.presentation) ?: return null
         return UI9NowPlayingMenuIdentity(target, ui9RenderedTrackEvidence(track))
+    }
+    LaunchedEffect(capture.coherent, capture.epoch, activeEndpoint.id, currentTrack?.id, presentation.occurrenceId) {
+        val lease = signalTruthReturnLease
+        if (lease != null && !lease.isCompatibleWith(
+                capture.coherent, capture.epoch, activeEndpoint.id, currentTrack?.id, presentation.occurrenceId,
+            )) {
+            signalTruthReturnLease = null
+        }
     }
     androidx.compose.runtime.LaunchedEffect(menuIdentity, trackMenu) {
         val owner = trackMenu
@@ -343,15 +376,9 @@ fun NowPlayingScreen(
     // One shared policy for the capsule and technical inspector. Stream still
     // decodes locally; only a real remote host has no local decoder occurrence.
     val streamReceiver = SignalTruthEvidencePolicy.isMichiStream(
-        presentation.isRemoteActive, activeEndpoint, sessionManager.isStreamReceiver)
+        presentation.isRemoteActive, activeEndpoint, presentation.isStreamReceiver)
     val signalRemoteHost = presentation.isRemoteActive && !streamReceiver
-    val signalQueueEntryId = org.michimusic.mobile.playback.SignalTruthSurfaceReader
-        .visibleQueueEntryId(
-            isRemoteHost = signalRemoteHost,
-            currentTrackId = currentTrack?.id,
-            entries = playerState.queueEntries,
-            queueIndex = playerState.queueIndex,
-        )
+    val signalQueueEntryId = if (capture.coherent) capture.signalQueueEntryId else null
     // A receipt can be emitted between one-second clock ticks. Evaluation must
     // never run behind the producer clock and reject fresh evidence as INVALID_TIME.
     val signalEvaluationNowMs = org.michimusic.mobile.playback.SignalTruthSurfaceReader.evaluationNow(
@@ -359,8 +386,8 @@ fun NowPlayingScreen(
     )
     val safeSignalObservation = org.michimusic.mobile.playback.SignalTruthSurfaceReader.read(
         observation = signalObservation,
-        visibleTrackId = currentTrack?.id?.toString(),
-        visibleSourceId = currentTrack?.sourceId,
+        visibleTrackId = if (capture.coherent) currentTrack?.id?.toString() else null,
+        visibleSourceId = if (capture.coherent) currentTrack?.sourceId else null,
         usesLocalDecoder = !signalRemoteHost,
         queueEntryId = signalQueueEntryId,
         liveOccurrence = liveSignalOccurrence,
@@ -537,8 +564,10 @@ fun NowPlayingScreen(
                             gestureIdentity = seekTarget,
                             seekEnabled = seekTarget != null,
                             onSeek = { seekSec ->
-                                seekTarget?.positionForSeconds(seekSec)?.let {
-                                    sessionManager.seekToIfCurrent(seekTarget, it)
+                                if (mayInteract()) {
+                                    seekTarget?.positionForSeconds(seekSec)?.let {
+                                        sessionManager.seekToIfCurrent(seekTarget, it)
+                                    }
                                 }
                             },
                             trackHeight = 4.dp,
@@ -553,6 +582,19 @@ fun NowPlayingScreen(
 
                         Spacer(modifier = Modifier.height(4.dp))
 
+                        val timeLabelColor = if (temporalReading.stale) Color(0x80FFFFFF) else Color(0xCCFFFFFF)
+                        val elapsedStateDesc = when {
+                            temporalReading.stale && temporalReading.positionKnown ->
+                                "Última posición conocida (desconectado)"
+                            !temporalReading.positionKnown -> "Tiempo no disponible"
+                            else -> "Posición actual"
+                        }
+                        val durationStateDesc = when {
+                            temporalReading.stale && temporalReading.durationKnown ->
+                                "Última duración conocida (desconectado)"
+                            !temporalReading.durationKnown -> "Duración no disponible"
+                            else -> "Duración total"
+                        }
                         androidx.compose.runtime.CompositionLocalProvider(
                             androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr
                         ) {
@@ -563,14 +605,18 @@ fun NowPlayingScreen(
                                 Text(
                                     text = positionLabelSeconds?.let(::formatTimeSeconds) ?: "—:—",
                                     style = MichiTypography.microLabel,
-                                    color = Color(0xCCFFFFFF),
-                                    modifier = Modifier.testTag("now_playing_elapsed"),
+                                    color = timeLabelColor,
+                                    modifier = Modifier
+                                        .semantics { stateDescription = elapsedStateDesc }
+                                        .testTag("now_playing_elapsed"),
                                 )
                                 Text(
                                     text = durationLabelSeconds?.let(::formatTimeSeconds) ?: "—:—",
                                     style = MichiTypography.microLabel,
-                                    color = Color(0xCCFFFFFF),
-                                    modifier = Modifier.testTag("now_playing_duration"),
+                                    color = timeLabelColor,
+                                    modifier = Modifier
+                                        .semantics { stateDescription = durationStateDesc }
+                                        .testTag("now_playing_duration"),
                                 )
                             }
                         }
@@ -592,18 +638,45 @@ fun NowPlayingScreen(
                     }
                 },
                 transport = {
+                    val revHolder = remember(sessionManager) { DiscreteTransportRevision() }
+                    val transportCapabilities = org.michimusic.mobile.playback.ui9TransportCapabilities(
+                        presentation, transportTarget,
+                    )
+                    val canPrevious = org.michimusic.mobile.playback.ui9TransportActionAuthorized(
+                        presentation, transportTarget,
+                        org.michimusic.mobile.playback.UI9TransportAction.PREVIOUS,
+                    )
+                    val canModes = org.michimusic.mobile.playback.ui9TransportActionAuthorized(
+                        presentation, transportTarget,
+                        org.michimusic.mobile.playback.UI9TransportAction.SHUFFLE,
+                    )
+                    val transportDiscreteKey = listOf(
+                        transportTarget,
+                        capture.identityKey,
+                        isPlaying,
+                        transportCapabilities.canPlayPause,
+                        transportCapabilities.canNext,
+                        canPrevious,
+                        canModes,
+                    )
+                    if (revHolder.key != transportDiscreteKey) {
+                        revHolder.key = transportDiscreteKey
+                        revHolder.rev += 1L
+                    }
+                    val transportRevision = revHolder.rev
+                    val boundTarget = transportTarget
+                    val boundPlaying = isPlaying
+                    val boundIdentityKey = capture.identityKey
+                    fun mayDispatchTransport(): Boolean {
+                        if (!mayInteract()) return false
+                        val live = sessionManager.ui9CapturePlaybackPresentation()
+                        if (!live.coherent) return false
+                        val liveTarget = org.michimusic.mobile.playback.ui9TransportTarget(live.epoch, live.presentation)
+                        return liveTarget == boundTarget &&
+                            live.identityKey == boundIdentityKey &&
+                            live.presentation.isPlaying == boundPlaying
+                    }
                     androidx.compose.runtime.key(transportTarget) {
-                        val transportCapabilities = org.michimusic.mobile.playback.ui9TransportCapabilities(
-                            presentation, transportTarget,
-                        )
-                        val canPrevious = org.michimusic.mobile.playback.ui9TransportActionAuthorized(
-                            presentation, transportTarget,
-                            org.michimusic.mobile.playback.UI9TransportAction.PREVIOUS,
-                        )
-                        val canModes = org.michimusic.mobile.playback.ui9TransportActionAuthorized(
-                            presentation, transportTarget,
-                            org.michimusic.mobile.playback.UI9TransportAction.SHUFFLE,
-                        )
                         org.michimusic.mobile.ui.components.premium.MichiPlaybackControls(
                             state = org.michimusic.mobile.ui.components.premium.PlaybackControlUiState(
                                 isPlaying = isPlaying,
@@ -614,16 +687,36 @@ fun NowPlayingScreen(
                                 repeatMode = repeatMode,
                                 isLoading = presentation.transportLoading,
                             ),
-                            onPlayPause = { sessionManager.dispatchTransportIfCurrent(transportTarget,
-                                org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE, isPlaying) },
-                            onSkipPrevious = { sessionManager.dispatchTransportIfCurrent(transportTarget,
-                                org.michimusic.mobile.playback.UI9TransportAction.PREVIOUS) },
-                            onSkipNext = { sessionManager.dispatchTransportIfCurrent(transportTarget,
-                                org.michimusic.mobile.playback.UI9TransportAction.NEXT) },
-                            onToggleShuffle = { sessionManager.dispatchTransportIfCurrent(transportTarget,
-                                org.michimusic.mobile.playback.UI9TransportAction.SHUFFLE) },
-                            onCycleRepeat = { sessionManager.dispatchTransportIfCurrent(transportTarget,
-                                org.michimusic.mobile.playback.UI9TransportAction.REPEAT) },
+                            onPlayPause = {
+                                if (mayDispatchTransport()) {
+                                    sessionManager.dispatchTransportIfCurrent(boundTarget,
+                                        org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE, boundPlaying)
+                                }
+                            },
+                            onSkipPrevious = {
+                                if (mayDispatchTransport()) {
+                                    sessionManager.dispatchTransportIfCurrent(boundTarget,
+                                        org.michimusic.mobile.playback.UI9TransportAction.PREVIOUS)
+                                }
+                            },
+                            onSkipNext = {
+                                if (mayDispatchTransport()) {
+                                    sessionManager.dispatchTransportIfCurrent(boundTarget,
+                                        org.michimusic.mobile.playback.UI9TransportAction.NEXT)
+                                }
+                            },
+                            onToggleShuffle = {
+                                if (mayDispatchTransport()) {
+                                    sessionManager.dispatchTransportIfCurrent(boundTarget,
+                                        org.michimusic.mobile.playback.UI9TransportAction.SHUFFLE)
+                                }
+                            },
+                            onCycleRepeat = {
+                                if (mayDispatchTransport()) {
+                                    sessionManager.dispatchTransportIfCurrent(boundTarget,
+                                        org.michimusic.mobile.playback.UI9TransportAction.REPEAT)
+                                }
+                            },
                             playPauseTestTag = "now_playing_play_pause",
                             prevTestTag = "now_playing_prev",
                             nextTestTag = "now_playing_next",
@@ -631,6 +724,7 @@ fun NowPlayingScreen(
                             repeatTestTag = "now_playing_repeat",
                             modifier = Modifier.fillMaxWidth(),
                             modesEnabled = canModes,
+                            gestureIdentity = boundTarget to transportRevision,
                         )
                     }
                 },
@@ -758,8 +852,29 @@ fun NowPlayingScreen(
         }
 
         // Dialogs
+        fun restoreSignalTruthIfCompatible() {
+            val lease = signalTruthReturnLease
+            signalTruthReturnLease = null
+            if (lease == null) return
+            val live = sessionManager.ui9CapturePlaybackPresentation()
+            if (lease.isCompatibleWith(
+                    live.coherent,
+                    live.epoch,
+                    live.presentation.endpoint.id,
+                    live.presentation.currentTrack?.id,
+                    live.presentation.occurrenceId,
+                )) {
+                pendingRestoreSnapshot = lease.snapshot
+                showSignalTruthDialog = true
+            } else {
+                pendingRestoreSnapshot = null
+            }
+        }
         if (showAudioRouteDialog) {
-            org.michimusic.mobile.ui.components.AudioRouteDialog(onDismiss = { showAudioRouteDialog = false })
+            org.michimusic.mobile.ui.components.AudioRouteDialog(onDismiss = {
+                showAudioRouteDialog = false
+                restoreSignalTruthIfCompatible()
+            })
         }
 
         if (showQueueDialog) {
@@ -784,7 +899,10 @@ fun NowPlayingScreen(
         }
 
         if (showEqualizerDialog) {
-            EqualizerDialog(onDismiss = { showEqualizerDialog = false })
+            EqualizerDialog(onDismiss = {
+                showEqualizerDialog = false
+                restoreSignalTruthIfCompatible()
+            })
         }
 
         if (showSignalTruthDialog) {
@@ -793,22 +911,46 @@ fun NowPlayingScreen(
                 activeEndpoint = activeEndpoint,
                 currentTrack = currentTrack,
                 isRemote = presentation.isRemoteActive,
-                streamSelectedBySession = sessionManager.isStreamReceiver,
+                streamSelectedBySession = presentation.isStreamReceiver,
                 queueEntryId = signalQueueEntryId,
                 evidenceNowMsOverride = signalEvaluationNowMs,
                 playbackActive = presentation.isPlaying && capture.coherent && !capture.stale &&
                     !presentation.transportLoading,
+                initialSnapshot = pendingRestoreSnapshot,
+                onUiSnapshotChanged = { latestStSnapshot = it },
                 // Only one sheet/dialog at a time. Reuse canonical editors rather than
                 // displaying a second modal over the live Signal Truth inspector.
                 onOpenEqualizer = {
+                    signalTruthReturnLease = if (capture.coherent) {
+                        SignalTruthReturnLease(
+                            epoch = capture.epoch,
+                            endpointId = activeEndpoint.id,
+                            trackId = currentTrack?.id,
+                            occurrenceId = presentation.occurrenceId,
+                            snapshot = latestStSnapshot,
+                        )
+                    } else null
                     showSignalTruthDialog = false
                     showEqualizerDialog = true
                 },
                 onOpenOutputRoutes = {
+                    signalTruthReturnLease = if (capture.coherent) {
+                        SignalTruthReturnLease(
+                            epoch = capture.epoch,
+                            endpointId = activeEndpoint.id,
+                            trackId = currentTrack?.id,
+                            occurrenceId = presentation.occurrenceId,
+                            snapshot = latestStSnapshot,
+                        )
+                    } else null
                     showSignalTruthDialog = false
                     showAudioRouteDialog = true
                 },
-                onDismiss = { showSignalTruthDialog = false },
+                onDismiss = {
+                    pendingRestoreSnapshot = null
+                    signalTruthReturnLease = null
+                    showSignalTruthDialog = false
+                },
             )
         }
 
@@ -845,7 +987,7 @@ fun NowPlayingScreen(
                     },
                     onViewSignalTruth = { if (current()) showSignalTruthDialog = true },
                     onImportCue = if (current() && !presentation.isRemoteActive &&
-                        !sessionManager.isStreamReceiver && presentation.endpoint.isLocal &&
+                        !presentation.isStreamReceiver && presentation.endpoint.isLocal &&
                         track.source == org.michimusic.core.models.TrackSource.LOCAL &&
                         !track.id.startsWith("cue-v1-") &&
                         track.duration in 1L..86_400_000L &&

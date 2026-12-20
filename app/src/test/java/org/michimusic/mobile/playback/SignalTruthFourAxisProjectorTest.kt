@@ -9,7 +9,12 @@ import org.michimusic.core.models.SignalEvidenceType
 import org.michimusic.core.models.SignalFormat
 
 class SignalTruthFourAxisProjectorTest {
-    private fun stage(id: String, type: SignalEvidenceType): SignalStageUi = SignalStageUi(
+    private fun stage(
+        id: String,
+        type: SignalEvidenceType,
+        effectiveTransformation: Boolean = false,
+        flowAccredited: Boolean = type == SignalEvidenceType.OBSERVED,
+    ): SignalStageUi = SignalStageUi(
         stableId = id,
         branchId = id.substringBefore(':'),
         label = id.substringAfter(':'),
@@ -17,6 +22,8 @@ class SignalTruthFourAxisProjectorTest {
         evidenceType = type,
         origin = "local_phone",
         freshnessMs = 100L,
+        effectiveTransformation = effectiveTransformation,
+        flowAccredited = flowAccredited,
     )
     private fun graph(dest: SignalDestination, vararg stages: SignalStageUi): SignalGraphUi =
         SignalGraphUi("session/occurrence", dest, stages.toList(), emptyList())
@@ -64,10 +71,10 @@ class SignalTruthFourAxisProjectorTest {
     @Test fun appliedPcmReceiptIsLocalOnlyIncludingNewMegaWaveStages() {
         val s = SignalTruthFourAxisProjector.project(observation(96000, 96000),
             graph(SignalDestination.LOCAL,
-                stage("main:replaygain", SignalEvidenceType.OBSERVED),
-                stage("main:peq", SignalEvidenceType.OBSERVED),
-                stage("main:crossfeed", SignalEvidenceType.OBSERVED),
-                stage("main:src", SignalEvidenceType.OBSERVED)))
+                stage("main:replaygain", SignalEvidenceType.OBSERVED, effectiveTransformation = true),
+                stage("main:peq", SignalEvidenceType.OBSERVED, effectiveTransformation = true),
+                stage("main:crossfeed", SignalEvidenceType.OBSERVED, effectiveTransformation = true),
+                stage("main:src", SignalEvidenceType.OBSERVED, effectiveTransformation = true)))
         assertEquals(SignalEvidenceType.OBSERVED, s.processing.evidence)
         assertTrue(s.processing.value.contains("crossfeed"))
         assertTrue(s.processing.value.contains("src"))
@@ -76,8 +83,8 @@ class SignalTruthFourAxisProjectorTest {
     @Test fun appliedPcmReceiptIsLocalOnly() {
         val s = SignalTruthFourAxisProjector.project(observation(96000, 96000),
             graph(SignalDestination.LOCAL,
-                stage("main:replaygain", SignalEvidenceType.OBSERVED),
-                stage("main:peq", SignalEvidenceType.OBSERVED)))
+                stage("main:replaygain", SignalEvidenceType.OBSERVED, effectiveTransformation = true),
+                stage("main:peq", SignalEvidenceType.OBSERVED, effectiveTransformation = true)))
         assertEquals(SignalEvidenceType.OBSERVED, s.processing.evidence)
         assertTrue(s.processing.value.contains("PCM procesado"))
         assertTrue(s.processing.caveat.contains("no en AudioTrack ni DAC"))

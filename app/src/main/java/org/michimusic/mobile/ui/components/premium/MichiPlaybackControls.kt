@@ -143,10 +143,11 @@ private fun AeroSkipAction(
     onClick: () -> Unit,
     testTag: String,
     hitSize: Dp,
+    gestureIdentity: Any? = Unit,
 ) {
     val preferences = LocalVisualPreferences.current
     val haptic = LocalHapticFeedback.current
-    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(previous, testTag), enabled)
+    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(gestureIdentity, previous, testTag), enabled)
     val interactions = remember(previous, testTag) { MutableInteractionSource() }
     val phase = org.michimusic.mobile.ui.components.rememberUI9PressPhase(interactions, enabled)
     val feedback = org.michimusic.mobile.ui.components.ui9IconPressVisual(
@@ -188,11 +189,12 @@ private fun AeroPlayPauseAction(
     onClick: () -> Unit,
     testTag: String,
     hitSize: Dp,
+    gestureIdentity: Any? = Unit,
 ) {
     val preferences = LocalVisualPreferences.current
     val haptic = LocalHapticFeedback.current
     val canControl = !state.isLoading && state.canPlayPause
-    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(testTag, state.isPlaying), canControl)
+    val guard = org.michimusic.mobile.ui.components.rememberUI9RowGuard(listOf(gestureIdentity, testTag, state.isPlaying), canControl)
     val interactions = remember(testTag, state.isPlaying) { MutableInteractionSource() }
     val phase = org.michimusic.mobile.ui.components.rememberUI9PressPhase(interactions, canControl)
     val feedback = org.michimusic.mobile.ui.components.ui9IconPressVisual(
@@ -258,6 +260,7 @@ fun MichiPlaybackControls(
     shuffleTestTag: String = "controls_shuffle",
     repeatTestTag: String = "controls_repeat",
     modesEnabled: Boolean = true,
+    gestureIdentity: Any? = Unit,
 ) {
     val sideHit = secondaryButtonSize.coerceAtLeast(MichiSpacing.minTouchTarget)
     val playHit = playButtonSize.coerceAtLeast(MichiSpacing.minTouchTarget)
@@ -273,6 +276,7 @@ fun MichiPlaybackControls(
                 iconSize = 21.dp,
                 minTargetSize = targetSize,
                 testTag = shuffleTestTag,
+                gestureIdentity = gestureIdentity,
             )
         }
     }
@@ -288,6 +292,7 @@ fun MichiPlaybackControls(
                 iconSize = 21.dp,
                 minTargetSize = targetSize,
                 testTag = repeatTestTag,
+                gestureIdentity = gestureIdentity,
             )
         }
     }
@@ -304,9 +309,9 @@ fun MichiPlaybackControls(
         if (layout.vertical) {
             // An exceptionally narrow split window cannot hold three 48dp targets in a row.
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                AeroSkipAction(true, state.canSkipPrevious, onSkipPrevious, prevTestTag, actualSideHit)
-                AeroPlayPauseAction(state, onPlayPause, playPauseTestTag, actualPlayHit)
-                AeroSkipAction(false, state.canSkipNext, onSkipNext, nextTestTag, actualSideHit)
+                AeroSkipAction(true, state.canSkipPrevious, onSkipPrevious, prevTestTag, actualSideHit, gestureIdentity)
+                AeroPlayPauseAction(state, onPlayPause, playPauseTestTag, actualPlayHit, gestureIdentity)
+                AeroSkipAction(false, state.canSkipNext, onSkipNext, nextTestTag, actualSideHit, gestureIdentity)
                 repeatControl(actualSideHit)
                 shuffleControl(actualSideHit)
             }
@@ -319,13 +324,13 @@ fun MichiPlaybackControls(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        AeroSkipAction(true, state.canSkipPrevious, onSkipPrevious, prevTestTag, actualSideHit)
+                        AeroSkipAction(true, state.canSkipPrevious, onSkipPrevious, prevTestTag, actualSideHit, gestureIdentity)
                     }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        AeroPlayPauseAction(state, onPlayPause, playPauseTestTag, actualPlayHit)
+                        AeroPlayPauseAction(state, onPlayPause, playPauseTestTag, actualPlayHit, gestureIdentity)
                     }
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        AeroSkipAction(false, state.canSkipNext, onSkipNext, nextTestTag, actualSideHit)
+                        AeroSkipAction(false, state.canSkipNext, onSkipNext, nextTestTag, actualSideHit, gestureIdentity)
                     }
                 }
                 if (onToggleShuffle != null || onCycleRepeat != null) {
@@ -347,13 +352,13 @@ fun MichiPlaybackControls(
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { repeatControl(actualSideHit) }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    AeroSkipAction(true, state.canSkipPrevious, onSkipPrevious, prevTestTag, actualSideHit)
+                    AeroSkipAction(true, state.canSkipPrevious, onSkipPrevious, prevTestTag, actualSideHit, gestureIdentity)
                 }
                 Box(Modifier.weight(PLAY_SLOT_WEIGHT), contentAlignment = Alignment.Center) {
-                    AeroPlayPauseAction(state, onPlayPause, playPauseTestTag, actualPlayHit)
+                    AeroPlayPauseAction(state, onPlayPause, playPauseTestTag, actualPlayHit, gestureIdentity)
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    AeroSkipAction(false, state.canSkipNext, onSkipNext, nextTestTag, actualSideHit)
+                    AeroSkipAction(false, state.canSkipNext, onSkipNext, nextTestTag, actualSideHit, gestureIdentity)
                 }
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { shuffleControl(actualSideHit) }
             }
