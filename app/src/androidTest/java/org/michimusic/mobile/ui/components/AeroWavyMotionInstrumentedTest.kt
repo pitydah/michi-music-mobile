@@ -157,4 +157,130 @@ class AeroWavyMotionInstrumentedTest {
         val p1 = rule.onNodeWithTag("wavy_paused").captureToImage().asAndroidBitmap()
         assertEquals("Paused Aero Wavy must remain static", 0, interiorRoiDiff(p0, p1))
     }
+
+    @Test
+    fun playingWithReducedMotionEnabledStaysStaticInInteriorRoi() {
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            MichiTheme {
+                CompositionLocalProvider(
+                    LocalVisualPreferences provides VisualPreferences(
+                        seekerStyle = AeroSeekerStyle.WAVY,
+                        reducedMotion = true,
+                        highContrast = false,
+                    ),
+                ) {
+                    Box(Modifier.width(340.dp).background(Color(0xFF151A22)).padding(12.dp)) {
+                        GradientProgressBar(
+                            currentValue = 50f,
+                            maxValue = 100f,
+                            onSeek = {},
+                            appearance = ProgressAppearance.MICHI_AURORA,
+                            aeroStyle = AeroSeekerStyle.WAVY,
+                            playing = true,
+                            testTag = "wavy_reduced_playing",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(64L)
+        val r0 = rule.onNodeWithTag("wavy_reduced_playing").captureToImage().asAndroidBitmap()
+        rule.mainClock.advanceTimeBy(750L)
+        val r1 = rule.onNodeWithTag("wavy_reduced_playing").captureToImage().asAndroidBitmap()
+        assertEquals("Playing Aero Wavy with reducedMotion=true must remain static", 0, interiorRoiDiff(r0, r1))
+    }
+
+    @Test
+    fun dynamicPreferencesPauseResumeTrackChangeAndDialogReturn() {
+        val ctx = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val animScale = runCatching {
+            android.provider.Settings.Global.getFloat(
+                ctx.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            )
+        }.getOrDefault(1f)
+        org.junit.Assume.assumeTrue(
+            "Requires system animator_duration_scale > 0 (CI disables animations)",
+            animScale > 0f,
+        )
+        val playing = androidx.compose.runtime.mutableStateOf(true)
+        val reducedMotion = androidx.compose.runtime.mutableStateOf(false)
+        val progress = androidx.compose.runtime.mutableStateOf(30f)
+        val showOverlayDialog = androidx.compose.runtime.mutableStateOf(false)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            MichiTheme {
+                CompositionLocalProvider(
+                    LocalVisualPreferences provides VisualPreferences(
+                        seekerStyle = AeroSeekerStyle.WAVY,
+                        reducedMotion = reducedMotion.value,
+                        highContrast = false,
+                    ),
+                ) {
+                    Box(Modifier.width(340.dp).background(Color(0xFF151A22)).padding(12.dp)) {
+                        GradientProgressBar(
+                            currentValue = progress.value,
+                            maxValue = 100f,
+                            onSeek = {},
+                            appearance = ProgressAppearance.MICHI_AURORA,
+                            aeroStyle = AeroSeekerStyle.WAVY,
+                            playing = playing.value,
+                            testTag = "wavy_dynamic",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (showOverlayDialog.value) {
+                        androidx.compose.ui.window.Dialog(onDismissRequest = { showOverlayDialog.value = false }) {
+                            Box(Modifier.width(200.dp).background(Color(0xFF202832)).padding(12.dp))
+                        }
+                    }
+                }
+            }
+        }
+        // 1. Dynamic reducedMotion true freezes phase while playing.
+        rule.mainClock.advanceTimeBy(64L)
+        reducedMotion.value = true
+        rule.mainClock.advanceTimeBy(32L)
+        val rm0 = rule.onNodeWithTag("wavy_dynamic").captureToImage().asAndroidBitmap()
+        rule.mainClock.advanceTimeBy(500L)
+        val rm1 = rule.onNodeWithTag("wavy_dynamic").captureToImage().asAndroidBitmap()
+        assertEquals("Dynamic reducedMotion=true must freeze wave", 0, interiorRoiDiff(rm0, rm1))
+
+        // 2. Re-enabling motion resumes phase progression.
+        reducedMotion.value = false
+        rule.mainClock.advanceTimeBy(32L)
+        val rs0 = rule.onNodeWithTag("wavy_dynamic").captureToImage().asAndroidBitmap()
+        rule.mainClock.advanceTimeBy(250L)
+        val rs1 = rule.onNodeWithTag("wavy_dynamic").captureToImage().asAndroidBitmap()
+        assertTrue("Re-enabling motion must resume phase", interiorRoiDiff(rs0, rs1) > 20)
+
+        // 3. Pause freezes wave at current phase (no snap), resume continues.
+        playing.value = false
+        rule.mainClock.advanceTimeBy(32L)
+        val ps0 = rule.onNodeWithTag("wavy_dynamic").captureToImage().asAndroidBitmap()
+        rule.mainClock.advanceTimeBy(400L)
+        val ps1 = rule.onNodeWithTag("wavy_dynamic").captureToImage().asAndroidBitmap()
+        assertEquals("Pause must freeze phase", 0, interiorRoiDiff(ps0, ps1))
+
+        playing.value = true
+        rule.mainClock.advanceTimeBy(32L)
+        val pr0 = rule.onNodeWithTag("wavy_dynamic").captureToImage().asAndroidBitmap()
+        rule.mainClock.advanceTimeBy(250L)
+        val pr1 = rule.onNodeWithTag("wavy_dynamic").captureToImage().asAndroidBitmap()
+        assertTrue("Resume must continue phase", interiorRoiDiff(pr0, pr1) > 20)
+
+        // 4. Simulated track/progress jump + Signal Truth Dialog open/dismiss keeps animation alive.
+        progress.value = 65f
+        showOverlayDialog.value = true
+        rule.mainClock.advanceTimeBy(64L)
+        showOverlayDialog.value = false
+        rule.mainClock.advanceTimeBy(64L)
+        val dl0 = rule.onNodeWithTag("wavy_dynamic").captureToImage().asAndroidBitmap()
+        rule.mainClock.advanceTimeBy(250L)
+        val dl1 = rule.onNodeWithTag("wavy_dynamic").captureToImage().asAndroidBitmap()
+        assertTrue("Returning from Dialog after track change must keep wave animating", interiorRoiDiff(dl0, dl1) > 20)
+    }
 }

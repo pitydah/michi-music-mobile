@@ -53,4 +53,70 @@ class SettingsReplayGainLastModeTest {
         assertEquals(ReplayGainMode.OFF, port.state.mode)
         assertEquals(ReplayGainMode.TRACK, port.state.lastEnabledMode)
     }
+
+    @Test
+    fun legacyAlbumWithoutLastEnabledKeyMigratesAtomicallyOnOffAndRestoresOn() = runTest {
+        val port = FakePort(
+            SettingsReplayGainSnapshot(
+                mode = ReplayGainMode.ALBUM,
+                withTagsDb = -3.0f,
+                withoutTagsDb = 0.5f,
+                lastEnabledMode = ReplayGainMode.ALBUM,
+                storedLastEnabledMode = null,
+            ),
+        )
+        val tx = SettingsReplayGainTransaction(port)
+
+        val off = tx.save(SettingsReplayGainEdit.Mode(ReplayGainMode.OFF))
+        assertEquals(SettingsReplayGainSaveStatus.CONFIGURED, off.status)
+        assertEquals(ReplayGainMode.OFF, port.state.mode)
+        assertEquals(ReplayGainMode.ALBUM, port.state.storedLastEnabledMode)
+        assertEquals(ReplayGainMode.ALBUM, port.state.lastEnabledMode)
+
+        val backOn = tx.save(SettingsReplayGainEdit.Mode(port.state.lastEnabledMode))
+        assertEquals(SettingsReplayGainSaveStatus.CONFIGURED, backOn.status)
+        assertEquals(ReplayGainMode.ALBUM, port.state.mode)
+        assertEquals(ReplayGainMode.ALBUM, port.state.storedLastEnabledMode)
+    }
+
+    @Test
+    fun engineRejectionRollsBackBothModeAndLegacyNullLastEnabledMode() = runTest {
+        val port = FakePort(
+            SettingsReplayGainSnapshot(
+                mode = ReplayGainMode.ALBUM,
+                withTagsDb = 0f,
+                withoutTagsDb = 0f,
+                lastEnabledMode = ReplayGainMode.ALBUM,
+                storedLastEnabledMode = null,
+            ),
+        )
+        var calls = 0
+        val rejectOncePort = object : SettingsReplayGainTransactionPort {
+            override suspend fun read(): SettingsReplayGainSnapshot = port.state
+            override suspend fun persist(edit: SettingsReplayGainEdit): Boolean {
+                port.state = edit.applyTo(port.state)
+                return true
+            }
+            override suspend fun configure(value: SettingsReplayGainSnapshot): Boolean? {
+                calls++
+                return if (calls == 1) false else true
+            }
+        }
+        val tx = SettingsReplayGainTransaction(rejectOncePort)
+        val receipt = tx.save(SettingsReplayGainEdit.Mode(ReplayGainMode.OFF))
+        assertEquals(SettingsReplayGainSaveStatus.ROLLED_BACK, receipt.status)
+        assertEquals(ReplayGainMode.ALBUM, port.state.mode)
+        assertEquals(null, port.state.storedLastEnabledMode)
+    }
+
+    @Test
+    fun remoteOwnerSavesForLocalAndPreservesLastEnabledMode() = runTest {
+        val port = FakePort(SettingsReplayGainSnapshot(ReplayGainMode.ALBUM, -1f, 0f))
+        port.configureResult = null
+        val tx = SettingsReplayGainTransaction(port)
+        val off = tx.save(SettingsReplayGainEdit.Mode(ReplayGainMode.OFF))
+        assertEquals(SettingsReplayGainSaveStatus.SAVED_FOR_LOCAL, off.status)
+        assertEquals(ReplayGainMode.OFF, port.state.mode)
+        assertEquals(ReplayGainMode.ALBUM, port.state.storedLastEnabledMode)
+    }
 }

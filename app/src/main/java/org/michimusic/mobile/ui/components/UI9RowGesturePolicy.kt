@@ -36,26 +36,21 @@ internal data class UI9Hitbox(val x: Float, val y: Float, val width: Int, val he
 internal class UI9RowGesturePolicy(initialIdentity: Any, initialEnabled: Boolean,
                                    private val requireMeasuredHitbox: Boolean = false) {
     private var hitbox: UI9Hitbox? = null
+    private var gestureAnchorHitbox: UI9Hitbox? = null
 
-    /** Geometry changes revoke the physical lease, tolerating <=0.5px subpixel rounding only. */
+    /**
+     * Geometry changes revoke the physical lease. Subpixel rounding <=0.5px is
+     * tolerated ONLY while `next` stays within <=0.5px of both the previous
+     * hitbox and the gesture's starting anchor (no cumulative drift).
+     */
     fun updateHitbox(next: UI9Hitbox?): Boolean {
         val measured = next?.takeIf { it.valid }
         val prev = hitbox
         if (prev == measured) return false
+        val anchor = gestureAnchorHitbox
         if (prev != null && measured != null &&
-            kotlin.math.abs(prev.x - measured.x) <= 0.5f &&
-            kotlin.math.abs(prev.y - measured.y) <= 0.5f &&
-            prev.width == measured.width &&
-            prev.height == measured.height &&
-            ((prev.window == null && measured.window == null) ||
-                (prev.window != null && measured.window != null &&
-                    sameSubpixel(prev.window.topRight, measured.window.topRight) &&
-                    sameSubpixel(prev.window.bottomLeft, measured.window.bottomLeft) &&
-                    sameSubpixel(prev.window.bottomRight, measured.window.bottomRight) &&
-                    kotlin.math.abs(prev.window.left - measured.window.left) <= 0.5f &&
-                    kotlin.math.abs(prev.window.top - measured.window.top) <= 0.5f &&
-                    kotlin.math.abs(prev.window.right - measured.window.right) <= 0.5f &&
-                    kotlin.math.abs(prev.window.bottom - measured.window.bottom) <= 0.5f))
+            withinSubpixel(prev, measured) &&
+            (anchor == null || withinSubpixel(anchor, measured))
         ) {
             hitbox = measured
             return false
@@ -63,6 +58,21 @@ internal class UI9RowGesturePolicy(initialIdentity: Any, initialEnabled: Boolean
         hitbox = measured
         return invalidate()
     }
+
+    private fun withinSubpixel(a: UI9Hitbox, b: UI9Hitbox): Boolean =
+        kotlin.math.abs(a.x - b.x) <= 0.5f &&
+            kotlin.math.abs(a.y - b.y) <= 0.5f &&
+            a.width == b.width &&
+            a.height == b.height &&
+            ((a.window == null && b.window == null) ||
+                (a.window != null && b.window != null &&
+                    sameSubpixel(a.window.topRight, b.window.topRight) &&
+                    sameSubpixel(a.window.bottomLeft, b.window.bottomLeft) &&
+                    sameSubpixel(a.window.bottomRight, b.window.bottomRight) &&
+                    kotlin.math.abs(a.window.left - b.window.left) <= 0.5f &&
+                    kotlin.math.abs(a.window.top - b.window.top) <= 0.5f &&
+                    kotlin.math.abs(a.window.right - b.window.right) <= 0.5f &&
+                    kotlin.math.abs(a.window.bottom - b.window.bottom) <= 0.5f))
 
     private fun sameSubpixel(a: UI9WindowPoint, b: UI9WindowPoint): Boolean =
         kotlin.math.abs(a.x - b.x) <= 0.5f && kotlin.math.abs(a.y - b.y) <= 0.5f
@@ -89,6 +99,7 @@ internal class UI9RowGesturePolicy(initialIdentity: Any, initialEnabled: Boolean
 
     fun begin() {
         active = true
+        gestureAnchorHitbox = hitbox
         valid = enabled && foreground && !retired && (!requireMeasuredHitbox || hitbox != null)
         released = false
         dispatched = false
@@ -109,6 +120,7 @@ internal class UI9RowGesturePolicy(initialIdentity: Any, initialEnabled: Boolean
 
     /** Returns true once, for an opt-in diagnostic, without exposing identity. */
     fun invalidate(): Boolean {
+        gestureAnchorHitbox = null
         if (!active || !valid) return false
         valid = false
         return true
@@ -136,5 +148,6 @@ internal class UI9RowGesturePolicy(initialIdentity: Any, initialEnabled: Boolean
         valid = false
         released = false
         dispatched = false
+        gestureAnchorHitbox = null
     }
 }

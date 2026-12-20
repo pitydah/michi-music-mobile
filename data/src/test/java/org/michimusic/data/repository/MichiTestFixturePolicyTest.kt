@@ -126,4 +126,38 @@ class MichiTestFixturePolicyTest {
         assertFalse(MichiTestFixtureSession.matchesStagingFolder(null, "Music/MPXHost"))
         assertFalse(MichiTestFixtureSession.matchesStagingFolder("Music/UserFolder", "Music/UserFolder"))
     }
+
+    @Test
+    fun classifyFixtureUriQueryDistinguishesUncertainGoneReusedAndDeletable() {
+        assertEquals(
+            MichiTestFixtureSession.FixtureUriAction.UNCERTAIN_RETAIN,
+            MichiTestFixtureSession.classifyFixtureUriQuery(
+                cursorAvailable = false, rowFound = false, relativePath = null, expectedFolder = "Music/MPXHost",
+            ),
+        )
+        assertEquals(
+            MichiTestFixtureSession.FixtureUriAction.CONFIRMED_GONE,
+            MichiTestFixtureSession.classifyFixtureUriQuery(
+                cursorAvailable = true, rowFound = false, relativePath = null, expectedFolder = "Music/MPXHost",
+            ),
+        )
+        assertEquals(
+            MichiTestFixtureSession.FixtureUriAction.UNCERTAIN_RETAIN,
+            MichiTestFixtureSession.classifyFixtureUriQuery(
+                cursorAvailable = true, rowFound = true, relativePath = null, expectedFolder = "Music/MPXHost",
+            ),
+        )
+        assertEquals(
+            MichiTestFixtureSession.FixtureUriAction.REUSED_USER_URI,
+            MichiTestFixtureSession.classifyFixtureUriQuery(
+                cursorAvailable = true, rowFound = true, relativePath = "Music/MyLibrary", expectedFolder = "Music/MPXHost",
+            ),
+        )
+        assertEquals(
+            MichiTestFixtureSession.FixtureUriAction.DELETE_ALLOWED,
+            MichiTestFixtureSession.classifyFixtureUriQuery(
+                cursorAvailable = true, rowFound = true, relativePath = "Music/MPXHost/", expectedFolder = "Music/MPXHost",
+            ),
+        )
+    }
 }

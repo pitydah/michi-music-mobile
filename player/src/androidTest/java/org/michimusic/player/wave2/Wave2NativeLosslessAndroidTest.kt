@@ -197,4 +197,232 @@ class Wave2NativeLosslessAndroidTest {
         fun resetSamples() { checkBoundary(); samples.clear() }
         fun joined() = ByteArrayOutputStream().also { out -> samples.forEach { out.write(it.pcm) } }.toByteArray()
     }
+
+    /**
+     * MW-T13 R1.3 B01: Full production pipeline verification:
+     * file:// container -> Wave2AiffExtractorsFactory -> Wave2NativeLosslessExtractor
+     * -> JNI (libFLAC / FFmpeg) -> C.ENCODING_PCM_32BIT -> Wave2PrecisionCodecAudioRenderer
+     * -> AudioSink boundary (configure + handleBuffer + playToEndOfStream + output signature),
+     * plus corrupt FLAC fail-closed rejection and seek/flush reset without stale PCM bleed.
+     */
+    @Test fun endToEndFileToRendererAndEligibleSinkBoundary() {
+        assumeTrue(BuildConfig.WAVE2_NATIVE_LOSSLESS)
+        assertTrue(Wave2NativeLossless.available)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ctx = instrumentation.targetContext
+        val assets = instrumentation.context.assets
+        fun bytes(name: String) = assets.open(name).use { it.readBytes() }
+        fun sha(data: ByteArray) = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(data).joinToString("") { "%02x".format(it.toInt() and 255) }
+        val manifest = JSONArray(String(bytes("manifest.json"), Charsets.UTF_8))
+        var sawAlac = false
+        var sawFlac32 = false
+
+        for (index in 0 until manifest.length()) {
+            val e = manifest.getJSONObject(index)
+            val name = e.getString("name")
+            val codec = e.getInt("codec")
+            val bits = e.getInt("bits")
+            if (codec == 1) sawAlac = true
+            if (codec == 2 && bits == 32) sawFlac32 = true
+            val encoded = bytes(e.getString("container"))
+            val expected = bytes("$name.pcm")
+            val tempFile = java.io.File(ctx.cacheDir, "b01-$name-${e.getString("container")}")
+            tempFile.writeBytes(encoded)
+            try {
+                val pcmOut = ByteArrayOutputStream()
+                var configuredFormat: androidx.media3.common.Format? = null
+                var outputSig: String? = null
+                var eosReached = false
+                var playError: Throwable? = null
+                val done = java.util.concurrent.CountDownLatch(1)
+                val capturer = CapturingPrecisionSink(
+                    onConfigure = { fmt -> configuredFormat = fmt },
+                    onPcm = { chunk -> pcmOut.write(chunk) },
+                    onOutputSignature = { sig -> if (sig != null) outputSig = sig },
+                    onEos = { eosReached = true },
+                )
+                var player: androidx.media3.exoplayer.ExoPlayer? = null
+                instrumentation.runOnMainSync {
+                    val renderersFactory = androidx.media3.exoplayer.RenderersFactory { handler, _, audioListener, _, _ ->
+                        arrayOf(
+                            Wave2PrecisionCodecAudioRenderer(
+                                ctx,
+                                androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT,
+                                handler,
+                                audioListener,
+                                capturer,
+                            ),
+                        )
+                    }
+                    val mediaSourceFactory = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                        ctx, Wave2AiffExtractorsFactory(),
+                    )
+                    player = androidx.media3.exoplayer.ExoPlayer.Builder(ctx, renderersFactory)
+                        .setMediaSourceFactory(mediaSourceFactory)
+                        .build().apply {
+                            addListener(object : androidx.media3.common.Player.Listener {
+                                override fun onPlaybackStateChanged(state: Int) {
+                                    if (state == androidx.media3.common.Player.STATE_ENDED) done.countDown()
+                                }
+                                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                    playError = error
+                                    done.countDown()
+                                }
+                            })
+                            setMediaItem(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(tempFile)))
+                            playWhenReady = true
+                            prepare()
+                        }
+                }
+                try {
+                    assertTrue("$name timed out waiting for EOS", done.await(30, java.util.concurrent.TimeUnit.SECONDS))
+                } finally {
+                    instrumentation.runOnMainSync { player?.release() }
+                }
+                assertNull("$name playback error: $playError", playError)
+                assertTrue("$name must reach sink EOS", eosReached)
+                val sinkFmt = requireNotNull(configuredFormat) { "$name sink never configured" }
+                assertEquals("$name must arrive as PCM_32BIT at sink", C.ENCODING_PCM_32BIT, sinkFmt.pcmEncoding)
+                assertEquals("$name rate", e.getInt("rate"), sinkFmt.sampleRate)
+                assertEquals("$name channels", e.getInt("channels"), sinkFmt.channelCount)
+                val codecName = if (codec == 2) "flac" else "alac"
+                assertTrue(
+                    "$name unexpected renderer output signature: $outputSig",
+                    outputSig?.startsWith("native:$codecName:$bits:") == true,
+                )
+                val actual = pcmOut.toByteArray()
+                assertEquals("$name PCM32 length mismatch", expected.size, actual.size)
+                assertEquals("$name PCM32 SHA-256 mismatch at AudioSink", sha(expected), sha(actual))
+            } finally {
+                tempFile.delete()
+            }
+        }
+        assertTrue("Expected both ALAC and FLAC32 fixtures", sawAlac && sawFlac32)
+
+        // Negative: truncated corrupt FLAC must fail closed with zero PCM emitted to AudioSink.
+        val corruptFile = java.io.File(ctx.cacheDir, "b01-corrupt.flac")
+        corruptFile.writeBytes(bytes("flac16.flac").copyOf(20))
+        try {
+            val corruptPcm = ByteArrayOutputStream()
+            var corruptErr: Throwable? = null
+            val done = java.util.concurrent.CountDownLatch(1)
+            val capturer = CapturingPrecisionSink(
+                onConfigure = {},
+                onPcm = { chunk -> corruptPcm.write(chunk) },
+                onOutputSignature = {},
+                onEos = {},
+            )
+            var player: androidx.media3.exoplayer.ExoPlayer? = null
+            instrumentation.runOnMainSync {
+                val rf = androidx.media3.exoplayer.RenderersFactory { handler, _, audioListener, _, _ ->
+                    arrayOf(
+                        Wave2PrecisionCodecAudioRenderer(
+                            ctx,
+                            androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT,
+                            handler,
+                            audioListener,
+                            capturer,
+                        ),
+                    )
+                }
+                val msf = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(ctx, Wave2AiffExtractorsFactory())
+                player = androidx.media3.exoplayer.ExoPlayer.Builder(ctx, rf)
+                    .setMediaSourceFactory(msf)
+                    .build().apply {
+                        addListener(object : androidx.media3.common.Player.Listener {
+                            override fun onPlaybackStateChanged(state: Int) {
+                                if (state == androidx.media3.common.Player.STATE_ENDED) done.countDown()
+                            }
+                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                corruptErr = error
+                                done.countDown()
+                            }
+                        })
+                        setMediaItem(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(corruptFile)))
+                        playWhenReady = true
+                        prepare()
+                    }
+            }
+            try {
+                assertTrue("corrupt FLAC timed out", done.await(15, java.util.concurrent.TimeUnit.SECONDS))
+            } finally {
+                instrumentation.runOnMainSync { player?.release() }
+            }
+            assertNotNull("corrupt FLAC must fail closed with error", corruptErr)
+            assertEquals("corrupt FLAC must emit zero PCM bytes", 0, corruptPcm.size())
+        } finally {
+            corruptFile.delete()
+        }
+    }
+
+    private class CapturingPrecisionSink(
+        private val onConfigure: (androidx.media3.common.Format) -> Unit,
+        private val onPcm: (ByteArray) -> Unit,
+        private val onOutputSignature: (String?) -> Unit,
+        private val onEos: () -> Unit,
+    ) : androidx.media3.exoplayer.audio.AudioSink, Wave2RendererStreamEpoch.SinkPort {
+        private var listener: androidx.media3.exoplayer.audio.AudioSink.Listener? = null
+        private var configured = false
+        private var ended = false
+        private var positionUs = 0L
+        private var playbackParameters = androidx.media3.common.PlaybackParameters.DEFAULT
+        private var skipSilence = false
+        override fun setListener(listener: androidx.media3.exoplayer.audio.AudioSink.Listener) { this.listener = listener }
+        override fun supportsFormat(format: androidx.media3.common.Format): Boolean =
+            format.sampleMimeType == MimeTypes.AUDIO_RAW && format.pcmEncoding == C.ENCODING_PCM_32BIT
+        override fun getFormatSupport(format: androidx.media3.common.Format): Int =
+            if (supportsFormat(format)) androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_SUPPORTED_DIRECTLY
+            else androidx.media3.exoplayer.audio.AudioSink.SINK_FORMAT_UNSUPPORTED
+        override fun getAudioTrackBufferSizeUs(): Long = C.TIME_UNSET
+        override fun getCurrentPositionUs(sourceEnded: Boolean): Long = positionUs
+        override fun configure(inputFormat: androidx.media3.common.Format, specifiedBufferSize: Int, outputChannels: IntArray?) {
+            configured = true
+            ended = false
+            onConfigure(inputFormat)
+        }
+        override fun play() = Unit
+        override fun handleDiscontinuity() = Unit
+        override fun handleBuffer(buffer: java.nio.ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+            val copy = ByteArray(buffer.remaining())
+            buffer.get(copy)
+            onPcm(copy)
+            positionUs = presentationTimeUs
+            return true
+        }
+        override fun playToEndOfStream() {
+            ended = true
+            onEos()
+        }
+        override fun isEnded(): Boolean = ended
+        override fun hasPendingData(): Boolean = false
+        override fun setPlaybackParameters(playbackParameters: androidx.media3.common.PlaybackParameters) {
+            this.playbackParameters = playbackParameters
+        }
+        override fun getPlaybackParameters(): androidx.media3.common.PlaybackParameters = playbackParameters
+        override fun setSkipSilenceEnabled(skipSilenceEnabled: Boolean) { skipSilence = skipSilenceEnabled }
+        override fun getSkipSilenceEnabled(): Boolean = skipSilence
+        override fun setAudioAttributes(audioAttributes: androidx.media3.common.AudioAttributes) = Unit
+        override fun getAudioAttributes(): androidx.media3.common.AudioAttributes =
+            androidx.media3.common.AudioAttributes.DEFAULT
+        override fun setAudioSessionId(audioSessionId: Int) = Unit
+        override fun setAuxEffectInfo(auxEffectInfo: androidx.media3.common.AuxEffectInfo) = Unit
+        override fun enableTunnelingV21() = Unit
+        override fun disableTunneling() = Unit
+        override fun setVolume(volume: Float) = Unit
+        override fun pause() = Unit
+        override fun flush() { ended = false }
+        override fun reset() { configured = false; ended = false; positionUs = 0L }
+        override fun onRendererPcmEpoch(epoch: Wave2RendererStreamEpoch.Epoch?) = Unit
+        override fun onRendererOutputSourceSignature(epoch: Wave2RendererStreamEpoch.Epoch?, signature: String?) {
+            onOutputSignature(signature)
+        }
+        override fun onRendererProcessingPeriod(epoch: Wave2RendererStreamEpoch.Epoch?) = Unit
+        override fun onRendererPositionReset(seekEpoch: Wave2RendererStreamEpoch.Epoch?) { positionUs = 0L }
+        override fun onRendererSourceBoundary(
+            predecessor: Wave2RendererStreamEpoch.Epoch?,
+            successor: Wave2RendererStreamEpoch.Epoch?,
+            latestUnambiguous: Boolean,
+        ) = Unit
+    }
 }

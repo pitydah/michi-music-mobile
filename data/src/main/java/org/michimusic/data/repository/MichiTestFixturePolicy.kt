@@ -42,6 +42,37 @@ object MichiTestFixtureSession {
         val normalizedPath = normalizeFolder(relativePath) ?: return false
         return normalizedPath == normalizedExpected || normalizedPath.startsWith("$normalizedExpected/")
     }
+
+    /**
+     * Pure MediaStore query classification for crash-safe fixture cleanup (MW-T13 R1.3 A03).
+     * Never equates a null/failed query or null RELATIVE_PATH with a confirmed deletion.
+     */
+    enum class FixtureUriAction {
+        /** Safe to delete: cursor confirmed row resides inside the reserved staging folder. */
+        DELETE_ALLOWED,
+        /** Confirmed absent: non-null cursor returned zero rows. */
+        CONFIRMED_GONE,
+        /** Row exists outside the reserved staging folder (reused user URI): NEVER delete. */
+        REUSED_USER_URI,
+        /** Query failed, cursor was null, or RELATIVE_PATH was null: retain URI for retry. */
+        UNCERTAIN_RETAIN,
+    }
+
+    fun classifyFixtureUriQuery(
+        cursorAvailable: Boolean,
+        rowFound: Boolean,
+        relativePath: String?,
+        expectedFolder: String,
+    ): FixtureUriAction {
+        if (!cursorAvailable) return FixtureUriAction.UNCERTAIN_RETAIN
+        if (!rowFound) return FixtureUriAction.CONFIRMED_GONE
+        if (relativePath == null) return FixtureUriAction.UNCERTAIN_RETAIN
+        return if (matchesStagingFolder(relativePath, expectedFolder)) {
+            FixtureUriAction.DELETE_ALLOWED
+        } else {
+            FixtureUriAction.REUSED_USER_URI
+        }
+    }
 }
 
 /**

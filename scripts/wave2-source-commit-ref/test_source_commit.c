@@ -117,19 +117,40 @@ static int stream_tests(void) {
 #include "tinyusb_ingress.h"
 #include "tusb.h"
 static uint16_t fifo_bytes; static uint8_t fifo[36]; static bool short_read;
+static uint8_t last_ctrl_buf[16]; static uint16_t last_ctrl_len;
 uint8_t tud_speed_get(void){return TUSB_SPEED_FULL;}
 uint16_t tud_audio_available(void){return fifo_bytes;}
 uint16_t tud_audio_read(void *out,uint16_t n){if(short_read)return 0;memcpy(out,fifo,n);fifo_bytes-=n;return n;}
+bool tud_audio_buffer_and_schedule_control_xfer(uint8_t rh, const tusb_control_request_t *r, void *data, uint16_t len){
+    (void)rh; (void)r;
+    if(!data || len > sizeof(last_ctrl_buf)) return false;
+    memcpy(last_ctrl_buf, data, len); last_ctrl_len = len; return true;
+}
 static int ingress_tests(void){
     mw2p_stream s; fake_board f;unsigned before=checks;
     memset(&s,0,sizeof s);cold(&s.ref,&f);mw2p_io io={&f,drv,sns,inter,arm,us,delay};
     CHECK(mw2p_stream_init(&s,io,17,scope,9));CHECK(mw2p_tinyusb_bind(&s,0,1,1));CHECK(!mw2p_tinyusb_bind(&s,0,1,1));
-    tud_mount_cb();tusb_control_request_t req={1,1};CHECK(tud_audio_set_itf_cb(0,&req));
+    tud_mount_cb();tusb_control_request_t req={0,1,1,0};CHECK(tud_audio_set_itf_cb(0,&req));
+    /* B02: feedback params match 8 kHz FS FIFO-count method; never advance PCM commits. */
+    audio_feedback_params_t fb={0,0}; tud_audio_feedback_params_cb(0,1,&fb);
+    CHECK(fb.method==AUDIO_FEEDBACK_METHOD_FIFO_COUNT && fb.sample_freq==8000u && f.commits==0);
+    /* B02: clock entity GET CUR / RANGE return exact 8000 Hz; SET 8000 succeeds. */
+    tusb_control_request_t gcur={AUDIO_CS_REQ_CUR,(uint16_t)(MW2P_CLOCK_ENTITY_ID<<8),(uint16_t)(AUDIO_CS_CTRL_SAM_FREQ<<8),4};
+    CHECK(tud_audio_get_req_entity_cb(0,&gcur) && last_ctrl_len==4u);
+    CHECK(last_ctrl_buf[0]==0x40u && last_ctrl_buf[1]==0x1fu && last_ctrl_buf[2]==0u && last_ctrl_buf[3]==0u);
+    tusb_control_request_t grng={AUDIO_CS_REQ_RANGE,(uint16_t)(MW2P_CLOCK_ENTITY_ID<<8),(uint16_t)(AUDIO_CS_CTRL_SAM_FREQ<<8),14};
+    CHECK(tud_audio_get_req_entity_cb(0,&grng) && last_ctrl_len==14u && last_ctrl_buf[0]==1u);
+    uint8_t rate_8k[4]={0x40,0x1f,0x00,0x00};
+    CHECK(tud_audio_set_req_entity_cb(0,&gcur,rate_8k));
+    CHECK(mw2p_tinyusb_configured_sample_rate_hz()==8000u);
     f.arm=true;CHECK(mw2p_stream_arm(&s,17,scope));
     fifo_bytes=32;CHECK(tud_audio_rx_done_post_read_cb(0,32,0,1,1));CHECK(mw2p_stream_step(&s)&&!s.scheduled);
     fifo_bytes=4;CHECK(tud_audio_rx_done_post_read_cb(0,4,0,1,1));CHECK(mw2p_stream_step(&s)&&s.scheduled);
     for(unsigned j=0;j<9;++j){f.now=s.next_due;CHECK(mw2p_stream_step(&s)&&f.commits==j+1);}
     CHECK(s.ref.state==MW2P_DONE&&s.received==9);CHECK(tud_audio_rx_done_post_read_cb(0,0,0,1,1));
+    /* B02: non-8kHz SET sample rate fails closed and faults stream. */
+    uint8_t rate_48k[4]={0x80,0xbb,0x00,0x00};
+    CHECK(!tud_audio_set_req_entity_cb(0,&gcur,rate_48k));
     fifo_bytes=8;CHECK(!tud_audio_rx_done_post_read_cb(0,4,0,1,1));CHECK(!mw2p_stream_step(&s)&&f.commits==9);
     req.wValue=0;CHECK(tud_audio_set_itf_close_EP_cb(0,&req));tud_umount_cb();tud_resume_cb();
     CHECK(!mw2p_stream_step(&s)&&s.ref.state==MW2P_FAILED);CHECK(!mw2p_tinyusb_bind(&s,0,1,1));

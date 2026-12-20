@@ -8,7 +8,25 @@
 #define MW2P_ITF_AUDIO_CONTROL 0u
 #define MW2P_ITF_AUDIO_STREAMING 1u
 #define MW2P_EP_AUDIO_OUT 0x01u
+#define MW2P_EP_AUDIO_FB  0x81u
+#define MW2P_CLOCK_ENTITY_ID 0x04u
 #define MW2P_SAMPLE_RATE_HZ 8000u
+
+/* Compile-time contract guards: descriptors and tusb_config.h MUST agree (MW-T13 R1.3 B02). */
+_Static_assert(CFG_TUD_AUDIO_ENABLE_FEEDBACK_EP == 1,
+               "TUD_AUDIO_SPEAKER_STEREO_FB_DESCRIPTOR requires CFG_TUD_AUDIO_ENABLE_FEEDBACK_EP=1");
+_Static_assert(CFG_TUD_AUDIO_ENABLE_EP_OUT == 1,
+               "Audio OUT endpoint must remain enabled");
+_Static_assert(CFG_TUD_AUDIO_FUNC_1_MAX_SAMPLE_RATE == MW2P_SAMPLE_RATE_HZ,
+               "Reference fixture is strictly locked to 8 kHz");
+_Static_assert(CFG_TUD_AUDIO_FUNC_1_SAMPLE_RATE == MW2P_SAMPLE_RATE_HZ,
+               "Default fixture sample rate must match 8 kHz contract");
+_Static_assert(CFG_TUD_AUDIO_FUNC_1_N_CHANNELS_RX == 2,
+               "Reference fixture is strictly stereo (2 ch)");
+_Static_assert(CFG_TUD_AUDIO_FUNC_1_N_BYTES_PER_SAMPLE_RX == 2,
+               "Reference fixture is strictly PCM16 (2 bytes/sample)");
+_Static_assert(CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_FS >= 32,
+               "EP OUT FS packet size must hold 1 ms @ 8 kHz stereo PCM16 (32 B)");
 
 static tusb_desc_device_t const desc_device = {
     .bLength            = sizeof(tusb_desc_device_t),
@@ -43,7 +61,7 @@ uint8_t const desc_configuration[] = {
         /* _nBitsUsedPerSample */ 16,
         /* _epout */ MW2P_EP_AUDIO_OUT,
         /* _epsize */ CFG_TUD_AUDIO_FUNC_1_EP_OUT_SZ_FS,
-        /* _epfb */ 0x81),
+        /* _epfb */ MW2P_EP_AUDIO_FB),
 };
 
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index) {

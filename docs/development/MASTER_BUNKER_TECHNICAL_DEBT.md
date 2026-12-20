@@ -163,3 +163,19 @@ No se declara `100%`, `RELEASE_GO` ni aceptación visual del propietario; este l
   - `QA05`: inventario resuelto fresco **284 / 278 `unreviewed` / 176** (`build/verification/mega-wave-t13/qa05/`).
   - Suite amplia multimódulo (`0011.log`): **2084 suites / 16503 tests / 0 fail / 0 err / 28 skip opt-in**; scripts unittest **113/113 OK**; gates estáticos **ALL PASS**; API31 `MiniPlayerToNowPlayingNavigationTest` 1/1, `AeroWavyMotionInstrumentedTest` 2/2, `MpxProductionHostCaptureTest` 4/4 + MediaStore `CLEAN`, `mpxMotionClip` 4/4 (`aDiffMax=4246`), `SignalTruthR26VisualMatrixTest` 15/15 (45 PNG), `MpxVisualMatrixCaptureTest` 3/3, `MpxCycleVisualEvidenceTest` 2/2, `MpxG8bCandidateBenchmarkTest` 1/1 (`errors=0`).
 - **Deuda/bloqueos externos reales que permanecen abiertos:** `ST_VISUAL_OWNER_ACCEPTANCE_PENDING`, `LIB-GHOST-01` (Xiaomi `26dfb91d` ausente), videos `244154/244155` ausentes localmente, DAC USB físico, 16 KiB físico, `RTP05`/`RTP06` (contrato ACK y prueba 2 nodos Stream), `arm-none-eabi-gcc`/`pico-sdk` (`USB12`), `kotlinc` legado AIFF, provisión Tier2, revisión humana QA05 (278 coordenadas), política QA06 v2, firma release y `RELEASE_GO=NO_GO`.
+
+## Actualización MW-T13 R1.3 (`A01–A06`, `B01–B03`, Tramo C — 2026-12-20)
+
+- **Cerrado en software/AVD en `master`:**
+  - `A01`: todos los productores de cola en `HomeScreen.kt`/`HomeEditorialPolicy.kt` unificados bajo elegibilidad e identidad canónica (`HomeQueueProducersIntegrityTest` PASS, etiqueta `"Más Escuchadas"` corregida).
+  - `A02`: migración legacy `ALBUM`/`TRACK` y rollback atómico de ambas claves ReplayGain corregidos en `SettingsReplayGainTransaction.kt`/`Gateway.kt` (precedencia de `clearLastEnabledOnNull` sobre `value != OFF`).
+  - `A03`: `MichiTestFixtureCleanup.kt` distingue consultas nulas/fallidas (`UNCERTAIN_RETAIN`), re-consulta tras `delete()` y protege URIs reutilizadas (comprobado en vivo en API 31).
+  - `A04`: anclaje anti-deriva subpíxel en `UI9RowGesturePolicy.kt` + `MiniPlayerHostNowPlayingIntegrationTest.kt` real sin MockK (**36/36 ciclos reales + gestos + MediaStore limpio**).
+  - `A05`: `AeroWavyMotionInstrumentedTest` **4/4 (0 omitidas)** con `animator_duration_scale=1.0` y paridad CI `2 aprobadas / 2 omitidas` con `0.0`.
+  - `A06`: `Origen` formateado (`MP3 · 8 kHz`), **45/45** PNGs inspeccionadas (`signal_truth_45_inspection.tsv`), movimiento vivo verificado (`cDiffMax=0`, `aDiffMax=4246`, `rDiff=0`). Detalle menor abierto: wrap `'kb/'` + `'s'` en `330dp/1.3x` y `320dp/1.5x`, y `8000 Hz` crudo en fila `Conversión`.
+  - `B01`: `Wave2NativeLosslessAndroidTest` **4/4 (0 omitidas)** E2E `file:// → extractor → JNI → PCM32 → renderer → AudioSink` + rechazo FLAC corrupto.
+  - `B02`: `USB12` feedback/tusb_config coherentes + `_Static_assert` + UAC2 packed 14B (`run_host.sh` UBSan `4194/4194`, `1185/1185`, `32/32 PASS`).
+  - `B03`: `QA05` dossier de evidencia + correlación APK F-Droid (`qa05_apk_correlation.md`, `0` GMS/Firebase/Billing).
+  - `Tramo C`: `TramoCIntegrationVerificationTest` + autoridad **5/5** API 31; flags deterministas CMake (`-ffile-prefix-map`, `-fdebug-prefix-map`, `-Wl,--build-id=none`).
+  - Suite amplia multimódulo (`0013.log`): **2086 suites / 16516 tests / 0 fail / 0 err / 28 skip opt-in**.
+- **Bloqueos físicos/externos genuinos vigentes:** `arm-none-eabi-gcc`/`pico-sdk` (`USB12`), Xiaomi `26dfb91d` (`LIB-GHOST-01`, TalkBack/60 FPS/16 KiB físicos), DAC USB físico, receptor Stream real (`RTP05`/`RTP06`), videos `244154/244155`, `kotlinc` legado AIFF, provisión Tier2, revisión humana QA05 (278 coordenadas `unreviewed`), política QA06 v2 independiente, keystore/firma release y aceptación visual del propietario (`ST_VISUAL_OWNER_ACCEPTANCE_PENDING`).

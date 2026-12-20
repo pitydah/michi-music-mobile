@@ -40,9 +40,22 @@ internal object SignalTruthFourAxisProjector {
             sourceNode.evidenceType != SignalEvidenceType.UNKNOWN && sourceNode.summary.isNotBlank()
         val sourceText = when {
             sourceReady -> {
-                val codec = format!!.codec.takeIf { it.isNotBlank() } ?: "Códec no identificado"
-                val hz = format.sampleRate.takeIf { it > 0 }?.let { " · $it Hz" } ?: ""
-                val bits = format.bitDepth.takeIf { it > 0 }?.let { " · $it bit" } ?: ""
+                val rawCodec = format!!.codec.trim().substringAfterLast('/').lowercase(java.util.Locale.ROOT)
+                val codec = when {
+                    rawCodec.isBlank() -> "Códec no identificado"
+                    rawCodec == "mpeg" || rawCodec == "mp3" -> "MP3"
+                    rawCodec == "mp4a-latm" || rawCodec == "aac" -> "AAC"
+                    rawCodec == "flac" || rawCodec == "alac" || rawCodec == "opus" || rawCodec == "wav" ||
+                        rawCodec == "aiff" || rawCodec == "vorbis" || rawCodec == "dsd" ->
+                        rawCodec.uppercase(java.util.Locale.ROOT)
+                    else -> format.codec.trim().uppercase(java.util.Locale.ROOT)
+                }
+                val hz = format.sampleRate.takeIf { it > 0 }?.let { rate ->
+                    if (rate % 1000 == 0) " · ${rate / 1000} kHz"
+                    else if (rate % 100 == 0) " · ${rate / 1000},${(rate % 1000) / 100} kHz"
+                    else " · $rate Hz"
+                } ?: ""
+                val bits = format.bitDepth.takeIf { it > 0 }?.let { " · $it bits" } ?: ""
                 "$codec$hz$bits"
             }
             sourceDeclaredFromGraph -> sourceNode!!.summary

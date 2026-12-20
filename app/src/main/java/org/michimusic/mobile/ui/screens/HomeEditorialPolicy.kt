@@ -36,7 +36,7 @@ internal fun buildHomeHeroItems(
     limit: Int = 5,
 ): List<HomeHeroItem> {
     if (allTracks.isEmpty() || limit <= 0) return emptyList()
-    val eligible = allTracks.filter { it.id.isNotBlank() && it.filepath.isNotBlank() }
+    val eligible = eligibleHomePlaybackSnapshot(allTracks)
     val indexed = eligible.groupBy { it.id }.mapNotNull { (id, rows) -> rows.singleOrNull()?.let { id to it } }.toMap()
     val byEvidence = eligible.groupBy(::ui9ActionFileEvidence)
     val playlistIdCounts = playlists.groupingBy { it.id }.eachCount()

@@ -226,12 +226,13 @@ fun HomeScreen(
     val isPlaying = presentation.isPlaying
     val currentIdentityKey = currentTrack?.let(::homeTrackIdentityKey)
     val eligibleQueue = remember(allTracks) { eligibleHomePlaybackSnapshot(allTracks) }
+    val eligibleRecent = remember(recentTracks) { eligibleHomeCollectionTracks(recentTracks) }
+    val eligibleTop = remember(topTracks) { eligibleHomeCollectionTracks(topTracks) }
+    val eligibleFavorites = remember(favoriteTracks) { eligibleHomeCollectionTracks(favoriteTracks) }
     // The hero already represents the active song. Avoid repeating it below using
     // full canonical identity (never bare ID across different sources/owners/URIs).
-    val visibleRecent = remember(recentTracks, currentIdentityKey) {
-        recentTracks.asSequence()
-            .filter { it.id.isNotBlank() }
-            .filter { it.source != org.michimusic.core.models.TrackSource.LOCAL || it.filepath.isNotBlank() }
+    val visibleRecent = remember(eligibleRecent, currentIdentityKey) {
+        eligibleRecent.asSequence()
             .filterNot { currentIdentityKey != null && homeTrackIdentityKey(it) == currentIdentityKey }
             .distinctBy(::homeTrackIdentityKey)
             .take(8)
@@ -245,26 +246,26 @@ fun HomeScreen(
     }
     // No recommendation engine is wired to this screen yet. Present honest library picks,
     // never replay the active or recently-played tracks as fake suggestions.
-    val libraryPicks = remember(eligibleQueue, recentTracks, currentIdentityKey) {
-        val excludedKeys = recentTracks.mapTo(mutableSetOf(), ::homeTrackIdentityKey)
+    val libraryPicks = remember(eligibleQueue, eligibleRecent, currentIdentityKey) {
+        val excludedKeys = eligibleRecent.mapTo(mutableSetOf(), ::homeTrackIdentityKey)
         currentIdentityKey?.let(excludedKeys::add)
         val eligiblePool = eligibleQueue.filterNot { homeTrackIdentityKey(it) in excludedKeys }
+        val poolByKey = eligiblePool.associateBy(::homeTrackIdentityKey)
         val ids = variedHomeLibraryPickIds(
-            eligiblePool.map { HomeEditorialCandidate(it.id, it.artist, it.album) }, emptySet(),
+            eligiblePool.map { HomeEditorialCandidate(homeTrackIdentityKey(it), it.artist, it.album) },
+            emptySet(),
         )
-        val indexed = eligiblePool.associateBy { it.id }
-        ids.mapNotNull { indexed[it] }
+        ids.mapNotNull { poolByKey[it] }
     }
-    val homeHeroItems = remember(allTracks, albums, playlists, recentTracks, currentTrack?.id) {
+    val homeHeroItems = remember(eligibleQueue, albums, playlists, eligibleRecent, currentTrack) {
         buildHomeHeroItems(
-            allTracks = allTracks,
+            allTracks = eligibleQueue,
             albums = albums,
             playlists = playlists,
-            recentIds = recentTracks.mapTo(mutableSetOf()) { it.id },
+            recentIds = eligibleRecent.mapTo(mutableSetOf()) { it.id },
             currentTrackId = currentTrack?.id,
         )
     }
-    val tracksById = remember(allTracks) { allTracks.associateBy { it.id } }
 
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val errorMessage by viewModel.error.collectAsStateWithLifecycle()
@@ -447,15 +448,15 @@ fun HomeScreen(
                             onPrimary = { item ->
                                 when (item.kind) {
                                     HomeHeroKind.TRACK -> {
-                                        val index = allTracks.indexOfFirst { it.id == item.sourceId }
-                                        if (index >= 0) sessionManager.playQueue(allTracks, index)
+                                        val index = ui9HomeHeroTrackIndex(item, eligibleQueue)
+                                        if (index != null) sessionManager.playQueue(eligibleQueue, index)
                                         else scope.launch {
                                             snackbarHostState.showSnackbar("La pista ya no está disponible")
                                         }
                                     }
                                     HomeHeroKind.ALBUM -> {
-                                        val albumTracks = item.trackIds.mapNotNull(tracksById::get)
-                                        if (albumTracks.isNotEmpty()) {
+                                        val albumTracks = ui9HomeHeroAlbumQueue(item, eligibleQueue)
+                                        if (!albumTracks.isNullOrEmpty()) {
                                             sessionManager.playQueue(albumTracks, 0)
                                         } else {
                                             scope.launch {
@@ -463,11 +464,23 @@ fun HomeScreen(
                                             }
                                         }
                                     }
-                                    HomeHeroKind.PLAYLIST -> onNavigateToPlaylist(item.sourceId)
+                                    HomeHeroKind.PLAYLIST -> {
+                                        if (ui9HomeHeroPlaylistCurrent(item, playlists)) {
+                                            onNavigateToPlaylist(item.sourceId)
+                                        } else {
+                                            scope.launch {
+                                                snackbarHostState.showSnackbar("La playlist ya no está disponible")
+                                            }
+                                        }
+                                    }
                                 }
                             },
-                            onPlayAll = { sessionManager.playQueue(allTracks, 0) },
-                            onShuffle = { sessionManager.playQueue(allTracks.shuffled(), 0) },
+                            onPlayAll = {
+                                if (eligibleQueue.isNotEmpty()) sessionManager.playQueue(eligibleQueue, 0)
+                            },
+                            onShuffle = {
+                                if (eligibleQueue.isNotEmpty()) sessionManager.playQueue(eligibleQueue.shuffled(), 0)
+                            },
                         )
                     } else if (mediaState == org.michimusic.mobile.screens.MediaLibraryState.EMPTY) {
                         EmptyLibraryHomeCard()
@@ -534,19 +547,19 @@ fun HomeScreen(
                 // 3. Your Music / Playlists Grid
                 item {
                     YourPlaylistsSection(
-                        totalTracks = allTracks.size,
-                        favoritesCount = favoriteTracks.size,
-                        topTracksCount = topTracks.size,
-                        recentTracksCount = recentTracks.size,
+                        totalTracks = eligibleQueue.size,
+                        favoritesCount = eligibleFavorites.size,
+                        topTracksCount = eligibleTop.size,
+                        recentTracksCount = eligibleRecent.size,
                         playlists = playlists,
                         pinnedPlaylistIds = pinnedPlaylistIds,
                         onCreatePlaylist = { showCreatePlaylist = true },
                         onPlaylistClick = { type ->
                             when (type) {
-                                "favorites" -> if (favoriteTracks.isNotEmpty()) sessionManager.playQueue(favoriteTracks, 0)
-                                "top" -> if (topTracks.isNotEmpty()) sessionManager.playQueue(topTracks, 0)
-                                "recent" -> if (recentTracks.isNotEmpty()) sessionManager.playQueue(recentTracks, 0)
-                                else -> if (allTracks.isNotEmpty()) sessionManager.playQueue(allTracks, 0)
+                                "favorites" -> if (eligibleFavorites.isNotEmpty()) sessionManager.playQueue(eligibleFavorites, 0)
+                                "top" -> if (eligibleTop.isNotEmpty()) sessionManager.playQueue(eligibleTop, 0)
+                                "recent" -> if (eligibleRecent.isNotEmpty()) sessionManager.playQueue(eligibleRecent, 0)
+                                else -> if (eligibleQueue.isNotEmpty()) sessionManager.playQueue(eligibleQueue, 0)
                             }
                         },
                         onNavigateToPlaylist = onNavigateToPlaylist,
@@ -578,7 +591,7 @@ fun HomeScreen(
 
                 // The honest empty state remains discoverable when all library tracks
                 // are already recent. Never recycle them as invented "new picks".
-                if (libraryPicks.isEmpty() && allTracks.isNotEmpty() && recentTracks.isNotEmpty()) {
+                if (libraryPicks.isEmpty() && eligibleQueue.isNotEmpty() && eligibleRecent.isNotEmpty()) {
                     item(key = "home_explore_all_recent") {
                         AeroCard(
                             modifier = Modifier.fillMaxWidth().testTag("home_explore_all_recent"),
@@ -772,10 +785,10 @@ fun HomeScreen(
                             currentTrack = currentTrack,
                             isPlaying = isPlaying,
                             onTrackClick = { track ->
-                                val index = allTracks.indexOfFirst { it.id == track.id }
-                                // A stale suggestion must never play the first unrelated track.
+                                val index = resolveHomeTrackQueueIndex(eligibleQueue, track)
+                                // A stale, relocated or ambiguous suggestion must never play an unrelated track.
                                 if (index >= 0) {
-                                    sessionManager.playQueue(allTracks, index)
+                                    sessionManager.playQueue(eligibleQueue, index)
                                 } else {
                                     scope.launch { snackbarHostState.showSnackbar("Esta canción ya no está disponible en la biblioteca") }
                                 }
@@ -1066,9 +1079,21 @@ private fun ActionButtonsSection(
     }
 }
 
+/** Canonical Home eligibility: rejects blank IDs and LOCAL rows without a reproducible filepath. */
+internal fun isHomeTrackEligible(track: Track): Boolean =
+    track.id.isNotBlank() &&
+        (track.source != org.michimusic.core.models.TrackSource.LOCAL || track.filepath.isNotBlank())
+
 /** Canonical Home identity separating source, owner, track/CUE ID, and URI. */
 internal fun homeTrackIdentityKey(track: Track): String =
     "${track.source.name}|${track.sourceId}|${track.id}|${track.filepath.trim()}"
+
+/**
+ * Filters ineligible tracks while preserving intentional duplicate occurrences
+ * inside playlists, favorites, top tracks, or listening history collections.
+ */
+internal fun eligibleHomeCollectionTracks(tracks: List<Track>): List<Track> =
+    if (tracks.isEmpty()) emptyList() else tracks.filter(::isHomeTrackEligible)
 
 /**
  * Single eligible queue snapshot shared by Home suggestions and `playQueue`.
@@ -1079,9 +1104,7 @@ internal fun eligibleHomePlaybackSnapshot(tracks: List<Track>): List<Track> {
     if (tracks.isEmpty()) return emptyList()
     val seen = HashSet<String>(tracks.size)
     return tracks.filter { track ->
-        track.id.isNotBlank() &&
-            (track.source != org.michimusic.core.models.TrackSource.LOCAL || track.filepath.isNotBlank()) &&
-            seen.add(homeTrackIdentityKey(track))
+        isHomeTrackEligible(track) && seen.add(homeTrackIdentityKey(track))
     }
 }
 
@@ -1415,8 +1438,8 @@ private fun QuickPicksSection(
         Spacer(modifier = Modifier.height(12.dp))
 
         tracks.forEach { track ->
-            val isCurrent = currentTrack?.id == track.id &&
-                currentTrack.sourceId == track.sourceId
+            val isCurrent = currentTrack != null &&
+                homeTrackIdentityKey(currentTrack) == homeTrackIdentityKey(track)
             QuickPickTrackRow(
                 track = track,
                 isCurrent = isCurrent,

@@ -58,8 +58,13 @@ internal class SettingsReplayGainGateway(context: Context) {
             when (edit) {
                 is SettingsReplayGainEdit.Mode -> {
                     editor.putString("replaygain_mode", edit.value.name)
-                    if (edit.value != ReplayGainMode.OFF) {
-                        editor.putString("replaygain_last_enabled_mode", edit.value.name)
+                    when {
+                        edit.lastEnabledMode != null && edit.lastEnabledMode != ReplayGainMode.OFF ->
+                            editor.putString("replaygain_last_enabled_mode", edit.lastEnabledMode.name)
+                        edit.clearLastEnabledOnNull ->
+                            editor.remove("replaygain_last_enabled_mode")
+                        edit.value != ReplayGainMode.OFF ->
+                            editor.putString("replaygain_last_enabled_mode", edit.value.name)
                     }
                 }
                 is SettingsReplayGainEdit.WithTags -> editor.putFloat("replaygain_preamp_with", edit.value)
@@ -106,14 +111,17 @@ internal class SettingsReplayGainGateway(context: Context) {
 
     private fun readSnapshot(): SettingsReplayGainSnapshot {
         val mode = settingsReplayGainMode(prefs.all["replaygain_mode"])
-        val storedLast = settingsReplayGainMode(prefs.all["replaygain_last_enabled_mode"])
-            .takeIf { it != ReplayGainMode.OFF }
+        val rawLast = prefs.all["replaygain_last_enabled_mode"]
+        val storedLast = if (rawLast != null) {
+            settingsReplayGainMode(rawLast).takeIf { it != ReplayGainMode.OFF }
+        } else null
         val lastEnabled = if (mode != ReplayGainMode.OFF) mode else (storedLast ?: ReplayGainMode.TRACK)
         return SettingsReplayGainSnapshot(
             mode = mode,
             withTagsDb = prefs.getFloat("replaygain_preamp_with", 0f),
             withoutTagsDb = prefs.getFloat("replaygain_preamp_without", 0f),
             lastEnabledMode = lastEnabled,
+            storedLastEnabledMode = storedLast,
         )
     }
 
