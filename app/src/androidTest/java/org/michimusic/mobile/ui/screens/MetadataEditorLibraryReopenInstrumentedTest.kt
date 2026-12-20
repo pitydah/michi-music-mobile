@@ -114,10 +114,16 @@ class MetadataEditorLibraryReopenInstrumentedTest {
 
     @After fun tearDown() {
         runBlocking {
-            trackDao.getTrackBySource(sourceId, trackId)?.let { trackDao.delete(it) }
-            org.michimusic.mobile.MichiTestFixtureCleanup.cleanup(context, "me13_t48_uris", "Music/ME13T48", created)
+            if (::trackDao.isInitialized) {
+                trackDao.getTrackBySource(sourceId, trackId)?.let { trackDao.delete(it) }
+            }
+            if (::context.isInitialized) {
+                org.michimusic.mobile.MichiTestFixtureCleanup.cleanup(context, "me13_t48_uris", "Music/ME13T48", created)
+            }
             org.michimusic.data.repository.MichiTestFixtureSession.revokeStagingFolder("Music/ME13T48")
-            journalRoot.deleteRecursively()
+            if (::journalRoot.isInitialized) {
+                journalRoot.deleteRecursively()
+            }
         }
     }
 

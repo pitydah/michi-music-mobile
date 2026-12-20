@@ -192,12 +192,16 @@ class MpxProductionHostCaptureTest {
                 trackDao.getTrackBySource(sourceId, trackId)?.let { trackDao.delete(it) }
             }
         }
-        MichiTestFixtureCleanup.cleanup(context, "mpx_host_uris", "Music/MPXHost", created)
+        if (::context.isInitialized) {
+            MichiTestFixtureCleanup.cleanup(context, "mpx_host_uris", "Music/MPXHost", created)
+        }
         org.michimusic.data.repository.MichiTestFixtureSession.revokeStagingFolder("Music/MPXHost")
-        runCatching {
-            context.stopService(android.content.Intent(
-                context, org.michimusic.player.MichiPlaybackService::class.java,
-            ))
+        if (::context.isInitialized) {
+            runCatching {
+                context.stopService(android.content.Intent(
+                    context, org.michimusic.player.MichiPlaybackService::class.java,
+                ))
+            }
         }
     }
 

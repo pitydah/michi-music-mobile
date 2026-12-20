@@ -66,6 +66,18 @@ class AeroWavyMotionInstrumentedTest {
 
     @Test
     fun playingWavyShiftsInteriorWavePhaseWithFrozenProgress() {
+        val ctx = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val animScale = runCatching {
+            android.provider.Settings.Global.getFloat(
+                ctx.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            )
+        }.getOrDefault(1f)
+        org.junit.Assume.assumeTrue(
+            "Requires system animator_duration_scale > 0 (CI disables animations)",
+            animScale > 0f,
+        )
         rule.mainClock.autoAdvance = false
         rule.setContent {
             MichiTheme {
