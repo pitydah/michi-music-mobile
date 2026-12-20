@@ -123,9 +123,11 @@ open class LocalMediaRepository(
                     val source = libraryVisibilitySource(root)
                     val excluded = libraryExclusionDao?.forSource(source)
                         ?.associateBy { it.trackId }.orEmpty()
-                    val visible = query.data.filterNot { track ->
-                        isLibraryTrackHidden(excluded[track.id], source, track)
-                    }
+                    val visible = deduplicateCatalogAliases(
+                        query.data.filterNot { track ->
+                            isLibraryTrackHidden(excluded[track.id], source, track)
+                        },
+                    )
                     if (stamp != playbackRootStamp()) {
                         return@withContext MediaResult.QueryFailed(
                             IllegalStateException("La biblioteca cambió durante la lectura")) to null
@@ -832,6 +834,9 @@ open class LocalMediaRepository(
                 if (isNonMusicAudio(isRecording, relativePath, bucketDisplayName)) {
                     continue
                 }
+                if (isExcludedTestStagingPath(relativePath, bucketDisplayName)) {
+                    continue
+                }
                 val title = c.getString(titleCol)
                 val artist = c.getString(artistCol)
                 val album = c.getString(albumCol)
@@ -1276,3 +1281,21 @@ internal fun isLikelyNonMusicGenericAudio(
 // internal so it can be unit tested directly, without Room/Robolectric.
 internal fun isReplayGainPersistable(data: ReplayGainReader.ReplayGainData): Boolean =
     data.trackGain.isFinite() && data.albumGain.isFinite()
+
+/**
+ * Canonical catalog alias key based strictly on owner + source + exact URI/path.
+ * Never collapses distinct files, remixes, live versions, lossless vs lossy editions,
+ * or playlist occurrences by title, artist, album, duration, or MBID.
+ */
+internal fun canonicalTrackAliasKey(track: Track): String {
+    val path = track.filepath.trim()
+    val identity = if (path.isNotEmpty()) path else track.id
+    return "${track.source.name}|${track.sourceId}|$identity"
+}
+
+/** Removes only exact duplicate alias rows pointing at the same source/owner/URI. */
+internal fun deduplicateCatalogAliases(tracks: List<Track>): List<Track> {
+    if (tracks.size <= 1) return tracks
+    val seen = HashSet<String>(tracks.size)
+    return tracks.filter { seen.add(canonicalTrackAliasKey(it)) }
+}

@@ -125,9 +125,16 @@ class SignalTruthFlowModelTest {
         assertEquals(30f, starts["fork" to "left"]!!, 0f)
         assertEquals(30f, starts["fork" to "right"]!!, 0f)
 
-        val peakAt40 = generateSequence(0f) { it + 1f }.take(133)
-            .first { SignalTruthFlowModel.pulseIntensity(0f, 40f, it, 132f) > 0.999f }
-        assertEquals(40f, peakAt40, 0.01f)
+        val peakAt40 = generateSequence(0f) { it + 0.05f }.take(2641)
+            .first { SignalTruthFlowModel.pulseIntensity(0f, 40f, it, 132f) > 0.99999f }
+        // A-R13 smoothstep profile peaks at u = 0.30 of patternPx (40 - 0.30 * 132 = 0.4px).
+        assertEquals(0.4f, peakAt40, 0.1f)
+        assertEquals(1.0f, SignalTruthFlowModel.pulseIntensity(0f, 40f, 0.4f, 132f), 1e-4f)
+        assertEquals(0.0f, SignalTruthFlowModel.pulseIntensity(0f, 0f, 0f, 100f), 0.001f)
+        assertEquals(0.10f, SignalTruthFlowModel.pulseIntensity(0f, 14f, 0f, 100f), 0.005f)
+        assertEquals(1.00f, SignalTruthFlowModel.pulseIntensity(0f, 30f, 0f, 100f), 0.005f)
+        assertEquals(0.55f, SignalTruthFlowModel.pulseIntensity(0f, 48f, 0f, 100f), 0.005f)
+        assertEquals(0.10f, SignalTruthFlowModel.pulseIntensity(0f, 76f, 0f, 100f), 0.005f)
         assertEquals(0f, SignalTruthFlowModel.pulseIntensity(0f, 0f, 0f, 0f), 0f)
     }
 
@@ -147,16 +154,18 @@ class SignalTruthFlowModelTest {
 
         assertEquals(SignalFlowTone.LOSSY, SignalTruthFlowModel.tone(lossySource))
         assertEquals(SignalFlowTone.PRESERVATION, SignalTruthFlowModel.tone(losslessSource))
-        assertEquals(SignalFlowTone.PRESERVATION, SignalTruthFlowModel.tone(decodeObserved))
+        // R1.5 PNG alignment: decode node stays neutral while audio-track carries preservation cyan.
+        assertEquals(SignalFlowTone.NEUTRAL, SignalTruthFlowModel.tone(decodeObserved))
         assertEquals(SignalFlowTone.PRESERVATION, SignalTruthFlowModel.tone(audioTrackObserved))
-        assertEquals(SignalFlowTone.PRESERVATION, SignalTruthFlowModel.tone(routeObserved))
+        // Route observation alone does not accredit flow, so node tone stays neutral.
+        assertEquals(SignalFlowTone.NEUTRAL, SignalTruthFlowModel.tone(routeObserved))
         assertEquals(SignalFlowTone.DSP, SignalTruthFlowModel.tone(peqApplied))
         assertEquals(SignalFlowTone.NEUTRAL, SignalTruthFlowModel.tone(configured))
         assertEquals(SignalFlowTone.NEUTRAL, SignalTruthFlowModel.tone(unknown))
         assertEquals(SignalFlowTone.ALERT, SignalTruthFlowModel.tone(postDspAlert))
 
         assertEquals(SignalFlowTone.LOSSY, SignalTruthFlowModel.edgeTone(lossySource, decodeObserved))
-        assertEquals(SignalFlowTone.PRESERVATION, SignalTruthFlowModel.edgeTone(losslessSource, decodeObserved))
+        assertEquals(SignalFlowTone.NEUTRAL, SignalTruthFlowModel.edgeTone(losslessSource, decodeObserved))
         assertEquals(SignalFlowTone.DSP, SignalTruthFlowModel.edgeTone(decodeObserved, peqApplied))
         assertEquals(SignalFlowTone.ALERT, SignalTruthFlowModel.edgeTone(peqApplied, postDspAlert))
     }

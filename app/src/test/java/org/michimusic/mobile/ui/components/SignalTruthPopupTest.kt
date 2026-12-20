@@ -79,7 +79,7 @@ class SignalTruthPopupTest {
         compose.onNodeWithContentDescription("Cerrar Signal Truth").assertIsDisplayed()
         compose.onNodeWithTag("signal_truth_close").performClick()
         compose.runOnIdle { assertEquals(1, dismissed) }
-        compose.onNodeWithTag("signal_truth_change_output").assertIsDisplayed().assertHasClickAction()
+        compose.onNodeWithTag("signal_truth_change_output").performScrollTo().assertIsDisplayed().assertHasClickAction()
         compose.onNodeWithTag("signal_truth_change_output").performClick()
         compose.runOnIdle { assertEquals(1, routeCalls) }
         compose.onNodeWithText("Cambiar salida").assertDoesNotExist()
@@ -158,12 +158,12 @@ class SignalTruthPopupTest {
                 )
             }
         }
-        compose.onNodeWithTag("signal_truth_header_summary").assertIsDisplayed()
+        // R1.5 non-duplication rule: header hides conversion summary when processing is unobserved (no "→").
+        compose.onNodeWithTag("signal_truth_header_summary").assertDoesNotExist()
         assertTrue(compose.onAllNodesWithText("FLAC", substring = true)
             .fetchSemanticsNodes().isNotEmpty())
         assertTrue(compose.onAllNodesWithText("96 kHz", substring = true)
             .fetchSemanticsNodes().isNotEmpty())
-        compose.onNodeWithTag("signal_truth_header_summary").assertExists()
         compose.onNodeWithText("PCM después del DSP").assertDoesNotExist()
     }
 
@@ -184,8 +184,9 @@ class SignalTruthPopupTest {
             }
         }
 
-        compose.onNodeWithText("Salida Android sin identificar").assertIsDisplayed()
+        compose.onNodeWithText("Salida Android sin identificar").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Pendiente de confirmar; la salida física no está verificada.")
+            .performScrollTo()
             .assertIsDisplayed()
     }
 

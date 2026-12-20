@@ -13,6 +13,24 @@ import kotlin.math.abs
  */
 internal enum class SignalDestination { LOCAL, MICHI_STREAM, REMOTE_HOST }
 internal enum class SignalStageAction { NONE, OPEN_EQ, USB_MIXER, REPLAY_GAIN, HEADPHONE_PROFILE, CROSSFEED, SRC, TPDF }
+internal enum class SignalStageIconKind {
+    SOURCE_FILE,
+    PCM_WAVE,
+    GAIN_SLIDERS,
+    PEQ_CURVE,
+    CROSSFEED_MERGE,
+    SRC_RESAMPLE,
+    QUANTIZE_STEPS,
+    POST_DSP_METER,
+    AUDIO_CHIP,
+    USB_BACKEND,
+    SPEAKER_OUTPUT,
+    HEADPHONES_OUTPUT,
+    BLUETOOTH_OUTPUT,
+    STREAM_NETWORK,
+    FINAL_DEVICE,
+}
+
 /** Typed projection of an authorized USBFS Exclusive snapshot; never a DAC proof. */
 internal data class SignalTruthUsbBackend(
     val active: Boolean = false,
@@ -39,7 +57,33 @@ internal data class SignalStageUi(
     val flowAccredited: Boolean = false,
     /** True only when a measured receipt reports a real anomaly (e.g. non-finite PCM). */
     val alertAnomaly: Boolean = false,
+    /** Semantic vector glyph chosen strictly by stage type / Android device type. */
+    val iconKind: SignalStageIconKind = defaultIconForStageId(stableId),
 )
+
+private fun defaultIconForStageId(stableId: String): SignalStageIconKind = when (stableId.substringAfterLast(':')) {
+    "source" -> SignalStageIconKind.SOURCE_FILE
+    "decode" -> SignalStageIconKind.PCM_WAVE
+    "replaygain", "preamp", "headroom" -> SignalStageIconKind.GAIN_SLIDERS
+    "peq" -> SignalStageIconKind.PEQ_CURVE
+    "crossfeed" -> SignalStageIconKind.CROSSFEED_MERGE
+    "src" -> SignalStageIconKind.SRC_RESAMPLE
+    "quantization" -> SignalStageIconKind.QUANTIZE_STEPS
+    "post-dsp-pcm" -> SignalStageIconKind.POST_DSP_METER
+    "audio-track", "local-monitor", "usb-native-contract", "remote-processing" -> SignalStageIconKind.AUDIO_CHIP
+    "usbfs-transport", "usbfs-host" -> SignalStageIconKind.USB_BACKEND
+    "rtp", "remote-receiver" -> SignalStageIconKind.STREAM_NETWORK
+    "route" -> SignalStageIconKind.SPEAKER_OUTPUT
+    "physical", "remote-device" -> SignalStageIconKind.FINAL_DEVICE
+    else -> SignalStageIconKind.AUDIO_CHIP
+}
+
+private fun iconForAndroidRouteType(routeAndroidType: Int?): SignalStageIconKind = when (routeAndroidType) {
+    3, 4 -> SignalStageIconKind.HEADPHONES_OUTPUT // TYPE_WIRED_HEADSET, TYPE_WIRED_HEADPHONES
+    7, 8, 26, 27, 30 -> SignalStageIconKind.BLUETOOTH_OUTPUT // SCO, A2DP, BLE_HEADSET, BLE_SPEAKER, BLE_BROADCAST
+    11, 12, 22 -> SignalStageIconKind.USB_BACKEND // USB_ACCESSORY, USB_DEVICE, USB_HEADSET
+    else -> SignalStageIconKind.SPEAKER_OUTPUT
+}
 internal data class SignalEdgeUi(val fromId: String, val toId: String, val branchId: String)
 internal data class SignalGraphUi(
     val ownerKey: String,
@@ -70,6 +114,7 @@ internal object SignalTruthGraphProjector {
         nowElapsedMs: Long = 0L,
         dspStageRows: List<SignalTruthDspStageProjection.Row> = emptyList(),
         usbBackend: SignalTruthUsbBackend? = null,
+        routeAndroidType: Int? = null,
     ): SignalGraphUi {
         val nodes = mutableListOf<SignalStageUi>()
         val edges = mutableListOf<SignalEdgeUi>()
@@ -106,11 +151,12 @@ internal object SignalTruthGraphProjector {
             effective: Boolean = false,
             flowAccredited: Boolean = false,
             alertAnomaly: Boolean = false,
+            iconKind: SignalStageIconKind? = null,
         ): String {
             val key = "$branch:$id"
             require(nodes.none { it.stableId == key }) { "Duplicate Signal Truth stage: $key" }
             nodes += SignalStageUi(key, branch, label, summary, evidence, origin, freshness, note, action,
-                effective, flowAccredited, alertAnomaly)
+                effective, flowAccredited, alertAnomaly, iconKind ?: defaultIconForStageId(key))
             if (after != null) edges += SignalEdgeUi(after, key, branch)
             return key
         }
@@ -315,6 +361,20 @@ internal object SignalTruthGraphProjector {
                 (it.state == SignalTruthDspStageProjection.State.CONFIGURED &&
                     it.detail.startsWith("TPDF solicitado"))
         }
+        if (destination == SignalDestination.LOCAL) {
+            if (nodes.none { it.stableId == "main:crossfeed" }) {
+                val cfDetail = dspRows["crossfeed"]?.detail?.takeIf { it.isNotBlank() } ?: "Desactivado"
+                inactiveControl("crossfeed", "Crossfeed", cfDetail, SignalStageAction.CROSSFEED)
+            }
+            if (nodes.none { it.stableId == "main:src" }) {
+                val srcDetail = dspRows["src"]?.detail?.takeIf { it.isNotBlank() } ?: "Sin conversión configurada"
+                inactiveControl("src", "Conversión de frecuencia", srcDetail, SignalStageAction.SRC)
+            }
+            if (nodes.none { it.stableId == "main:quantization" }) {
+                val tpdfDetail = dspRows["quantization"]?.detail?.takeIf { it.isNotBlank() } ?: "Desactivado"
+                inactiveControl("tpdf", "Dither TPDF", tpdfDetail, SignalStageAction.TPDF)
+            }
+        }
         val postDsp = dsp.postDspPcmObserved &&
             org.michimusic.core.models.SignalTruthRuntimeEvidenceGate.isCurrentlyObserved(
                 observation, org.michimusic.core.models.SignalTruthEvidenceStage.POST_DSP_PCM,
@@ -370,7 +430,8 @@ internal object SignalTruthGraphProjector {
                 else "Pendiente de confirmar; la salida física no está verificada.",
             action = SignalStageAction.NONE,
             effective = false,
-            flowAccredited = false)
+            flowAccredited = false,
+            iconKind = iconForAndroidRouteType(routeAndroidType))
         addLegacy(SignalLayer.PHYSICAL_DEVICE, "main", "physical", "Dispositivo físico")
         return SignalGraphUi(ownerKey, destination, nodes, edges, controls)
     }

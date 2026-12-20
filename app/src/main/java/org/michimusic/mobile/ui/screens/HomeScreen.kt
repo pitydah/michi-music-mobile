@@ -226,7 +226,20 @@ fun HomeScreen(
     val isPlaying = presentation.isPlaying
     // The hero already represents the active song. Avoid repeating it below.
     val visibleRecent = remember(recentTracks, currentTrack?.id) {
-        recentTracks.filterNot { it.id == currentTrack?.id }.distinctBy { it.id }.take(8)
+        recentTracks.filterNot { it.id == currentTrack?.id }.distinctBy { track ->
+            "${track.source.name}|${track.sourceId}|${track.id}|${track.filepath}"
+        }.take(8)
+    }
+    val visibleLibraryFallback = remember(allTracks, currentTrack?.id) {
+        allTracks.asSequence()
+            .filter { it.id.isNotBlank() && it.id != currentTrack?.id }
+            .filter { it.source != org.michimusic.core.models.TrackSource.LOCAL || it.filepath.isNotBlank() }
+            .distinctBy { track ->
+                val identity = track.filepath.trim().ifEmpty { track.id }
+                "${track.source.name}|${track.sourceId}|$identity"
+            }
+            .take(8)
+            .toList()
     }
     // No recommendation engine is wired to this screen yet. Present honest library picks,
     // never replay the active or recently-played tracks as fake suggestions.
@@ -485,8 +498,8 @@ fun HomeScreen(
                             currentTrack = currentTrack,
                             isPlaying = isPlaying,
                             onTrackClick = { track ->
-                                val index = allTracks.indexOfFirst { it.id == track.id }
-                                // A stale suggestion must never play the first unrelated track.
+                                val index = resolveHomeTrackQueueIndex(allTracks, track)
+                                // A stale or ambiguous suggestion must never play an unrelated track.
                                 if (index >= 0) {
                                     sessionManager.playQueue(allTracks, index)
                                 } else {
@@ -495,16 +508,16 @@ fun HomeScreen(
                             },
                         )
                     }
-                } else if (recentTracks.isEmpty() && allTracks.any { it.id != currentTrack?.id }) {
+                } else if (recentTracks.isEmpty() && visibleLibraryFallback.isNotEmpty()) {
                     item {
                         RecentlyPlayedSection(
                             title = "De tu biblioteca",
-                            tracks = allTracks.filterNot { it.id == currentTrack?.id }.take(8),
+                            tracks = visibleLibraryFallback,
                             currentTrack = currentTrack,
                             isPlaying = isPlaying,
                             onTrackClick = { track ->
-                                val index = allTracks.indexOfFirst { it.id == track.id }
-                                // A stale suggestion must never play the first unrelated track.
+                                val index = resolveHomeTrackQueueIndex(allTracks, track)
+                                // A stale or ambiguous suggestion must never play an unrelated track.
                                 if (index >= 0) {
                                     sessionManager.playQueue(allTracks, index)
                                 } else {
@@ -1050,6 +1063,28 @@ private fun ActionButtonsSection(
     }
 }
 
+/**
+ * Resolves the exact queue index for a clicked Home track card.
+ * Prefers exact (id, source, sourceId, filepath) identity; falls back to
+ * (id, source, sourceId) only when unique. Never guesses on collision or absence.
+ */
+internal fun resolveHomeTrackQueueIndex(snapshot: List<Track>, clicked: Track): Int {
+    if (clicked.id.isBlank()) return -1
+    val exact = snapshot.indexOfFirst { candidate ->
+        candidate.id == clicked.id &&
+            candidate.source == clicked.source &&
+            candidate.sourceId == clicked.sourceId &&
+            candidate.filepath == clicked.filepath
+    }
+    if (exact >= 0) return exact
+    val sameOwnerId = snapshot.withIndex().filter { (_, candidate) ->
+        candidate.id == clicked.id &&
+            candidate.source == clicked.source &&
+            candidate.sourceId == clicked.sourceId
+    }
+    return if (sameOwnerId.size == 1) sameOwnerId[0].index else -1
+}
+
 @Composable
 private fun RecentlyPlayedSection(
     title: String = "Recientemente Escuchadas",
@@ -1077,7 +1112,10 @@ private fun RecentlyPlayedSection(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
             contentPadding = PaddingValues(horizontal = 4.dp),
         ) {
-            items(tracks) { track ->
+            items(
+                items = tracks,
+                key = { track -> "${track.source.name}|${track.sourceId}|${track.id}|${track.filepath}" },
+            ) { track ->
                 val isCurrent = currentTrack?.id == track.id
                 RecentTrackCard(
                     track = track,

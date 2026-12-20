@@ -73,7 +73,7 @@ class HomeRecentIntegrityTest {
 
     @Test
     fun whenNoRecentHistory_doesNotDisplayRecientementeEscuchadasHeader() {
-        val t1 = Track(id = "t1", title = "Track in Library", artist = "Artist", duration = 120)
+        val t1 = Track(id = "t1", title = "Track in Library", artist = "Artist", duration = 120, filepath = "content://media/external/audio/media/1")
         val mockViewModel = mockk<AlbumsViewModel>(relaxed = true)
         every { mockViewModel.mediaState } returns MutableStateFlow(MediaLibraryState.READY)
         every { mockViewModel.allTracks } returns MutableStateFlow(listOf(t1))
@@ -103,7 +103,7 @@ class HomeRecentIntegrityTest {
 
     @Test
     fun whenRecentHistoryExists_displaysRecientementeEscuchadasHeader() {
-        val t1 = Track(id = "t1", title = "Actually Played Track", artist = "Artist", duration = 120)
+        val t1 = Track(id = "t1", title = "Actually Played Track", artist = "Artist", duration = 120, filepath = "content://media/external/audio/media/1")
         val mockViewModel = mockk<AlbumsViewModel>(relaxed = true)
         every { mockViewModel.mediaState } returns MutableStateFlow(MediaLibraryState.READY)
         every { mockViewModel.allTracks } returns MutableStateFlow(listOf(t1))

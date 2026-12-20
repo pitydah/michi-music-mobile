@@ -71,20 +71,30 @@ internal fun SignalTruthDspStagePanel(
     rows: List<Projection.Row>? = null,
 ) {
     val currentRows = rows ?: rememberSignalTruthDspStageRows(queueId, trackId, sourceId)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text("Etapas DSP locales", style = MaterialTheme.typography.titleSmall)
-        if (currentRows.isEmpty()) Text("Sin evidencia vinculada a la pista y salida actuales.", style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+    SignalTruthSpecCard(title = "Procesamiento y evidencia") {
+        if (currentRows.isEmpty()) {
+            Text(
+                text = "Sin evidencia vinculada a la pista y salida actuales.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OnSurfaceVariant,
+            )
+        }
         for (row in currentRows) {
             val state = when (row.state) {
                 Projection.State.OBSERVED -> "Observado"
                 Projection.State.CONFIGURED -> "Configurado"
                 Projection.State.UNKNOWN -> "Sin verificar"
             }
-            Text("${row.label} · $state", style = MaterialTheme.typography.labelMedium)
-            Text(row.detail, style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+            SignalTruthSpecPair(
+                label = "${row.label} · $state",
+                value = row.detail,
+            )
         }
-        Text("Recibos independientes de software, no alineación muestra a muestra ni medición del DAC. El modo efectivo describe solo ReplayGain/preamp.",
-            style = MaterialTheme.typography.bodySmall, color = OnSurfaceVariant)
+        Text(
+            text = "Declarado: metadatos del archivo. Configurado: estado del motor. Observado: dato acreditado en su propio ámbito. No mide el reloj físico del DAC.",
+            style = MaterialTheme.typography.bodySmall,
+            color = OnSurfaceVariant,
+        )
     }
 }
 private fun gainValue(r: ReplayGainAudioProcessor.CausalReadback) = Projection.Gain(r.frames, r.renderedGain,

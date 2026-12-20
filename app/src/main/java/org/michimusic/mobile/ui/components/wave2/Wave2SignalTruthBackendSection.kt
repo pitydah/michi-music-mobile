@@ -67,6 +67,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import org.michimusic.mobile.ui.components.SignalTruthSpecCard
+import org.michimusic.mobile.ui.components.SignalTruthSpecPair
+import org.michimusic.mobile.ui.theme.LocalVisualPreferences
+import org.michimusic.mobile.ui.theme.MichiAuroraCyan
 import org.michimusic.mobile.ui.theme.GlassBorderLow
 import org.michimusic.mobile.ui.theme.MichiTypography
 import org.michimusic.mobile.ui.theme.OnSurfaceVariant
@@ -412,44 +421,38 @@ fun Wave2SignalTruthBackendSection(
             if (registered) runCatching { app.unregisterReceiver(receiver) }
         }
     }
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = SurfaceContainerLowest,
-        border = BorderStroke(0.75.dp, GlassBorderLow),
+    val highContrast = LocalVisualPreferences.current.highContrast
+    val accent = if (highContrast) PureWhite else MichiAuroraCyan
+    val noteColor = if (highContrast) PureWhite.copy(alpha = 0.85f) else Color(0xFFAFBDCC)
+    val usbStatusLabel = when (usbSnapshot.status) {
+        Wave2UsbExclusiveUiControls.Status.DISTRIBUTION_BLOCKED -> "NO-GO de distribución"
+        Wave2UsbExclusiveUiControls.Status.LAB_UNAVAILABLE -> "Servicio no vinculado"
+        Wave2UsbExclusiveUiControls.Status.IDLE -> "Inactivo"
+        Wave2UsbExclusiveUiControls.Status.PREPARING -> "Preparando"
+        Wave2UsbExclusiveUiControls.Status.PREPARED -> "Preparado · no certificado"
+        Wave2UsbExclusiveUiControls.Status.REVOKED -> "Autorización revocada"
+    }
+    Column(
         modifier = modifier.fillMaxWidth().testTag("wave2_signal_truth_backend_section"),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text("Motor de salida", color = PureWhite, fontWeight = FontWeight.SemiBold,
-                style = MichiTypography.metadata)
-            HorizontalDivider(color = GlassBorderLow)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("Android Audio / Media3", color = PureWhite, style = MichiTypography.metadata)
-                Text(if (isLocal) "Disponible" else "Solo local", color = OnSurfaceVariant,
-                    style = MichiTypography.microLabel)
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("Michi USB Audio Exclusive", color = OnSurfaceVariant, style = MichiTypography.metadata)
-                Text(when (usbSnapshot.status) {
-                    Wave2UsbExclusiveUiControls.Status.DISTRIBUTION_BLOCKED -> "NO-GO distribución"
-                    Wave2UsbExclusiveUiControls.Status.LAB_UNAVAILABLE -> "Servicio no vinculado"
-                    Wave2UsbExclusiveUiControls.Status.IDLE -> "Inactivo"
-                    Wave2UsbExclusiveUiControls.Status.PREPARING -> "Preparando"
-                    Wave2UsbExclusiveUiControls.Status.PREPARED -> "Preparado · no certificado"
-                    Wave2UsbExclusiveUiControls.Status.REVOKED -> "Autorización revocada"
-                }, color = OnSurfaceVariant, style = MichiTypography.microLabel)
-            }
+        SignalTruthSpecCard(title = "Motor de salida") {
+            SignalTruthSpecPair(
+                label = "Motor Android",
+                value = if (isLocal) "Media3 · Disponible" else "Solo local",
+            )
+            SignalTruthSpecPair(
+                label = "USB Exclusive",
+                value = usbStatusLabel,
+            )
             Text(
                 if (isLocal)
-                    "La salida física y la integridad bit-perfect siguen sin verificar. El acceso ordinario experimental requiere una compilación local debug opt-in; la distribución sigue NO-GO."
+                    "Configuración no acredita una medición física de la señal."
                 else
                     "La reproducción remota no admite seleccionar un motor USB del teléfono.",
-                color = OnSurfaceVariant,
-                style = MichiTypography.microLabel,
+                color = noteColor,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
             )
             if (ownerCurrent && usbSnapshot.status == Wave2UsbExclusiveUiControls.Status.IDLE) {
                 if (Wave2UsbExclusiveUiControls.canRequestHostPermission()) {
@@ -621,59 +624,92 @@ fun Wave2SignalTruthBackendSection(
                         }) { Text("Confirmar y preparar") }
                     }, dismissButton = { TextButton(onClick = { usbOffer = null }) { Text("Cancelar") } })
             }
+        }
+        SignalTruthSpecCard(title = "Transportes") {
             if (ownerCurrent) {
-                Row(modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("Inventario USB Host · diagnóstico", color = PureWhite,
-                        style = MichiTypography.metadata)
-                    TextButton(onClick = { surveyRevision++ },
-                        modifier = Modifier.testTag("wave2_usb_probe_refresh")) {
-                        Text("Actualizar")
-                    }
-                }
                 val candidates = usbHost?.audioCandidates.orEmpty()
-                Text(
-                    when {
+                SignalTruthSpecPair(
+                    label = "USB Host",
+                    value = when {
                         usbHost == null -> "Comprobando dispositivos USB…"
                         usbHost?.error != null -> usbHost?.error ?: "Inventario USB no disponible"
                         usbHost?.hostApiAvailable != true -> "Android USB Host no disponible"
-                        candidates.isEmpty() -> "Sin interfaces USB AudioStreaming detectadas"
-                        else -> "${candidates.size} dispositivo(s) con interfaz AudioStreaming"
+                        candidates.isEmpty() -> "Sin interfaz detectada"
+                        else -> "${candidates.size} dispositivo(s) AudioStreaming"
                     },
-                    color = OnSurfaceVariant, style = MichiTypography.microLabel,
                     modifier = Modifier.testTag("wave2_usb_host_evidence"),
                 )
                 candidates.take(3).forEach { candidate ->
                     Text(
                         "VID ${candidate.vendorId.toString(16).padStart(4, '0')} · " +
                             "PID ${candidate.productId.toString(16).padStart(4, '0')}: ${candidate.summary}",
-                        color = OnSurfaceVariant, style = MichiTypography.microLabel,
+                        color = noteColor, fontSize = 12.sp, lineHeight = 16.sp,
                     )
                 }
-                if (usbHost?.limitsReached == true) Text("Inventario parcial por límites de dispositivos/interfaces/endpoints; ausencia de un perfil no es prueba de incompatibilidad.",
-                    color = OnSurfaceVariant, style = MichiTypography.microLabel)
-                Text("Inventario pasivo: no solicita permiso, no abre USB ni confirma bit-perfect.",
-                    color = OnSurfaceVariant, style = MichiTypography.microLabel)
-                TextButton(onClick = { exclusiveProbeRevision++ },
-                    modifier = Modifier.testTag("wave2_uac2_authorized_diagnostic")) {
-                    Text("Inspeccionar perfiles UAC1/UAC2")
+                if (usbHost?.limitsReached == true) Text("Inventario parcial por límites de dispositivos/interfaces/endpoints.",
+                    color = noteColor, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+            SignalTruthSpecPair(
+                label = "Bluetooth",
+                value = wireless.routeLabel,
+            )
+            if (routeCurrent && routeStatus is AudioRouteStatus.Unknown) {
+                Text(routeStatus.reason, color = noteColor, fontSize = 12.sp,
+                    modifier = Modifier.testTag("wave2_route_unknown_reason"))
+            }
+            if (wireless.isBluetoothRoute) {
+                SignalTruthSpecPair(label = "Códec de enlace", value = wireless.codecLabel)
+                Text(diagnostics.disclaimer, color = noteColor, fontSize = 12.sp,
+                    modifier = Modifier.testTag("wave2_wireless_diagnostics"))
+            }
+            if (ownerCurrent) {
+                HorizontalDivider(color = Color.White.copy(alpha = 0.09f), modifier = Modifier.padding(top = 4.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) { surveyRevision++ }
+                        .testTag("wave2_usb_probe_refresh"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Actualizar inventario",
+                        color = accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.09f))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) { exclusiveProbeRevision++ }
+                        .testTag("wave2_uac2_authorized_diagnostic"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Inspeccionar perfiles UAC1/UAC2",
+                        color = accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
                 if (exclusiveProbeRevision > 0) {
                     Text("Esta inspección abre temporalmente solo los dispositivos USB ya autorizados, " +
                         "lee descriptores. No ejecuta GET_CUR, no escribe, no cambia reloj ni reclama interfaces.",
-                        color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                        color = noteColor, fontSize = 12.sp, lineHeight = 16.sp)
                     authorizedUac2?.take(8)?.forEach { item ->
                         Text("VID ${item.vendorId.toString(16).padStart(4, '0')} · " +
                             "PID ${item.productId.toString(16).padStart(4, '0')}: " +
                             "UAC1: ${item.uac1PcmAlternates} · UAC2: ${item.pcmAlternates} alternates PCM · ${item.note}",
-                            color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                            color = noteColor, fontSize = 12.sp)
                         if (item.declaredUac1) Text("UAC1: volumen maestro ${item.uac1MasterVolumeAlternates} · " +
                             "mute maestro ${item.uac1MasterMuteAlternates} alternates (solo descriptores; sin readback)",
-                            color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                            color = noteColor, fontSize = 12.sp)
                         Text("USB Exclusive: ${item.exclusiveProfiles.size} perfil(es) PCM candidato(s) por descriptor. " +
                             "Activación de distribución bloqueada (NO-GO); sin negociación de reloj ni prueba física.",
-                            color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                            color = noteColor, fontSize = 12.sp)
                         item.exclusiveProfiles.take(8).forEach { profile ->
                             val rateLabel = if (profile.rateRequiresReadback && profile.discreteRates.isEmpty() && profile.continuousRates == null)
                                 "frecuencia por negociar" else (profile.discreteRates.take(8).joinToString("/") { "$it Hz" } +
@@ -682,35 +718,23 @@ fun Wave2SignalTruthBackendSection(
                                 "${profile.cadence} · $rateLabel · volumen/mute maestro " +
                                 "${if (profile.masterVolumeWritable) "sí" else "no"}/${if (profile.masterMuteWritable) "sí" else "no"}" +
                                 (if (profile.stereoVolumeWritable) " · volumen L/R anunciado" else ""),
-                                color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                                color = noteColor, fontSize = 12.sp)
                         }
                         val readback = item.masterVolumeReadback
                         Text(if (readback == null) "Volumen maestro: registro no observable sin reclamar AudioControl" else
                             "${readback.spec}: lectura puntual del Feature Unit " +
                                 (if (readback.rawQ88 == -32768) "silencio (sentinel)" else "${readback.db} dB") +
                                 " · no mide SPL ni autoriza Tier 2",
-                            color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                            color = noteColor, fontSize = 12.sp)
                     }
                 }
             }
-            HorizontalDivider(color = GlassBorderLow)
-            Text("Transporte inalámbrico", color = PureWhite,
-                fontWeight = FontWeight.SemiBold, style = MichiTypography.metadata)
-            Text(wireless.routeLabel, color = PureWhite, style = MichiTypography.metadata)
-            if (routeCurrent && routeStatus is AudioRouteStatus.Unknown) {
-                Text(routeStatus.reason, color = OnSurfaceVariant, style = MichiTypography.microLabel,
-                    modifier = Modifier.testTag("wave2_route_unknown_reason"))
-            }
-            Text("Códec de enlace: ${wireless.codecLabel}", color = OnSurfaceVariant,
-                style = MichiTypography.microLabel)
-            if (wireless.isBluetoothRoute) Text(diagnostics.disclaimer, color = OnSurfaceVariant,
-                style = MichiTypography.microLabel, modifier = Modifier.testTag("wave2_wireless_diagnostics"))
             if (routeCurrent && btPermission && hasBtPermission()) {
                 if (kind == WirelessTransportKind.BLUETOOTH_A2DP || kind == WirelessTransportKind.BLUETOOTH_LE_AUDIO_HEADSET ||
                     kind == WirelessTransportKind.BLUETOOTH_LE_AUDIO_SPEAKER) {
                     TextButton(onClick = { profileRefresh++ }) { Text("Consultar estado del perfil Bluetooth") }
                     val reading = profileReading
-                    if (reading == null) Text("Sin consulta vigente del perfil", color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                    if (reading == null) Text("Sin consulta vigente del perfil", color = noteColor, fontSize = 12.sp)
                     else if (Wave2PublicBluetoothProfileEvidence.fresh(reading.observedAtMs, SystemClock.elapsedRealtime())) {
                         val connection = when (reading.connectionState) {
                             BluetoothProfile.STATE_CONNECTED -> "conectado"
@@ -718,17 +742,17 @@ fun Wave2SignalTruthBackendSection(
                             BluetoothProfile.STATE_DISCONNECTING -> "desconectando"
                             else -> "desconectado"
                         }
-                        Text("Perfil consultado: $connection", color = OnSurfaceVariant, style = MichiTypography.microLabel,
+                        Text("Perfil consultado: $connection", color = noteColor, fontSize = 12.sp,
                             modifier = Modifier.testTag("wave2_bluetooth_profile_query"))
                         reading.a2dpStreaming?.let { streaming ->
                             Text(if (streaming) "A2DP reporta streaming (no playout de Michi)" else "A2DP no reporta streaming",
-                                color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                                color = noteColor, fontSize = 12.sp)
                         }
                     }
                 }
                 profileEvent?.let { event ->
-                    Text(Wave2PublicBluetoothProfileEvidence.label(event), color = OnSurfaceVariant,
-                        style = MichiTypography.microLabel, modifier = Modifier.testTag("wave2_bluetooth_profile_event"))
+                    Text(Wave2PublicBluetoothProfileEvidence.label(event), color = noteColor,
+                        fontSize = 12.sp, modifier = Modifier.testTag("wave2_bluetooth_profile_event"))
                 }
             }
             if (routeCurrent && routeId != null && btPermission && kind == WirelessTransportKind.BLUETOOTH_A2DP) {
@@ -740,8 +764,7 @@ fun Wave2SignalTruthBackendSection(
                     }
                 }
             }
-            Text(wireless.confidenceNote, color = OnSurfaceVariant,
-                style = MichiTypography.microLabel)
+            Text(wireless.confidenceNote, color = noteColor, fontSize = 12.sp, lineHeight = 16.sp)
             if (routeCurrent && routeId != null && (wireless.isBluetoothRoute ||
                 effectiveType == AudioDeviceInfo.TYPE_USB_DEVICE || effectiveType == AudioDeviceInfo.TYPE_USB_HEADSET)) {
                 HorizontalDivider(color = GlassBorderLow)

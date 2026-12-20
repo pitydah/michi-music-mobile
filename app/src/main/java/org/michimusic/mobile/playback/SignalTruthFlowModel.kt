@@ -83,9 +83,9 @@ internal object SignalTruthFlowModel {
     }
 
     /**
-     * Soft periodic LED profile in accumulated distance. Position advances
-     * origin -> destination as phase grows; contiguous edges use the same
-     * global distance so the intensity is continuous at their shared node.
+     * Periodic A-R13 LED profile in accumulated distance (§17.5).
+     * Shorter rise and gradual tail matching the approved HTML mockup:
+     * (0,0), (0.14,0.10), (0.30,1.0), (0.48,0.55), (0.76,0.10), (1.0,0).
      */
     fun pulseIntensity(
         startDistancePx: Float,
@@ -98,11 +98,18 @@ internal object SignalTruthFlowModel {
             !patternPx.isFinite() || patternPx <= 0f || !lobeRatio.isFinite() || lobeRatio <= 0f
         ) return 0f
         val distance = startDistancePx + localDistancePx
-        val raw = ((distance - phasePx) % patternPx + patternPx) % patternPx
-        val delta = kotlin.math.min(raw, patternPx - raw)
-        val lobe = patternPx * lobeRatio.coerceAtMost(0.5f)
-        val tail = (1f - delta / lobe).coerceIn(0f, 1f)
-        return tail * tail
+        val u = (((distance - phasePx) % patternPx) + patternPx) % patternPx / patternPx
+        fun smooth(t: Float): Float {
+            val c = t.coerceIn(0f, 1f)
+            return c * c * (3f - 2f * c)
+        }
+        return when {
+            u < 0.14f -> 0.10f * smooth(u / 0.14f)
+            u < 0.30f -> 0.10f + 0.90f * smooth((u - 0.14f) / 0.16f)
+            u < 0.48f -> 1.00f - 0.45f * smooth((u - 0.30f) / 0.18f)
+            u < 0.76f -> 0.55f - 0.45f * smooth((u - 0.48f) / 0.28f)
+            else -> 0.10f * (1f - smooth((u - 0.76f) / 0.24f))
+        }
     }
 
     fun tone(stage: SignalStageUi): SignalFlowTone = when {
@@ -114,14 +121,18 @@ internal object SignalTruthFlowModel {
                 .any { stage.summary.contains(it, ignoreCase = true) }
             if (lossy) SignalFlowTone.LOSSY else SignalFlowTone.PRESERVATION
         }
+        !stage.flowAccredited -> SignalFlowTone.NEUTRAL
         stage.effectiveTransformation -> SignalFlowTone.DSP
+        stage.stableId == "main:decode" -> SignalFlowTone.NEUTRAL
         else -> SignalFlowTone.PRESERVATION
     }
 
     fun edgeTone(from: SignalStageUi, to: SignalStageUi): SignalFlowTone = when {
         to.alertAnomaly -> SignalFlowTone.ALERT
-        to.effectiveTransformation -> SignalFlowTone.DSP
         from.stableId == "main:source" && tone(from) == SignalFlowTone.LOSSY -> SignalFlowTone.LOSSY
-        else -> tone(to)
+        to.effectiveTransformation -> SignalFlowTone.DSP
+        from.effectiveTransformation && to.flowAccredited -> SignalFlowTone.DSP
+        to.flowAccredited -> tone(to)
+        else -> SignalFlowTone.NEUTRAL
     }
 }

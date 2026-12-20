@@ -36,7 +36,17 @@ class SignalTruthGraphProjectorTest {
         assertEquals(listOf("source", "decode", "audio-track", "route", "physical"),
             g.nodes.map { it.stableId.substringAfter(':') })
         assertTrue(g.nodes.none { it.stableId.endsWith(":eq") || it.stableId.endsWith(":peq") })
-        assertEquals(3, g.controls.size)
+        assertEquals(
+            listOf(
+                "settings:replaygain",
+                "settings:headphones",
+                "settings:crossfeed",
+                "settings:src",
+                "settings:tpdf",
+                "settings:eq",
+            ),
+            g.controls.map { it.stableId },
+        )
         assertTrue(g.controls.all { it.evidenceType == SignalEvidenceType.CONFIGURED &&
             it.freshnessMs == 0L && it.stableId.startsWith("settings:") })
     }

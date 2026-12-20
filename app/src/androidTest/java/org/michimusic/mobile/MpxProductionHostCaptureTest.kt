@@ -144,10 +144,18 @@ class MpxProductionHostCaptureTest {
             put(MediaStore.Audio.Media.IS_MUSIC, 1)
             put(MediaStore.Audio.Media.IS_PENDING, 1)
         }
+        val fixtureLedger = context.getSharedPreferences("michi_test_fixture_ledger", Context.MODE_PRIVATE)
+        val staleUris = fixtureLedger.getStringSet("mpx_host_uris", emptySet()).orEmpty()
+        staleUris.forEach { raw ->
+            runCatching { context.contentResolver.delete(android.net.Uri.parse(raw), null, null) }
+        }
+        fixtureLedger.edit().remove("mpx_host_uris").commit()
+        org.michimusic.data.repository.MichiTestFixtureSession.allowStagingFolder("Music/MPXHost")
         val uri = requireNotNull(context.contentResolver.insert(
             MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values,
         ))
         created = uri
+        fixtureLedger.edit().putStringSet("mpx_host_uris", setOf(uri.toString())).commit()
         context.contentResolver.openFileDescriptor(uri, "rwt")!!.use { pfd ->
             ParcelFileDescriptor.AutoCloseOutputStream(pfd).use {
                 it.write(tagged); it.flush(); it.fd.sync()
@@ -190,6 +198,11 @@ class MpxProductionHostCaptureTest {
             }
         }
         created?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+        runCatching {
+            context.getSharedPreferences("michi_test_fixture_ledger", Context.MODE_PRIVATE)
+                .edit().remove("mpx_host_uris").commit()
+        }
+        org.michimusic.data.repository.MichiTestFixtureSession.revokeStagingFolder("Music/MPXHost")
         runCatching {
             context.stopService(android.content.Intent(
                 context, org.michimusic.player.MichiPlaybackService::class.java,
@@ -408,17 +421,31 @@ class MpxProductionHostCaptureTest {
         compose.onNodeWithTag("signal_truth_settings_toggle").performScrollTo()
         compose.onNodeWithTag("signal_truth_settings_toggle").performClick()
         compose.waitForIdle()
+        compose.onAllNodesWithTag("signal_action_settings:eq").fetchSemanticsNodes().firstOrNull()?.let {
+            compose.onNodeWithTag("signal_action_settings:eq").performScrollTo()
+            compose.waitForIdle()
+        }
         val settingsBmp = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
         FileOutputStream(File(outRoot, "signal_truth_production_settings.png")).use {
             settingsBmp.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
+        // Collapse settings briefly so the details capture isolates the technical cards.
+        compose.onNodeWithTag("signal_truth_settings_toggle").performScrollTo().performClick()
+        compose.waitForIdle()
         compose.onNodeWithTag("signal_truth_technical_toggle").performScrollTo()
         compose.onNodeWithTag("signal_truth_technical_toggle").performClick()
         compose.waitForIdle()
+        compose.onAllNodesWithText("Motor de salida").fetchSemanticsNodes().firstOrNull()?.let {
+            compose.onAllNodesWithText("Motor de salida")[0].performScrollTo()
+            compose.waitForIdle()
+        }
         val detailsBmp = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
         FileOutputStream(File(outRoot, "signal_truth_production_details.png")).use {
             detailsBmp.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
+        // Restore expanded settings before testing the Output Routes return lease.
+        compose.onNodeWithTag("signal_truth_settings_toggle").performScrollTo().performClick()
+        compose.waitForIdle()
         // Verify mode panel toggles cleanly without changing playback.
         compose.onNodeWithTag("signal_truth_mode_toggle").performClick()
         compose.waitForIdle()

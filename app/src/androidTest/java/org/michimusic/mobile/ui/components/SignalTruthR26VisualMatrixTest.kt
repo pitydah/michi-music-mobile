@@ -103,9 +103,18 @@ class SignalTruthR26VisualMatrixTest {
             closeNode.size.width >= 48f * density && closeNode.size.height >= 48f * density)
         assertTrue("destination target must be >=48dp both axes: ${destinationNode.size.width / density}x${destinationNode.size.height / density}",
             destinationNode.size.height >= 48f * density && destinationNode.size.width >= 48f * density)
+        val discNode = compose.onNodeWithTag("signal_stage_node_main:source").fetchSemanticsNode()
+        val discWidthDp = discNode.size.width / density
+        val discHeightDp = discNode.size.height / density
         val args = InstrumentationRegistry.getArguments()
         val widthDp = args.getString("matrix_width_dp")?.toIntOrNull()
         val fontScale = args.getString("matrix_font_scale")?.toFloatOrNull()
+        val expectedMinDisc = if (widthDp != null && widthDp < 336) 31.5f else 33.5f
+        val expectedMaxDisc = 38.5f
+        assertTrue(
+            "source disc must stay within R1.5 bounds (${expectedMinDisc}..${expectedMaxDisc}dp): ${discWidthDp}x${discHeightDp}dp",
+            discWidthDp in expectedMinDisc..expectedMaxDisc && discHeightDp in expectedMinDisc..expectedMaxDisc,
+        )
         if (widthDp == 393 && (fontScale == null || kotlin.math.abs(fontScale - 1.0f) < 0.05f)) {
             compose.onNodeWithTag("signal_truth_change_output").assertIsDisplayed()
             assertTrue("destination must lie inside popup bounds at 393dp/1.0x",
@@ -138,7 +147,7 @@ class SignalTruthR26VisualMatrixTest {
             }
         }
         assertPopupGeometryAndComposition(verifyClick = true, routeCalls = { routeCalls })
-        capturePopup("compact")
+        capturePopup("initial")
     }
 
     @Test fun systemFontKeepsCompactInspectorRouteTargetAndDisclosures() {
@@ -157,6 +166,19 @@ class SignalTruthR26VisualMatrixTest {
         compose.onNodeWithTag("signal_truth_settings_toggle").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("signal_action_settings:replaygain").assertExists()
-        capturePopup("expanded_settings")
+        compose.onAllNodesWithText("Ecualizador", substring = true).fetchSemanticsNodes().firstOrNull()?.let {
+            compose.onAllNodesWithText("Ecualizador", substring = true)[0].performScrollTo()
+            compose.waitForIdle()
+        }
+        capturePopup("settings")
+        compose.onNodeWithTag("signal_truth_settings_toggle").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("signal_truth_technical_toggle").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Motor de salida").fetchSemanticsNodes().firstOrNull()?.let {
+            compose.onAllNodesWithText("Motor de salida")[0].performScrollTo()
+            compose.waitForIdle()
+        }
+        capturePopup("details")
     }
 }
