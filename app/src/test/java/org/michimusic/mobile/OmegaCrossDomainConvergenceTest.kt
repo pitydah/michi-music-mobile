@@ -20,6 +20,9 @@ import org.michimusic.data.artist.ArtistEnrichmentCacheDatabase
 import org.michimusic.data.cache.MichiDatabase
 import org.michimusic.data.repository.DefaultMusicLibraryRepository
 import org.michimusic.mobile.artist.ArtistExternalCandidateInput
+import org.michimusic.mobile.artist.ArtistExternalMbidAccreditation
+import org.michimusic.mobile.artist.ArtistExternalMbidProvenance
+import org.michimusic.mobile.artist.ArtistExternalMbidReceipt
 import org.michimusic.mobile.artist.ArtistIdentityEvidenceLevel
 import org.michimusic.mobile.artist.ArtistIdentityMergeCoordinator
 import org.michimusic.mobile.artist.ArtistIdentityResolutionClass
@@ -193,11 +196,26 @@ class OmegaCrossDomainConvergenceTest {
         assertEquals(ArtistIdentityResolutionClass.AMBIGUA_CONFLICTO, collabDecision.resolutionClass)
 
         // 4. Merge a-ha (3) + A-ha (1) -> 1 unified identity preserving all 4 occurrences.
+        val ahaMbid = requireNotNull(ahaDecision.proposedMbid)
+        val ahaAccreditation = ArtistExternalMbidAccreditation(
+            libraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+            mbid = ahaMbid,
+            provenance = ArtistExternalMbidProvenance.MUSICBRAINZ_ARTIST_PROFILE,
+            receipt = ArtistExternalMbidReceipt(
+                receiptId = "rcpt_ox01_aha",
+                libraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+                mbid = ahaMbid,
+                provenance = ArtistExternalMbidProvenance.MUSICBRAINZ_ARTIST_PROFILE,
+                issuedAtMs = 1_000L,
+            ),
+            evidenceLevel = ahaDecision.evidenceLevel,
+        )
         val preview = mergeCoordinator.buildPreview(
             libraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
             preferredName = "a-ha",
             credits = listOf(ArtistMergeCreditInput("a-ha", 3), ArtistMergeCreditInput("A-ha", 1)),
-            externalMbid = ahaDecision.proposedMbid,
+            accreditation = ahaAccreditation,
+            catalogueEpoch = 1L,
         )!!
         val applied = mergeCoordinator.commitMerge(preview, catalogueEpoch = 1L) as ArtistMergeCommitResult.Applied
         assertEquals(4, applied.preservedOccurrences)
@@ -274,7 +292,8 @@ class OmegaCrossDomainConvergenceTest {
             libraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
             preferredName = "Local Artist",
             credits = listOf(ArtistMergeCreditInput("Local Artist", 2), ArtistMergeCreditInput("local artist", 1)),
-            externalMbid = null,
+            accreditation = null,
+            catalogueEpoch = 9L,
         )!!
         assertTrue(offlinePreview.isLocalOnly)
         val offlineApplied = mergeCoordinator.commitMerge(offlinePreview, catalogueEpoch = 9L)

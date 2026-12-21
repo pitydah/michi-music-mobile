@@ -29,13 +29,14 @@ fun resolvedAeroSeekerStyle(
     else -> requested
 }
 
-/** Motion only while active; gestures freeze the decorative wave, never fake data. */
+/** Motion only while active; gestures, reduced motion, and buffering freeze the wave. */
 fun aeroWavyMotionAllowed(
     style: AeroSeekerStyle,
     playing: Boolean,
     reducedMotion: Boolean,
     dragging: Boolean,
-): Boolean = style == AeroSeekerStyle.WAVY && playing && !reducedMotion && !dragging
+    buffering: Boolean = false,
+): Boolean = style == AeroSeekerStyle.WAVY && playing && !reducedMotion && !dragging && !buffering
 
 /** TalkBack explanation when a requested waveform cannot be shown, never fake data. */
 fun aeroSeekerFallbackDescription(

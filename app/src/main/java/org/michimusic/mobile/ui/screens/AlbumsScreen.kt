@@ -1277,10 +1277,31 @@ fun AlbumsScreen(
                                 org.michimusic.mobile.library.artistAggregatePresentationScopes(scoped, multiMemberships,
                                     presentationEpoch, completeLiteralAlbums)
                             }
+                            val unifiedIdentityDao = remember(context) {
+                                runCatching {
+                                    org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(context).artistIdentityDao()
+                                }.getOrNull()
+                            }
+                            val unifiedGroups by remember(unifiedIdentityDao, scoped.identityLibraryId) {
+                                val libId = scoped.identityLibraryId
+                                if (unifiedIdentityDao != null && !libId.isNullOrBlank()) {
+                                    unifiedIdentityDao.observeGroups(libId)
+                                } else {
+                                    kotlinx.coroutines.flow.flowOf(emptyList())
+                                }
+                            }.collectAsStateWithLifecycle(initialValue = emptyList())
+                            val unifiedAliases by remember(unifiedIdentityDao, scoped.identityLibraryId) {
+                                val libId = scoped.identityLibraryId
+                                if (unifiedIdentityDao != null && !libId.isNullOrBlank()) {
+                                    unifiedIdentityDao.observeAliases(libId)
+                                } else {
+                                    kotlinx.coroutines.flow.flowOf(emptyList())
+                                }
+                            }.collectAsStateWithLifecycle(initialValue = emptyList())
                             val artistEntries = remember(presentation, aggregateProfileScopes, completeLiteralAlbums,
                                 verifiedIdentities.ready, verifiedIdentities.error, activeScope, scoped, verifiedRows,
-                                exactCollectionLibrary, multiMemberships, presentationEpoch) {
-                                presentation.entries.map { entry ->
+                                exactCollectionLibrary, multiMemberships, presentationEpoch, unifiedGroups, unifiedAliases) {
+                                val baseEntries = presentation.entries.map { entry ->
                                     val groups = completeLiteralAlbums[entry.credit].orEmpty()
                                     val wholeLiteral = entry.mergedCredits == listOf(entry.credit) && !entry.identityPartitioned &&
                                         groups.isNotEmpty() && groups.map { it.album.id }.toSet() == entry.albumIds.toSet() &&
@@ -1307,6 +1328,38 @@ fun AlbumsScreen(
                                         profileScopes = variantScope?.let { listOf(it) }
                                             ?: if (wholeLiteral) aggregateProfileScopes[entry.credit].orEmpty() else emptyList(),
                                     )
+                                }
+                                if (unifiedGroups.isEmpty() || unifiedAliases.isEmpty()) {
+                                    baseEntries
+                                } else {
+                                    val groupsById = unifiedGroups.associateBy { it.identityId }
+                                    val identityByCredit = unifiedAliases.associate { it.creditKey to it.identityId }
+                                    val merged = mutableListOf<ArtistMosaicEntry>()
+                                    val bucketByIdentity = linkedMapOf<String, MutableList<ArtistMosaicEntry>>()
+                                    baseEntries.forEach { item ->
+                                        val id = identityByCredit[item.credit.trim()]
+                                        if (id != null && id in groupsById && item.identityMbid == null) {
+                                            bucketByIdentity.getOrPut(id) { mutableListOf() }.add(item)
+                                        } else {
+                                            merged.add(item)
+                                        }
+                                    }
+                                    bucketByIdentity.forEach { (id, items) ->
+                                        val group = groupsById.getValue(id)
+                                        val allAlbumIds = items.flatMap { it.albumIds }.distinct().sorted()
+                                        merged.add(
+                                            items.first().copy(
+                                                credit = group.preferredName,
+                                                albumIds = allAlbumIds,
+                                                albumCount = allAlbumIds.size,
+                                                trackCount = items.sumOf { it.trackCount },
+                                                entryKey = "unified:$id",
+                                                identityMbid = group.externalMbid,
+                                                profileScopes = items.flatMap { it.profileScopes }.distinct(),
+                                            ),
+                                        )
+                                    }
+                                    merged
                                 }
                             }
                             if (artistEntries.isEmpty()) {
@@ -1356,9 +1409,20 @@ fun AlbumsScreen(
                                             return false
                                         }
                                         if (isAll) {
-                                            val candidate = presentation.entries.singleOrNull {
-                                                it.credit == credit && it.libraryId == lib &&
-                                                    (entryKey == null || (it.presentationKey ?: it.credit) == entryKey)
+                                            val allUnifiedId = entryKey?.removePrefix("unified:")?.takeIf { entryKey.startsWith("unified:") }
+                                            val allUnifiedAliasKeys = if (allUnifiedId != null) {
+                                                unifiedAliases.filter { it.identityId == allUnifiedId }.map { it.creditKey }.toSet()
+                                            } else emptySet()
+                                            val candidate = if (allUnifiedId != null && allUnifiedAliasKeys.isNotEmpty()) {
+                                                val matched = presentation.entries.filter {
+                                                    it.libraryId == lib && it.mbid == null && it.credit.trim() in allUnifiedAliasKeys
+                                                }
+                                                matched.firstOrNull { it.credit == credit } ?: matched.firstOrNull()
+                                            } else {
+                                                presentation.entries.singleOrNull {
+                                                    it.credit == credit && it.libraryId == lib &&
+                                                        (entryKey == null || (it.presentationKey ?: it.credit) == entryKey)
+                                                }
                                             }
                                             if (candidate == null || (credit in blockedBulkCredits && !candidate.identityPartitioned)) {
                                                 variantReviewWarning = "No se pudo identificar la tarjeta. Revisa sus créditos."
@@ -1375,7 +1439,7 @@ fun AlbumsScreen(
                                                     org.michimusic.mobile.artist.ArtistExactMembershipResult.Ready
                                             if (standard) {
                                                 variantReviewWarning = null
-                                                onNavigateToArtist(credit)
+                                                onNavigateToArtist(candidate.credit)
                                                 return true
                                             }
                                             // All is read-only here: no owner, no profile grant, no scope switch.
@@ -1398,9 +1462,20 @@ fun AlbumsScreen(
                                             variantReviewWarning = "La identidad exacta aún no está disponible o cambió la biblioteca."
                                             return false
                                         }
-                                        val candidates = presentation.entries.filter {
-                                            it.credit == credit && it.libraryId == lib &&
-                                                (entryKey == null || (it.presentationKey ?: it.credit) == entryKey)
+                                        val unifiedId = entryKey?.removePrefix("unified:")?.takeIf { entryKey.startsWith("unified:") }
+                                        val unifiedAliasKeys = if (unifiedId != null) {
+                                            unifiedAliases.filter { it.identityId == unifiedId }.map { it.creditKey }.toSet()
+                                        } else emptySet()
+                                        val candidates = if (unifiedId != null && unifiedAliasKeys.isNotEmpty()) {
+                                            val matched = presentation.entries.filter {
+                                                it.libraryId == lib && it.mbid == null && it.credit.trim() in unifiedAliasKeys
+                                            }
+                                            listOfNotNull(matched.firstOrNull { it.credit == credit } ?: matched.firstOrNull())
+                                        } else {
+                                            presentation.entries.filter {
+                                                it.credit == credit && it.libraryId == lib &&
+                                                    (entryKey == null || (it.presentationKey ?: it.credit) == entryKey)
+                                            }
                                         }
                                         if (credit in blockedBulkCredits &&
                                             candidates.singleOrNull()?.identityPartitioned != true) {
@@ -1420,7 +1495,7 @@ fun AlbumsScreen(
                                                 org.michimusic.mobile.artist.ArtistExactNavigationPolicy.canUseStandardDetail(
                                                     candidates.single(), scoped.albums)) {
                                                 // Full exact albums keep the existing editable enrichment flow.
-                                                onNavigateToArtist(credit)
+                                                onNavigateToArtist(candidates.single().credit)
                                                 return true
                                             } else {
                                                 // Verified aliases and guest credits stay presentation-only.

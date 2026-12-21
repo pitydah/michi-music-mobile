@@ -978,20 +978,56 @@ internal fun ArtistBatchCenterHost(
         val identityCoordinator = remember(identityDao) {
             identityDao?.let { org.michimusic.mobile.artist.ArtistIdentityMergeCoordinator(it) }
         }
-        var identityGroups by remember { mutableStateOf<List<org.michimusic.data.artist.ArtistIdentityGroupRecord>>(emptyList()) }
-        var identityJournals by remember { mutableStateOf<List<org.michimusic.data.artist.ArtistIdentityMergeJournalRecord>>(emptyList()) }
-        var identityUndoNotice by remember { mutableStateOf<String?>(null) }
-        var identityRefresh by remember { mutableStateOf(0) }
+        var identityGroups by remember(activeLibraryId) { mutableStateOf<List<org.michimusic.data.artist.ArtistIdentityGroupRecord>>(emptyList()) }
+        var identityAliases by remember(activeLibraryId) { mutableStateOf<List<org.michimusic.data.artist.ArtistIdentityAliasRecord>>(emptyList()) }
+        var identityJournals by remember(activeLibraryId) { mutableStateOf<List<org.michimusic.data.artist.ArtistIdentityMergeJournalRecord>>(emptyList()) }
+        var identityUndoNotice by remember(activeLibraryId) { mutableStateOf<String?>(null) }
+        var pendingMergePreview by remember(activeLibraryId, epoch.catalogueRevision) { mutableStateOf<org.michimusic.mobile.artist.ArtistMergePreview?>(null) }
+        var mergeBusy by remember(activeLibraryId) { mutableStateOf(false) }
+        var identityRefresh by remember(activeLibraryId) { mutableStateOf(0) }
         LaunchedEffect(centreTab, activeLibraryId, identityDao, identityRefresh) {
             if (centreTab == "identidades" && identityDao != null && !activeLibraryId.isNullOrBlank()) {
-                val (groups, journals) = withContext(Dispatchers.IO) {
+                val (groups, aliases, journals) = withContext(Dispatchers.IO) {
                     runCatching {
-                        identityDao.getGroups(activeLibraryId) to
-                            identityDao.getJournalForLibrary(activeLibraryId).filter { it.status == "APPLIED" }
-                    }.getOrDefault(emptyList<org.michimusic.data.artist.ArtistIdentityGroupRecord>() to emptyList())
+                        Triple(
+                            identityDao.getGroups(activeLibraryId),
+                            identityDao.getAliases(activeLibraryId),
+                            identityDao.getJournalForLibrary(activeLibraryId).filter { it.status == "APPLIED" },
+                        )
+                    }.getOrDefault(Triple(emptyList(), emptyList(), emptyList()))
                 }
                 identityGroups = groups
+                identityAliases = aliases
                 identityJournals = journals
+            }
+        }
+        val discoverableVariantGroups = remember(scoped.albums, identityAliases, activeLibraryId) {
+            if (activeLibraryId.isNullOrBlank()) emptyList()
+            else {
+                val aliasGroupByCredit = identityAliases.associate { it.creditKey to it.identityId }
+                val countsByLiteral = linkedMapOf<String, Int>()
+                scoped.albums.forEach { album ->
+                    album.tracks.forEach { track ->
+                        val literal = track.artist.trim().ifBlank { album.album.artist.trim() }
+                        if (literal.isNotEmpty()) {
+                            countsByLiteral[literal] = (countsByLiteral[literal] ?: 0) + 1
+                        }
+                    }
+                }
+                countsByLiteral.entries
+                    .groupBy { org.michimusic.mobile.artist.ArtistIdentityResolutionEngine.discoveryKey(it.key) }
+                    .filter { (key, entries) ->
+                        key.isNotEmpty() && entries.size >= 2 &&
+                            entries.mapNotNull { aliasGroupByCredit[it.key] }.distinct().size.let { existingGroups ->
+                                existingGroups != 1 || entries.any { it.key !in aliasGroupByCredit }
+                            }
+                    }
+                    .values
+                    .map { entries ->
+                        entries.sortedByDescending { it.value }
+                            .map { org.michimusic.mobile.artist.ArtistMergeCreditInput(it.key, it.value) }
+                    }
+                    .sortedByDescending { group -> group.sumOf { it.occurrenceCount } }
             }
         }
         Column(Modifier.fillMaxSize().background(SurfaceObsidian)
@@ -1035,7 +1071,7 @@ internal fun ArtistBatchCenterHost(
                 Button(
                     onClick = { start(false) },
                     enabled = valid && !busy && !historyBusy && plan?.tasks?.isNotEmpty() == true,
-                    colors = ButtonDefaults.buttonColors(containerColor = org.michimusic.mobile.ui.theme.PrimaryPinkContainer, contentColor = PureWhite),
+                    colors = ButtonDefaults.buttonColors(containerColor = org.michimusic.mobile.ui.theme.PrimaryPinkContainer, contentColor = SurfaceObsidian),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("artist_batch_primary_cta"),
                 ) {
@@ -1300,6 +1336,132 @@ internal fun ArtistBatchCenterHost(
                 }
                 } // end centreTab == "resumen"
                 if (centreTab == "identidades") {
+                    if (!activeLibraryId.isNullOrBlank() && identityCoordinator != null && discoverableVariantGroups.isNotEmpty()) {
+                        item {
+                            Column(
+                                Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp)
+                                    .testTag("artist_identity_variants_section"),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("Variantes detectadas para unificar", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    "Se conservan las etiquetas originales y todas las pistas. La unificación es local y reversible hasta acreditar un MBID externo.",
+                                    color = TextSecondary, fontSize = 12.sp,
+                                )
+                                Button(
+                                    onClick = {
+                                        if (mergeBusy) return@Button
+                                        mergeBusy = true
+                                        val startedEpoch = liveEpoch.catalogueRevision
+                                        scope.launch {
+                                            try {
+                                                var appliedCount = 0
+                                                var skippedCount = 0
+                                                withContext(Dispatchers.IO) {
+                                                    discoverableVariantGroups.forEach { credits ->
+                                                        if (!liveContext() || liveEpoch.catalogueRevision != startedEpoch) {
+                                                            skippedCount++
+                                                            return@forEach
+                                                        }
+                                                        val preferred = credits.first().literalCredit
+                                                        val creditKeys = credits.map { it.creditKey }.toSet()
+                                                        val matchingTracks = liveScoped.albums.flatMap { album ->
+                                                            album.tracks.filter {
+                                                                it.artist.trim().ifBlank { album.album.artist.trim() } in creditKeys
+                                                            }.map { album.album.title to it }
+                                                        }
+                                                        val decision = org.michimusic.mobile.artist.ArtistIdentityResolutionEngine.classify(
+                                                            org.michimusic.mobile.artist.ArtistLocalEvidenceInput(
+                                                                libraryId = activeLibraryId,
+                                                                literalCredit = preferred,
+                                                                albumTitles = matchingTracks.map { it.first }.filter { it.isNotBlank() }.toSet(),
+                                                                trackTitles = matchingTracks.map { it.second.title }.filter { it.isNotBlank() }.toSet(),
+                                                                trackDurationsMs = matchingTracks.map { it.second.duration },
+                                                                embeddedArtistMbids = emptySet(),
+                                                                embeddedRecordingMbids = emptySet(),
+                                                                embeddedReleaseMbids = emptySet(),
+                                                                hasVerifiedLocalOwner = true,
+                                                            ),
+                                                            candidates = emptyList(),
+                                                        )
+                                                        if (decision.resolutionClass == org.michimusic.mobile.artist.ArtistIdentityResolutionClass.AMBIGUA_CONFLICTO ||
+                                                            decision.resolutionClass == org.michimusic.mobile.artist.ArtistIdentityResolutionClass.BLOQUEADA
+                                                        ) {
+                                                            skippedCount++
+                                                            return@forEach
+                                                        }
+                                                        val existingGroupId = identityAliases
+                                                            .filter { it.creditKey in creditKeys }
+                                                            .map { it.identityId }
+                                                            .distinct()
+                                                            .singleOrNull()
+                                                        val preview = identityCoordinator.buildPreview(
+                                                            libraryId = activeLibraryId,
+                                                            preferredName = preferred,
+                                                            credits = credits,
+                                                            accreditation = null,
+                                                            existingTargetIdentityId = existingGroupId,
+                                                            catalogueEpoch = startedEpoch,
+                                                        )
+                                                        if (preview != null && liveContext() &&
+                                                            identityCoordinator.commitMerge(preview, liveEpoch.catalogueRevision) is org.michimusic.mobile.artist.ArtistMergeCommitResult.Applied
+                                                        ) {
+                                                            appliedCount++
+                                                        } else {
+                                                            skippedCount++
+                                                        }
+                                                    }
+                                                }
+                                                identityUndoNotice = "Unificación por lote: $appliedCount grupo(s) unificado(s)" +
+                                                    (if (skippedCount > 0) ", $skippedCount omitido(s) para revisión." else ".")
+                                                identityRefresh++
+                                            } finally {
+                                                mergeBusy = false
+                                            }
+                                        }
+                                    },
+                                    enabled = !mergeBusy,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                        .testTag("artist_identity_batch_merge"),
+                                    colors = ButtonDefaults.buttonColors(containerColor = TertiaryCyan, contentColor = SurfaceObsidian),
+                                ) {
+                                    Text("Unificar ${discoverableVariantGroups.size} grupo(s) locales")
+                                }
+                                discoverableVariantGroups.forEach { credits ->
+                                    val preferred = credits.first().literalCredit
+                                    val totalTracks = credits.sumOf { it.occurrenceCount }
+                                    Column(
+                                        Modifier.fillMaxWidth().background(SurfaceObsidian.copy(alpha = 0.55f), RoundedCornerShape(12.dp)).padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(credits.joinToString(" · ") { "${it.literalCredit} (${it.occurrenceCount})" },
+                                            color = PureWhite, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                        Text("$totalTracks pista(s) conservadas · solo local, reversible",
+                                            color = TextSecondary, fontSize = 12.sp)
+                                        TextButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    pendingMergePreview = withContext(Dispatchers.IO) {
+                                                        identityCoordinator.buildPreview(
+                                                            libraryId = activeLibraryId,
+                                                            preferredName = preferred,
+                                                            credits = credits,
+                                                            accreditation = null,
+                                                            catalogueEpoch = epoch.catalogueRevision,
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                                .testTag("artist_identity_preview_${preferred}"),
+                                        ) {
+                                            Text("Revisar y unificar", color = TertiaryCyan)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item {
                         Column(
                             Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp)
@@ -1622,6 +1784,57 @@ internal fun ArtistBatchCenterHost(
                     }
                 }
                 } // end centreTab == "resumen" results
+            }
+            pendingMergePreview?.let { preview ->
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { pendingMergePreview = null },
+                    title = { Text("Confirmar unificación local") },
+                    text = {
+                        Text(
+                            "${preview.explanationEs}\n\n" +
+                                "Nombre preferido: ${preview.preferredName}\n" +
+                                "Créditos: ${preview.credits.joinToString(", ") { "${it.literalCredit} (${it.occurrenceCount})" }}",
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                if (mergeBusy) return@TextButton
+                                val chosen = preview
+                                pendingMergePreview = null
+                                if (!liveContext() || liveEpoch.catalogueRevision != chosen.catalogueEpoch) {
+                                    identityUndoNotice = "La biblioteca cambió; vuelve a revisar la vista previa."
+                                    return@TextButton
+                                }
+                                mergeBusy = true
+                                scope.launch {
+                                    try {
+                                        val res = withContext(Dispatchers.IO) {
+                                            identityCoordinator?.commitMerge(chosen, liveEpoch.catalogueRevision)
+                                                ?: org.michimusic.mobile.artist.ArtistMergeCommitResult.Rejected(
+                                                    "Coordinador de identidades no disponible.",
+                                                )
+                                        }
+                                        identityUndoNotice = when (res) {
+                                            is org.michimusic.mobile.artist.ArtistMergeCommitResult.Applied ->
+                                                "Identidad unificada: ${res.mergedCredits} créditos (${res.preservedOccurrences} pistas)."
+                                            is org.michimusic.mobile.artist.ArtistMergeCommitResult.Rejected ->
+                                                res.reasonEs
+                                        }
+                                        identityRefresh++
+                                    } finally {
+                                        mergeBusy = false
+                                    }
+                                }
+                            },
+                            enabled = !mergeBusy,
+                            modifier = Modifier.testTag("artist_identity_confirm_merge"),
+                        ) { Text("Unificar") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingMergePreview = null }) { Text("Cancelar") }
+                    },
+                )
             }
         }
     }

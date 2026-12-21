@@ -399,7 +399,19 @@ class AudioController(
         return try {
             // Only this dedicated UI path proves an in-app human gesture to PlayerController
             // and MediaSession. PlayerController owns the atomic USB detach recovery transaction.
-            Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
+            val mgr = PlayerDependencies.usbDacManager
+            if (mgr != null) {
+                Wave2InAppManualPlayLease.arm(
+                    android.os.SystemClock.elapsedRealtime(),
+                    ManualPlayLeaseContext(
+                        ownerRevision = owner.revision,
+                        routeGeneration = mgr.manualStallRouteGeneration,
+                        attachGeneration = mgr.routeAttachGeneration,
+                    ),
+                )
+            } else {
+                Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
+            }
             val accepted = resumeObserved(ctrl, PlayCommandOrigin.IN_APP_UI_BUTTON) {
                 current() && PlayerDependencies.outputAuthority.value == owner
             }
@@ -603,6 +615,7 @@ class AudioController(
         if (pendingSelection != null || preparedHandoffToken != null) {
             UI9LocalDiagnostics.record(UI9DiagnosticEvent.SELECTION_CANCELLED)
         }
+        Wave2InAppManualPlayLease.invalidate()
         resumeFence.cancel()
         selectionEpoch.advance()
         selectionJob?.cancel()
@@ -870,7 +883,22 @@ class AudioController(
             var playbackProof: (() -> Boolean)? = null
             val receiveProof: ((() -> Boolean) -> Unit)? = if (feedback == null) null else { proof -> playbackProof = proof }
             val armedLease = autoPlay && origin == PlayCommandOrigin.IN_APP_UI_BUTTON
-            if (armedLease) Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
+            if (armedLease) {
+                val mgr = PlayerDependencies.usbDacManager
+                val ownerNow = PlayerDependencies.outputAuthority.value
+                if (mgr != null) {
+                    Wave2InAppManualPlayLease.arm(
+                        android.os.SystemClock.elapsedRealtime(),
+                        ManualPlayLeaseContext(
+                            ownerRevision = ownerNow.revision,
+                            routeGeneration = mgr.manualStallRouteGeneration,
+                            attachGeneration = mgr.routeAttachGeneration,
+                        ),
+                    )
+                } else {
+                    Wave2InAppManualPlayLease.arm(android.os.SystemClock.elapsedRealtime())
+                }
+            }
             val installed = try {
                 UI9LocalQueueTransport.submit(
                     entries, index, positionMs, autoPlay, reservation, origin, receiveProof, ::current,

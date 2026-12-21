@@ -156,4 +156,41 @@ class AeroAudioOutputPresentationTest {
         assertNull(state.mixer)
         assertFalse(state.showActiveSignatureRail)
     }
+
+    @Test
+    fun `recovery without eligible speaker or with removed staged route disables continue and never fabricates phone`() {
+        val emptyState = AeroAudioOutputPresentation.build(
+            host = localHost,
+            rawDevices = emptyList(),
+            selectedDeviceId = null,
+            stagedRecoveryDeviceId = null,
+            routeStatus = AudioRouteStatus.Failed(6, org.michimusic.player.RouteFailure.DISCONNECTED),
+            dacInfo = UsbDacInfo(),
+            mixerState = null,
+            isPlaying = false,
+            isRecoveryRequired = true,
+            attachGeneration = 5L,
+        )
+        assertFalse(emptyState.recovery!!.canContinue)
+        assertNull(emptyState.recovery!!.targetDisplayName)
+        assertFalse(emptyState.recovery!!.continueLabel.contains("este teléfono", ignoreCase = true))
+
+        val removedState = AeroAudioOutputPresentation.build(
+            host = localHost,
+            rawDevices = listOf(AudioOutputDevice(1, "Speaker", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER, isSpeaker = true)),
+            selectedDeviceId = null,
+            stagedRecoveryDeviceId = null,
+            routeStatus = AudioRouteStatus.Failed(6, org.michimusic.player.RouteFailure.DISCONNECTED),
+            dacInfo = UsbDacInfo(),
+            mixerState = null,
+            isPlaying = false,
+            isRecoveryRequired = true,
+            attachGeneration = 6L,
+            recoveryDestinationRemoved = true,
+        )
+        assertTrue(removedState.recovery!!.isDestinationRemoved)
+        assertFalse(removedState.recovery!!.canContinue)
+        assertNull(removedState.recovery!!.targetDisplayName)
+        assertFalse(removedState.recovery!!.continueLabel.contains("este teléfono", ignoreCase = true))
+    }
 }

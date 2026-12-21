@@ -363,6 +363,7 @@ fun GradientProgressBar(
     waveformBarsPreview: WaveformMeasuredPreview? = null,
     gestureIdentity: Any? = Unit,
     seekEnabled: Boolean = true,
+    buffering: Boolean = false,
 ) {
     val fraction = seekProgressFraction(currentValue, maxValue)
     val canSeek = fraction != null && seekEnabled
@@ -507,6 +508,7 @@ fun GradientProgressBar(
                 barsPreview = waveformBarsPreview.takeIf {
                     seekerStyle == AeroSeekerStyle.WAVEFORM_BARS && waveformAmplitudes == null
                 },
+                buffering = buffering,
             )
         }
 

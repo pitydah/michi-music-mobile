@@ -2,10 +2,12 @@ package org.michimusic.mobile.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -46,14 +48,51 @@ internal fun aeroWavyPhase(elapsedActiveNanos: Long, periodMs: Long = AERO_WAVY_
     return (mod.toDouble() / periodNanos.toDouble()).toFloat()
 }
 
-private fun aeroWavySystemAnimationsEnabled(context: android.content.Context): Boolean =
-    runCatching {
+private fun aeroWavySystemAnimationsEnabled(context: android.content.Context): Boolean {
+    val scaleOk = runCatching {
         android.provider.Settings.Global.getFloat(
             context.contentResolver,
             android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
             1f,
         ) > 0f
     }.getOrDefault(true)
+    val animatorsOk = runCatching {
+        android.animation.ValueAnimator.areAnimatorsEnabled()
+    }.getOrDefault(true)
+    return scaleOk && animatorsOk
+}
+
+@Composable
+private fun rememberAeroWavySystemAnimationsEnabled(context: android.content.Context): Boolean {
+    val appContext = remember(context) { context.applicationContext }
+    var enabled by remember(appContext) { mutableStateOf(aeroWavySystemAnimationsEnabled(appContext)) }
+    DisposableEffect(appContext) {
+        val observer = object : android.database.ContentObserver(
+            android.os.Handler(android.os.Looper.getMainLooper()),
+        ) {
+            override fun onChange(selfChange: Boolean) {
+                enabled = aeroWavySystemAnimationsEnabled(appContext)
+            }
+        }
+        val registered = runCatching {
+            appContext.contentResolver.registerContentObserver(
+                android.provider.Settings.Global.getUriFor(
+                    android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                ),
+                false,
+                observer,
+            )
+            true
+        }.getOrDefault(false)
+        if (registered) {
+            enabled = aeroWavySystemAnimationsEnabled(appContext)
+        }
+        onDispose {
+            if (registered) runCatching { appContext.contentResolver.unregisterContentObserver(observer) }
+        }
+    }
+    return enabled
+}
 
 /**
  * Draw-only treatment: the parent GradientProgressBar retains its sole semantic
@@ -71,6 +110,7 @@ internal fun AeroSeekerTrack(
     amplitudes: List<Float>?,
     modifier: Modifier,
     barsPreview: WaveformMeasuredPreview? = null,
+    buffering: Boolean = false,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -80,11 +120,11 @@ internal fun AeroSeekerTrack(
     val activeBrush = remember {
         Brush.horizontalGradient(listOf(MichiAuroraBlue, MichiAuroraCyan, MichiAuroraLavender))
     }
-    val animEnabled = aeroWavyMotionAllowed(style, playing, reducedMotion, dragging)
-    LaunchedEffect(animEnabled, lifecycleOwner, context) {
+    val systemAnimEnabled = rememberAeroWavySystemAnimationsEnabled(context)
+    val animEnabled = systemAnimEnabled && aeroWavyMotionAllowed(style, playing, reducedMotion, dragging, buffering)
+    LaunchedEffect(animEnabled, lifecycleOwner) {
         if (!animEnabled) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            if (!aeroWavySystemAnimationsEnabled(context)) return@repeatOnLifecycle
             var lastNanos = 0L
             while (true) {
                 val frameNanos = withFrameNanos { it }

@@ -2804,4 +2804,50 @@ class PlaybackSessionManagerTest {
         verify(exactly = 0) { controller.skipRelativeVerified(any(), any()) }
     }
 
+    @Test
+    fun resumeAfterUsbRecoveryNeverTogglesPauseAndPreservesPlaybackContext() {
+        val track = Track(
+            "usb-rec-1", "Rec", "Artist", duration = 120_000L,
+            source = TrackSource.LOCAL, sourceId = "mediastore",
+            filepath = "content://media/external/audio/media/99",
+        )
+        val flow = MutableStateFlow(
+            PlayerState(
+                currentTrack = track,
+                isPlaying = true,
+                position = 37_500L,
+                duration = 120_000L,
+                queue = listOf(track),
+                queueIndex = 0,
+                queueEntries = listOf(QueueEntry(entryId = "occ-rec-1", track = track)),
+                shuffleMode = true,
+                repeatMode = 2,
+                playbackStatus = PlaybackStatus.Playing,
+            ),
+        )
+        val controller = localController(flow)
+        every { controller.playFromUserGesture() } returns true
+        val manager = localDispatchManager(controller)
+        testDispatcher.scheduler.runCurrent()
+
+        val target = ui9TransportTarget(manager.currentSessionEpoch, manager.currentTransportPresentation())!!
+        // Already playing -> MUST reject instead of toggling to pause.
+        assertFalse(manager.resumeAfterUsbRecovery(target, UI9TransportOrigin.OTHER))
+        verify(exactly = 0) { controller.playFromUserGesture() }
+        verify(exactly = 0) { controller.togglePlaybackVerified(any()) }
+
+        // Paused -> MUST call resume-only playFromUserGesture() and preserve context.
+        flow.value = flow.value.copy(isPlaying = false, playbackStatus = PlaybackStatus.Paused)
+        testDispatcher.scheduler.runCurrent()
+        assertTrue(manager.resumeAfterUsbRecovery(target, UI9TransportOrigin.OTHER))
+        verify(exactly = 1) { controller.playFromUserGesture() }
+        verify(exactly = 0) { controller.togglePlaybackVerified(any()) }
+        val live = manager.currentTransportPresentation()
+        assertEquals(37_500L, live.position)
+        assertEquals("occ-rec-1", live.occurrenceId)
+        assertEquals(listOf(track), live.queue)
+        assertEquals(1, live.shuffleMode)
+        assertEquals(2, live.repeatMode)
+    }
+
 }

@@ -17,6 +17,9 @@ internal object SignalTruthDspStageProjection {
         val detail: String,
         /** False for an observed pass-through (for example ReplayGain OFF at unity). */
         val transforms: Boolean = state == State.OBSERVED,
+        /** Typed quantization metadata so UI never parses localized display strings. */
+        val tpdfApplied: Boolean = false,
+        val pcmBits: Int = 0,
     )
     data class Gain(val frames: Long, val gain: Float, val rampFrames: Int, val bypassed: Boolean,
         val mode: String, val selectedTag: Boolean?)
@@ -64,11 +67,27 @@ internal object SignalTruthDspStageProjection {
             ?.let { "${it.inputRate} → ${it.outputRate} Hz · ${it.encoding} · ${it.frames} frames" +
                 if(it.encoding == "PCM32") " · ${it.saturated} saturadas" else "" },
             if(requested.srcHz == 0) "Frecuencia nativa solicitada" else "${requested.srcHz} Hz solicitados")
-        add("quantization", "Cuantización final", facts.quantization?.takeIf { it.frames > 0 && it.bits in setOf(16,24,32) &&
-            (if (it.bits == 32) !it.dither else it.dither == requested.dither) && it.overRange >= 0 }?.let {
-            if (it.bits == 32) "PCM32 · redondeo final Double sin TPDF · ${it.frames} frames · ${it.overRange} saturadas"
-            else "${it.bits} bits ${if(it.dither) "con" else "sin"} TPDF · ${it.frames} frames · ${it.overRange} sobre-rango"
-        }, if(requested.dither) "TPDF solicitado para PCM16/24" else "TPDF desactivado")
+        val quantFact = facts.quantization?.takeIf { it.frames > 0 && it.bits in setOf(16,24,32) &&
+            (if (it.bits == 32) !it.dither else it.dither == requested.dither) && it.overRange >= 0 }
+        rows += when {
+            quantFact != null -> Row(
+                id = "quantization",
+                label = "Cuantización final",
+                state = State.OBSERVED,
+                detail = if (quantFact.bits == 32) "PCM32 · redondeo final Double sin TPDF · ${quantFact.frames} frames · ${quantFact.overRange} saturadas"
+                else "${quantFact.bits} bits ${if(quantFact.dither) "con" else "sin"} TPDF · ${quantFact.frames} frames · ${quantFact.overRange} sobre-rango",
+                transforms = true,
+                tpdfApplied = quantFact.bits != 32 && quantFact.dither,
+                pcmBits = quantFact.bits,
+            )
+            else -> Row(
+                id = "quantization",
+                label = "Cuantización final",
+                state = State.CONFIGURED,
+                detail = if(requested.dither) "TPDF solicitado para PCM16/24" else "TPDF desactivado",
+                transforms = false,
+            )
+        }
         add("post-dsp", "PCM después del DSP", facts.postDspPeak?.takeIf { it.isFinite() && facts.postDspFrames > 0 }
             ?.let { "$it dBFS pico de muestras · ${facts.postDspFrames} frames" }, null, transforms = false)
         // Android effects are NOT part of our measured PCM bus.

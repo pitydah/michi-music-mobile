@@ -16,7 +16,39 @@ import org.michimusic.data.repository.MichiTestFixtureSession.FixtureUriAction
  */
 internal object MichiTestFixtureCleanup {
     private const val PREFS_NAME = "michi_test_fixture_ledger"
+    private const val INTENTS_SUFFIX = "_intents"
     private val LEDGER_LOCK = Any()
+
+    private fun intentsKey(ledgerKey: String) = "${ledgerKey}${INTENTS_SUFFIX}"
+
+    private fun writeIntent(context: Context, ledgerKey: String, entry: String): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = intentsKey(ledgerKey)
+        repeat(2) {
+            val current = HashSet(prefs.getStringSet(key, emptySet()).orEmpty())
+            current.add(entry)
+            if (prefs.edit().putStringSet(key, HashSet(current)).commit()) {
+                if (entry in prefs.getStringSet(key, emptySet()).orEmpty()) return true
+            }
+        }
+        return false
+    }
+
+    private fun clearIntent(context: Context, ledgerKey: String, entry: String): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = intentsKey(ledgerKey)
+        val current = HashSet(prefs.getStringSet(key, emptySet()).orEmpty())
+        if (!current.remove(entry)) return true
+        repeat(2) {
+            val editor = prefs.edit()
+            if (current.isEmpty()) editor.remove(key) else editor.putStringSet(key, HashSet(current))
+            if (editor.commit()) {
+                val readback = prefs.getStringSet(key, emptySet()).orEmpty()
+                if (entry !in readback) return true
+            }
+        }
+        return false
+    }
 
     data class CleanupResult(
         val confirmedRemoved: Int = 0,
@@ -46,10 +78,10 @@ internal object MichiTestFixtureCleanup {
     }
 
     /**
-     * Synchronized MediaStore fixture insert followed by durable ledger persistence.
-     * If ledger persistence fails or throws, retries verified rollback deletion up to 2 times
-     * so staging rows do not linger. Note: Android MediaStore IPC and SharedPreferences.commit()
-     * cannot be made atomic across an OS process-kill occurring strictly between the two calls.
+     * Pre-intent durable staging journal + MediaStore insert + ledger persistence.
+     * Writes (stagingFolder|displayName) via commit() BEFORE calling contentResolver.insert(...)
+     * so even an OS process-kill strictly between insert() and register() is deterministically
+     * recovered by [sweepOrphanedStagingIntents] without touching user music.
      */
     fun insertAndRegister(
         context: Context,
@@ -62,30 +94,132 @@ internal object MichiTestFixtureCleanup {
         if (!MichiTestFixtureSession.matchesStagingFolder(relPath, stagingFolder)) {
             return@synchronized null
         }
-        val inserted = context.contentResolver.insert(collectionUri, values) ?: return@synchronized null
-        val registered = runCatching { register(context, ledgerKey, inserted) }.getOrDefault(false)
-        if (!registered) {
-            // Fail-closed: delete ONLY when MediaStore confirms the row belongs to stagingFolder.
-            var removedConfirmed = false
-            repeat(2) {
-                if (removedConfirmed) return@repeat
-                val preAction = queryAction(context, inserted, stagingFolder)
-                if (preAction == FixtureUriAction.DELETE_ALLOWED) {
-                    val deleted = runCatching { context.contentResolver.delete(inserted, null, null) }.getOrDefault(0)
-                    if (deleted > 0) {
-                        val postAction = queryAction(context, inserted, stagingFolder)
-                        removedConfirmed = postAction == FixtureUriAction.CONFIRMED_GONE
-                    }
-                } else if (preAction == FixtureUriAction.CONFIRMED_GONE) {
-                    removedConfirmed = true
-                }
-            }
-            if (!removedConfirmed) {
-                android.util.Log.w("MichiTestFixtureCleanup", "Rollback deletion not confirmed for staging fixture")
-            }
+        val displayName = values.getAsString(MediaStore.Audio.Media.DISPLAY_NAME).orEmpty().trim()
+        val intentEntry = if (displayName.isNotEmpty()) "$stagingFolder|$displayName" else null
+        if (intentEntry != null && !writeIntent(context, ledgerKey, intentEntry)) {
+            android.util.Log.w("MichiTestFixtureCleanup", "Pre-intent journal commit failed; aborting fixture insert")
             return@synchronized null
         }
-        inserted
+        val inserted = try {
+            context.contentResolver.insert(collectionUri, values)
+        } catch (e: Exception) {
+            if (intentEntry != null) clearIntent(context, ledgerKey, intentEntry)
+            throw e
+        } ?: run {
+            if (intentEntry != null) clearIntent(context, ledgerKey, intentEntry)
+            return@synchronized null
+        }
+        val registered = runCatching { register(context, ledgerKey, inserted) }.getOrDefault(false)
+        if (registered) {
+            if (intentEntry != null && !clearIntent(context, ledgerKey, intentEntry)) {
+                android.util.Log.w("MichiTestFixtureCleanup", "Failed to clear staging pre-intent after durable registration")
+            }
+            return@synchronized inserted
+        }
+        // Fail-closed: delete ONLY when MediaStore confirms the row belongs to stagingFolder.
+        var removedConfirmed = false
+        repeat(2) {
+            if (removedConfirmed) return@repeat
+            val preAction = queryAction(context, inserted, stagingFolder)
+            if (preAction == FixtureUriAction.DELETE_ALLOWED) {
+                val deleted = runCatching { context.contentResolver.delete(inserted, null, null) }.getOrDefault(0)
+                if (deleted > 0) {
+                    val postAction = queryAction(context, inserted, stagingFolder)
+                    removedConfirmed = postAction == FixtureUriAction.CONFIRMED_GONE
+                }
+            } else if (preAction == FixtureUriAction.CONFIRMED_GONE) {
+                removedConfirmed = true
+            }
+        }
+        if (removedConfirmed && intentEntry != null) {
+            clearIntent(context, ledgerKey, intentEntry)
+        } else if (!removedConfirmed) {
+            android.util.Log.w("MichiTestFixtureCleanup", "Rollback deletion not confirmed for staging fixture; pre-intent retained")
+        }
+        null
+    }
+
+    /**
+     * Sweeps orphaned rows left by an OS process-kill between insert() and register(),
+     * matching strictly BOTH the reserved staging folder AND the recorded intent display name
+     * (or optional displayNamePrefix). Never touches ordinary user music.
+     */
+    fun sweepOrphanedStagingIntents(
+        context: Context,
+        ledgerKey: String,
+        stagingFolder: String,
+        displayNamePrefix: String? = null,
+    ): CleanupResult = synchronized(LEDGER_LOCK) {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = intentsKey(ledgerKey)
+        val intents = HashSet(prefs.getStringSet(key, emptySet()).orEmpty())
+        if (intents.isEmpty()) return@synchronized CleanupResult()
+        val targetNames = intents.mapNotNull { entry ->
+            val sep = entry.indexOf('|')
+            if (sep <= 0) return@mapNotNull null
+            val folder = entry.substring(0, sep)
+            val name = entry.substring(sep + 1)
+            if (MichiTestFixtureSession.matchesStagingFolder(folder, stagingFolder) && name.isNotBlank() &&
+                (displayNamePrefix == null || name.startsWith(displayNamePrefix))
+            ) entry to name else null
+        }
+        if (targetNames.isEmpty()) return@synchronized CleanupResult(retained = intents.size)
+        val retain = HashSet(intents)
+        var removed = 0
+        val projection = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.RELATIVE_PATH,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+        )
+        for ((entry, name) in targetNames) {
+            val queryOk = runCatching {
+                val cursor = context.contentResolver.query(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                    projection,
+                    "${MediaStore.Audio.Media.DISPLAY_NAME} = ?",
+                    arrayOf(name),
+                    null,
+                ) ?: return@runCatching false
+                var allGone = true
+                cursor.use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getLong(0)
+                        val rel = c.getString(1)
+                        val rowName = c.getString(2)
+                        if (rowName == name && MichiTestFixtureSession.matchesStagingFolder(rel, stagingFolder)) {
+                            val rowUri = android.content.ContentUris.withAppendedId(
+                                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id,
+                            )
+                            val del = runCatching { context.contentResolver.delete(rowUri, null, null) }.getOrDefault(0)
+                            if (del > 0 && queryAction(context, rowUri, stagingFolder) == FixtureUriAction.CONFIRMED_GONE) {
+                                removed++
+                            } else {
+                                allGone = false
+                            }
+                        }
+                    }
+                }
+                allGone
+            }.getOrDefault(false)
+            if (queryOk) retain.remove(entry)
+        }
+        val committed = run {
+            var verified = false
+            repeat(2) {
+                if (verified) return@run true
+                val editor = prefs.edit()
+                if (retain.isEmpty()) editor.remove(key) else editor.putStringSet(key, HashSet(retain))
+                if (editor.commit()) {
+                    verified = if (retain.isEmpty()) {
+                        !prefs.contains(key)
+                    } else {
+                        prefs.getStringSet(key, null)?.toSet() == retain.toSet()
+                    }
+                }
+            }
+            verified
+        }
+        CleanupResult(confirmedRemoved = removed, retained = retain.size, ledgerCommitted = committed)
     }
 
     private fun queryAction(context: Context, uri: Uri, stagingFolder: String): FixtureUriAction {

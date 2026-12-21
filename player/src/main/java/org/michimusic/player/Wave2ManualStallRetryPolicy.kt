@@ -54,30 +54,49 @@ data class ManualStallRetryTicket(
     val consumed: Boolean = false,
 )
 
+/** Context tuple binding an in-app manual Play lease to the exact owner, route, and occurrence. */
+data class ManualPlayLeaseContext(
+    val ownerRevision: Long,
+    val routeGeneration: Long,
+    val attachGeneration: Long,
+)
+
 /** Process-local, one-use gesture proof. If the service uses another process, fail closed. */
 class ManualStallGestureLease(private val maxAgeMs: Long = 3_000L) {
     init { require(maxAgeMs > 0) }
     private var issuedAtMs: Long? = null
+    private var issuedContext: ManualPlayLeaseContext? = null
 
-    @Synchronized fun arm(nowElapsedMs: Long) {
+    @Synchronized fun arm(nowElapsedMs: Long, context: ManualPlayLeaseContext? = null) {
         issuedAtMs = nowElapsedMs.takeIf { it >= 0L }
+        issuedContext = if (issuedAtMs != null) context else null
     }
 
-    @Synchronized fun consume(nowElapsedMs: Long): Boolean {
+    @Synchronized fun consume(nowElapsedMs: Long, expectedContext: ManualPlayLeaseContext? = null): Boolean {
         val issued = issuedAtMs
+        val bound = issuedContext
         issuedAtMs = null  // consume before any callback can re-enter
-        return issued != null && nowElapsedMs >= issued &&
-            nowElapsedMs - issued <= maxAgeMs
+        issuedContext = null
+        val fresh = issued != null && nowElapsedMs >= issued && nowElapsedMs - issued <= maxAgeMs
+        if (!fresh) return false
+        if (bound != expectedContext) return false
+        return true
     }
 
-    @Synchronized fun invalidate() { issuedAtMs = null }
+    @Synchronized fun invalidate() {
+        issuedAtMs = null
+        issuedContext = null
+    }
 }
 
 /** Dedicated to the existing in-app human Play entry point; never armed by MediaSession. */
 object Wave2InAppManualPlayLease {
     private val lease = ManualStallGestureLease()
-    fun arm(nowElapsedMs: Long) = lease.arm(nowElapsedMs)
-    fun consume(nowElapsedMs: Long): Boolean = lease.consume(nowElapsedMs)
+    fun arm(nowElapsedMs: Long) = lease.arm(nowElapsedMs, null)
+    fun arm(nowElapsedMs: Long, context: ManualPlayLeaseContext) = lease.arm(nowElapsedMs, context)
+    fun consume(nowElapsedMs: Long): Boolean = lease.consume(nowElapsedMs, null)
+    fun consume(nowElapsedMs: Long, expectedContext: ManualPlayLeaseContext): Boolean =
+        lease.consume(nowElapsedMs, expectedContext)
     fun invalidate() = lease.invalidate()
 }
 

@@ -1,7 +1,13 @@
 package org.michimusic.mobile.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,17 +85,102 @@ internal fun SignalTruthDspStagePanel(
                 color = OnSurfaceVariant,
             )
         }
-        for (row in currentRows) {
-            val state = when (row.state) {
-                Projection.State.OBSERVED -> "Observado"
-                Projection.State.CONFIGURED -> "Configurado"
-                Projection.State.UNKNOWN -> "Sin verificar"
+        currentRows.forEachIndexed { index, row ->
+            if (index > 0) {
+                androidx.compose.foundation.layout.Box(
+                    modifier = androidx.compose.ui.Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.06f)),
+                )
             }
-            SignalTruthSpecPair(
-                label = "${row.label} · $state",
-                value = row.detail,
-            )
+            val (stateLabel, dotColor) = when (row.state) {
+                Projection.State.OBSERVED -> "Observado" to androidx.compose.ui.graphics.Color(0xFF75E5EF)
+                Projection.State.CONFIGURED -> "Configurado" to androidx.compose.ui.graphics.Color(0xFFEFBA75)
+                Projection.State.UNKNOWN -> "Sin verificar" to androidx.compose.ui.graphics.Color(0xFF98A8B8)
+            }
+            val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                modifier = androidx.compose.ui.Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp)
+                    .semantics(mergeDescendants = true) {},
+            ) {
+                val stacked = maxWidth < 264.dp || fontScale >= 1.30f
+                Column(
+                    modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (stacked) {
+                        Text(
+                            text = row.label,
+                            color = androidx.compose.ui.graphics.Color(0xFF96A9BB),
+                            fontSize = androidx.compose.ui.unit.TextUnit(12.5f, androidx.compose.ui.unit.TextUnitType.Sp),
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        )
+                        androidx.compose.foundation.layout.Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.foundation.layout.Box(
+                                modifier = androidx.compose.ui.Modifier
+                                    .size(6.dp)
+                                    .background(dotColor, androidx.compose.foundation.shape.CircleShape),
+                            )
+                            Text(
+                                text = stateLabel,
+                                color = dotColor,
+                                fontSize = androidx.compose.ui.unit.TextUnit(11.5f, androidx.compose.ui.unit.TextUnitType.Sp),
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            )
+                        }
+                    } else {
+                        androidx.compose.foundation.layout.Row(
+                            modifier = androidx.compose.ui.Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = row.label,
+                                color = androidx.compose.ui.graphics.Color(0xFF96A9BB),
+                                fontSize = androidx.compose.ui.unit.TextUnit(12.5f, androidx.compose.ui.unit.TextUnitType.Sp),
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                                modifier = androidx.compose.ui.Modifier.weight(1f),
+                            )
+                            androidx.compose.foundation.layout.Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            ) {
+                                androidx.compose.foundation.layout.Box(
+                                    modifier = androidx.compose.ui.Modifier
+                                        .size(6.dp)
+                                        .background(dotColor, androidx.compose.foundation.shape.CircleShape),
+                                )
+                                Text(
+                                    text = stateLabel,
+                                    color = dotColor,
+                                    fontSize = androidx.compose.ui.unit.TextUnit(11.5f, androidx.compose.ui.unit.TextUnitType.Sp),
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = org.michimusic.mobile.playback.formatSignalDisplayUnits(row.detail),
+                        color = androidx.compose.ui.graphics.Color(0xFFEEF4FA),
+                        fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp),
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    )
+                }
+            }
         }
+        androidx.compose.foundation.layout.Box(
+            modifier = androidx.compose.ui.Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.08f)),
+        )
         Text(
             text = "Declarado: metadatos del archivo. Configurado: estado del motor. Observado: dato acreditado en su propio ámbito. No mide el reloj físico del DAC.",
             style = MaterialTheme.typography.bodySmall,

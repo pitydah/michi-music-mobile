@@ -82,6 +82,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -443,20 +444,19 @@ fun SignalTruthMobileSheet(
                     .padding(horizontal = 12.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                AeroFloatingSurface(
+                Surface(
                     shape = RoundedCornerShape(26.dp),
+                    color = Color.Transparent,
+                    shadowElevation = 14.dp,
+                    border = if (LocalVisualPreferences.current.highContrast) {
+                        BorderStroke(1.5.dp, PureWhite)
+                    } else {
+                        BorderStroke(1.dp, Color(0x526F7F91))
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 420.dp)
                         .heightIn(max = maxPopupHeight)
-                        .then(
-                            if (LocalVisualPreferences.current.highContrast) Modifier
-                            else Modifier.border(
-                                width = 1.dp,
-                                color = Color(0x4E6F7F91),
-                                shape = RoundedCornerShape(26.dp),
-                            ),
-                        )
                         .testTag("signal_truth_popup"),
                 ) {
         val sheetPrefs = LocalVisualPreferences.current
@@ -469,9 +469,9 @@ fun SignalTruthMobileSheet(
                     else Modifier.background(
                         Brush.linearGradient(
                             colorStops = arrayOf(
-                                0.00f to Color(0xEF35404B),
-                                0.31f to Color(0xFA2D3743),
-                                1.00f to Color(0xFC252E38),
+                                0.00f to Color(0xFF34404C),
+                                0.34f to Color(0xFF2B3642),
+                                1.00f to Color(0xFF232C36),
                             ),
                         ),
                     ),
@@ -743,6 +743,7 @@ fun SignalTruthMobileSheet(
                     onUiSnapshotChanged = onUiSnapshotChanged,
                     modifier = Modifier.fillMaxWidth(),
                     fourAxis = fourAxis,
+                    localDspRows = localDspRows,
                     localDspStagePanel = if (destination == SignalDestination.LOCAL) {
                         { SignalTruthDspStagePanel(queueEntryId, currentTrack?.id, currentTrack?.sourceId,
                             rows = localDspRows) }
@@ -808,6 +809,9 @@ private fun SignalTruthDisclosureRow(
                         onClick = onClick,
                     ) else Modifier,
                 )
+                .semantics(mergeDescendants = true) {
+                    stateDescription = if (expanded) "Expandido" else "Contraído"
+                }
                 .testTag(testTag)
                 .padding(horizontal = 2.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -932,6 +936,7 @@ private fun SignalGraphList(
     onUiSnapshotChanged: ((SignalTruthUiSnapshot) -> Unit)? = null,
     modifier: Modifier = Modifier,
     fourAxis: org.michimusic.mobile.playback.SignalTruthFourAxisSummary,
+    localDspRows: List<org.michimusic.mobile.playback.SignalTruthDspStageProjection.Row> = emptyList(),
     captureDiagnostic: (() -> String?)?,
     localDspStagePanel: (@Composable () -> Unit)?,
 ) {
@@ -1254,6 +1259,8 @@ private fun SignalGraphList(
                         onOpenOutputRoutes = onOpenOutputRoutes,
                         usbManager = usbManager,
                         routeStatus = routeStatus,
+                        destination = destination,
+                        localDspRows = localDspRows,
                     )
                 }
             }
@@ -1294,6 +1301,8 @@ private fun SignalStageEditor(
     onOpenOutputRoutes: () -> Unit,
     usbManager: UsbDacManager?,
     routeStatus: AudioRouteStatus,
+    destination: SignalDestination = SignalDestination.LOCAL,
+    localDspRows: List<org.michimusic.mobile.playback.SignalTruthDspStageProjection.Row> = emptyList(),
 ) {
     when (action) {
         SignalStageAction.OPEN_EQ -> OutlinedButton(onClick = onOpenEqualizer,
@@ -1349,7 +1358,7 @@ private fun SignalGraphStage(
     val info = remember(stage) { SignalTruthChainPresentation.display(stage) }
     val titleColor = if (actionable && !prefs.highContrast) MichiAuroraCyan else PureWhite
     val valueColor = if (prefs.highContrast) PureWhite else Color(0xFFE7F0F9)
-    val contextColor = if (prefs.highContrast) PureWhite.copy(alpha = 0.88f) else Color(0xFF98A8B8)
+    val contextColor = if (prefs.highContrast) PureWhite.copy(alpha = 0.88f) else Color(0xFFAAB8C7)
     val hasActiveNodeGlow = !prefs.highContrast &&
         tone != SignalFlowTone.NEUTRAL &&
         stage.evidenceType != SignalEvidenceType.UNKNOWN &&
@@ -1432,9 +1441,11 @@ private fun SignalGraphStage(
                             onClick = ::onClick,
                         ) else Modifier,
                     )
-                    .semantics {
-                        contentDescription = if (expanded) "$semanticsText. Oculta ajustes"
-                        else semanticsText
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = semanticsText
+                        if (actionable && stage.action != SignalStageAction.OPEN_EQ) {
+                            stateDescription = if (expanded) "Expandido" else "Contraído"
+                        }
                     }
                     .testTag(
                         if (destinationAction) "signal_truth_change_output"
@@ -1484,8 +1495,16 @@ private fun SignalGraphStage(
                         Text(it, color = contextColor, fontSize = 12.sp, lineHeight = 16.sp)
                     }
                     Text(
-                        if (stage.freshnessMs > 0L) "Existe una observación registrada; no demuestra flujo activo ahora."
-                        else "Esta etapa no tiene un recibo temporal propio.",
+                        when (stage.evidenceType) {
+                            SignalEvidenceType.OBSERVED ->
+                                "Etapa con observación registrada en su propio ámbito."
+                            SignalEvidenceType.CONFIGURED ->
+                                "Configuración solicitada; no acredita efecto PCM por sí sola."
+                            SignalEvidenceType.DECLARED ->
+                                "Dato declarado por los metadatos del archivo."
+                            SignalEvidenceType.UNKNOWN ->
+                                "Esta etapa no tiene evidencia verificable en la sesión actual."
+                        },
                         color = contextColor, fontSize = 12.sp, lineHeight = 16.sp,
                     )
                 }
@@ -1511,6 +1530,8 @@ private fun SignalGroupedSettingsBody(
     onOpenOutputRoutes: () -> Unit,
     usbManager: UsbDacManager?,
     routeStatus: AudioRouteStatus,
+    destination: SignalDestination = SignalDestination.LOCAL,
+    localDspRows: List<org.michimusic.mobile.playback.SignalTruthDspStageProjection.Row> = emptyList(),
 ) {
     val prefs = LocalVisualPreferences.current
     val context = LocalContext.current
@@ -1556,6 +1577,13 @@ private fun SignalGroupedSettingsBody(
     val outputItems = listOfNotNull(byId["settings:usb-mixer"])
     val knownIds = (levelItems + headphoneItems + androidItems + outputItems).map { it.stableId }.toSet()
     val otherItems = controls.filter { it.stableId !in knownIds }
+
+    val dspById = remember(localDspRows) { localDspRows.associateBy { it.id } }
+    val rgDspRow = dspById["replaygain"]
+    val cfDspRow = dspById["crossfeed"]
+    val srcDspRow = dspById["src"]
+    val quantDspRow = dspById["quantization"]
+    val peqDspRow = dspById["peq"]
 
     val families = listOf(
         "Nivel" to levelItems,
@@ -1624,26 +1652,90 @@ private fun SignalGroupedSettingsBody(
                             }
                             else -> null
                         }
+                        val rgObserved = rgDspRow?.takeIf {
+                            it.state == org.michimusic.mobile.playback.SignalTruthDspStageProjection.State.OBSERVED
+                        }
+                        val cfObserved = cfDspRow?.takeIf {
+                            it.state == org.michimusic.mobile.playback.SignalTruthDspStageProjection.State.OBSERVED
+                        }
+                        val srcObserved = srcDspRow?.takeIf {
+                            it.state == org.michimusic.mobile.playback.SignalTruthDspStageProjection.State.OBSERVED
+                        }
+                        val quantObserved = quantDspRow?.takeIf {
+                            it.state == org.michimusic.mobile.playback.SignalTruthDspStageProjection.State.OBSERVED
+                        }
+                        val peqObserved = peqDspRow?.takeIf {
+                            it.state == org.michimusic.mobile.playback.SignalTruthDspStageProjection.State.OBSERVED
+                        }
+                        val tpdfApplied = quantObserved != null && profileState.tpdfEnabled && quantObserved.tpdfApplied
+                        val tpdfUnavailableOnPcm32 = quantObserved != null && profileState.tpdfEnabled &&
+                            quantObserved.pcmBits == 32 && !quantObserved.tpdfApplied
+
                         val statusOverride: String? = when (stage.stableId) {
-                            "settings:replaygain" -> if (rgChecked) {
+                            "settings:replaygain" -> {
                                 val modeLabel = if (rgSaved?.mode == ReplayGainMode.ALBUM) "Álbum" else "Pista"
-                                "Solicitado ($modeLabel) · pendiente"
-                            } else "Desactivado"
-                            "settings:crossfeed" -> if (profileState.crossfeedEnabled) "Solicitado · pendiente" else "Desactivado"
-                            "settings:tpdf" -> if (profileState.tpdfEnabled) "Solicitado · pendiente" else "Desactivado"
-                            "settings:src" -> if (profileState.srcTargetHz == 0) "Sin conversión configurada"
-                                else "Objetivo: ${formatSignalRateKhz(profileState.srcTargetHz)} · pendiente"
+                                when {
+                                    rgChecked && rgObserved != null && rgObserved.transforms -> "Aplicado · ${rgObserved.detail}"
+                                    rgChecked && rgObserved != null -> "Solicitado ($modeLabel) · bypass observado"
+                                    rgChecked -> "Solicitado ($modeLabel) · pendiente"
+                                    rgObserved != null -> "Desactivado · bypass observado"
+                                    else -> "Desactivado"
+                                }
+                            }
+                            "settings:headphones" -> when {
+                                peqObserved != null && peqObserved.transforms -> "Aplicado · ${peqObserved.detail}"
+                                else -> null
+                            }
+                            "settings:crossfeed" -> when {
+                                profileState.crossfeedEnabled && cfObserved != null && cfObserved.transforms -> "Aplicado · ${cfObserved.detail}"
+                                profileState.crossfeedEnabled -> "Solicitado · pendiente"
+                                else -> "Desactivado"
+                            }
+                            "settings:tpdf" -> when {
+                                tpdfApplied -> "Aplicado · ${quantObserved?.detail.orEmpty()}"
+                                tpdfUnavailableOnPcm32 -> "Omitido en PCM32 · ${quantObserved?.detail.orEmpty()}"
+                                profileState.tpdfEnabled -> "Solicitado · pendiente"
+                                else -> "Desactivado"
+                            }
+                            "settings:src" -> when {
+                                profileState.srcTargetHz > 0 && srcObserved != null && srcObserved.transforms -> "Aplicado · ${srcObserved.detail}"
+                                profileState.srcTargetHz == 0 -> "Sin conversión configurada"
+                                else -> "Objetivo: ${formatSignalRateKhz(profileState.srcTargetHz)} · pendiente"
+                            }
                             else -> null
+                        }
+                        val isEffectiveObserved = when (stage.stableId) {
+                            "settings:replaygain" -> rgObserved?.transforms == true
+                            "settings:headphones" -> peqObserved?.transforms == true
+                            "settings:crossfeed" -> cfObserved?.transforms == true
+                            "settings:tpdf" -> tpdfApplied
+                            "settings:src" -> srcObserved?.transforms == true
+                            else -> false
+                        }
+                        val isSettingAvailable = when (stage.stableId) {
+                            "settings:replaygain" -> rgSwitchEnabled || destination != SignalDestination.LOCAL
+                            "settings:crossfeed" -> cfSwitchEnabled || destination != SignalDestination.LOCAL
+                            "settings:tpdf" -> (tpdfSwitchEnabled && !tpdfUnavailableOnPcm32) || destination != SignalDestination.LOCAL
+                            else -> true
+                        }
+                        val isCurrentGeneration = when (stage.stableId) {
+                            "settings:replaygain", "settings:crossfeed", "settings:tpdf", "settings:src" ->
+                                destination == SignalDestination.LOCAL
+                            else -> destination != SignalDestination.LOCAL ||
+                                localDspRows.isNotEmpty() ||
+                                stage.evidenceType == SignalEvidenceType.CONFIGURED
                         }
                         val visualStatus = resolveSignalSettingVisualStatus(
                             stableId = stage.stableId,
                             evidenceType = stage.evidenceType,
-                            isCurrentGeneration = stage.evidenceType != SignalEvidenceType.UNKNOWN && stage.freshnessMs >= 0L,
+                            isCurrentGeneration = isCurrentGeneration,
                             replayGainEnabled = rgChecked,
                             crossfeedEnabled = profileState.crossfeedEnabled,
                             tpdfEnabled = profileState.tpdfEnabled,
                             srcTargetHz = profileState.srcTargetHz,
                             isError = stage.alertAnomaly,
+                            isEffectiveObserved = isEffectiveObserved,
+                            isAvailable = isSettingAvailable,
                         )
                         key(stage.stableId) {
                             SignalSettingRow(
@@ -1687,17 +1779,42 @@ internal fun resolveSignalSettingVisualStatus(
     tpdfEnabled: Boolean = false,
     srcTargetHz: Int = 0,
     isError: Boolean = false,
+    isEffectiveObserved: Boolean = false,
+    isAvailable: Boolean = true,
 ): SignalSettingVisualStatus {
     if (isError) return SignalSettingVisualStatus.ERROR
+    if (!isAvailable) return SignalSettingVisualStatus.UNAVAILABLE
     if (!isCurrentGeneration) {
         return if (evidenceType == SignalEvidenceType.OBSERVED) SignalSettingVisualStatus.HISTORICAL
         else SignalSettingVisualStatus.UNKNOWN
     }
     return when (stableId) {
-        "settings:replaygain" -> if (replayGainEnabled) SignalSettingVisualStatus.REQUESTED_PENDING else SignalSettingVisualStatus.OFF
-        "settings:crossfeed" -> if (crossfeedEnabled) SignalSettingVisualStatus.REQUESTED_PENDING else SignalSettingVisualStatus.OFF
-        "settings:tpdf" -> if (tpdfEnabled) SignalSettingVisualStatus.REQUESTED_PENDING else SignalSettingVisualStatus.OFF
-        "settings:src" -> if (srcTargetHz > 0) SignalSettingVisualStatus.REQUESTED_PENDING else SignalSettingVisualStatus.OFF
+        "settings:replaygain" -> when {
+            !replayGainEnabled -> SignalSettingVisualStatus.OFF
+            isEffectiveObserved -> SignalSettingVisualStatus.ACTIVE_CURRENT
+            else -> SignalSettingVisualStatus.REQUESTED_PENDING
+        }
+        "settings:crossfeed" -> when {
+            !crossfeedEnabled -> SignalSettingVisualStatus.OFF
+            isEffectiveObserved -> SignalSettingVisualStatus.ACTIVE_CURRENT
+            else -> SignalSettingVisualStatus.REQUESTED_PENDING
+        }
+        "settings:tpdf" -> when {
+            !tpdfEnabled -> SignalSettingVisualStatus.OFF
+            isEffectiveObserved -> SignalSettingVisualStatus.ACTIVE_CURRENT
+            else -> SignalSettingVisualStatus.REQUESTED_PENDING
+        }
+        "settings:src" -> when {
+            srcTargetHz <= 0 -> SignalSettingVisualStatus.OFF
+            isEffectiveObserved -> SignalSettingVisualStatus.ACTIVE_CURRENT
+            else -> SignalSettingVisualStatus.REQUESTED_PENDING
+        }
+        "settings:headphones" -> when {
+            isEffectiveObserved -> SignalSettingVisualStatus.ACTIVE_CURRENT
+            evidenceType == SignalEvidenceType.OBSERVED -> SignalSettingVisualStatus.OBSERVED_CURRENT
+            evidenceType == SignalEvidenceType.CONFIGURED -> SignalSettingVisualStatus.CONFIGURED_NOT_EFFECTIVE
+            else -> SignalSettingVisualStatus.UNKNOWN
+        }
         else -> when (evidenceType) {
             SignalEvidenceType.OBSERVED -> SignalSettingVisualStatus.OBSERVED_CURRENT
             SignalEvidenceType.CONFIGURED -> SignalSettingVisualStatus.CONFIGURED_NOT_EFFECTIVE
@@ -1820,9 +1937,9 @@ private fun SignalSettingRow(
                         checkedThumbColor = Color(0xFFE9FAFF),
                         checkedTrackColor = Color(0xFF4D9CAB),
                         checkedBorderColor = Color(0xFFA0EEF4),
-                        uncheckedThumbColor = Color(0xFFB3BECA),
-                        uncheckedTrackColor = Color(0xFF465360),
-                        uncheckedBorderColor = Color(0x6F8293A0),
+                        uncheckedThumbColor = Color(0xFFD2DCE6),
+                        uncheckedTrackColor = Color(0xFF283440),
+                        uncheckedBorderColor = Color(0xFF93A7B9),
                         disabledCheckedThumbColor = Color(0x88E9FAFF),
                         disabledCheckedTrackColor = Color(0x554D9CAB),
                         disabledUncheckedThumbColor = Color(0x77B3BECA),

@@ -117,7 +117,8 @@ class ArtistIdentityResolutionAndMergeTest {
                 ArtistMergeCreditInput("a-ha", 3),
                 ArtistMergeCreditInput("A-ha", 1),
             ),
-            externalMbid = null, // offline SOLO_LOCAL — zero pseudo-MBID!
+            accreditation = null, // offline SOLO_LOCAL — zero pseudo-MBID!
+            catalogueEpoch = 7L,
         )!!
         assertTrue(preview.isLocalOnly)
         assertNull(preview.externalMbid)
@@ -151,6 +152,7 @@ class ArtistIdentityResolutionAndMergeTest {
             preferredName = "Existing Group",
             credits = listOf(ArtistMergeCreditInput("Alpha", 2)),
             existingTargetIdentityId = "aid_fixed",
+            catalogueEpoch = 1L,
         )!!
         assertTrue(coordinator.commitMerge(preview1, catalogueEpoch = 1L) is ArtistMergeCommitResult.Applied)
 
@@ -198,6 +200,7 @@ class ArtistIdentityResolutionAndMergeTest {
             preferredName = "a-ha Original",
             credits = listOf(ArtistMergeCreditInput("a-ha", 3)),
             existingTargetIdentityId = "aid_g1",
+            catalogueEpoch = 1L,
         )!!
         assertTrue(coordinator.commitMerge(g1Preview, catalogueEpoch = 1L) is ArtistMergeCommitResult.Applied)
 
@@ -207,6 +210,7 @@ class ArtistIdentityResolutionAndMergeTest {
             preferredName = "a-ha Unified",
             credits = listOf(ArtistMergeCreditInput("a-ha", 3)),
             existingTargetIdentityId = "aid_g2",
+            catalogueEpoch = 2L,
         )!!
         val appliedG2 = coordinator.commitMerge(g2Preview, catalogueEpoch = 2L) as ArtistMergeCommitResult.Applied
 
@@ -232,5 +236,49 @@ class ArtistIdentityResolutionAndMergeTest {
                 undoneAtMs = 1_000L,
             ),
         )
+    }
+
+    @Test
+    fun `bare UUID without accreditation and stale preview revisions or epoch are rejected`() = runBlocking {
+        // Forged preview carrying a bare UUID with null accreditation must be rejected.
+        val localPreview = coordinator.buildPreview(
+            libraryId = "lib_device_local",
+            preferredName = "a-ha",
+            credits = listOf(ArtistMergeCreditInput("a-ha", 3)),
+            catalogueEpoch = 5L,
+        )!!
+        val forged = localPreview.copy(
+            externalMbid = "7364dea6-ca9a-48e3-be01-b44ad0d19852",
+            isLocalOnly = false,
+            accreditation = null,
+        )
+        assertTrue(coordinator.commitMerge(forged, catalogueEpoch = 5L) is ArtistMergeCommitResult.Rejected)
+
+        // Valid accreditation with wrong library or NONE evidence must be rejected at preview time.
+        val validMbid = "7364dea6-ca9a-48e3-be01-b44ad0d19852"
+        val badLib = ArtistExternalMbidAccreditation(
+            libraryId = "other_lib",
+            mbid = validMbid,
+            provenance = ArtistExternalMbidProvenance.MUSICBRAINZ_ARTIST_PROFILE,
+            receipt = ArtistExternalMbidReceipt("rcpt-1", "other_lib", validMbid, ArtistExternalMbidProvenance.MUSICBRAINZ_ARTIST_PROFILE, 100L),
+            evidenceLevel = ArtistIdentityEvidenceLevel.ARTIST_PROFILE_RESOLVED,
+        )
+        assertNull(coordinator.buildPreview("lib_device_local", "a-ha", listOf(ArtistMergeCreditInput("a-ha", 3)), accreditation = badLib, catalogueEpoch = 5L))
+
+        val noneEvidence = badLib.copy(
+            libraryId = "lib_device_local",
+            receipt = badLib.receipt.copy(libraryId = "lib_device_local"),
+            evidenceLevel = ArtistIdentityEvidenceLevel.NONE,
+        )
+        assertNull(coordinator.buildPreview("lib_device_local", "a-ha", listOf(ArtistMergeCreditInput("a-ha", 3)), accreditation = noneEvidence, catalogueEpoch = 5L))
+
+        // Valid accredited merge succeeds and rejects mismatched epoch on commit.
+        val good = noneEvidence.copy(evidenceLevel = ArtistIdentityEvidenceLevel.ARTIST_PROFILE_RESOLVED)
+        val goodPreview = coordinator.buildPreview("lib_device_local", "a-ha", listOf(ArtistMergeCreditInput("a-ha", 3)), accreditation = good, catalogueEpoch = 5L)!!
+        assertTrue(coordinator.commitMerge(goodPreview, catalogueEpoch = 6L) is ArtistMergeCommitResult.Rejected)
+        assertTrue(coordinator.commitMerge(goodPreview, catalogueEpoch = 5L) is ArtistMergeCommitResult.Applied)
+
+        // Reusing the same preview after commit must fail CAS (never rebases to live revisions).
+        assertTrue(coordinator.commitMerge(goodPreview, catalogueEpoch = 5L) is ArtistMergeCommitResult.Rejected)
     }
 }

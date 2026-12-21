@@ -1389,6 +1389,7 @@ class PlaybackSessionManager(
         // of waiting for the asynchronous sessionState collector. A handoff resume
         // can run in the same dispatcher turn and must observe the local owner.
         org.michimusic.player.PlayerDependencies.publishOutputAuthority("local_phone", true)
+        org.michimusic.player.PlayerDependencies.usbDacManager?.onOutputOwnerChanged()
         // A completed local endpoint may now collect NEW listening evidence.
         org.michimusic.core.intelligence.MichiPlaybackIntentFence.confirmedLocalEndpoint()
 
@@ -1469,6 +1470,7 @@ class PlaybackSessionManager(
         _activeQueuePlaybackOp.set(null)
         _pendingQueueConfirmation.value = null
         org.michimusic.player.PlayerDependencies.publishOutputAuthority(target.id, false)
+        org.michimusic.player.PlayerDependencies.usbDacManager?.onOutputOwnerChanged()
         stopRemoteSync() // Never leave the previous host's SSE/poll active.
         isRemoteSelected = true
         _sessionState.value = _sessionState.value.copy(
@@ -2739,7 +2741,7 @@ class PlaybackSessionManager(
                 org.michimusic.player.UI9LocalControlResult.REJECTED -> UI9ResultFeedback.REJECTED
                 else -> null
             }
-            if (effect != null && expected != null && ui9FeedbackAuthority.current(feedbackTicket)) {
+            if (effect != null && ui9FeedbackAuthority.current(feedbackTicket)) {
                 val observed = currentTransportPresentation()
                 _ui9LocalModeFeedback.tryEmit(UI9LocalModeFeedbackEvent(sequence, expected,
                     queueIntent, repeat, if (repeat) observed.repeatMode else observed.shuffleMode, effect, ticket = feedbackTicket))
@@ -2757,7 +2759,7 @@ class PlaybackSessionManager(
                 return result != org.michimusic.player.UI9LocalControlResult.REJECTED
             }
             val observed = currentTransportPresentation()
-            if (expected == null || expected.epoch != currentSessionEpoch ||
+            if (expected.epoch != currentSessionEpoch ||
                 expected.endpointId != observed.endpoint.id) {
                 return result != org.michimusic.player.UI9LocalControlResult.REJECTED
             }
@@ -2815,7 +2817,7 @@ class PlaybackSessionManager(
             return receipt.result != org.michimusic.player.UI9LocalControlResult.REJECTED
         }
         val observed = currentTransportPresentation()
-        if (expected == null || expected.epoch != currentSessionEpoch ||
+        if (expected.epoch != currentSessionEpoch ||
             expected.endpointId != observed.endpoint.id) {
             return receipt.result != org.michimusic.player.UI9LocalControlResult.REJECTED
         }
@@ -2931,6 +2933,36 @@ class PlaybackSessionManager(
             return org.michimusic.player.UI9LocalControlResult.REJECTED
         return audioController?.togglePlaybackVerified(occurrence)
             ?: org.michimusic.player.UI9LocalControlResult.REJECTED
+    }
+
+    /** Resume-only intent for USB post-detach recovery. Never toggles playing -> paused. */
+    internal fun resumeAfterUsbRecovery(
+        expected: UI9TransportTarget?,
+        origin: UI9TransportOrigin = UI9TransportOrigin.OTHER,
+    ): Boolean {
+        val live = currentTransportPresentation()
+        val liveTarget = ui9TransportTarget(currentSessionEpoch, live)
+        val localOwner = !isRemotePlaybackHost && !isStreamReceiver && live.endpoint.isLocal &&
+            live.endpoint.id == "local_phone"
+        if (!localOwner || expected == null || expected != liveTarget || live.isPlaying) {
+            org.michimusic.player.UI9LocalDiagnostics.record(org.michimusic.player.UI9DiagnosticEvent.TRANSPORT_TARGET_REJECTED)
+            return false
+        }
+        val usb = org.michimusic.player.PlayerDependencies.usbDacManager
+        if (usb != null && usb.isRecoveryDestinationRemoved) {
+            val msg = org.michimusic.player.LocalPlayRejectionReason.DESTINATION_REMOVED.userMessageEs
+            _sessionState.value = _sessionState.value.copy(statusMessage = msg)
+            return false
+        }
+        ui9RetireLocalQueueNotice()
+        localModeSequence++
+        val accepted = audioController?.playFromUserGesture() == true
+        if (!accepted) {
+            val msg = audioController?.lastLocalPlayRejectionReason()?.userMessageEs
+                ?: "No se pudo reanudar. Selecciona una salida de audio disponible."
+            _sessionState.value = _sessionState.value.copy(statusMessage = msg)
+        }
+        return accepted
     }
 
     /** Only a direct UI action may clear the USB output-recovery latch. */

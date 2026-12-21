@@ -617,6 +617,35 @@ internal fun MichiAtlasGenreScreen(
             }
             }
         }
+        val atlasContext = androidx.compose.ui.platform.LocalContext.current
+        val atlasIdentityDao = remember(atlasContext) {
+            runCatching {
+                org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(atlasContext).artistIdentityDao()
+            }.getOrNull()
+        }
+        val atlasLibId = remember(scopeIdentity) {
+            val base = scopeIdentity.substringBefore('|')
+            if (base.startsWith("ONE:")) {
+                base.removePrefix("ONE:").substringBefore(':').takeIf { it.isNotBlank() }
+            } else null
+        }
+        val atlasGroups by remember(atlasIdentityDao, atlasLibId) {
+            if (atlasIdentityDao != null && atlasLibId != null) atlasIdentityDao.observeGroups(atlasLibId)
+            else kotlinx.coroutines.flow.flowOf(emptyList())
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
+        val atlasAliases by remember(atlasIdentityDao, atlasLibId) {
+            if (atlasIdentityDao != null && atlasLibId != null) atlasIdentityDao.observeAliases(atlasLibId)
+            else kotlinx.coroutines.flow.flowOf(emptyList())
+        }.collectAsStateWithLifecycle(initialValue = emptyList())
+        val canonicalNameByCredit = remember(atlasGroups, atlasAliases) {
+            if (atlasGroups.isEmpty() || atlasAliases.isEmpty()) emptyMap()
+            else {
+                val groupsById = atlasGroups.associateBy { it.identityId }
+                atlasAliases.mapNotNull { alias ->
+                    groupsById[alias.identityId]?.preferredName?.let { alias.creditKey to it }
+                }.toMap()
+            }
+        }
         LazyColumn(
             state = listState,
             modifier = Modifier.widthIn(max = 880.dp).fillMaxSize()
@@ -627,7 +656,7 @@ internal fun MichiAtlasGenreScreen(
         if (stickyToolbar) stickyHeader(key = "atlas_toolbar") { toolbarContent() }
         else item(key = "atlas_toolbar") { toolbarContent() }
         item(key = "atlas_hero") {
-            AtlasEditorialPair(minWidth = 680.dp, spacing = 16.dp,
+            AtlasEditorialPair(minWidth = 600.dp, spacing = 16.dp,
                 first = {
                 BoxWithConstraints(Modifier.fillMaxWidth()) {
                     val availableWidth = maxWidth
@@ -751,10 +780,18 @@ internal fun MichiAtlasGenreScreen(
                         }
                         if (relations.isEmpty()) {
                             Box(Modifier.fillMaxWidth().testTag("michi_atlas_connections_empty")) {
-                                AtlasEmptyNotice(eyebrow = "MAPA MUSICAL",
-                                    title = "Sin conexiones verificadas",
-                                    description = "Todavía no hay relaciones documentadas para este género.",
-                                    icon = Icons.Filled.Explore)
+                                if (editorial == null && generatedKnowledge == null) {
+                                    Text(
+                                        "Sin conexiones históricas publicadas todavía.",
+                                        style = MichiTypography.metadata,
+                                        color = TextSecondary,
+                                    )
+                                } else {
+                                    AtlasEmptyNotice(eyebrow = "MAPA MUSICAL",
+                                        title = "Sin conexiones verificadas",
+                                        description = "Todavía no hay relaciones documentadas para este género.",
+                                        icon = Icons.Filled.Explore)
+                                }
                             }
                         } else {
                             Text("Selecciona una conexión para conocer su fundamento",
@@ -926,64 +963,78 @@ internal fun MichiAtlasGenreScreen(
                 }
                 // K09: a listening route is built from verified directed edges,
                 // yet each recording remains only a LOCAL example of its genre.
-                HorizontalDivider(color = TextSecondary.copy(alpha = if (highContrast) 0.8f else 0.24f))
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                        .testTag("michi_atlas_listening_route"),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                AeroSurface(
+                    role = AeroSurfaceRole.Content,
+                    finish = AeroFinish.Plain,
+                    borderStroke = BorderStroke(
+                        1.dp,
+                        if (highContrast) PureWhite else TertiaryCyan.copy(alpha = 0.42f),
+                    ),
+                    contentPadding = 12.dp,
+                    modifier = Modifier.fillMaxWidth().testTag("michi_atlas_listening_route"),
                 ) {
-                    Text("Ruta de escucha Atlas", style = MichiTypography.cardTitle,
-                        color = PureWhite)
-                    Text("Comienza en el género actual y continúa por sus conexiones directas. Las relaciones " +
-                        "son históricas; las canciones elegidas no prueban influencias.",
-                        style = MichiTypography.metadata, color = TextSecondary)
-                    when {
-                        readyListeningRoute == null -> Text("Preparando ruta local…",
-                            style = MichiTypography.microLabel, color = TextSecondary,
-                            modifier = Modifier.testTag("michi_atlas_route_loading"))
-                        readyListeningRoute.stops.size < 2 -> Text(
-                            "No hay dos géneros conectados con canciones reproducibles " +
-                                "en esta biblioteca.",
-                            style = MichiTypography.microLabel, color = TextSecondary,
-                            modifier = Modifier.testTag("michi_atlas_route_empty"))
-                        else -> {
-                            readyListeningRoute.stops.forEachIndexed { index, stop ->
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text("${index + 1}. ${stop.displayName} · " +
-                                        stop.track.title.ifBlank { "Canción sin título" },
-                                        style = MichiTypography.metadata, color = PureWhite,
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    if (stop.relationKind != null) {
-                                        Text(atlasRelationLabel(stop.relationKind),
-                                            style = MichiTypography.microLabel,
-                                            color = TextSecondary)
+                    Column(
+                        Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            "RECORRIDO EN TU BIBLIOTECA",
+                            style = MichiTypography.microLabel,
+                            color = if (highContrast) PureWhite else TertiaryCyan,
+                        )
+                        Text("Ruta de escucha Atlas", style = MichiTypography.cardTitle,
+                            color = PureWhite)
+                        Text("Comienza en el género actual y continúa por sus conexiones directas. Las relaciones " +
+                            "son históricas; las canciones elegidas no prueban influencias.",
+                            style = MichiTypography.metadata, color = TextSecondary)
+                        when {
+                            readyListeningRoute == null -> Text("Preparando ruta local…",
+                                style = MichiTypography.microLabel, color = TextSecondary,
+                                modifier = Modifier.testTag("michi_atlas_route_loading"))
+                            readyListeningRoute.stops.size < 2 -> Text(
+                                "No hay dos géneros conectados con canciones reproducibles " +
+                                    "en esta biblioteca.",
+                                style = MichiTypography.microLabel, color = TextSecondary,
+                                modifier = Modifier.testTag("michi_atlas_route_empty"))
+                            else -> {
+                                readyListeningRoute.stops.forEachIndexed { index, stop ->
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("${index + 1}. ${stop.displayName} · " +
+                                            stop.track.title.ifBlank { "Canción sin título" },
+                                            style = MichiTypography.metadata, color = PureWhite,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                        if (stop.relationKind != null) {
+                                            Text(atlasRelationLabel(stop.relationKind),
+                                                style = MichiTypography.microLabel,
+                                                color = TextSecondary)
+                                        }
                                     }
                                 }
                             }
                         }
+                        AeroActionButton(
+                            label = if (LocalConfiguration.current.fontScale >= 1.5f) "Escuchar" else "Escuchar recorrido",
+                            accessibilityLabel = "Escuchar recorrido",
+                            kind = AeroActionKind.Primary,
+                            gestureIdentity = queueGeneration,
+                            onClick = {
+                                val route = dispatchRoute
+                                if (queueIsCurrent() && evidenceContextIsCurrent() &&
+                                    (editorial != null || dispatchKnowledge == generatedKnowledge) &&
+                                    route == readyListeningRoute &&
+                                    atlasMayDispatchListeningRoute(route, dispatchGenre,
+                                        dispatchCanPlay(), dispatchCollisions) &&
+                                    route?.tracks?.all { it.id in dispatchPermittedIds &&
+                                        it.id !in dispatchBlockedIds } == true) {
+                                    dispatchPlay(requireNotNull(route).tracks, 0)
+                                }
+                            },
+                            enabled = atlasMayDispatchListeningRoute(readyListeningRoute,
+                                currentId, localPlaybackAllowed && evidenceContextIsCurrent(), ambiguousIds),
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "michi_atlas_route_play",
+                        )
                     }
-                    AeroActionButton(
-                        label = if (LocalConfiguration.current.fontScale >= 1.5f) "Escuchar" else "Escuchar recorrido",
-                        accessibilityLabel = "Escuchar recorrido",
-                        kind = AeroActionKind.Primary,
-                        gestureIdentity = queueGeneration,
-                        onClick = {
-                            val route = dispatchRoute
-                            if (queueIsCurrent() && evidenceContextIsCurrent() &&
-                                (editorial != null || dispatchKnowledge == generatedKnowledge) &&
-                                route == readyListeningRoute &&
-                                atlasMayDispatchListeningRoute(route, dispatchGenre,
-                                    dispatchCanPlay(), dispatchCollisions) &&
-                                route?.tracks?.all { it.id in dispatchPermittedIds &&
-                                    it.id !in dispatchBlockedIds } == true) {
-                                dispatchPlay(requireNotNull(route).tracks, 0)
-                            }
-                        },
-                        enabled = atlasMayDispatchListeningRoute(readyListeningRoute,
-                            currentId, localPlaybackAllowed && evidenceContextIsCurrent(), ambiguousIds),
-                        modifier = Modifier.fillMaxWidth(),
-                        testTag = "michi_atlas_route_play",
-                    )
                 }
             }
         }
@@ -1018,6 +1069,7 @@ internal fun MichiAtlasGenreScreen(
                         }
                         projections.forEach { artist ->
                             key(scopeIdentity, currentId, artist) {
+                                val displayName = canonicalNameByCredit[artist.credit.trim()] ?: artist.credit
                                 val navigation = artistNavigation
                                 val canOpen = navigation != null && try {
                                     navigation.canOpen(artist)
@@ -1026,9 +1078,9 @@ internal fun MichiAtlasGenreScreen(
                                 val needsReview = artist.ambiguous ||
                                     (!limited && !canOpen && artist.occurrences.map { it.literalCredit }.distinct().size > 1)
                                 val label = when {
-                                    needsReview -> "• ${artist.credit} · Identidad por revisar"
-                                    limited -> "• ${artist.credit} · Proyección demasiado grande"
-                                    else -> "• ${artist.credit}"
+                                    needsReview -> "• $displayName · Identidad por revisar"
+                                    limited -> "• $displayName · Proyección demasiado grande"
+                                    else -> "• $displayName"
                                 }
                                 if (canOpen && navigation != null) {
                                     val rowGuard = rememberUI9RowGuard(
@@ -1226,6 +1278,9 @@ internal fun MichiAtlasGenreScreen(
                     }
                     if (generatedKnowledge.milestones.isEmpty()) Text("Sin hitos documentados adicionales.",
                         style = MichiTypography.metadata, color = TextSecondary)
+                } else if (editorial == null && generatedKnowledge == null) {
+                    Text("Cronología pendiente de revisión editorial.",
+                        style = MichiTypography.microLabel, color = TextSecondary)
                 } else if (editorial == null || editorial.milestones.isEmpty()) {
                     Text("Aún no hay una cronología revisada para este género.",
                         style = MichiTypography.metadata, color = TextSecondary)
@@ -1256,8 +1311,12 @@ internal fun MichiAtlasGenreScreen(
                     modifier = Modifier.semantics { heading() })
                 val scenes = editorial?.scenes ?: generatedKnowledge?.scenes.orEmpty()
                 if (scenes.isEmpty()) {
-                    Text("No se han documentado escenas geográficas para esta ficha.",
-                        style = MichiTypography.metadata, color = TextSecondary)
+                    Text(
+                        if (editorial == null && generatedKnowledge == null) "Escenas pendientes de revisión editorial."
+                        else "No se han documentado escenas geográficas para esta ficha.",
+                        style = if (editorial == null && generatedKnowledge == null) MichiTypography.microLabel else MichiTypography.metadata,
+                        color = TextSecondary,
+                    )
                 } else {
                     scenes.forEachIndexed { index, scene ->
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1462,7 +1521,7 @@ internal fun AtlasBannerAction(genre: LibraryGenre, compact: Boolean, gestureIde
             shape = RoundedCornerShape(18.dp),
             color = SurfaceObsidian.copy(alpha = 0.72f),
             border = BorderStroke(1.dp, PureWhite.copy(alpha = 0.28f)),
-            modifier = Modifier.height(34.dp),
+            modifier = Modifier.heightIn(min = 34.dp),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp),

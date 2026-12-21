@@ -154,6 +154,9 @@ interface ArtistIdentityDao {
         } else {
             if (existing?.revision != expectedGroupRevision) return false
         }
+        if (existing?.externalMbid != null && existing.externalMbid != group.externalMbid) {
+            return false
+        }
         // Full CAS check on every alias row inside the transaction (prevents TOCTOU races).
         val currentAliases = getAliasesByCreditKeys(group.libraryId, aliases.map { it.creditKey })
             .associateBy { it.creditKey }

@@ -166,8 +166,22 @@ class Wave2MediaSessionPlayGatePlayer(
             appPackageName = appPackageName,
         )
         // MediaSession's package name does not distinguish a timer from a user tap.
-        val origin = if (classified == PlayCommandOrigin.IN_APP_UI_BUTTON &&
-            !Wave2InAppManualPlayLease.consume(android.os.SystemClock.elapsedRealtime())) {
+        val origin = if (classified == PlayCommandOrigin.IN_APP_UI_BUTTON && !run {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val mgr = PlayerDependencies.usbDacManager
+                if (mgr != null) {
+                    Wave2InAppManualPlayLease.consume(
+                        now,
+                        ManualPlayLeaseContext(
+                            ownerRevision = PlayerDependencies.outputAuthority.value.revision,
+                            routeGeneration = mgr.manualStallRouteGeneration,
+                            attachGeneration = mgr.routeAttachGeneration,
+                        ),
+                    )
+                } else {
+                    Wave2InAppManualPlayLease.consume(now)
+                }
+            }) {
             PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK
         } else classified
         if (!isUsbRecoveryRequired()) {

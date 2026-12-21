@@ -158,6 +158,48 @@ interface LibraryMembershipDao {
     @Query("DELETE FROM library_tracks WHERE libraryId = :libraryId AND trackId = :trackId")
     suspend fun removeMembership(libraryId: String, trackId: String)
 
+    @Query("SELECT trackId FROM library_tracks WHERE libraryId = :libraryId AND origin = :origin")
+    suspend fun getTrackIdsForLibraryAndOrigin(libraryId: String, origin: String): List<String>
+
+    @Query("DELETE FROM library_tracks WHERE libraryId = :libraryId AND origin = :origin AND trackId IN (:trackIds)")
+    suspend fun removeMembershipsForOrigin(libraryId: String, origin: String, trackIds: List<String>)
+
+    @Transaction
+    suspend fun reconcileLocalTracksWithPruningAtomic(
+        libraryDao: LibraryDao,
+        identityDao: TrackIdentityDao,
+        locationDao: TrackLocationDao,
+        library: LibraryEntity,
+        identities: List<TrackIdentityEntity>,
+        locations: List<TrackLocationEntity>,
+        crossRefs: List<LibraryTrackCrossRef>,
+        origin: String,
+        pruneStale: Boolean,
+    ) {
+        libraryDao.insertLibraryIfAbsent(library)
+        identities.chunked(200).forEach { chunk ->
+            chunk.forEach { identityDao.insertIdentityIfAbsent(it) }
+        }
+        locations.chunked(200).forEach { chunk ->
+            chunk.forEach { locationDao.insertLocation(it) }
+        }
+        crossRefs.chunked(200).forEach { chunk ->
+            addMemberships(chunk)
+        }
+        if (pruneStale) {
+            require(origin.isNotBlank()) { "Cannot prune blank origin" }
+            require(crossRefs.all { it.libraryId == library.libraryId && it.origin == origin }) {
+                "Cross-ref ownership mismatch during scoped pruning"
+            }
+            val keepIds = crossRefs.mapTo(HashSet(crossRefs.size)) { it.trackId }
+            val existingForOrigin = getTrackIdsForLibraryAndOrigin(library.libraryId, origin)
+            val staleIds = existingForOrigin.filterNot { it in keepIds }
+            staleIds.chunked(400).forEach { batch ->
+                removeMembershipsForOrigin(library.libraryId, origin, batch)
+            }
+        }
+    }
+
 
     @Transaction
     suspend fun registerTrackWithLocationAtomic(

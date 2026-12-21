@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -120,5 +121,32 @@ class F01LocalLibraryReconciliationTest {
         val after = db.trackIdentityDao().getTrackIdentity("hashed_1")
         assertEquals("sha256:deadbeef", after?.contentHash)
         assertEquals("CONTENT_HASH_V2", after?.identityScheme)
+    }
+
+    @Test
+    fun `full snapshot pruning stays strictly scoped to libraryId and origin and fails closed on mismatch`() = runBlocking {
+        val localA = Track(id = "p_local_a", title = "A", artist = "Art", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/a")
+        val localB = Track(id = "p_local_b", title = "B", artist = "Art", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/b")
+        val safC = Track(id = "p_saf_c", title = "C", artist = "Art", source = TrackSource.LOCAL, sourceId = "saf_1", filepath = "content://saf/c")
+        val otherLib = Track(id = "p_other_d", title = "D", artist = "Art", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/d")
+
+        assertTrue(repo.reconcileLocalLibraryTracks(listOf(localA, localB), origin = "LOCAL").isSuccess)
+        assertTrue(repo.reconcileLocalLibraryTracks(listOf(safC), origin = "SAF").isSuccess)
+        assertTrue(repo.reconcileLocalLibraryTracks(listOf(otherLib), libraryId = "lib_other", origin = "LOCAL").isSuccess)
+
+        // Mismatched, non-scanner origin, or empty-filtered full snapshot MUST fail closed without pruning.
+        assertTrue(repo.reconcileLocalLibraryTracks(listOf(localA), origin = "LOCAL", isFullSnapshot = true, expectedOrigin = "SAF").isFailure)
+        assertTrue(repo.reconcileLocalLibraryTracks(listOf(localA), origin = "LOCAL", isFullSnapshot = true, expectedOrigin = null).isFailure)
+        assertTrue(repo.reconcileLocalLibraryTracks(listOf(localA), origin = "USER", isFullSnapshot = true, expectedOrigin = "USER").isFailure)
+        assertTrue(repo.reconcileLocalLibraryTracks(listOf(localA.copy(filepath = "")), origin = "LOCAL", isFullSnapshot = true, expectedOrigin = "LOCAL").isFailure)
+        assertFalse(MichiTestFixtureSession.matchesStagingFolder("Music/MPXHost/../MyRealMusic", "Music/MPXHost"))
+        assertEquals(setOf("p_local_a", "p_local_b"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "LOCAL").toSet())
+
+        // Valid full LOCAL snapshot prunes ONLY stale p_local_b membership; keeps SAF, other library, identity & location.
+        assertTrue(repo.reconcileLocalLibraryTracks(listOf(localA), origin = "LOCAL", isFullSnapshot = true, expectedOrigin = "LOCAL").isSuccess)
+        assertEquals(setOf("p_local_a"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "LOCAL").toSet())
+        assertEquals(setOf("p_saf_c"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "SAF").toSet())
+        assertEquals(setOf("p_other_d"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin("lib_other", "LOCAL").toSet())
+        assertTrue(db.trackIdentityDao().getTrackIdentity("p_local_b") != null)
     }
 }

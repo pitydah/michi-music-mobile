@@ -171,7 +171,11 @@ open class LocalMediaRepository(
                     tracks = resolved.data,
                     libraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
                     origin = if (activeSourceId.startsWith("saf_")) "SAF" else "LOCAL",
-                )
+                    // Keep pruning disabled here until raw unfiltered MediaStore snapshot is exposed separately.
+                    isFullSnapshot = false,
+                ).onFailure { error ->
+                    android.util.Log.w("LocalMediaRepository", "Local library reconciliation failed: ${error.javaClass.simpleName}")
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Exception) {
                 android.util.Log.w("LocalMediaRepository", "Local library reconciliation failed: ${error.javaClass.simpleName}")

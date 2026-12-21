@@ -811,7 +811,8 @@ class PlayerController(
             usbSeekResumeIntent = null
             usbResumeAfterSeekTarget = null
             usbResumeAfterPauseEntry = null
-            manualStallCancellationGeneration.incrementAndGet()
+            Wave2InAppManualPlayLease.invalidate()
+        manualStallCancellationGeneration.incrementAndGet()
             stopRevokedUsbLab()
         }
     }
@@ -2015,10 +2016,21 @@ class PlayerController(
             // AOR-AUD-01: Consuming Wave2InAppManualPlayLease proves a genuine in-app
             // human tap — if false, demote origin (matching Wave2MediaSessionPlayGatePlayer)
             // so double-taps or unleased internal callers fail closed with GESTURE_REQUIRED.
-            val effectiveOrigin = if (originMayConsumeSensitivePlayLease(origin) &&
-                !Wave2InAppManualPlayLease.consume(android.os.SystemClock.elapsedRealtime())
-            ) {
-                PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK
+            val effectiveOrigin = if (originMayConsumeSensitivePlayLease(origin)) {
+                val mgr = usbDacManager
+                val consumed = if (mgr != null) {
+                    Wave2InAppManualPlayLease.consume(
+                        android.os.SystemClock.elapsedRealtime(),
+                        ManualPlayLeaseContext(
+                            ownerRevision = owner.revision,
+                            routeGeneration = mgr.manualStallRouteGeneration,
+                            attachGeneration = mgr.routeAttachGeneration,
+                        ),
+                    )
+                } else {
+                    Wave2InAppManualPlayLease.consume(android.os.SystemClock.elapsedRealtime())
+                }
+                if (!consumed) PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK else origin
             } else {
                 origin
             }
@@ -2254,8 +2266,9 @@ class PlayerController(
         logRecovery("AOR_RECOVERY_BEGIN gen=${manager.routeAttachGeneration} recoveryRequired=${manager.isRecoveryRequired} t=${android.os.SystemClock.elapsedRealtime()}")
         try {
             if (manager.isRecoveryRequired) {
-                val hadStaged = manager.selectedRecoveryDestinationId != null
-                val recoveryResult = if (hadStaged) {
+                val recoveryResult = if (manager.selectedRecoveryDestinationId != null ||
+                    manager.isRecoveryDestinationRemoved
+                ) {
                     manager.recoverAfterManualPlayDetailed(requireStagedOrSpeaker = true)
                 } else {
                     if (manager.recoverToSpeakerAfterManualPlay()) {
@@ -2493,8 +2506,7 @@ class PlayerController(
         val manager = usbDacManager ?: return
         if (!owner.isLocal || owner.endpointId != "local_phone" || controllerReleased) return
         val exclusiveRevoked = manager.revokeTier2OnFocusLoss()
-        val speakerRecovery = manager.speakerRecoveryPendingDeviceId != null ||
-            manager.recoveredSpeakerDeviceId != null
+        val speakerRecovery = manager.isSpeakerRecoveryUnconfirmed
         val selectedUsb = manager.preferredDeviceFlow.value?.let { manager.isUsbAudioDevice(it) } == true
         val observed = (manager.routeStatus.value as? AudioRouteStatus.Confirmed)?.device
         val observedUsb = observed?.androidType in setOf(AudioDeviceInfo.TYPE_USB_DEVICE,
@@ -2689,6 +2701,7 @@ class PlayerController(
         usbResumeAfterPauseEntry = null
         usbLabEntry?.interrupt("Comando o cambio de ruta")
         tier2LabEntry?.revoke()
+        Wave2InAppManualPlayLease.invalidate()
         manualStallCancellationGeneration.incrementAndGet()
         manualStallRetryGate.onContextInvalidated()
         bufferingStallWatchdog.reset()

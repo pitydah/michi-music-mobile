@@ -283,4 +283,67 @@ class AeroWavyMotionInstrumentedTest {
         val dl1 = rule.onNodeWithTag("wavy_dynamic").captureToImage().asAndroidBitmap()
         assertTrue("Returning from Dialog after track change must keep wave animating", interiorRoiDiff(dl0, dl1) > 20)
     }
+
+    @Test
+    fun bufferingFreezesWaveAndResumingRestartsPhase() {
+        val ctx = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val animScale = runCatching {
+            android.provider.Settings.Global.getFloat(
+                ctx.contentResolver,
+                android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            )
+        }.getOrDefault(1f)
+        org.junit.Assume.assumeTrue(
+            "Requires system animator_duration_scale > 0 (CI disables animations)",
+            animScale > 0f,
+        )
+        val buffering = androidx.compose.runtime.mutableStateOf(true)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            MichiTheme {
+                CompositionLocalProvider(
+                    LocalVisualPreferences provides VisualPreferences(
+                        seekerStyle = AeroSeekerStyle.WAVY,
+                        reducedMotion = false,
+                        highContrast = false,
+                    ),
+                ) {
+                    Box(Modifier.width(340.dp).background(Color(0xFF151A22)).padding(12.dp)) {
+                        GradientProgressBar(
+                            currentValue = 45f,
+                            maxValue = 100f,
+                            onSeek = {},
+                            appearance = ProgressAppearance.MICHI_AURORA,
+                            aeroStyle = AeroSeekerStyle.WAVY,
+                            playing = true,
+                            buffering = buffering.value,
+                            testTag = "wavy_buffering",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+        rule.mainClock.advanceTimeBy(64L)
+        val b0 = rule.onNodeWithTag("wavy_buffering").captureToImage().asAndroidBitmap()
+        rule.mainClock.advanceTimeBy(500L)
+        val b1 = rule.onNodeWithTag("wavy_buffering").captureToImage().asAndroidBitmap()
+        assertEquals("Buffering Aero Wavy must remain static", 0, interiorRoiDiff(b0, b1))
+
+        buffering.value = false
+        rule.mainClock.advanceTimeBy(32L)
+        val r0 = rule.onNodeWithTag("wavy_buffering").captureToImage().asAndroidBitmap()
+        rule.mainClock.advanceTimeBy(250L)
+        val r1 = rule.onNodeWithTag("wavy_buffering").captureToImage().asAndroidBitmap()
+        assertTrue("Clearing buffering must resume wave phase", interiorRoiDiff(r0, r1) > 20)
+    }
+
+    @Test
+    fun phaseRemainsContinuousAcrossProgressUpdates() {
+        val p1 = aeroWavyPhase(400_000_000L)
+        val p2 = aeroWavyPhase(800_000_000L)
+        assertTrue("Phase must advance smoothly from elapsed nanos", p2 > p1)
+        assertEquals("Phase wraps cleanly at period boundary", 0f, aeroWavyPhase(AERO_WAVY_PERIOD_MS * 1_000_000L), 0.0001f)
+    }
 }

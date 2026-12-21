@@ -19,8 +19,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import org.michimusic.mobile.ui.theme.SurfaceObsidian
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -306,22 +309,37 @@ internal fun AeroAudioOutputHeroCard(
             }
 
             val recovery = state.recovery
-            if (recovery != null && onContinueRecovery != null) {
-                Button(
-                    onClick = onContinueRecovery,
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryPinkContainer),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("audio_output_recovery_continue"),
-                ) {
+            if (recovery != null) {
+                if (recovery.detail.isNotBlank()) {
                     Text(
-                        text = recovery.continueLabel,
-                        color = PureWhite,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        text = recovery.detail,
+                        color = if (recovery.isDestinationRemoved) AeroOutputColors.AmberPending else AeroOutputColors.TextSub,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
                     )
+                }
+                if (onContinueRecovery != null || !recovery.canContinue) {
+                    Button(
+                        onClick = { if (recovery.canContinue) onContinueRecovery?.invoke() },
+                        enabled = recovery.canContinue && onContinueRecovery != null,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PrimaryPinkContainer,
+                            disabledContainerColor = AeroOutputColors.HeroIconBgNeutral,
+                            disabledContentColor = AeroOutputColors.TextMuted,
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("audio_output_recovery_continue"),
+                    ) {
+                        Text(
+                            text = recovery.continueLabel,
+                            color = if (recovery.canContinue && onContinueRecovery != null) SurfaceObsidian else AeroOutputColors.TextMuted,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
 
@@ -466,6 +484,7 @@ internal fun AeroUsbMixerDetailView(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp)
             .testTag("usb_mixer_studio"),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -626,9 +645,13 @@ internal fun AeroUsbMixerDetailView(
 /** Discrete Aero recovery banner rendered inside NowPlayingScreen on USB DAC detach. */
 @Composable
 fun AeroUsbRecoveryNoticeCard(
-    targetDisplayName: String,
+    targetDisplayName: String?,
     onContinue: () -> Unit,
     modifier: Modifier = Modifier,
+    headline: String = "DAC USB desconectado",
+    detail: String = "Tu reproducción está en pausa.",
+    continueLabel: String? = targetDisplayName?.let { "Continuar en $it" },
+    canContinue: Boolean = targetDisplayName != null,
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -655,13 +678,13 @@ fun AeroUsbRecoveryNoticeCard(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "DAC USB desconectado",
+                        text = headline,
                         color = AeroOutputColors.TextPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
                     )
                     Text(
-                        text = "Tu reproducción está en pausa.",
+                        text = detail,
                         color = AeroOutputColors.TextSub,
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
@@ -670,7 +693,12 @@ fun AeroUsbRecoveryNoticeCard(
             }
             Button(
                 onClick = onContinue,
-                colors = ButtonDefaults.buttonColors(containerColor = PrimaryPinkContainer),
+                enabled = canContinue && continueLabel != null,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PrimaryPinkContainer,
+                    disabledContainerColor = AeroOutputColors.HeroIconBgNeutral,
+                    disabledContentColor = AeroOutputColors.TextMuted,
+                ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -678,8 +706,8 @@ fun AeroUsbRecoveryNoticeCard(
                     .testTag("audio_output_recovery_continue"),
             ) {
                 Text(
-                    text = "Continuar en $targetDisplayName",
-                    color = PureWhite,
+                    text = continueLabel ?: "Elige una salida disponible",
+                    color = if (canContinue && continueLabel != null) SurfaceObsidian else AeroOutputColors.TextMuted,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
                 )

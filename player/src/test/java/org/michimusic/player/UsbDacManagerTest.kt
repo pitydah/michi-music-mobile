@@ -207,7 +207,11 @@ class UsbDacManagerTest {
         assertEquals(202, manager.dacState.value.deviceId)
         // A different Android ID does not prove this is the original output.
         assertEquals(RouteFailure.DISCONNECTED, observer.lastFailedReason)
-        manager.clearDeviceSelection() // user confirms recovery
+        // clearDeviceSelection() must NOT silently clear the recovery latch!
+        manager.clearDeviceSelection()
+        assertTrue(manager.isRecoveryRequired)
+        // Explicit user confirmation recovers to the newly attached automatic USB output.
+        assertTrue(manager.confirmAutomaticRecoveryAfterDetach())
         assertEquals(202, observer.lastRequested?.androidDeviceId)
     }
 

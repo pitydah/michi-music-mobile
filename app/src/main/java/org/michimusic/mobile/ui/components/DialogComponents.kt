@@ -1313,6 +1313,7 @@ fun AudioRouteDialog(
             isRecoveryRequired = isRecoveryRequired,
             attachGeneration = recoveryState.attachGeneration,
             reducedMotion = visualPrefs.reducedMotion,
+            recoveryDestinationRemoved = recoveryState.recoveryDestinationRemoved,
         )
     }
 
@@ -1499,15 +1500,11 @@ fun AudioRouteDialog(
                         AeroAudioOutputHeroCard(
                             state = presentationState,
                             onOpenMixer = { showUsbMixerDetail = true },
-                            onContinueRecovery = if (isRecoveryRequired && sessionManager != null) {
+                            onContinueRecovery = if (isRecoveryRequired && sessionManager != null && presentationState.recovery?.canContinue == true) {
                                 {
                                     val capture = sessionManager.ui9CapturePlaybackPresentation()
                                     val target = org.michimusic.mobile.playback.ui9TransportTarget(capture.epoch, capture.presentation)
-                                    sessionManager.dispatchTransportIfCurrent(
-                                        target,
-                                        org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE,
-                                        displayedPlaying = capture.presentation.isPlaying,
-                                    )
+                                    sessionManager.resumeAfterUsbRecovery(target)
                                 }
                             } else null,
                         )

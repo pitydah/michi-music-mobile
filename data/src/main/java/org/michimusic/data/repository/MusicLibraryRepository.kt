@@ -53,6 +53,8 @@ interface MusicLibraryRepository {
         tracks: List<Track>,
         libraryId: String = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
         origin: String = "LOCAL",
+        isFullSnapshot: Boolean = false,
+        expectedOrigin: String? = null,
     ): Result<Int> = Result.success(0)
 }
 
@@ -217,32 +219,45 @@ class DefaultMusicLibraryRepository(
         tracks: List<Track>,
         libraryId: String,
         origin: String,
+        isFullSnapshot: Boolean,
+        expectedOrigin: String?,
     ): Result<Int> = try {
-        val eligible = tracks.filter { it.id.isNotBlank() && it.filepath.isNotBlank() && it.source == TrackSource.LOCAL }
-        if (eligible.isEmpty()) {
-            Result.success(0)
+        val eligible = tracks
+            .filter { it.id.isNotBlank() && it.filepath.isNotBlank() && it.source == TrackSource.LOCAL }
+            .distinctBy { it.id }
+        if (libraryId.isBlank()) {
+            Result.failure(IllegalArgumentException("libraryId must not be blank"))
+        } else if (isFullSnapshot && (origin !in setOf("LOCAL", "SAF") || expectedOrigin != origin)) {
+            Result.failure(
+                IllegalArgumentException("Full snapshot pruning requires matching scanner origin (LOCAL or SAF)"),
+            )
+        } else if (isFullSnapshot && tracks.isNotEmpty() && eligible.isEmpty()) {
+            Result.failure(
+                IllegalArgumentException("Refusing to prune all memberships when non-empty input produced zero eligible local tracks"),
+            )
         } else {
-            val library = if (libraryId == MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID) {
-                LibraryEntity(
-                    libraryId = libraryId,
-                    name = "Este teléfono",
-                    type = "DEVICE_LOCAL",
-                    ownerId = null,
-                    isWritable = false,
-                )
+            if (eligible.isEmpty() && !isFullSnapshot) {
+                Result.success(0)
             } else {
-                LibraryEntity(
-                    libraryId = libraryId,
-                    name = libraryId,
-                    type = if (libraryId.startsWith("lib_synced_")) "SYNCED" else "USER_CUSTOM",
-                    ownerId = null,
-                    isWritable = false,
-                )
-            }
-            val now = System.currentTimeMillis()
-            var registered = 0
-            eligible.distinctBy { it.id }.chunked(200).forEach { chunk ->
-                val identities = chunk.map { t ->
+                val library = if (libraryId == MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID) {
+                    LibraryEntity(
+                        libraryId = libraryId,
+                        name = "Este teléfono",
+                        type = "DEVICE_LOCAL",
+                        ownerId = null,
+                        isWritable = false,
+                    )
+                } else {
+                    LibraryEntity(
+                        libraryId = libraryId,
+                        name = libraryId,
+                        type = if (libraryId.startsWith("lib_synced_")) "SYNCED" else "USER_CUSTOM",
+                        ownerId = null,
+                        isWritable = false,
+                    )
+                }
+                val now = System.currentTimeMillis()
+                val identities = eligible.map { t ->
                     TrackIdentityEntity(
                         trackId = t.id,
                         title = t.title,
@@ -254,7 +269,7 @@ class DefaultMusicLibraryRepository(
                         identityScheme = "CANONICAL_V1",
                     )
                 }
-                val locations = chunk.map { t ->
+                val locations = eligible.map { t ->
                     val isSaf = t.filepath.startsWith("content://") && t.sourceId.startsWith("saf_")
                     val locKind = if (isSaf || origin == "SAF") "SAF" else "MEDIASTORE"
                     TrackLocationEntity(
@@ -267,7 +282,7 @@ class DefaultMusicLibraryRepository(
                         availability = "AVAILABLE",
                     )
                 }
-                val crossRefs = chunk.map { t ->
+                val crossRefs = eligible.map { t ->
                     LibraryTrackCrossRef(
                         libraryId = libraryId,
                         trackId = t.id,
@@ -275,18 +290,35 @@ class DefaultMusicLibraryRepository(
                         origin = origin,
                     )
                 }
-                membershipDao.registerLocalTracksBatchAtomic(
-                    libraryDao = libraryDao,
-                    identityDao = identityDao,
-                    locationDao = locationDao,
-                    library = library,
-                    identities = identities,
-                    locations = locations,
-                    crossRefs = crossRefs,
-                )
-                registered += chunk.size
+                if (isFullSnapshot) {
+                    membershipDao.reconcileLocalTracksWithPruningAtomic(
+                        libraryDao = libraryDao,
+                        identityDao = identityDao,
+                        locationDao = locationDao,
+                        library = library,
+                        identities = identities,
+                        locations = locations,
+                        crossRefs = crossRefs,
+                        origin = origin,
+                        pruneStale = true,
+                    )
+                } else {
+                    identities.indices.chunked(200).forEach { idxs ->
+                        val lo = idxs.first()
+                        val hi = idxs.last() + 1
+                        membershipDao.registerLocalTracksBatchAtomic(
+                            libraryDao = libraryDao,
+                            identityDao = identityDao,
+                            locationDao = locationDao,
+                            library = library,
+                            identities = identities.subList(lo, hi),
+                            locations = locations.subList(lo, hi),
+                            crossRefs = crossRefs.subList(lo, hi),
+                        )
+                    }
+                }
+                Result.success(eligible.size)
             }
-            Result.success(registered)
         }
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled

@@ -35,6 +35,34 @@ data class ArtistIdentityBindingSnapshot(
     val previousGroupSnapshot: ArtistIdentityGroupSnapshot? = null,
 )
 
+enum class ArtistExternalMbidProvenance {
+    MUSICBRAINZ_ARTIST_PROFILE,
+    MUSICBRAINZ_TRACK_CORROBORATED,
+    EMBEDDED_TAG_VERIFIED,
+}
+
+/** Verifiable receipt binding one canonical external MBID to its library and provenance. */
+data class ArtistExternalMbidReceipt(
+    val receiptId: String,
+    val libraryId: String,
+    val mbid: String,
+    val provenance: ArtistExternalMbidProvenance,
+    val issuedAtMs: Long,
+)
+
+/**
+ * Replaces bare UUID validation: external MBID assignment requires canonical syntax,
+ * library match, closed verified provenance, non-empty matching receipt, and evidence
+ * level strictly in {ARTIST_PROFILE_RESOLVED, TRACK_CORROBORATED}.
+ */
+data class ArtistExternalMbidAccreditation(
+    val libraryId: String,
+    val mbid: String,
+    val provenance: ArtistExternalMbidProvenance,
+    val receipt: ArtistExternalMbidReceipt,
+    val evidenceLevel: ArtistIdentityEvidenceLevel,
+)
+
 data class ArtistMergeCreditInput(
     val literalCredit: String,
     val occurrenceCount: Int,
@@ -53,6 +81,12 @@ data class ArtistMergePreview(
     val credits: List<ArtistMergeCreditInput>,
     val totalOccurrences: Int,
     val explanationEs: String,
+    /** Preview-bound CAS expectations captured at buildPreview() time; commitMerge() enforces them verbatim. */
+    val expectedGroupRevision: Long? = null,
+    val expectedAliasRevisions: Map<String, Long?> = emptyMap(),
+    val catalogueEpoch: Long = 0L,
+    val accreditation: ArtistExternalMbidAccreditation? = null,
+    val beforeAliasSnapshots: Map<String, ArtistIdentityBindingSnapshot> = emptyMap(),
 )
 
 sealed interface ArtistMergeCommitResult {
@@ -78,7 +112,7 @@ sealed interface ArtistUndoResult {
  * - TrackIdentity, audio files, tags, albums, playlists, ratings, queue & playback.
  * - Homonym separation (never auto-merges by normalized name).
  * - Local-only offline merges (never fabricates an external MBID).
- * - Delta Undo with CAS revision checks (never clobbers newer tracks or independent edits).
+ * - Preview-bound CAS expectations and Delta Undo without clobbering newer edits.
  */
 class ArtistIdentityMergeCoordinator(
     private val dao: ArtistIdentityDao,
@@ -86,80 +120,70 @@ class ArtistIdentityMergeCoordinator(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val mbidUuidRegex = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+    fun validateAccreditation(
+        libraryId: String,
+        accreditation: ArtistExternalMbidAccreditation,
+    ): String? {
+        if (libraryId.isBlank() || accreditation.libraryId != libraryId) return null
+        val canonical = canonicalArtistMbid(accreditation.mbid) ?: return null
+        val receipt = accreditation.receipt
+        if (receipt.receiptId.isBlank() ||
+            receipt.libraryId != libraryId ||
+            canonicalArtistMbid(receipt.mbid) != canonical ||
+            receipt.provenance != accreditation.provenance ||
+            receipt.issuedAtMs <= 0L ||
+            receipt.issuedAtMs > clock() + 60_000L
+        ) return null
+        val allowedLevels = when (accreditation.provenance) {
+            ArtistExternalMbidProvenance.MUSICBRAINZ_ARTIST_PROFILE ->
+                setOf(ArtistIdentityEvidenceLevel.ARTIST_PROFILE_RESOLVED)
+            ArtistExternalMbidProvenance.MUSICBRAINZ_TRACK_CORROBORATED,
+            ArtistExternalMbidProvenance.EMBEDDED_TAG_VERIFIED,
+            -> setOf(
+                ArtistIdentityEvidenceLevel.TRACK_CORROBORATED,
+                ArtistIdentityEvidenceLevel.ARTIST_PROFILE_RESOLVED,
+            )
+        }
+        if (accreditation.evidenceLevel !in allowedLevels) return null
+        return canonical
+    }
 
-    fun buildPreview(
+    suspend fun buildPreview(
         libraryId: String,
         preferredName: String,
         credits: List<ArtistMergeCreditInput>,
-        externalMbid: String? = null,
+        accreditation: ArtistExternalMbidAccreditation? = null,
         existingTargetIdentityId: String? = null,
+        catalogueEpoch: Long = 0L,
     ): ArtistMergePreview? {
         val cleanName = preferredName.trim()
         val distinctCredits = credits.filter { it.literalCredit.isNotBlank() && it.occurrenceCount >= 0 }
             .distinctBy { it.creditKey }
-        if (libraryId.isBlank() || cleanName.isBlank() || distinctCredits.isEmpty()) return null
-        val cleanMbid = externalMbid?.trim()?.takeIf { it.isNotEmpty() }
-        if (cleanMbid != null && !mbidUuidRegex.matches(cleanMbid)) return null
-        val localOnly = cleanMbid == null
+        if (libraryId.isBlank() || cleanName.isBlank() || distinctCredits.isEmpty() || catalogueEpoch < 0L) return null
+        val verifiedMbid = if (accreditation != null) {
+            validateAccreditation(libraryId, accreditation) ?: return null
+        } else null
+        val localOnly = verifiedMbid == null
         val targetId = existingTargetIdentityId?.takeIf { it.isNotBlank() }
             ?: "aid_${UUID.randomUUID()}"
-        val total = distinctCredits.sumOf { it.occurrenceCount }
-        val explanation = if (localOnly) {
-            "Unificación solo local de ${distinctCredits.size} crédito(s) ($total pistas conservadas). Sin MBID externo."
-        } else {
-            "Unificación verificada de ${distinctCredits.size} crédito(s) ($total pistas conservadas) hacia identidad externa."
-        }
-        return ArtistMergePreview(
-            libraryId = libraryId,
-            targetIdentityId = targetId,
-            preferredName = cleanName,
-            externalMbid = cleanMbid,
-            isLocalOnly = localOnly,
-            credits = distinctCredits,
-            totalOccurrences = total,
-            explanationEs = explanation,
-        )
-    }
 
-    suspend fun commitMerge(
-        preview: ArtistMergePreview,
-        catalogueEpoch: Long,
-        userLocked: Boolean = true,
-    ): ArtistMergeCommitResult {
-        if (preview.credits.isEmpty() || preview.libraryId.isBlank()) {
-            return ArtistMergeCommitResult.Rejected("Vista previa inválida o sin créditos.")
+        val existingGroup = dao.getGroup(libraryId, targetId)
+        if (existingGroup?.externalMbid != null && existingGroup.externalMbid != verifiedMbid) {
+            return null
         }
-        val existingGroup = dao.getGroup(preview.libraryId, preview.targetIdentityId)
         val existingAliases = dao.getAliasesByCreditKeys(
-            preview.libraryId,
-            preview.credits.map { it.creditKey },
+            libraryId,
+            distinctCredits.map { it.creditKey },
         ).associateBy { it.creditKey }
-
-        val now = clock()
-        val group = ArtistIdentityGroupRecord(
-            libraryId = preview.libraryId,
-            identityId = preview.targetIdentityId,
-            preferredName = preview.preferredName,
-            externalMbid = preview.externalMbid,
-            origin = if (preview.isLocalOnly) "LOCAL_USER_MERGED" else "EXTERNAL_VERIFIED",
-            provenance = if (preview.isLocalOnly) "user_manual_local" else "user_confirmed_mbid",
-            evidenceLevel = if (preview.isLocalOnly) "LOCAL_ONLY" else "ARTIST_PROFILE_RESOLVED",
-            userLocked = userLocked,
-            revision = existingGroup?.revision ?: 1L,
-            updatedAtMs = now,
-        )
-
-        val beforeSnapshots = mutableListOf<ArtistIdentityBindingSnapshot>()
-        val afterSnapshots = mutableListOf<ArtistIdentityBindingSnapshot>()
-        val newAliases = mutableListOf<ArtistIdentityAliasRecord>()
         val priorGroupCache = mutableMapOf<String, ArtistIdentityGroupSnapshot?>()
-
-        for (credit in preview.credits) {
+        val beforeByKey = mutableMapOf<String, ArtistIdentityBindingSnapshot>()
+        val expectedAliasRevs = LinkedHashMap<String, Long?>(distinctCredits.size)
+        for (credit in distinctCredits) {
             val prev = existingAliases[credit.creditKey]
+            expectedAliasRevs[credit.creditKey] = prev?.revision
             val prevGroupSnap = prev?.identityId?.let { prevId ->
                 priorGroupCache.getOrPut(prevId) {
-                    dao.getGroup(preview.libraryId, prevId)?.let { g ->
+                    dao.getGroup(libraryId, prevId)?.let { g ->
                         ArtistIdentityGroupSnapshot(
                             identityId = g.identityId,
                             preferredName = g.preferredName,
@@ -175,7 +199,7 @@ class ArtistIdentityMergeCoordinator(
                 }
             }
             val nextRev = (prev?.revision ?: 0L) + 1L
-            beforeSnapshots += ArtistIdentityBindingSnapshot(
+            beforeByKey[credit.creditKey] = ArtistIdentityBindingSnapshot(
                 creditKey = credit.creditKey,
                 literalCredit = prev?.literalCredit ?: credit.literalCredit,
                 previousIdentityId = prev?.identityId,
@@ -184,6 +208,104 @@ class ArtistIdentityMergeCoordinator(
                 newRevision = nextRev,
                 previousGroupSnapshot = prevGroupSnap,
             )
+        }
+        val total = distinctCredits.sumOf { it.occurrenceCount }
+        val explanation = if (localOnly) {
+            "Unificación solo local de ${distinctCredits.size} crédito(s) ($total pistas conservadas). Sin MBID externo."
+        } else {
+            "Unificación acreditada de ${distinctCredits.size} crédito(s) ($total pistas conservadas) hacia identidad externa."
+        }
+        return ArtistMergePreview(
+            libraryId = libraryId,
+            targetIdentityId = targetId,
+            preferredName = cleanName,
+            externalMbid = verifiedMbid,
+            isLocalOnly = localOnly,
+            credits = distinctCredits,
+            totalOccurrences = total,
+            explanationEs = explanation,
+            expectedGroupRevision = existingGroup?.revision,
+            expectedAliasRevisions = expectedAliasRevs,
+            catalogueEpoch = catalogueEpoch,
+            accreditation = accreditation,
+            beforeAliasSnapshots = beforeByKey,
+        )
+    }
+
+    suspend fun commitMerge(
+        preview: ArtistMergePreview,
+        catalogueEpoch: Long,
+        userLocked: Boolean = true,
+    ): ArtistMergeCommitResult {
+        if (preview.credits.isEmpty() || preview.libraryId.isBlank() ||
+            preview.preferredName.isBlank() || preview.targetIdentityId.isBlank() ||
+            preview.credits.any { it.literalCredit.isBlank() || it.occurrenceCount < 0 }
+        ) {
+            return ArtistMergeCommitResult.Rejected("Vista previa inválida o sin créditos.")
+        }
+        if (catalogueEpoch < 0L || preview.catalogueEpoch != catalogueEpoch) {
+            return ArtistMergeCommitResult.Rejected("La época del catálogo cambió; vuelve a generar la vista previa.")
+        }
+        val expectedKeys = preview.credits.map { it.creditKey }.toSet()
+        if (expectedKeys.size != preview.credits.size ||
+            preview.expectedAliasRevisions.keys != expectedKeys ||
+            preview.beforeAliasSnapshots.keys != expectedKeys
+        ) {
+            return ArtistMergeCommitResult.Rejected("Vista previa incompleta o manipulada; vuelve a generarla.")
+        }
+        val verifiedMbid: String?
+        val groupOrigin: String
+        val groupProvenance: String
+        val groupEvidence: String
+        if (preview.externalMbid != null || preview.accreditation != null) {
+            val acc = preview.accreditation
+                ?: return ArtistMergeCommitResult.Rejected("Un MBID externo exige acreditación verificable.")
+            val canonical = validateAccreditation(preview.libraryId, acc)
+                ?: return ArtistMergeCommitResult.Rejected("Acreditación MBID inválida, incompleta o de otra biblioteca.")
+            if (preview.externalMbid != canonical || preview.isLocalOnly) {
+                return ArtistMergeCommitResult.Rejected("La vista previa no coincide con la acreditación MBID.")
+            }
+            verifiedMbid = canonical
+            groupOrigin = "EXTERNAL_VERIFIED"
+            groupProvenance = acc.provenance.name
+            groupEvidence = acc.evidenceLevel.name
+        } else {
+            if (!preview.isLocalOnly) {
+                return ArtistMergeCommitResult.Rejected("Vista previa inconsistente sin acreditación externa.")
+            }
+            verifiedMbid = null
+            groupOrigin = "LOCAL_USER_MERGED"
+            groupProvenance = "user_manual_local"
+            groupEvidence = "LOCAL_ONLY"
+        }
+
+        val now = clock()
+        val group = ArtistIdentityGroupRecord(
+            libraryId = preview.libraryId,
+            identityId = preview.targetIdentityId,
+            preferredName = preview.preferredName,
+            externalMbid = verifiedMbid,
+            origin = groupOrigin,
+            provenance = groupProvenance,
+            evidenceLevel = groupEvidence,
+            userLocked = userLocked,
+            revision = preview.expectedGroupRevision ?: 1L,
+            updatedAtMs = now,
+        )
+
+        val beforeSnapshots = mutableListOf<ArtistIdentityBindingSnapshot>()
+        val afterSnapshots = mutableListOf<ArtistIdentityBindingSnapshot>()
+        val newAliases = mutableListOf<ArtistIdentityAliasRecord>()
+
+        for (credit in preview.credits) {
+            val beforeSnap = preview.beforeAliasSnapshots[credit.creditKey]
+                ?: return ArtistMergeCommitResult.Rejected("Falta snapshot previo para ${credit.creditKey}.")
+            val expectedAliasRev = preview.expectedAliasRevisions[credit.creditKey]
+            val nextRev = (expectedAliasRev ?: 0L) + 1L
+            if (beforeSnap.newRevision != nextRev || beforeSnap.previousRevision != expectedAliasRev) {
+                return ArtistMergeCommitResult.Rejected("Revisión esperada inconsistente para ${credit.creditKey}.")
+            }
+            beforeSnapshots += beforeSnap
             afterSnapshots += ArtistIdentityBindingSnapshot(
                 creditKey = credit.creditKey,
                 literalCredit = credit.literalCredit,
@@ -209,18 +331,18 @@ class ArtistIdentityMergeCoordinator(
             targetIdentityId = preview.targetIdentityId,
             beforeBindingsJson = json.encodeToString(beforeSnapshots),
             afterBindingsJson = json.encodeToString(afterSnapshots),
-            // Manual photo/bio slot bindings are outside merge scope until manual-slot journal wiring is enabled.
+            // Current merge path never mutates artist_artwork_selection / artist_artwork_link rows.
             affectedManualSlotsJson = "[]",
-            catalogueEpoch = catalogueEpoch,
+            catalogueEpoch = preview.catalogueEpoch,
             status = "APPLIED",
             createdAtMs = now,
         )
 
-        val expectedAliasRevs = preview.credits.associate { it.creditKey to existingAliases[it.creditKey]?.revision }
+        // Enforce preview-captured CAS expectations directly — never re-read live revisions here.
         val ok = dao.commitMergeAtomic(
             group = group,
-            expectedGroupRevision = existingGroup?.revision,
-            expectedAliasRevisions = expectedAliasRevs,
+            expectedGroupRevision = preview.expectedGroupRevision,
+            expectedAliasRevisions = preview.expectedAliasRevisions,
             aliases = newAliases,
             journal = journal,
         )

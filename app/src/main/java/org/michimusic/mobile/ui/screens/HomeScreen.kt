@@ -245,9 +245,12 @@ fun HomeScreen(
             .toList()
     }
     // No recommendation engine is wired to this screen yet. Present honest library picks,
-    // never replay the active or recently-played tracks as fake suggestions.
-    val libraryPicks = remember(eligibleQueue, eligibleRecent, currentIdentityKey) {
+    // never replay the active, recently-played, or fallback-visible tracks as fake suggestions.
+    val libraryPicks = remember(eligibleQueue, eligibleRecent, visibleLibraryFallback, currentIdentityKey) {
         val excludedKeys = eligibleRecent.mapTo(mutableSetOf(), ::homeTrackIdentityKey)
+        if (visibleRecent.isEmpty()) {
+            visibleLibraryFallback.mapTo(excludedKeys, ::homeTrackIdentityKey)
+        }
         currentIdentityKey?.let(excludedKeys::add)
         val eligiblePool = eligibleQueue.filterNot { homeTrackIdentityKey(it) in excludedKeys }
         val poolByKey = eligiblePool.associateBy(::homeTrackIdentityKey)
@@ -1464,16 +1467,18 @@ private fun QuickPicksSection(
         Spacer(modifier = Modifier.height(12.dp))
 
         tracks.forEach { track ->
-            val isCurrent = currentTrack != null &&
-                homeTrackIdentityKey(currentTrack) == homeTrackIdentityKey(track)
-            QuickPickTrackRow(
-                track = track,
-                isCurrent = isCurrent,
-                isPlaying = isPlaying && isCurrent,
-                onClick = { onTrackClick(track) },
-                onDismiss = onDismissTrack?.let { handler -> { handler(track) } },
-            )
-            Spacer(modifier = Modifier.height(8.dp))
+            androidx.compose.runtime.key(homeTrackIdentityKey(track)) {
+                val isCurrent = currentTrack != null &&
+                    homeTrackIdentityKey(currentTrack) == homeTrackIdentityKey(track)
+                QuickPickTrackRow(
+                    track = track,
+                    isCurrent = isCurrent,
+                    isPlaying = isPlaying && isCurrent,
+                    onClick = { onTrackClick(track) },
+                    onDismiss = onDismissTrack?.let { handler -> { handler(track) } },
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+            }
         }
     }
 }

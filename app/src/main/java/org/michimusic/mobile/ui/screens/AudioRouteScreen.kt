@@ -286,7 +286,7 @@ fun AudioRouteScreen(
                         org.michimusic.mobile.ui.theme.PrimaryPinkContainer else TextSecondary,
                     modifier = Modifier.testTag("audio_route_preferred_usb_status"))
             }
-            if (selectedUsbId != null && usbDacManager != null) {
+            if (selectedUsbId != null && usbDacManager != null && !recoveryState.isRecoveryRequired) {
                 TextButton(
                     onClick = { usbDacManager.clearDeviceSelection() },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("audio_route_automatic"),

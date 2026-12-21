@@ -177,6 +177,10 @@ class UsbDacManager(
     private var tier2QualificationCleanupHandle: org.michimusic.player.wave2.Wave2NativeOutputReleaseFence.CleanupHandle? = null
     @Volatile private var tier2OwnerRuntime: org.michimusic.player.wave2.Wave2Tier2OwnerRuntime? = null
 
+    private data class ConnectedDeviceIdentity(val type: Int, val name: String, val address: String)
+    private val deviceGenerationLock = Any()
+    private val activeDeviceAttachGenerations = mutableMapOf<Int, Pair<ConnectedDeviceIdentity, Long>>()
+
     /** Stable across AudioTrack restarts; changes only on physical output or user selection. */
     private val manualStallRouteEpoch = java.util.concurrent.atomic.AtomicLong(0L)
     private val lastManualStallPhysicalOutputs = java.util.concurrent.atomic.AtomicReference<Set<Triple<Int, Int, String>>>(emptySet())
@@ -238,11 +242,21 @@ class UsbDacManager(
         val address: String,
         val name: String,
         val attachGeneration: Long,
+        val ownerRevision: Long = 0L,
     )
+
+    sealed interface UsbStagedRecoveryState {
+        data object None : UsbStagedRecoveryState
+        data class Selected(val target: UsbStagedRecoveryTarget) : UsbStagedRecoveryState
+        data class Removed(val lostTarget: UsbStagedRecoveryTarget) : UsbStagedRecoveryState
+    }
 
     data class UsbRecoveryUiState(
         val isRecoveryRequired: Boolean = false,
         val stagedTarget: UsbStagedRecoveryTarget? = null,
+        val stagedState: UsbStagedRecoveryState = UsbStagedRecoveryState.None,
+        val recoveryDestinationRemoved: Boolean = false,
+        val hasEligibleFallbackSpeaker: Boolean = false,
         val attachGeneration: Long = 0L,
     )
 
@@ -259,10 +273,16 @@ class UsbDacManager(
     private val _recoveryRequiredFlow = MutableStateFlow(false)
     val recoveryRequiredFlow: StateFlow<Boolean> = _recoveryRequiredFlow.asStateFlow()
 
+    @Volatile private var hasEligibleFallbackSpeakerCached: Boolean = false
+
     private fun publishRecoveryState() {
+        val staged = pendingRecoveryState
         val state = UsbRecoveryUiState(
             isRecoveryRequired = recoveryRequired,
-            stagedTarget = pendingRecoveryTarget,
+            stagedTarget = (staged as? UsbStagedRecoveryState.Selected)?.target,
+            stagedState = staged,
+            recoveryDestinationRemoved = staged is UsbStagedRecoveryState.Removed,
+            hasEligibleFallbackSpeaker = hasEligibleFallbackSpeakerCached,
             attachGeneration = attachGenerationCounter.get(),
         )
         _recoveryStateFlow.value = state
@@ -271,9 +291,16 @@ class UsbDacManager(
 
     /** True after a watched USB device disappears; never cleared by an automatic scan. */
     val isRecoveryRequired: Boolean get() = recoveryRequired
-    /** Optional user-chosen eligible route while paused after USB detach (never implies autoplay). */
-    @Volatile private var pendingRecoveryTarget: UsbStagedRecoveryTarget? = null
-    val selectedRecoveryDestinationId: Int? get() = pendingRecoveryTarget?.id
+    /** True while a post-detach recovery route has not yet been confirmed by AudioTrack. */
+    val isSpeakerRecoveryUnconfirmed: Boolean
+        get() = pendingSpeakerRecoveryId != null ||
+            (recoveredSpeakerDeviceId != null && routeStatus.value !is AudioRouteStatus.Confirmed)
+    /** Typed staged recovery state preserving Removed tombstones across intermediate scans. */
+    @Volatile private var pendingRecoveryState: UsbStagedRecoveryState = UsbStagedRecoveryState.None
+    val selectedRecoveryDestinationId: Int?
+        get() = (pendingRecoveryState as? UsbStagedRecoveryState.Selected)?.target?.id
+    val isRecoveryDestinationRemoved: Boolean
+        get() = pendingRecoveryState is UsbStagedRecoveryState.Removed
     /** A one-shot native output preference must be applied before unpausing. */
     @Volatile private var pendingSpeakerRecoveryId: Int? = null
     val speakerRecoveryPendingDeviceId: Int? get() = pendingSpeakerRecoveryId
@@ -751,24 +778,52 @@ class UsbDacManager(
 
         val connectedIds = descriptors.map { it.androidDeviceId }.toSet()
         val connectedIdentities = descriptors.map { Triple(it.androidDeviceId, it.androidType, it.name) }.toSet()
-        var recoveryStateDirty = false
-        if (lastManualStallPhysicalOutputs.getAndSet(connectedIdentities) != connectedIdentities) {
+        val speakerAvailable = UsbHotplugResumePolicy.safePhoneSpeaker(descriptors) != null
+        var recoveryStateDirty = hasEligibleFallbackSpeakerCached != speakerAvailable
+        hasEligibleFallbackSpeakerCached = speakerAvailable
+        val topologyChanged = lastManualStallPhysicalOutputs.getAndSet(connectedIdentities) != connectedIdentities
+        if (topologyChanged) {
             manualStallRouteEpoch.incrementAndGet()
             attachGenerationCounter.incrementAndGet()
+            Wave2InAppManualPlayLease.invalidate()
             recoveryStateDirty = true
         }
-        // Invalidate an explicitly staged recovery destination if its identity tuple disappeared or was recycled.
-        pendingRecoveryTarget?.let { staged ->
-            val stillSame = descriptors.any {
-                it.androidDeviceId == staged.id &&
-                    it.androidType == staged.type &&
-                    it.name == staged.name
-            } && (staged.address.isEmpty() || nativeDevices.isEmpty() || nativeDevices.any {
-                it.id == staged.id && it.type == staged.type && it.address.orEmpty() == staged.address
-            })
-            if (!stillSame) {
-                pendingRecoveryTarget = null
-                recoveryStateDirty = true
+        val currentNativeById = nativeDevices.associateBy { it.id }
+        synchronized(deviceGenerationLock) {
+            activeDeviceAttachGenerations.keys.retainAll(connectedIds)
+            for (desc in descriptors) {
+                val existing = activeDeviceAttachGenerations[desc.androidDeviceId]
+                val nativeAddr = if (nativeDevices.isEmpty() && existing != null &&
+                    existing.first.type == desc.androidType && existing.first.name == desc.name
+                ) {
+                    existing.first.address
+                } else {
+                    currentNativeById[desc.androidDeviceId]
+                        ?.takeIf { it.type == desc.androidType }
+                        ?.address.orEmpty()
+                }
+                val identity = ConnectedDeviceIdentity(desc.androidType, desc.name, nativeAddr)
+                if (existing == null || existing.first != identity) {
+                    val gen = attachGenerationCounter.incrementAndGet()
+                    activeDeviceAttachGenerations[desc.androidDeviceId] = identity to gen
+                }
+            }
+            // Preserve a Removed tombstone whenever an explicitly staged destination disappears,
+            // reconnects with a new attachGeneration, or is recycled by another device.
+            // Never silently clear it to None (which would allow implicit phone-speaker fallback).
+            (pendingRecoveryState as? UsbStagedRecoveryState.Selected)?.target?.let { staged ->
+                val currentGen = activeDeviceAttachGenerations[staged.id]?.second
+                val stillSame = currentGen == staged.attachGeneration && descriptors.any {
+                    it.androidDeviceId == staged.id &&
+                        it.androidType == staged.type &&
+                        it.name == staged.name
+                } && (staged.address.isEmpty() || nativeDevices.isEmpty() || nativeDevices.any {
+                    it.id == staged.id && it.type == staged.type && it.address.orEmpty() == staged.address
+                })
+                if (!stillSame) {
+                    pendingRecoveryState = UsbStagedRecoveryState.Removed(staged)
+                    recoveryStateDirty = true
+                }
             }
         }
         // A physically removed DAC invalidates its HAL preference and rejected-rate lease.
@@ -781,7 +836,7 @@ class UsbDacManager(
         if (lostId != null && !recoveryRequired) {
             // Pause BEFORE Android silently changes to a speaker or a different DAC.
             recoveryRequired = true
-            pendingRecoveryTarget = null
+            pendingRecoveryState = UsbStagedRecoveryState.None
             pendingSpeakerRecoveryId = null
             authorizedSpeakerId = null
             authorizedRecoveryType = null
@@ -790,6 +845,7 @@ class UsbDacManager(
             _selectedDeviceId.value = null
             _preferredDeviceFlow.value = null
             attachGenerationCounter.incrementAndGet()
+            Wave2InAppManualPlayLease.invalidate()
             publishRecoveryState()
             recoveryStateDirty = false
             routeObserver.onRoutingFailed(lostId, RouteFailure.DISCONNECTED)
@@ -878,19 +934,33 @@ class UsbDacManager(
     }
 
     fun selectDevice(deviceId: Int) {
+        val owner = PlayerDependencies.outputAuthority.value
+        if (!owner.isLocal || owner.endpointId != "local_phone") {
+            routeObserver.onRoutingFailed(deviceId, RouteFailure.ROUTING_REJECTED)
+            return
+        }
         // Reject stale or synthetic IDs: merely requesting a route cannot create a device.
         if (source.getOutputDevices().none { it.androidDeviceId == deviceId }) {
             routeObserver.onRoutingFailed(deviceId, RouteFailure.DEVICE_NOT_FOUND)
             return
         }
-        recoveryRequired = false
-        pendingRecoveryTarget = null
-        pendingSpeakerRecoveryId = null
-        authorizedSpeakerId = null
-        authorizedRecoveryType = null
-        issuedRouteRequest = false // explicit reselect is a genuine retry
-        _selectedDeviceId.value = deviceId
-        manualStallRouteEpoch.incrementAndGet()
+        val ok = synchronized(deviceGenerationLock) {
+            if (PlayerDependencies.outputAuthority.value != owner) return@synchronized false
+            Wave2InAppManualPlayLease.invalidate()
+            recoveryRequired = false
+            pendingRecoveryState = UsbStagedRecoveryState.None
+            pendingSpeakerRecoveryId = null
+            authorizedSpeakerId = null
+            authorizedRecoveryType = null
+            issuedRouteRequest = false // explicit reselect is a genuine retry
+            _selectedDeviceId.value = deviceId
+            manualStallRouteEpoch.incrementAndGet()
+            true
+        }
+        if (!ok) {
+            routeObserver.onRoutingFailed(deviceId, RouteFailure.ROUTING_REJECTED)
+            return
+        }
         publishRecoveryState()
         scanDevices()
     }
@@ -909,22 +979,42 @@ class UsbDacManager(
                 it.id == candidate.androidDeviceId && it.type == candidate.androidType
             }?.address.orEmpty()
         }.getOrDefault("")
-        pendingRecoveryTarget = UsbStagedRecoveryTarget(
-            id = candidate.androidDeviceId,
-            type = candidate.androidType,
-            address = nativeAddress,
-            name = candidate.name,
-            attachGeneration = attachGenerationCounter.get(),
+        val deviceAttachGen = synchronized(deviceGenerationLock) {
+            val identity = ConnectedDeviceIdentity(candidate.androidType, candidate.name, nativeAddress)
+            val existing = activeDeviceAttachGenerations[candidate.androidDeviceId]
+            if (existing != null && existing.first == identity) {
+                existing.second
+            } else {
+                val gen = attachGenerationCounter.incrementAndGet()
+                activeDeviceAttachGenerations[candidate.androidDeviceId] = identity to gen
+                gen
+            }
+        }
+        Wave2InAppManualPlayLease.invalidate()
+        pendingRecoveryState = UsbStagedRecoveryState.Selected(
+            UsbStagedRecoveryTarget(
+                id = candidate.androidDeviceId,
+                type = candidate.androidType,
+                address = nativeAddress,
+                name = candidate.name,
+                attachGeneration = deviceAttachGen,
+                ownerRevision = owner.revision,
+            ),
         )
         manualStallRouteEpoch.incrementAndGet()
         publishRecoveryState()
         return true
     }
 
+    /** Return to automatic route selection ONLY when NOT latched in post-detach recovery.
+     *  Never silently clears recoveryRequired or Failed(DISCONNECTED) without an explicit destination. */
     fun clearDeviceSelection() {
+        if (recoveryRequired) {
+            Wave2InAppManualPlayLease.invalidate()
+            return
+        }
         issuedRouteRequest = false // user deliberately returns to automatic routing
-        recoveryRequired = false
-        pendingRecoveryTarget = null
+        pendingRecoveryState = UsbStagedRecoveryState.None
         pendingSpeakerRecoveryId = null
         authorizedSpeakerId = null
         authorizedRecoveryType = null
@@ -934,19 +1024,70 @@ class UsbDacManager(
         scanDevices()
     }
 
-    /** Resolve the display name of the destination that one manual Play tap will recover to. */
+    /** Explicit user confirmation to recover to the current automatic eligible output after detach.
+     *  Fails closed if no eligible output exists or if an explicitly staged route is in Removed state. */
+    fun confirmAutomaticRecoveryAfterDetach(): Boolean {
+        val owner = PlayerDependencies.outputAuthority.value
+        if (!owner.isLocal || owner.endpointId != "local_phone") return false
+        synchronized(deviceGenerationLock) {
+            if (pendingRecoveryState !is UsbStagedRecoveryState.None) return false
+        }
+        scanDevices()
+        val devices = source.getOutputDevices()
+        val target = devices.firstOrNull { isUsbAudioType(it.androidType) }
+            ?: UsbHotplugResumePolicy.safePhoneSpeaker(devices)
+            ?: return false
+        synchronized(deviceGenerationLock) {
+            if (pendingRecoveryState !is UsbStagedRecoveryState.None) return false
+            if (PlayerDependencies.outputAuthority.value != owner) return false
+            Wave2InAppManualPlayLease.invalidate()
+            recoveryRequired = false
+            pendingRecoveryState = UsbStagedRecoveryState.None
+            pendingSpeakerRecoveryId = null
+            authorizedSpeakerId = null
+            authorizedRecoveryType = null
+            issuedRouteRequest = false
+            _selectedDeviceId.value = null
+            manualStallRouteEpoch.incrementAndGet()
+        }
+        publishRecoveryState()
+        scanDevices()
+        return target.androidDeviceId in _outputDevices.value.map { it.id }
+    }
+
+    /** Invalidates any pending gesture lease and staged recovery authorization on owner handoff.
+     *  Transitions Selected -> Removed so bouncing back to local_phone never permits implicit speaker fallback. */
+    fun onOutputOwnerChanged() {
+        Wave2InAppManualPlayLease.invalidate()
+        pendingSpeakerRecoveryId = null
+        authorizedSpeakerId = null
+        authorizedRecoveryType = null
+        val changed = synchronized(deviceGenerationLock) {
+            val prev = pendingRecoveryState
+            if (prev is UsbStagedRecoveryState.Selected) {
+                pendingRecoveryState = UsbStagedRecoveryState.Removed(prev.target)
+                true
+            } else false
+        }
+        if (changed) publishRecoveryState()
+    }
+
+    /** Resolve the display name of the destination that one manual Play tap will recover to.
+     *  Returns null when a staged route was removed OR when no eligible speaker exists. */
     fun recoveryTargetDisplayName(): String? {
         if (!recoveryRequired) return null
         val devices = source.getOutputDevices()
-        val stagedTarget = pendingRecoveryTarget
-        val staged = stagedTarget?.let { t ->
-            devices.firstOrNull {
-                it.androidDeviceId == t.id && it.androidType == t.type && it.name == t.name &&
-                    isSelectableMediaRouteType(it.androidType)
+        val target = when (val staged = pendingRecoveryState) {
+            is UsbStagedRecoveryState.Removed -> return null
+            is UsbStagedRecoveryState.Selected -> {
+                val t = staged.target
+                devices.firstOrNull {
+                    it.androidDeviceId == t.id && it.androidType == t.type && it.name == t.name &&
+                        isSelectableMediaRouteType(it.androidType)
+                } ?: return null
             }
+            is UsbStagedRecoveryState.None -> UsbHotplugResumePolicy.safePhoneSpeaker(devices) ?: return null
         }
-        if (stagedTarget != null && staged == null) return null
-        val target = staged ?: UsbHotplugResumePolicy.safePhoneSpeaker(devices) ?: return null
         return if (target.androidType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
             target.androidType == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER_SAFE
         ) "este teléfono" else target.name.ifBlank { "salida seleccionada" }
@@ -954,16 +1095,31 @@ class UsbDacManager(
 
     /** Arms recovery fields BEFORE clearing recoveryRequired or publishing _preferredDeviceFlow,
      *  so any synchronous callback observes the complete recovery target tuple. */
-    private fun commitRecoveryTarget(target: OutputDescriptor, native: AudioDeviceInfo): Boolean {
-        pendingSpeakerRecoveryId = target.androidDeviceId
-        recoveredSpeakerMinGeneration = SignalTruthAudioRouteGenerationPolicy.nextRecoveryGenerationFloor()
-        authorizedSpeakerId = target.androidDeviceId
-        authorizedRecoveryType = target.androidType
-        pendingRecoveryTarget = null
-        recoveryRequired = false
-        issuedRouteRequest = false
-        _selectedDeviceId.value = target.androidDeviceId
-        manualStallRouteEpoch.incrementAndGet()
+    private fun commitRecoveryTarget(
+        target: OutputDescriptor,
+        native: AudioDeviceInfo,
+        expectedRecoveryState: UsbStagedRecoveryState,
+        expectedOwnerRevision: Long,
+    ): Boolean {
+        val committed = synchronized(deviceGenerationLock) {
+            val liveOwner = PlayerDependencies.outputAuthority.value
+            if (!recoveryRequired ||
+                !liveOwner.isLocal || liveOwner.endpointId != "local_phone" ||
+                liveOwner.revision != expectedOwnerRevision ||
+                pendingRecoveryState !== expectedRecoveryState
+            ) return@synchronized false
+            pendingSpeakerRecoveryId = target.androidDeviceId
+            recoveredSpeakerMinGeneration = SignalTruthAudioRouteGenerationPolicy.nextRecoveryGenerationFloor()
+            authorizedSpeakerId = target.androidDeviceId
+            authorizedRecoveryType = target.androidType
+            pendingRecoveryState = UsbStagedRecoveryState.None
+            recoveryRequired = false
+            issuedRouteRequest = false
+            _selectedDeviceId.value = target.androidDeviceId
+            manualStallRouteEpoch.incrementAndGet()
+            true
+        }
+        if (!committed) return false
         publishRecoveryState()
         scanDevices()
         val selected = _preferredDeviceFlow.value
@@ -977,12 +1133,32 @@ class UsbDacManager(
     }
 
     /** Detailed recovery entry point distinguishing missing inventory vs disappeared staged route.
-     *  Never silently falls back to the built-in phone speaker when an explicit staged route vanished. */
+     *  Never silently falls back to the built-in phone speaker when an explicit staged route vanished,
+     *  even after intermediate scanDevices() calls. */
     fun recoverAfterManualPlayDetailed(requireStagedOrSpeaker: Boolean = true): RecoveryAttemptResult {
         if (!recoveryRequired) return RecoveryAttemptResult.ALREADY_CLEAR
+        val owner = PlayerDependencies.outputAuthority.value
+        if (!owner.isLocal || owner.endpointId != "local_phone") {
+            return RecoveryAttemptResult.NO_MEDIA_DESTINATION
+        }
         val devices = source.getOutputDevices()
-        val stagedTarget = pendingRecoveryTarget
+        val currentState = pendingRecoveryState
+        if (currentState is UsbStagedRecoveryState.Removed) {
+            // Keep Removed tombstone intact until user picks a new explicit output!
+            return RecoveryAttemptResult.DESTINATION_REMOVED
+        }
+        val stagedTarget = (currentState as? UsbStagedRecoveryState.Selected)?.target
         val target = if (stagedTarget != null && requireStagedOrSpeaker) {
+            val currentDeviceGen = synchronized(deviceGenerationLock) {
+                activeDeviceAttachGenerations[stagedTarget.id]?.second
+            }
+            if (stagedTarget.ownerRevision != owner.revision ||
+                currentDeviceGen != stagedTarget.attachGeneration
+            ) {
+                pendingRecoveryState = UsbStagedRecoveryState.Removed(stagedTarget)
+                publishRecoveryState()
+                return RecoveryAttemptResult.DESTINATION_REMOVED
+            }
             val matched = devices.firstOrNull {
                 it.androidDeviceId == stagedTarget.id &&
                     it.androidType == stagedTarget.type &&
@@ -990,7 +1166,7 @@ class UsbDacManager(
                     isSelectableMediaRouteType(it.androidType)
             }
             if (matched == null) {
-                pendingRecoveryTarget = null
+                pendingRecoveryState = UsbStagedRecoveryState.Removed(stagedTarget)
                 publishRecoveryState()
                 return RecoveryAttemptResult.DESTINATION_REMOVED
             }
@@ -1005,15 +1181,21 @@ class UsbDacManager(
                     (stagedTarget == null || stagedTarget.address.isEmpty() || it.address.orEmpty() == stagedTarget.address)
             }
         }.getOrNull() ?: return if (stagedTarget != null && requireStagedOrSpeaker) {
-            pendingRecoveryTarget = null
+            pendingRecoveryState = UsbStagedRecoveryState.Removed(stagedTarget)
             publishRecoveryState()
             RecoveryAttemptResult.DESTINATION_REMOVED
         } else {
             RecoveryAttemptResult.NO_MEDIA_DESTINATION
         }
-        return if (commitRecoveryTarget(target, native)) {
+        return if (commitRecoveryTarget(target, native, currentState, owner.revision)) {
             RecoveryAttemptResult.RECOVERED
         } else {
+            if (stagedTarget != null) {
+                synchronized(deviceGenerationLock) {
+                    pendingRecoveryState = UsbStagedRecoveryState.Removed(stagedTarget)
+                }
+                publishRecoveryState()
+            }
             RecoveryAttemptResult.DESTINATION_REMOVED
         }
     }
@@ -1029,17 +1211,21 @@ class UsbDacManager(
         }
 
     /** Only invoked by the app's dedicated user-gesture playback path.
-     * No AudioDeviceInfo means no reliable selection: fail closed.
+     * Never overrides a Removed staged destination tombstone.
      */
     fun recoverToSpeakerAfterManualPlay(): Boolean {
         if (!recoveryRequired) return true
+        val currentState = synchronized(deviceGenerationLock) { pendingRecoveryState }
+        if (currentState !is UsbStagedRecoveryState.None) return false
+        val owner = PlayerDependencies.outputAuthority.value
+        if (!owner.isLocal || owner.endpointId != "local_phone") return false
         val speaker = UsbHotplugResumePolicy.safePhoneSpeaker(source.getOutputDevices()) ?: return false
         val native = runCatching {
             audioManager?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.firstOrNull {
                 UsbHotplugResumePolicy.nativeSpeakerMatches(speaker.androidDeviceId, it.id, it.type)
             }
         }.getOrNull() ?: return false
-        return commitRecoveryTarget(speaker, native)
+        return commitRecoveryTarget(speaker, native, currentState, owner.revision)
     }
 
     /** This confirms only the ExoPlayer route preference request, NOT the AudioTrack. */
@@ -1047,9 +1233,13 @@ class UsbDacManager(
 
     /** Restore the safety latch if the route request is rejected or routed elsewhere. */
     fun failSpeakerRecovery() {
-        val failureId = authorizedSpeakerId ?: pendingSpeakerRecoveryId ?: pendingRecoveryTarget?.id
+        val failureId = authorizedSpeakerId ?: pendingSpeakerRecoveryId ?: selectedRecoveryDestinationId
+        Wave2InAppManualPlayLease.invalidate()
         recoveryRequired = true
-        pendingRecoveryTarget = null
+        pendingRecoveryState = when (val prev = pendingRecoveryState) {
+            is UsbStagedRecoveryState.Removed -> prev
+            else -> UsbStagedRecoveryState.None
+        }
         pendingSpeakerRecoveryId = null
         authorizedSpeakerId = null
         authorizedRecoveryType = null

@@ -230,7 +230,10 @@ class SafMediaRepository(
                     tracks = indexed.map { it.toTrack() },
                     libraryId = org.michimusic.data.cache.MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
                     origin = "SAF",
-                )
+                    isFullSnapshot = false,
+                ).onFailure { error ->
+                    android.util.Log.w("SafMediaRepository", "SAF library reconciliation failed: ${error.javaClass.simpleName}")
+                }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 android.util.Log.w("SafMediaRepository", "SAF library reconciliation failed: ${error.javaClass.simpleName}")

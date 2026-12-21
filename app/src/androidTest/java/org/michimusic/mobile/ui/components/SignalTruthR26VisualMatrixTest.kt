@@ -146,8 +146,8 @@ class SignalTruthR26VisualMatrixTest {
                 }
             }
         }
-        assertPopupGeometryAndComposition(verifyClick = true, routeCalls = { routeCalls })
         capturePopup("initial")
+        assertPopupGeometryAndComposition(verifyClick = true, routeCalls = { routeCalls })
     }
 
     @Test fun systemFontKeepsCompactInspectorRouteTargetAndDisclosures() {

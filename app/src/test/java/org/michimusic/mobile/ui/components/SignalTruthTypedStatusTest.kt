@@ -97,4 +97,45 @@ class SignalTruthTypedStatusTest {
         assertEquals(SignalSettingVisualStatus.CONFIGURED_NOT_EFFECTIVE, configured)
         assertEquals(Color(0xFFEFBA75), signalSettingStatusColor(configured, highContrast = false).first)
     }
+
+    @Test
+    fun `effective observed receipt activates violet ACTIVE_CURRENT and unavailable stays neutral`() {
+        val activeRg = resolveSignalSettingVisualStatus(
+            stableId = "settings:replaygain",
+            evidenceType = SignalEvidenceType.OBSERVED,
+            isCurrentGeneration = true,
+            replayGainEnabled = true,
+            isEffectiveObserved = true,
+        )
+        assertEquals(SignalSettingVisualStatus.ACTIVE_CURRENT, activeRg)
+        assertEquals(Color(0xFFC6AAF8), signalSettingStatusColor(activeRg, highContrast = false).first)
+
+        val activeCf = resolveSignalSettingVisualStatus(
+            stableId = "settings:crossfeed",
+            evidenceType = SignalEvidenceType.CONFIGURED,
+            isCurrentGeneration = true,
+            crossfeedEnabled = true,
+            isEffectiveObserved = true,
+        )
+        assertEquals(SignalSettingVisualStatus.ACTIVE_CURRENT, activeCf)
+
+        val unavailableTpdf = resolveSignalSettingVisualStatus(
+            stableId = "settings:tpdf",
+            evidenceType = SignalEvidenceType.CONFIGURED,
+            isCurrentGeneration = true,
+            tpdfEnabled = true,
+            isAvailable = false,
+        )
+        assertEquals(SignalSettingVisualStatus.UNAVAILABLE, unavailableTpdf)
+        assertNull(signalSettingStatusColor(unavailableTpdf, highContrast = false).first)
+
+        val offTpdf = resolveSignalSettingVisualStatus(
+            stableId = "settings:tpdf",
+            evidenceType = SignalEvidenceType.OBSERVED,
+            isCurrentGeneration = true,
+            tpdfEnabled = false,
+            isEffectiveObserved = true,
+        )
+        assertEquals(SignalSettingVisualStatus.OFF, offTpdf)
+    }
 }

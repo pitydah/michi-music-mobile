@@ -576,6 +576,7 @@ fun NowPlayingScreen(
                             appearance = ProgressAppearance.MICHI_AURORA,
                             aeroStyle = seekerStyle,
                             playing = isPlaying,
+                            buffering = presentation.operationalState.kind == org.michimusic.mobile.playback.UI9OperationalKind.BUFFERING,
                             waveformAmplitudes = seekerSamples,
                             waveformBarsPreview = seekerMeasuredBars,
                         )
@@ -856,17 +857,19 @@ fun NowPlayingScreen(
                                 isPlaying = isPlaying,
                                 isRecoveryRequired = liveRecovery.isRecoveryRequired,
                                 attachGeneration = liveRecovery.attachGeneration,
+                                recoveryDestinationRemoved = liveRecovery.recoveryDestinationRemoved,
                             )
                         }
                         if (activeEndpoint.isLocal && liveRecovery.isRecoveryRequired) {
+                            val recovery = outputUiState.recovery
                             org.michimusic.mobile.ui.components.AeroUsbRecoveryNoticeCard(
-                                targetDisplayName = outputUiState.recovery?.targetDisplayName ?: "este teléfono",
+                                targetDisplayName = recovery?.targetDisplayName,
+                                headline = recovery?.headline ?: "DAC USB desconectado",
+                                detail = recovery?.detail ?: "Tu reproducción está en pausa.",
+                                continueLabel = recovery?.continueLabel,
+                                canContinue = recovery?.canContinue == true,
                                 onContinue = {
-                                    sessionManager.dispatchTransportIfCurrent(
-                                        transportTarget,
-                                        org.michimusic.mobile.playback.UI9TransportAction.PLAY_PAUSE,
-                                        displayedPlaying = isPlaying,
-                                    )
+                                    sessionManager.resumeAfterUsbRecovery(transportTarget)
                                 },
                                 modifier = Modifier.fillMaxWidth(0.95f).padding(bottom = 8.dp),
                             )

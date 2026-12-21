@@ -71,10 +71,12 @@ data class AeroMixerPresentation(
 
 data class AeroRecoveryPresentation(
     val isRecoveryRequired: Boolean,
-    val targetDisplayName: String,
+    val targetDisplayName: String?,
     val headline: String,
     val detail: String,
     val continueLabel: String,
+    val canContinue: Boolean,
+    val isDestinationRemoved: Boolean = false,
 )
 
 data class AeroAudioOutputUiState(
@@ -177,6 +179,7 @@ object AeroAudioOutputPresentation {
         attachGeneration: Long,
         sdkInt: Int = Build.VERSION.SDK_INT,
         reducedMotion: Boolean = false,
+        recoveryDestinationRemoved: Boolean = false,
     ): AeroAudioOutputUiState {
         if (!host.isLocal) {
             return AeroAudioOutputUiState(
@@ -286,19 +289,35 @@ object AeroAudioOutputPresentation {
         }
 
         val recovery = if (isRecoveryRequired) {
-            val targetOption = stagedRecoveryDeviceId?.let { id -> eligible.firstOrNull { it.nativeId == id } }
-                ?: eligible.firstOrNull { it.kind == AeroRouteKind.SPEAKER }
-            val targetName = when {
-                targetOption == null -> "este teléfono"
-                targetOption.kind == AeroRouteKind.SPEAKER -> "este teléfono"
-                else -> targetOption.displayName
+            val stagedOption = stagedRecoveryDeviceId?.let { id -> eligible.firstOrNull { it.nativeId == id } }
+            val stagedMissing = recoveryDestinationRemoved || (stagedRecoveryDeviceId != null && stagedOption == null)
+            val targetOption = when {
+                stagedMissing -> null
+                stagedOption != null -> stagedOption
+                else -> eligible.firstOrNull { it.kind == AeroRouteKind.SPEAKER }
+            }
+            val targetName = targetOption?.let {
+                if (it.kind == AeroRouteKind.SPEAKER) "este teléfono" else it.displayName
+            }
+            val canContinue = targetOption != null && !stagedMissing
+            val detailText = when {
+                stagedMissing -> "El destino seleccionado ya no está disponible. Elige otra salida."
+                targetOption == null -> "No hay una salida de audio disponible. Conecta un dispositivo o revisa la conexión."
+                else -> "Tu reproducción está en pausa."
+            }
+            val ctaLabel = when {
+                stagedMissing -> "Elige otra salida"
+                targetName == null -> "Sin salida disponible"
+                else -> "Continuar en $targetName"
             }
             AeroRecoveryPresentation(
                 isRecoveryRequired = true,
                 targetDisplayName = targetName,
-                headline = "DAC USB desconectado",
-                detail = "Tu reproducción está en pausa.",
-                continueLabel = "Continuar en $targetName",
+                headline = if (stagedMissing) "Destino seleccionado desconectado" else "DAC USB desconectado",
+                detail = detailText,
+                continueLabel = ctaLabel,
+                canContinue = canContinue,
+                isDestinationRemoved = stagedMissing,
             )
         } else null
 

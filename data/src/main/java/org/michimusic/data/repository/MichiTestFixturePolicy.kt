@@ -24,12 +24,18 @@ object MichiTestFixtureSession {
     internal fun isAllowed(normalizedFolder: String): Boolean =
         allowedFolders.contains(normalizedFolder)
 
-    internal fun normalizeFolder(raw: String?): String? = raw
-        ?.replace('\\', '/')
-        ?.trim()
-        ?.trim('/')
-        ?.lowercase(Locale.ROOT)
-        ?.takeIf { it.isNotEmpty() }
+    internal fun normalizeFolder(raw: String?): String? {
+        val cleaned = raw
+            ?.replace('\\', '/')
+            ?.trim()
+            ?.trim('/')
+            ?.lowercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        val segments = cleaned.split('/')
+        if (segments.any { it.isEmpty() || it == "." || it == ".." }) return null
+        return cleaned
+    }
 
     /**
      * Strict ownership guard before deleting any ledger-recorded MediaStore URI.
