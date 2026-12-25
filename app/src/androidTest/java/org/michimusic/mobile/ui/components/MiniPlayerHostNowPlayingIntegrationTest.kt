@@ -336,16 +336,44 @@ class MiniPlayerHostNowPlayingIntegrationTest {
         )
 
         // 3. Transport Next from index 0 ([A, B, A]) must advance to B WITHOUT opening NowPlaying.
-        // Cycle 35 leaves the queue on realA at index 2 (A#2); explicitly require queueIndex == 0!
+        // Cycle 35 leaves the queue on realA at index 2 (A#2); wait for a coherent, Next-capable
+        // snapshot and idle Compose tree so key(actionIdentity) cannot cancel the tap mid-transition.
+        val prevOccurrenceAt2 = sessionManager.ui9CapturePlaybackPresentation().presentation.occurrenceId
         compose.runOnIdle { sessionManager.playQueue(queue, startIndex = 0) }
-        compose.waitUntil(10_000) {
-            val pres = sessionManager.ui9CapturePlaybackPresentation().presentation
-            pres.currentTrack?.id == realA.id && pres.queueIndex == 0
+        compose.waitUntil(15_000) {
+            val capture = sessionManager.ui9CapturePlaybackPresentation()
+            val pres = capture.presentation
+            val target = if (capture.coherent) {
+                org.michimusic.mobile.playback.ui9TransportTarget(capture.epoch, pres)
+            } else {
+                null
+            }
+            val caps = org.michimusic.mobile.playback.ui9TransportCapabilities(pres, target)
+            pres.currentTrack?.id == realA.id &&
+                pres.queueIndex == 0 &&
+                pres.isPlaying &&
+                !pres.occurrenceId.isNullOrBlank() &&
+                pres.occurrenceId != prevOccurrenceAt2 &&
+                capture.coherent &&
+                caps.canNext
         }
+        compose.waitForIdle()
         compose.onNodeWithTag("mini_player_next").performClick()
-        compose.waitUntil(10_000) {
-            val pres = sessionManager.ui9CapturePlaybackPresentation().presentation
-            pres.currentTrack?.id == realB.id && pres.queueIndex == 1
+        try {
+            compose.waitUntil(15_000) {
+                val pres = sessionManager.ui9CapturePlaybackPresentation().presentation
+                pres.currentTrack?.id == realB.id && pres.queueIndex == 1
+            }
+        } catch (t: Throwable) {
+            val capture = sessionManager.ui9CapturePlaybackPresentation()
+            val pres = capture.presentation
+            throw AssertionError(
+                "Next tap did not advance A#1 -> B: coherent=${capture.coherent} " +
+                    "track=${pres.currentTrack?.id} idx=${pres.queueIndex} " +
+                    "occ=${pres.occurrenceId} isPlaying=${pres.isPlaying} " +
+                    "status=${sessionManager.sessionState.value.statusMessage}",
+                t,
+            )
         }
         assertTrue(
             "Next tap must not open NowPlaying",
