@@ -40,6 +40,7 @@ sealed interface LibraryIntegrityUiState {
     data class Historical(
         val report: LibraryIntegrityReport,
         val reasonEs: String,
+        val isExpired: Boolean = false,
     ) : LibraryIntegrityUiState
 
     data class PermissionDenied(
@@ -54,14 +55,21 @@ sealed interface LibraryIntegrityUiState {
 
     companion object {
         const val MAX_FRESH_AGE_MS: Long = 5 * 60 * 1_000L
+        const val EXPIRED_REASON_ES: String = "informe vencido"
+        const val REANALYSIS_REQUIRED_ES: String =
+            "Se requiere un nuevo análisis para exportar un informe vigente."
     }
 }
 
+internal fun LibraryIntegrityUiState.Historical.statusLabelEs(): String =
+    if (isExpired) "Histórico — $reasonEs" else "Histórico (no vigente) · $reasonEs"
+
 internal fun LibraryIntegrityUiState.previousHistoricalOrDemote(
     reasonEs: String,
+    isExpired: Boolean = false,
 ): LibraryIntegrityUiState.Historical? = when (this) {
-    is LibraryIntegrityUiState.Complete -> LibraryIntegrityUiState.Historical(report, reasonEs)
-    is LibraryIntegrityUiState.Partial -> LibraryIntegrityUiState.Historical(report, reasonEs)
+    is LibraryIntegrityUiState.Complete -> LibraryIntegrityUiState.Historical(report, reasonEs, isExpired)
+    is LibraryIntegrityUiState.Partial -> LibraryIntegrityUiState.Historical(report, reasonEs, isExpired)
     is LibraryIntegrityUiState.Historical -> this
     is LibraryIntegrityUiState.Analyzing -> previousHistorical
     is LibraryIntegrityUiState.PermissionDenied -> previousHistorical
@@ -78,21 +86,31 @@ internal fun LibraryIntegrityUiState.onAnalysisSucceeded(
     report: LibraryIntegrityReport,
     capturedRevision: Long,
     capturedStamp: MusicRootStamp,
-): LibraryIntegrityUiState = when (report.coverage) {
-    DiagnosticCoverage.COMPLETE -> LibraryIntegrityUiState.Complete(report, capturedRevision, capturedStamp)
-    DiagnosticCoverage.PARTIAL, DiagnosticCoverage.EMPTY ->
-        LibraryIntegrityUiState.Partial(report, capturedRevision, capturedStamp)
-    DiagnosticCoverage.PERMISSION_DENIED -> LibraryIntegrityUiState.PermissionDenied(
-        messageEs = "Permiso de lectura de audio no concedido.",
-        previousHistorical = previousHistoricalOrDemote("Reemplazado por permiso denegado"),
-    )
-    DiagnosticCoverage.ERROR -> LibraryIntegrityUiState.Error(
-        messageEs = "No se pudo completar el análisis de la biblioteca.",
-        previousHistorical = previousHistoricalOrDemote("Reemplazado por error de lectura"),
-    )
-    DiagnosticCoverage.UNKNOWN -> LibraryIntegrityUiState.Error(
-        messageEs = "No se pudo verificar la cobertura de la biblioteca.",
-        previousHistorical = previousHistoricalOrDemote("Reemplazado por cobertura no verificable"),
+    nowMs: Long = System.currentTimeMillis(),
+    maxAgeMs: Long = LibraryIntegrityUiState.MAX_FRESH_AGE_MS,
+): LibraryIntegrityUiState {
+    val candidate = when (report.coverage) {
+        DiagnosticCoverage.COMPLETE -> LibraryIntegrityUiState.Complete(report, capturedRevision, capturedStamp)
+        DiagnosticCoverage.PARTIAL, DiagnosticCoverage.EMPTY ->
+            LibraryIntegrityUiState.Partial(report, capturedRevision, capturedStamp)
+        DiagnosticCoverage.PERMISSION_DENIED -> LibraryIntegrityUiState.PermissionDenied(
+            messageEs = "Permiso de lectura de audio no concedido.",
+            previousHistorical = previousHistoricalOrDemote("Reemplazado por permiso denegado"),
+        )
+        DiagnosticCoverage.ERROR -> LibraryIntegrityUiState.Error(
+            messageEs = "No se pudo completar el análisis de la biblioteca.",
+            previousHistorical = previousHistoricalOrDemote("Reemplazado por error de lectura"),
+        )
+        DiagnosticCoverage.UNKNOWN -> LibraryIntegrityUiState.Error(
+            messageEs = "No se pudo verificar la cobertura de la biblioteca.",
+            previousHistorical = previousHistoricalOrDemote("Reemplazado por cobertura no verificable"),
+        )
+    }
+    return candidate.reconcileValidity(
+        liveRevision = capturedRevision,
+        liveStamp = capturedStamp,
+        nowMs = nowMs,
+        maxAgeMs = maxAgeMs,
     )
 }
 
@@ -113,14 +131,89 @@ internal fun LibraryIntegrityUiState.onRootInvalidated(): LibraryIntegrityUiStat
         LibraryIntegrityUiState.Historical(report, "Obsoleto por cambio de raíz")
     is LibraryIntegrityUiState.Partial ->
         LibraryIntegrityUiState.Historical(report, "Obsoleto por cambio de raíz")
-    is LibraryIntegrityUiState.Historical -> this
+    is LibraryIntegrityUiState.Historical ->
+        if (isExpired) copy(reasonEs = "Obsoleto por cambio de raíz", isExpired = false) else this
     is LibraryIntegrityUiState.Analyzing ->
-        previousHistorical?.copy(reasonEs = "Obsoleto por cambio de raíz") ?: LibraryIntegrityUiState.Idle
+        previousHistorical?.copy(reasonEs = "Obsoleto por cambio de raíz", isExpired = false) ?: LibraryIntegrityUiState.Idle
     is LibraryIntegrityUiState.PermissionDenied ->
-        previousHistorical?.copy(reasonEs = "Obsoleto por cambio de raíz") ?: LibraryIntegrityUiState.Idle
+        previousHistorical?.copy(reasonEs = "Obsoleto por cambio de raíz", isExpired = false) ?: LibraryIntegrityUiState.Idle
     is LibraryIntegrityUiState.Error ->
-        previousHistorical?.copy(reasonEs = "Obsoleto por cambio de raíz") ?: LibraryIntegrityUiState.Idle
+        previousHistorical?.copy(reasonEs = "Obsoleto por cambio de raíz", isExpired = false) ?: LibraryIntegrityUiState.Idle
     LibraryIntegrityUiState.Idle -> LibraryIntegrityUiState.Idle
+}
+
+internal fun LibraryIntegrityUiState.remainingFreshnessMs(
+    nowMs: Long = System.currentTimeMillis(),
+    maxAgeMs: Long = LibraryIntegrityUiState.MAX_FRESH_AGE_MS,
+): Long? {
+    val capturedAtMs = when (this) {
+        is LibraryIntegrityUiState.Complete -> report.capturedAtMs
+        is LibraryIntegrityUiState.Partial -> report.capturedAtMs
+        else -> return null
+    }
+    if (capturedAtMs <= 0L || maxAgeMs < 0L) return 0L
+    val ageMs = nowMs - capturedAtMs
+    if (ageMs < 0L || ageMs > maxAgeMs) return 0L
+    val delta = maxAgeMs - ageMs
+    return if (delta == Long.MAX_VALUE) Long.MAX_VALUE else delta + 1L
+}
+
+internal fun LibraryIntegrityUiState.reconcileValidity(
+    liveRevision: Long,
+    liveStamp: MusicRootStamp?,
+    nowMs: Long = System.currentTimeMillis(),
+    maxAgeMs: Long = LibraryIntegrityUiState.MAX_FRESH_AGE_MS,
+): LibraryIntegrityUiState = when (this) {
+    is LibraryIntegrityUiState.Complete -> when {
+        liveStamp == null -> LibraryIntegrityUiState.Historical(
+            report = report,
+            reasonEs = "autoridad de raíz no disponible",
+            isExpired = false,
+        )
+        capturedRevision != liveRevision || capturedStamp != liveStamp || report.rootStamp != capturedStamp ->
+            LibraryIntegrityUiState.Historical(
+                report = report,
+                reasonEs = "Obsoleto por cambio de raíz",
+                isExpired = false,
+            )
+        report.coverage != DiagnosticCoverage.COMPLETE -> LibraryIntegrityUiState.Historical(
+            report = report,
+            reasonEs = "cobertura no vigente",
+            isExpired = false,
+        )
+        !isFresh(nowMs, maxAgeMs) -> LibraryIntegrityUiState.Historical(
+            report = report,
+            reasonEs = LibraryIntegrityUiState.EXPIRED_REASON_ES,
+            isExpired = true,
+        )
+        else -> this
+    }
+    is LibraryIntegrityUiState.Partial -> when {
+        liveStamp == null -> LibraryIntegrityUiState.Historical(
+            report = report,
+            reasonEs = "autoridad de raíz no disponible",
+            isExpired = false,
+        )
+        capturedRevision != liveRevision || capturedStamp != liveStamp || report.rootStamp != capturedStamp ->
+            LibraryIntegrityUiState.Historical(
+                report = report,
+                reasonEs = "Obsoleto por cambio de raíz",
+                isExpired = false,
+            )
+        report.coverage !in setOf(DiagnosticCoverage.PARTIAL, DiagnosticCoverage.EMPTY) ->
+            LibraryIntegrityUiState.Historical(
+                report = report,
+                reasonEs = "cobertura no vigente",
+                isExpired = false,
+            )
+        !isFresh(nowMs, maxAgeMs) -> LibraryIntegrityUiState.Historical(
+            report = report,
+            reasonEs = LibraryIntegrityUiState.EXPIRED_REASON_ES,
+            isExpired = true,
+        )
+        else -> this
+    }
+    else -> this
 }
 
 internal fun LibraryIntegrityUiState.isFresh(
@@ -132,7 +225,7 @@ internal fun LibraryIntegrityUiState.isFresh(
         is LibraryIntegrityUiState.Partial -> report.capturedAtMs
         else -> return false
     }
-    return capturedAtMs > 0L && (nowMs - capturedAtMs) in 0L..maxAgeMs
+    return capturedAtMs > 0L && maxAgeMs >= 0L && (nowMs - capturedAtMs) in 0L..maxAgeMs
 }
 
 internal fun LibraryIntegrityUiState.canExport(
@@ -140,23 +233,11 @@ internal fun LibraryIntegrityUiState.canExport(
     liveStamp: MusicRootStamp?,
     nowMs: Long = System.currentTimeMillis(),
     maxAgeMs: Long = LibraryIntegrityUiState.MAX_FRESH_AGE_MS,
-): Boolean {
-    if (liveStamp == null) return false
-    return when (this) {
-        is LibraryIntegrityUiState.Complete ->
-            report.coverage == DiagnosticCoverage.COMPLETE &&
-                report.rootStamp == capturedStamp &&
-                capturedRevision == liveRevision &&
-                capturedStamp == liveStamp &&
-                isFresh(nowMs, maxAgeMs)
-        is LibraryIntegrityUiState.Partial ->
-            report.coverage in setOf(DiagnosticCoverage.PARTIAL, DiagnosticCoverage.EMPTY) &&
-                report.rootStamp == capturedStamp &&
-                capturedRevision == liveRevision &&
-                capturedStamp == liveStamp &&
-                isFresh(nowMs, maxAgeMs)
-        else -> false
-    }
+): Boolean = when (reconcileValidity(liveRevision, liveStamp, nowMs, maxAgeMs)) {
+    is LibraryIntegrityUiState.Complete,
+    is LibraryIntegrityUiState.Partial,
+    -> true
+    else -> false
 }
 
 internal fun LibraryIntegrityUiState.activeReportOrNull(): LibraryIntegrityReport? = when (this) {

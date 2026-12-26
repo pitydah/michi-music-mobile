@@ -41,16 +41,21 @@ data class SafSourceRemovalAuthority(
     val ownerLibraryId: String = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
     val accessStatus: SafSourceAccessStatus = SafSourceAccessStatus.DISCONNECTED,
     val expectedActiveSourceId: String? = null,
+    val expectedActiveRootStamp: MusicRootStamp? = null,
 ) {
     fun allowsMembershipCleanup(): Boolean {
         val validSafPrefix = sourceId == CUSTOM_ROOT_SOURCE_ID ||
             sourceId.startsWith("safroot_") ||
             sourceId.startsWith("saf_")
+        val expectedFromStamp = expectedActiveSourceId?.takeIf { it.isNotBlank() } ?: "device_music_root"
+        val stampValid = expectedActiveRootStamp == null ||
+            (expectedActiveRootStamp.sourceId != sourceId && expectedActiveRootStamp.sourceId == expectedFromStamp)
         return accessStatus == SafSourceAccessStatus.REMOVED_AUTHORIZED &&
             ownerLibraryId.isNotBlank() &&
             sourceId.isNotBlank() &&
             validSafPrefix &&
-            sourceId != expectedActiveSourceId
+            sourceId != expectedActiveSourceId &&
+            stampValid
     }
 }
 
@@ -90,8 +95,27 @@ class SafMediaRepository(
     private val catalogListener: LocalCatalogListener? = null,
     private val musicLibraryRepository: MusicLibraryRepository? = null,
 ) {
+    private val warningLock = Any()
     private val _reconciliationWarning = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val reconciliationWarning: kotlinx.coroutines.flow.StateFlow<String?> = _reconciliationWarning
+    private var reconcileErrorWarning: String? = null
+    private var pendingCleanupWarning: String? = null
+
+    private fun setReconcileErrorWarning(warning: String?) = synchronized(warningLock) {
+        reconcileErrorWarning = warning
+        _reconciliationWarning.value = listOfNotNull(reconcileErrorWarning, pendingCleanupWarning)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+            .ifBlank { null }
+    }
+
+    private fun setPendingCleanupWarning(warning: String?) = synchronized(warningLock) {
+        pendingCleanupWarning = warning
+        _reconciliationWarning.value = listOfNotNull(reconcileErrorWarning, pendingCleanupWarning)
+            .filter { it.isNotBlank() }
+            .joinToString(" · ")
+            .ifBlank { null }
+    }
 
     fun takePersistablePermission(uri: Uri): Boolean = try {
         context.contentResolver.takePersistableUriPermission(
@@ -133,6 +157,8 @@ class SafMediaRepository(
         treeUri: Uri,
         onProgress: (Int) -> Unit = {},
         commitFullSnapshot: Boolean = false,
+        reconcileActiveCatalog: Boolean = false,
+        stillAuthorized: (() -> Boolean)? = null,
     ): TreeIndexResult = withContext(Dispatchers.IO) {
         if (!hasPermission(treeUri) && !takePersistablePermission(treeUri)) {
             return@withContext TreeIndexResult.PermissionDenied
@@ -272,29 +298,40 @@ class SafMediaRepository(
                 "No se pudo guardar el índice de la carpeta. La biblioteca no cambió.",
             )
         }
-        // F01: Register SAF-indexed local tracks into Room canonical ownership tables.
-        // Only pass isFullSnapshot=true when caller explicitly confirms this tree is the
-        // already-persisted active root (never during staged root switches/rollbacks).
-        if (musicLibraryRepository != null && indexed.isNotEmpty()) {
-            try {
-                musicLibraryRepository.reconcileLocalLibraryTracks(
-                    tracks = indexed.map { it.toTrack() },
-                    libraryId = org.michimusic.data.cache.MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
-                    origin = "SAF",
-                    isFullSnapshot = commitFullSnapshot,
-                    expectedOrigin = if (commitFullSnapshot) "SAF" else null,
-                ).onSuccess {
-                    _reconciliationWarning.value = null
-                }.onFailure { error ->
+        // F01 / R23-AUD-01: Register SAF-indexed local tracks into Room canonical ownership tables
+        // ONLY when reconciling the confirmed active catalog (never during staged root switches,
+        // wizard preparation, or rollback), and bind writes to MusicRootCommitGate + stillAuthorized.
+        if (reconcileActiveCatalog && musicLibraryRepository != null && indexed.isNotEmpty()) {
+            val guard = stillAuthorized
+            if (guard == null) {
+                setReconcileErrorWarning("Reconciliación SAF omitida (sin autorización)")
+            } else {
+                try {
+                    musicLibraryRepository.reconcileLocalLibraryTracks(
+                        tracks = indexed.map { it.toTrack() },
+                        libraryId = org.michimusic.data.cache.MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+                        origin = "SAF",
+                        isFullSnapshot = commitFullSnapshot,
+                        expectedOrigin = if (commitFullSnapshot) "SAF" else null,
+                        stillAuthorized = guard,
+                    ).onSuccess {
+                        setReconcileErrorWarning(null)
+                    }.onFailure { error ->
+                        if (error !is ReconciliationAuthorizationRevokedException) {
+                            val reason = error.javaClass.simpleName
+                            setReconcileErrorWarning("Reconciliación SAF incompleta ($reason)")
+                            android.util.Log.w("SafMediaRepository", "SAF library reconciliation failed: $reason")
+                        }
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (revoked: ReconciliationAuthorizationRevokedException) {
+                    android.util.Log.d("SafMediaRepository", "SAF reconciliation aborted: ${revoked.message}")
+                }
+                catch (error: Exception) {
                     val reason = error.javaClass.simpleName
-                    _reconciliationWarning.value = "Reconciliación SAF incompleta ($reason)"
+                    setReconcileErrorWarning("Reconciliación SAF incompleta ($reason)")
                     android.util.Log.w("SafMediaRepository", "SAF library reconciliation failed: $reason")
                 }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) {
-                val reason = error.javaClass.simpleName
-                _reconciliationWarning.value = "Reconciliación SAF incompleta ($reason)"
-                android.util.Log.w("SafMediaRepository", "SAF library reconciliation failed: $reason")
             }
         }
         // Index has COMMITTED. Optional artist observations never participate in its
@@ -466,9 +503,70 @@ class SafMediaRepository(
     }
 
     /**
+     * Reconciles already-indexed SAF tracks into canonical Room ownership tables ONLY after the
+     * root is confirmed active (R23-AUD-01). Bound to [MusicRootCommitGate] and [stillAuthorized].
+     */
+    suspend fun reconcileIndexedSource(
+        sourceId: String,
+        libraryId: String = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+        isFullSnapshot: Boolean = false,
+        stillAuthorized: () -> Boolean,
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        val validSafPrefix = sourceId == CUSTOM_ROOT_SOURCE_ID ||
+            sourceId.startsWith("safroot_") ||
+            sourceId.startsWith("saf_")
+        if (!validSafPrefix) return@withContext Result.success(0)
+        if (!stillAuthorized()) {
+            return@withContext Result.failure(
+                ReconciliationAuthorizationRevokedException("SAF root no longer authorized before reconcile"),
+            )
+        }
+        val repo = musicLibraryRepository ?: return@withContext Result.success(0)
+        try {
+            val rows = trackDao.getTracksForSourceNow(sourceId)
+            if (rows.isEmpty()) return@withContext Result.success(0)
+            val fullPrune = isFullSnapshot && rows.isNotEmpty()
+            val outcome = repo.reconcileLocalLibraryTracks(
+                tracks = rows.map { it.toTrack() },
+                libraryId = libraryId,
+                origin = "SAF",
+                isFullSnapshot = fullPrune,
+                expectedOrigin = if (fullPrune) "SAF" else null,
+                stillAuthorized = stillAuthorized,
+            )
+            outcome.onSuccess {
+                if (stillAuthorized()) {
+                    setReconcileErrorWarning(null)
+                }
+            }.onFailure { error ->
+                if (stillAuthorized() && error !is ReconciliationAuthorizationRevokedException) {
+                    val reason = error.javaClass.simpleName
+                    setReconcileErrorWarning("Reconciliación SAF incompleta ($reason)")
+                    android.util.Log.w("SafMediaRepository", "SAF library reconciliation failed: $reason")
+                }
+            }
+            outcome
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            val reason = error.javaClass.simpleName
+            if (stillAuthorized() && error !is ReconciliationAuthorizationRevokedException) {
+                setReconcileErrorWarning("Reconciliación SAF incompleta ($reason)")
+                android.util.Log.w("SafMediaRepository", "SAF library reconciliation failed: $reason")
+            }
+            Result.failure(error)
+        }
+    }
+
+    /** Surfaces pending/deferred SAF cleanup failures on a dedicated warning channel. */
+    fun reportPendingCleanupWarning(warning: String?) {
+        setPendingCleanupWarning(warning)
+    }
+
+    /**
      * Removes an inactive/staged source AND cleans up verified `origin = 'SAF'` memberships
-     * when [musicLibraryRepository] is attached. Uses the atomic [clearSource] path for callers
-     * that already hold verified removal authority.
+     * plus unreferenced SAF `track_locations` inside ONE Room `@Transaction` under
+     * [MusicRootCommitGate] (R23-AUD-01).
      */
     suspend fun clearSourceWithAuthority(
         authority: SafSourceRemovalAuthority,
@@ -492,32 +590,24 @@ class SafMediaRepository(
                     ReconciliationAuthorizationRevokedException("SAF source removal authority revoked at commit"),
                 )
             }
-            // Capture source & active snapshots INSIDE MusicRootCommitGate, and clean memberships
-            // BEFORE wiping trackDao so a failure/revocation never loses the snapshot needed to retry.
-            val snapshot = readIndexedSourceSnapshot(authority.sourceId)
-            val activeSource = authority.expectedActiveSourceId?.takeIf { it.isNotBlank() }
-            val activeIds = if (activeSource != null && activeSource != authority.sourceId) {
-                readIndexedSourceSnapshot(activeSource).trackIds.toSet()
-            } else {
-                emptySet()
-            }
             val repo = musicLibraryRepository
             if (repo == null) {
-                trackDao.clearSourceWithEvidence(authority.sourceId)
-                Result.success(0)
+                try {
+                    trackDao.clearSourceWithEvidenceAuthorized(authority.sourceId, stillAuthorized)
+                    Result.success(0)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Result.failure(error)
+                }
             } else {
-                val removed = repo.removeSafSourceMembershipsLocked(
+                repo.removeSafSourceAndClearIndexLocked(
+                    trackDao = trackDao,
                     libraryId = authority.ownerLibraryId,
                     sourceId = authority.sourceId,
-                    candidateTrackIds = snapshot.trackIds,
-                    candidateUrisByTrackId = snapshot.urisByTrackId,
-                    activeSourceTrackIds = activeIds,
+                    expectedActiveSourceId = authority.expectedActiveSourceId,
                     stillAuthorized = stillAuthorized,
                 )
-                if (removed.isSuccess) {
-                    trackDao.clearSourceWithEvidence(authority.sourceId)
-                }
-                removed
             }
         }
         if (outcome.isSuccess) {

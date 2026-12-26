@@ -70,6 +70,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -121,6 +124,8 @@ fun DiagnosticsScreen(
     favoritesRepo: FavoritesRepository = koinInject(),
     playlistRepo: PlaylistRepository = koinInject(),
     rootAuthority: MusicRootAuthority = koinInject(),
+    clockMs: () -> Long = { System.currentTimeMillis() },
+    freshnessMaxAgeMs: Long = LibraryIntegrityUiState.MAX_FRESH_AGE_MS,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -139,23 +144,84 @@ fun DiagnosticsScreen(
     var auditJob by remember(rootAuthority, localRepo, safRepo) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val auditGeneration = remember(rootAuthority, localRepo, safRepo) { java.util.concurrent.atomic.AtomicLong(0L) }
     val auditingLibrary = integrityUiState is LibraryIntegrityUiState.Analyzing
-    var freshnessTick by remember(rootAuthority, localRepo, safRepo) { mutableStateOf(0) }
-    val activeCapturedAtMs = integrityUiState.activeReportOrNull()?.capturedAtMs ?: 0L
-    androidx.compose.runtime.LaunchedEffect(integrityUiState, activeCapturedAtMs) {
-        if (activeCapturedAtMs > 0L && integrityUiState.activeReportOrNull() != null) {
-            val remaining = (activeCapturedAtMs + LibraryIntegrityUiState.MAX_FRESH_AGE_MS + 1L) - System.currentTimeMillis()
-            if (remaining > 0L) {
-                kotlinx.coroutines.delay(remaining)
-                freshnessTick++
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var lifecycleResumeTick by remember(rootAuthority, localRepo, safRepo) { mutableStateOf(0) }
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                lifecycleResumeTick++
             }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val canExportIntegrity = remember(integrityUiState, currentRootRevision, currentRootStamp, freshnessTick) {
-        integrityUiState.canExport(
+    val nowMs = clockMs()
+    val displayState = integrityUiState.reconcileValidity(
+        liveRevision = currentRootRevision,
+        liveStamp = currentRootStamp,
+        nowMs = nowMs,
+        maxAgeMs = freshnessMaxAgeMs,
+    )
+    androidx.compose.runtime.LaunchedEffect(
+        integrityUiState,
+        currentRootRevision,
+        currentRootStamp,
+        lifecycleResumeTick,
+        freshnessMaxAgeMs,
+    ) {
+        val capturedState = integrityUiState
+        if (capturedState !is LibraryIntegrityUiState.Complete && capturedState !is LibraryIntegrityUiState.Partial) {
+            return@LaunchedEffect
+        }
+        val capturedGen = auditGeneration.get()
+        // Bounded wakeups (never an infinite loop) in case wall clock trails slightly behind delay().
+        for (attempt in 0..2) {
+            val reconciled = capturedState.reconcileValidity(
+                liveRevision = currentRootRevision,
+                liveStamp = currentRootStamp,
+                nowMs = clockMs(),
+                maxAgeMs = freshnessMaxAgeMs,
+            )
+            if (reconciled !== capturedState) {
+                if (auditGeneration.get() == capturedGen && integrityUiState === capturedState) {
+                    integrityUiState = reconciled
+                }
+                return@LaunchedEffect
+            }
+            val remaining = capturedState.remainingFreshnessMs(
+                nowMs = clockMs(),
+                maxAgeMs = freshnessMaxAgeMs,
+            ) ?: return@LaunchedEffect
+            if (remaining <= 0L) {
+                val expired = capturedState.reconcileValidity(
+                    liveRevision = currentRootRevision,
+                    liveStamp = currentRootStamp,
+                    nowMs = clockMs(),
+                    maxAgeMs = freshnessMaxAgeMs,
+                )
+                if (auditGeneration.get() == capturedGen && integrityUiState === capturedState && expired !== capturedState) {
+                    integrityUiState = expired
+                }
+                return@LaunchedEffect
+            }
+            kotlinx.coroutines.delay(remaining)
+            if (auditGeneration.get() != capturedGen || integrityUiState !== capturedState) {
+                return@LaunchedEffect
+            }
+        }
+        // Final post-delay reconciliation so the last wakeup never exits without checking expiry.
+        val finalState = capturedState.reconcileValidity(
             liveRevision = currentRootRevision,
             liveStamp = currentRootStamp,
+            nowMs = clockMs(),
+            maxAgeMs = freshnessMaxAgeMs,
         )
+        if (finalState !== capturedState && auditGeneration.get() == capturedGen && integrityUiState === capturedState) {
+            integrityUiState = finalState
+        }
     }
+    val canExportIntegrity = displayState is LibraryIntegrityUiState.Complete ||
+        displayState is LibraryIntegrityUiState.Partial
     androidx.compose.runtime.DisposableEffect(rootAuthority, localRepo, safRepo) {
         onDispose {
             auditGeneration.incrementAndGet()
@@ -528,7 +594,7 @@ fun DiagnosticsScreen(
                                 .testTag("diagnostics_reconciliation_warning"),
                         )
                     }
-                    val errorMessage = when (val s = integrityUiState) {
+                    val errorMessage = when (val s = displayState) {
                         is LibraryIntegrityUiState.Error -> s.messageEs
                         is LibraryIntegrityUiState.PermissionDenied -> s.messageEs
                         else -> null
@@ -543,9 +609,9 @@ fun DiagnosticsScreen(
                                 .testTag("diagnostics_library_integrity_error"),
                         )
                     }
-                    val activeReport = integrityUiState.activeReportOrNull()
+                    val activeReport = displayState.activeReportOrNull()
                     if (activeReport != null) {
-                        val isComplete = integrityUiState is LibraryIntegrityUiState.Complete
+                        val isComplete = displayState is LibraryIntegrityUiState.Complete
                         val statusLabel = when {
                             isComplete -> "Vigente"
                             activeReport.coverage == DiagnosticCoverage.EMPTY -> "Vigente (sin pistas)"
@@ -558,11 +624,11 @@ fun DiagnosticsScreen(
                             containerTag = "diagnostics_library_integrity_summary",
                         )
                     }
-                    integrityUiState.historicalReportOrNull()?.let { hist ->
+                    displayState.historicalReportOrNull()?.let { hist ->
                         IntegrityDetailsBlock(
                             rep = hist.report,
                             isCurrent = false,
-                            statusLabel = "Histórico (no vigente) · ${hist.reasonEs}",
+                            statusLabel = hist.statusLabelEs(),
                             containerTag = "diagnostics_library_integrity_historical",
                         )
                     }
@@ -623,6 +689,8 @@ fun DiagnosticsScreen(
                                                     report = rep,
                                                     capturedRevision = capturedRevision,
                                                     capturedStamp = capturedStamp,
+                                                    nowMs = clockMs(),
+                                                    maxAgeMs = freshnessMaxAgeMs,
                                                 )
                                             }.onFailure { err ->
                                                 val isDenied = err is SecurityException
@@ -682,15 +750,25 @@ fun DiagnosticsScreen(
                                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
                         }
-                        if (activeReport != null || integrityUiState.historicalReportOrNull() != null) {
+                        if (activeReport != null || displayState.historicalReportOrNull() != null) {
                             OutlinedButton(
                                 onClick = {
-                                    val liveAllowed = integrityUiState.canExport(
-                                        liveRevision = rootAuthority.revision.value,
-                                        liveStamp = rootAuthority.currentReviewStamp(),
+                                    val now = clockMs()
+                                    val liveRevision = rootAuthority.revision.value
+                                    val liveStamp = rootAuthority.currentReviewStamp()
+                                    val checked = integrityUiState.reconcileValidity(
+                                        liveRevision = liveRevision,
+                                        liveStamp = liveStamp,
+                                        nowMs = now,
+                                        maxAgeMs = freshnessMaxAgeMs,
                                     )
+                                    if (checked !== integrityUiState) {
+                                        integrityUiState = checked
+                                    }
+                                    val liveAllowed = checked is LibraryIntegrityUiState.Complete ||
+                                        checked is LibraryIntegrityUiState.Partial
                                     if (liveAllowed) {
-                                        integrityUiState.activeReportOrNull()?.let { rep ->
+                                        checked.activeReportOrNull()?.let { rep ->
                                             val formatted = LibraryReferenceReconciler.formatRedactedSummary(rep)
                                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                             clipboard?.setPrimaryClip(
@@ -699,7 +777,6 @@ fun DiagnosticsScreen(
                                             Toast.makeText(context, "Resumen de integridad copiado", Toast.LENGTH_SHORT).show()
                                         }
                                     } else {
-                                        freshnessTick++
                                         Toast.makeText(context, "El informe ya no está vigente; vuelve a analizar la biblioteca.", Toast.LENGTH_SHORT).show()
                                     }
                                 },
@@ -801,6 +878,14 @@ private fun IntegrityDetailsBlock(
                 text = warn,
                 fontSize = 11.sp,
                 color = PrimaryPink,
+            )
+        }
+        if (!isCurrent) {
+            Text(
+                text = LibraryIntegrityUiState.REANALYSIS_REQUIRED_ES,
+                fontSize = 11.sp,
+                color = TextSecondary,
+                modifier = Modifier.testTag("diagnostics_library_integrity_reanalysis_notice"),
             )
         }
     }

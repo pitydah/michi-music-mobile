@@ -1,0 +1,7 @@
+TOOL_AGENT	ROLE	AVAILABILITY	TASK	RESULT	EVIDENCE	RESOLUTION
+deepseek-delegate	Auditor readonly (deepseek/deepseek-flash)	AVAILABLE	Adversarial refutation audit #1 (R23-AUD-01 & R23-AUD-03)	OK ($0.037780, 3m3s)	run 20261226-141627-b2eccb	3 HIGH + 2 MEDIUM findings remediated
+deepseek-delegate	Auditor readonly (deepseek/deepseek-flash)	AVAILABLE	Adversarial refutation audit #2 (R23-AUD-02)	OK ($0.016785, 1m37s)	run 20261226-141941-096a6d	1 MEDIUM + 1 LOW findings remediated
+kotlin-reviewer	Independent Kotlin/concurrency/Room/Compose reviewer	AVAILABLE	Full R2.4 diff & test review	OK (0 CRITICAL, 0 HIGH, 7 MEDIUM, 4 LOW)	subagent e12ec40d-b525-4fdd-9983-5762e6500e4b	All material findings remediated
+security-reviewer	Independent security & data-integrity reviewer	AVAILABLE	Full R2.4 diff security & preservation audit	OK (0 CRITICAL, 0 HIGH, 6 MEDIUM, 7 LOW)	subagent 80a7ecf8-f73d-48ea-8068-86e5e03b0fe4	All material findings remediated
+deepseek-delegate	Auditor readonly (deepseek/deepseek-flash)	AVAILABLE	Final re-verification audit on remediated R2.4 diff	OK ($0.037818, 2m20s)	run 20261226-142551-6ade03	2 remaining MEDIUM items fixed & verified
+antigravity-coordinator	Single writer & integrator	AVAILABLE	OMEGA R2.4 implementation, tests, remediations, local gates, ledgers, commit & push master	COMPLETE_PRE_PUSH	docs/development/omega-r2-4/	Exclusively on master (Modo Bunker)

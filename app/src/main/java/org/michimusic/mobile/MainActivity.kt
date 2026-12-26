@@ -53,6 +53,17 @@ class MainActivity : ComponentActivity() {
             var completionRequestId by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
             var loadError by remember { mutableStateOf(false) }
             var reloadAttempt by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+            LaunchedEffect(musicRootAuthority) {
+                if (musicRootAuthority.pendingSafCleanupSources.value.isNotEmpty()) {
+                    try {
+                        musicRootAuthority.retryPendingSafCleanups()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Deferred cleanup stays persisted and retryable on subsequent root ops.
+                    }
+                }
+            }
             LaunchedEffect(onboardingStore, reloadAttempt) {
                 try {
                     onboarding = onboardingStore.load()

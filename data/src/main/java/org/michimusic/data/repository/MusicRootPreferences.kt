@@ -1,10 +1,12 @@
 package org.michimusic.data.repository
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import java.security.MessageDigest
+import java.util.WeakHashMap
 
 /**
  * The local library has exactly one user-visible music root. The default root
@@ -49,9 +51,21 @@ data class RootScanSummary(
 /** Root write generation, distinct from sourceId. A->B->A is never the same epoch. */
 data class MusicRootStamp(val sourceId: String, val epoch: Long)
 
-class MusicRootPreferences(context: Context) {
-    private val preferences = context.applicationContext
-        .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+class MusicRootPreferences internal constructor(
+    private val preferences: SharedPreferences,
+) {
+    private class CachedRootEntry(
+        @Volatile var state: Pair<MusicRoot, MusicRootStamp>? = null,
+    )
+
+    // In-memory entry handle resolved once; warm reads are completely lock-free (no fsync blocking).
+    private val cacheEntry: CachedRootEntry = synchronized(entryMapLock) {
+        cachedEntries.getOrPut(preferences) { CachedRootEntry() }
+    }
+
+    constructor(context: Context) : this(
+        context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
+    )
 
     private fun readRootFromPrefs(): MusicRoot {
         val uri = preferences.getString(KEY_TREE_URI, null)
@@ -68,15 +82,27 @@ class MusicRootPreferences(context: Context) {
         )
     }
 
-    private fun currentStateSnapshot(): Pair<MusicRoot, MusicRootStamp> = synchronized(cacheLock) {
-        cachedStates[preferences]?.let { return it }
-        synchronized(preferences) {
-            val root = readRootFromPrefs()
-            val stamp = MusicRootStamp(
-                if (root.isDefault) "device_music_root" else root.sourceId.orEmpty(),
-                preferences.getLong(KEY_ROOT_EPOCH, 0L),
-            )
-            (root to stamp).also { cachedStates[preferences] = it }
+    private fun readStateFromPrefsLocked(): Pair<MusicRoot, MusicRootStamp> {
+        val root = readRootFromPrefs()
+        val stamp = MusicRootStamp(
+            if (root.isDefault) "device_music_root" else root.sourceId.orEmpty(),
+            preferences.getLong(KEY_ROOT_EPOCH, 0L),
+        )
+        return (root to stamp).also { cacheEntry.state = it }
+    }
+
+    /**
+     * R23-AUD-03 / R2.4:
+     * - Warm reads return the `@Volatile` snapshot lock-free (never stall UI thread on disk fsync).
+     * - Cold reads and all writes serialize under one universal leaf lock (`stateLock`), eliminating
+     *   the former AB-BA lock inversion (`cacheLock -> preferences` vs `preferences -> cacheLock`).
+     * - Writes warm the cache BEFORE calling `commit()` so a failed Android `SharedPreferencesImpl`
+     *   flush (which mutates `mMap` in memory before returning false) can never be cached on read.
+     */
+    private fun currentStateSnapshot(): Pair<MusicRoot, MusicRootStamp> {
+        cacheEntry.state?.let { return it }
+        return synchronized(stateLock) {
+            cacheEntry.state ?: readStateFromPrefsLocked()
         }
     }
 
@@ -84,6 +110,9 @@ class MusicRootPreferences(context: Context) {
 
     /** Atomically capture the source and monotonic generation between root commits. */
     fun currentRootStamp(): MusicRootStamp = currentStateSnapshot().second
+
+    /** Atomically capture BOTH the confirmed root and its monotonic generation. */
+    fun currentRootAndStamp(): Pair<MusicRoot, MusicRootStamp> = currentStateSnapshot()
 
     /** An overflow stops mutation rather than recycling an authorization token. */
     private fun nextEpoch(): Long {
@@ -97,11 +126,13 @@ class MusicRootPreferences(context: Context) {
         uri: Uri,
         displayName: String,
         sourceId: String = customRootSourceId(uri),
-    ): Boolean = synchronized(preferences) {
+    ): Boolean = synchronized(stateLock) {
+        if (cacheEntry.state == null) readStateFromPrefsLocked()
         val epoch = nextEpoch()
+        val normalizedName = normalizeTreeDisplayName(displayName)
         val ok = preferences.edit()
             .putString(KEY_TREE_URI, uri.toString())
-            .putString(KEY_TREE_NAME, normalizeTreeDisplayName(displayName))
+            .putString(KEY_TREE_NAME, normalizedName)
             .putString(KEY_TREE_SOURCE, sourceId)
             .putLong(KEY_ROOT_EPOCH, epoch)
             .remove(LEGACY_INCLUDED_FOLDERS)
@@ -110,18 +141,17 @@ class MusicRootPreferences(context: Context) {
             val root = MusicRoot(
                 type = MusicRootType.CUSTOM_TREE,
                 treeUri = uri.toString(),
-                displayName = normalizeTreeDisplayName(displayName),
+                displayName = normalizedName,
                 sourceId = sourceId,
             )
-            synchronized(cacheLock) {
-                cachedStates[preferences] = root to MusicRootStamp(sourceId, epoch)
-            }
+            cacheEntry.state = root to MusicRootStamp(sourceId, epoch)
         }
         ok
     }
 
     /** Restores Music/ and removes any previous custom-tree selection. */
-    fun restoreDefault(): Boolean = synchronized(preferences) {
+    fun restoreDefault(): Boolean = synchronized(stateLock) {
+        if (cacheEntry.state == null) readStateFromPrefsLocked()
         val epoch = nextEpoch()
         val ok = preferences.edit()
             .remove(KEY_TREE_URI)
@@ -131,9 +161,7 @@ class MusicRootPreferences(context: Context) {
             .remove(LEGACY_INCLUDED_FOLDERS)
             .commit()
         if (ok) {
-            synchronized(cacheLock) {
-                cachedStates[preferences] = MusicRoot.Default to MusicRootStamp("device_music_root", epoch)
-            }
+            cacheEntry.state = MusicRoot.Default to MusicRootStamp("device_music_root", epoch)
         }
         ok
     }
@@ -153,10 +181,10 @@ class MusicRootPreferences(context: Context) {
         }
     }
 
-    fun lastScan(): RootScanSummary? {
+    fun lastScan(): RootScanSummary? = synchronized(scanLock) {
         val at = preferences.getLong(KEY_LAST_SCAN_AT, 0L)
         if (at <= 0L) return null
-        return RootScanSummary(
+        RootScanSummary(
             atMillis = at,
             trackCount = preferences.getInt(KEY_LAST_SCAN_COUNT, 0),
             error = preferences.getString(KEY_LAST_SCAN_ERROR, null)?.takeIf { it.isNotBlank() },
@@ -169,16 +197,52 @@ class MusicRootPreferences(context: Context) {
         error: String? = null,
         atMillis: Long = System.currentTimeMillis(),
         sourceId: String? = null,
-    ): Boolean = preferences.edit()
-        .putLong(KEY_LAST_SCAN_AT, atMillis)
-        .putInt(KEY_LAST_SCAN_COUNT, trackCount.coerceAtLeast(0))
-        .putString(KEY_LAST_SCAN_ERROR, error)
-        .putString(KEY_LAST_SCAN_SOURCE, sourceId)
-        .commit()
+    ): Boolean = synchronized(scanLock) {
+        preferences.edit()
+            .putLong(KEY_LAST_SCAN_AT, atMillis)
+            .putInt(KEY_LAST_SCAN_COUNT, trackCount.coerceAtLeast(0))
+            .putString(KEY_LAST_SCAN_ERROR, error)
+            .putString(KEY_LAST_SCAN_SOURCE, sourceId)
+            .commit()
+    }
+
+    /**
+     * Durable pending SAF source cleanups (R2.4) so cancelled/failed cleanups and Wizard
+     * staged commits survive process death and are retried idempotently.
+     */
+    fun pendingSafCleanups(): Map<String, SafSourceRemovalReason> = synchronized(scanLock) {
+        val raw = preferences.getString(KEY_PENDING_SAF_CLEANUPS, null) ?: return emptyMap()
+        if (raw.isBlank()) return emptyMap()
+        val result = LinkedHashMap<String, SafSourceRemovalReason>()
+        for (line in raw.lineSequence()) {
+            val sep = line.indexOf('\t')
+            if (sep <= 0 || sep >= line.length - 1) continue
+            val src = line.substring(0, sep).trim()
+            val reasonName = line.substring(sep + 1).trim()
+            val reason = runCatching { SafSourceRemovalReason.valueOf(reasonName) }.getOrNull()
+            if (src.isNotEmpty() && reason != null) {
+                result[src] = reason
+            }
+        }
+        result
+    }
+
+    fun savePendingSafCleanups(entries: Map<String, SafSourceRemovalReason>): Boolean = synchronized(scanLock) {
+        val editor = preferences.edit()
+        if (entries.isEmpty()) {
+            editor.remove(KEY_PENDING_SAF_CLEANUPS)
+        } else {
+            val serialized = entries.entries.joinToString("\n") { (src, reason) -> "$src\t${reason.name}" }
+            editor.putString(KEY_PENDING_SAF_CLEANUPS, serialized)
+        }
+        editor.commit()
+    }
 
     private companion object {
-        val cacheLock = Any()
-        val cachedStates = java.util.WeakHashMap<android.content.SharedPreferences, Pair<MusicRoot, MusicRootStamp>>()
+        val entryMapLock = Any()
+        val stateLock = Any()
+        val scanLock = Any()
+        val cachedEntries = WeakHashMap<SharedPreferences, CachedRootEntry>()
         const val PREFERENCES_NAME = "michi_library"
         const val KEY_ROOT_EPOCH = "root_generation_artist_artwork_v1"
         const val KEY_TREE_URI = "root_tree_uri_v2"
@@ -188,6 +252,7 @@ class MusicRootPreferences(context: Context) {
         const val KEY_LAST_SCAN_COUNT = "root_last_scan_count_v1"
         const val KEY_LAST_SCAN_ERROR = "root_last_scan_error_v1"
         const val KEY_LAST_SCAN_SOURCE = "root_last_scan_source_v1"
+        const val KEY_PENDING_SAF_CLEANUPS = "root_pending_saf_cleanups_v1"
         const val LEGACY_INCLUDED_FOLDERS = "included_folders_v1"
     }
 }

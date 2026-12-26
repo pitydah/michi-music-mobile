@@ -7,6 +7,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 
 
@@ -124,6 +126,11 @@ interface TrackLocationDao {
             "AND NOT EXISTS (SELECT 1 FROM library_tracks WHERE trackId = :trackId AND origin = 'SAF')",
     )
     suspend fun deleteUnreferencedSafLocation(trackId: String, uri: String)
+    @Query(
+        "DELETE FROM track_locations WHERE trackId IN (:trackIds) AND kind = 'SAF' " +
+            "AND NOT EXISTS (SELECT 1 FROM library_tracks WHERE library_tracks.trackId = track_locations.trackId AND origin = 'SAF')",
+    )
+    suspend fun deleteUnreferencedSafLocationsForTracks(trackIds: List<String>)
 }
 
 
@@ -198,12 +205,15 @@ interface LibraryMembershipDao {
         assertAuthorized("transaction_start")
         libraryDao.insertLibraryIfAbsent(library)
         identities.chunked(200).forEach { chunk ->
+            currentCoroutineContext().ensureActive()
             chunk.forEach { identityDao.insertIdentityIfAbsent(it) }
         }
         locations.chunked(200).forEach { chunk ->
+            currentCoroutineContext().ensureActive()
             chunk.forEach { locationDao.insertLocation(it) }
         }
         crossRefs.chunked(200).forEach { chunk ->
+            currentCoroutineContext().ensureActive()
             addMemberships(chunk)
         }
         if (pruneStale) {
@@ -216,8 +226,12 @@ interface LibraryMembershipDao {
             val existingForOrigin = getTrackIdsForLibraryAndOrigin(library.libraryId, origin)
             val staleIds = existingForOrigin.filterNot { it in keepIds }
             staleIds.chunked(400).forEach { batch ->
+                currentCoroutineContext().ensureActive()
                 assertAuthorized("before_prune_batch")
                 removeMembershipsForOrigin(library.libraryId, origin, batch)
+                if (origin == "SAF") {
+                    locationDao.deleteUnreferencedSafLocationsForTracks(batch)
+                }
             }
         }
         assertAuthorized("transaction_commit")
@@ -262,6 +276,7 @@ interface LibraryMembershipDao {
         if (removable.isEmpty()) return 0
         var removed = 0
         removable.chunked(400).forEach { batch ->
+            currentCoroutineContext().ensureActive()
             assertAuthorized("saf_cleanup_batch")
             removeMembershipsForOrigin(libraryId, "SAF", batch)
             for (trackId in batch) {
@@ -273,6 +288,73 @@ interface LibraryMembershipDao {
             removed += batch.size
         }
         assertAuthorized("saf_cleanup_commit")
+        return removed
+    }
+
+    /**
+     * R23-AUD-01: Single SQLite transaction removing verified `origin = 'SAF'` memberships,
+     * unreferenced SAF `track_locations`, and `cached_tracks` + tag evidence for an explicitly
+     * removed SAF source. Rollback on cancellation or authority revocation preserves all
+     * `cached_tracks` evidence so cleanup can be retried idempotently.
+     */
+    @Transaction
+    suspend fun removeSafMembershipsAndClearSourceAtomic(
+        trackDao: TrackDao,
+        locationDao: TrackLocationDao,
+        libraryId: String,
+        sourceId: String,
+        expectedActiveSourceId: String?,
+        stillAuthorized: () -> Boolean,
+    ): Int {
+        fun assertAuthorized(phase: String) {
+            if (!stillAuthorized()) {
+                throw org.michimusic.data.repository.ReconciliationAuthorizationRevokedException(
+                    "SAF source cleanup authority revoked during $phase",
+                )
+            }
+        }
+        require(libraryId.isNotBlank()) { "libraryId must not be blank" }
+        require(sourceId.isNotBlank()) { "sourceId must not be blank" }
+        require(expectedActiveSourceId != sourceId) { "Cannot clean the currently active SAF source" }
+        assertAuthorized("saf_atomic_cleanup_start")
+        val sourceRows = trackDao.getTracksForSourceNow(sourceId)
+        val activeIds = if (!expectedActiveSourceId.isNullOrBlank() && expectedActiveSourceId != sourceId) {
+            trackDao.getTrackIdsForSourceNow(expectedActiveSourceId).mapTo(HashSet()) { it.trim() }
+        } else {
+            emptySet()
+        }
+        val uris = LinkedHashMap<String, String>(sourceRows.size)
+        val targetIds = sourceRows
+            .asSequence()
+            .mapNotNull { row ->
+                val cleanId = row.id.trim()
+                if (cleanId.isEmpty()) return@mapNotNull null
+                val cleanUri = row.filepath.trim()
+                if (cleanUri.isNotEmpty()) uris[cleanId] = cleanUri
+                cleanId.takeIf { it !in activeIds }
+            }
+            .distinct()
+            .toList()
+        var removed = 0
+        if (targetIds.isNotEmpty()) {
+            val existingSaf = getTrackIdsForLibraryAndOrigin(libraryId, "SAF").toHashSet()
+            val removable = targetIds.filter { it in existingSaf }
+            removable.chunked(400).forEach { batch ->
+                currentCoroutineContext().ensureActive()
+                assertAuthorized("saf_atomic_cleanup_batch")
+                removeMembershipsForOrigin(libraryId, "SAF", batch)
+                for (trackId in batch) {
+                    val uri = uris[trackId]
+                    if (!uri.isNullOrEmpty()) {
+                        locationDao.deleteUnreferencedSafLocation(trackId, uri)
+                    }
+                }
+                removed += batch.size
+            }
+        }
+        assertAuthorized("saf_atomic_clear_source")
+        trackDao.clearSourceWithEvidence(sourceId)
+        assertAuthorized("saf_atomic_cleanup_commit")
         return removed
     }
 
@@ -309,13 +391,35 @@ interface LibraryMembershipDao {
         identities: List<TrackIdentityEntity>,
         locations: List<TrackLocationEntity>,
         crossRefs: List<LibraryTrackCrossRef>,
+        stillAuthorized: (() -> Boolean)? = null,
     ) {
         if (identities.isEmpty()) return
+        fun assertAuthorized(phase: String) {
+            if (stillAuthorized != null && !stillAuthorized()) {
+                throw org.michimusic.data.repository.ReconciliationAuthorizationRevokedException(
+                    "Batch reconciliation authority revoked during $phase",
+                )
+            }
+        }
+        assertAuthorized("batch_transaction_start")
         libraryDao.insertLibraryIfAbsent(library)
         // Preserve existing TrackIdentity rows (never overwrite non-null contentHash or identityScheme).
-        identities.forEach { identityDao.insertIdentityIfAbsent(it) }
-        locations.forEach { locationDao.insertLocation(it) }
-        addMemberships(crossRefs)
+        identities.chunked(200).forEach { chunk ->
+            currentCoroutineContext().ensureActive()
+            assertAuthorized("batch_write_identities")
+            chunk.forEach { identityDao.insertIdentityIfAbsent(it) }
+        }
+        locations.chunked(200).forEach { chunk ->
+            currentCoroutineContext().ensureActive()
+            assertAuthorized("batch_write_locations")
+            chunk.forEach { locationDao.insertLocation(it) }
+        }
+        crossRefs.chunked(200).forEach { chunk ->
+            currentCoroutineContext().ensureActive()
+            assertAuthorized("batch_write_memberships")
+            addMemberships(chunk)
+        }
+        assertAuthorized("batch_transaction_commit")
     }
 }
 

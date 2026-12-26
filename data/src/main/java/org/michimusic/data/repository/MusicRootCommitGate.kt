@@ -15,9 +15,9 @@ class ReconciliationAuthorizationRevokedException(message: String) : IllegalStat
  * destructive Room membership pruning / removed-SAF cleanup transactions (R22-AUD-11 / R22-AUD-12).
  *
  * Strict lock ordering (NEVER invert; NEVER hold `cacheMutex`, UI thread, or callbacks inside):
- * 1. `MusicRootAuthority.changeMutex` -> `ArtistArtworkWriteGate` -> `MusicRootCommitGate`
- * 2. `LocalMediaRepository.reconcileMutex` -> `MusicRootCommitGate`
- * 3. `SafMediaRepository.reconcileRemovedSourceMemberships` -> `MusicRootCommitGate`
+ * 1. `MusicRootAuthority.changeMutex` -> `ArtistArtworkWriteGate` -> `MusicRootCommitGate` -> Room `@Transaction` -> `MusicRootPreferences.stateLock`
+ * 2. `LocalMediaRepository.reconcileMutex` -> `MusicRootCommitGate` -> Room `@Transaction` -> `MusicRootPreferences.stateLock`
+ * 3. `SafMediaRepository.clearSourceWithAuthority` / `reconcileRemovedSourceMemberships` -> `MusicRootCommitGate` -> Room `@Transaction` -> `MusicRootPreferences.stateLock`
  *
  * Process-local only; cross-process/worker writers must still revalidate Room ownership.
  */

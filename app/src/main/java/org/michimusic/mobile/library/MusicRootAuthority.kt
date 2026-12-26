@@ -80,6 +80,50 @@ class MusicRootAuthority(
     private val _lastScan = MutableStateFlow(preferences.lastScan())
     val lastScan: StateFlow<RootScanSummary?> = _lastScan.asStateFlow()
 
+    // R23-AUD-01 / R2.4: Durable pending SAF source cleanups persisted in MusicRootPreferences so
+    // cancelled/failed cleanups and Wizard staged switches survive process death and retry cleanly.
+    private val pendingSafCleanups = LinkedHashMap<String, SafSourceRemovalReason>().apply {
+        val loaded = preferences.pendingSafCleanups()
+        @Suppress("SENSELESS_COMPARISON")
+        if (loaded != null) putAll(loaded)
+    }
+    private val _pendingSafCleanupSources = MutableStateFlow(pendingSafCleanups.keys.toSet())
+    val pendingSafCleanupSources: StateFlow<Set<String>> = _pendingSafCleanupSources.asStateFlow()
+
+    init {
+        if (pendingSafCleanups.isNotEmpty()) {
+            safRepository.reportPendingCleanupWarning("Limpieza SAF pendiente (${pendingSafCleanups.size})")
+        }
+    }
+
+    private fun persistPendingCleanupsLocked() {
+        _pendingSafCleanupSources.value = pendingSafCleanups.keys.toSet()
+        preferences.savePendingSafCleanups(pendingSafCleanups)
+        if (pendingSafCleanups.isEmpty()) {
+            safRepository.reportPendingCleanupWarning(null)
+        }
+    }
+
+    private fun enqueuePendingSafCleanupLocked(
+        sourceId: String,
+        reason: SafSourceRemovalReason,
+        detail: String? = null,
+    ) {
+        if (_currentRoot.value.sourceId == sourceId) return
+        pendingSafCleanups[sourceId] = reason
+        _pendingSafCleanupSources.value = pendingSafCleanups.keys.toSet()
+        preferences.savePendingSafCleanups(pendingSafCleanups)
+        if (detail != null) {
+            safRepository.reportPendingCleanupWarning("Limpieza SAF pendiente ($detail)")
+        }
+    }
+
+    private fun clearPendingSafCleanupLocked(sourceId: String) {
+        if (pendingSafCleanups.remove(sourceId) != null) {
+            persistPendingCleanupsLocked()
+        }
+    }
+
     /** Validates the native tree grant and returns its user-visible name. */
     suspend fun previewCustomRoot(treeUri: Uri): String? = safRepository.prepareSelection(treeUri)
 
@@ -204,7 +248,8 @@ class MusicRootAuthority(
         val candidate = when (selection) {
             MusicRootSelection.DefaultMusic -> MusicRoot.Default to 0
             is MusicRootSelection.CustomTree -> {
-                when (val indexed = safRepository.indexTree(selection.treeUri, onProgress)) {
+                // R23-AUD-01: Stage index WITHOUT mutating active canonical memberships until saveRoot commits.
+                when (val indexed = safRepository.indexTree(selection.treeUri, onProgress, reconcileActiveCatalog = false)) {
                     is TreeIndexResult.Success -> MusicRoot(
                         type = MusicRootType.CUSTOM_TREE,
                         treeUri = indexed.treeUri.toString(),
@@ -238,7 +283,10 @@ class MusicRootAuthority(
             }
         ) {
             if (selection is MusicRootSelection.CustomTree && root.sourceId != previousSource) {
-                root.sourceId?.let { clearRemovedSafSource(it, SafSourceRemovalReason.STAGED_ROLLBACK) }
+                root.sourceId?.let { stagedId ->
+                    enqueuePendingSafCleanupLocked(stagedId, SafSourceRemovalReason.STAGED_ROLLBACK)
+                    clearRemovedSafSource(stagedId, SafSourceRemovalReason.STAGED_ROLLBACK)
+                }
             }
             return@withLock MusicRootChange(
                 success = false,
@@ -249,7 +297,15 @@ class MusicRootAuthority(
         }
 
         _currentRoot.value = root
-        if (changed) publishReviewStamp()
+        if (changed) {
+            publishReviewStamp()
+            root.sourceId?.let { activeId -> clearPendingSafCleanupLocked(activeId) }
+            // Persist previous SAF source cleanup right after saveRoot commits so cancellation
+            // or process death (including staged Wizard switches) can never drop cleanup.
+            if (!previous.isDefault && previousSource != null && previousSource != root.sourceId) {
+                enqueuePendingSafCleanupLocked(previousSource, SafSourceRemovalReason.EXPLICIT_ROOT_REPLACED)
+            }
+        }
         if (!root.isDefault) {
             val summary = RootScanSummary(System.currentTimeMillis(), count, sourceId = root.sourceId)
             preferences.recordScan(count, sourceId = root.sourceId)
@@ -287,10 +343,16 @@ class MusicRootAuthority(
         ) return@withLock false
         _currentRoot.value = previous
         publishReviewStamp() // The existing persisted epoch advanced on rollback.
+        previous.sourceId?.let { clearPendingSafCleanupLocked(it) }
         val newSource = change.newSourceId
+        val failedSources = HashSet<String>()
         if (newSource != null && newSource != change.previousSourceId) {
-            clearRemovedSafSource(newSource, SafSourceRemovalReason.STAGED_ROLLBACK)
+            enqueuePendingSafCleanupLocked(newSource, SafSourceRemovalReason.STAGED_ROLLBACK)
+            if (!clearRemovedSafSource(newSource, SafSourceRemovalReason.STAGED_ROLLBACK)) {
+                failedSources += newSource
+            }
         }
+        drainPendingSafCleanupsLocked(excludeSources = failedSources)
         true
     }
 
@@ -313,7 +375,7 @@ class MusicRootAuthority(
                 error = MusicRootError.READ_FAILED,
                 message = "La carpeta guardada no es válida.",
             )
-        when (val indexed = safRepository.indexTree(treeUri, onProgress)) {
+        when (val indexed = safRepository.indexTree(treeUri, onProgress, reconcileActiveCatalog = false)) {
             is TreeIndexResult.Success -> {
                 val sourceChanged = indexed.sourceId != root.sourceId
                 val activeRoot = if (!sourceChanged) {
@@ -343,6 +405,8 @@ class MusicRootAuthority(
                             MusicRootCommitGate.withCommitLock { preferences.saveRoot(migrated) }
                         }
                     ) {
+                        enqueuePendingSafCleanupLocked(indexed.sourceId, SafSourceRemovalReason.STAGED_ROLLBACK)
+                        clearRemovedSafSource(indexed.sourceId, SafSourceRemovalReason.STAGED_ROLLBACK)
                         return@withLock MusicRootChange(
                             success = false,
                             root = root,
@@ -352,10 +416,29 @@ class MusicRootAuthority(
                     }
                     _currentRoot.value = migrated
                     publishReviewStamp() // saveRoot() advanced the persisted epoch.
-                    root.sourceId?.takeIf { it != indexed.sourceId }?.let {
-                        clearRemovedSafSource(it, SafSourceRemovalReason.LEGACY_SOURCE_MIGRATED)
+                    clearPendingSafCleanupLocked(indexed.sourceId)
+                    root.sourceId?.takeIf { it != indexed.sourceId }?.let { oldSource ->
+                        enqueuePendingSafCleanupLocked(oldSource, SafSourceRemovalReason.LEGACY_SOURCE_MIGRATED)
                     }
                     migrated
+                }
+                val confirmedStamp = preferences.currentRootStamp()
+                var reconcileOk = true
+                activeRoot.sourceId?.let { activeSourceId ->
+                    val recOutcome = safRepository.reconcileIndexedSource(
+                        sourceId = activeSourceId,
+                        isFullSnapshot = indexed.trackCount > 0,
+                        stillAuthorized = {
+                            val live = preferences.currentRootAndStamp()
+                            live.second == confirmedStamp &&
+                                !live.first.isDefault &&
+                                live.first.sourceId == activeSourceId
+                        },
+                    )
+                    @Suppress("SENSELESS_COMPARISON")
+                    if (recOutcome != null && recOutcome.isFailure) {
+                        reconcileOk = false
+                    }
                 }
                 localMediaRepository.invalidateCache()
                 // Re-indexing the same root keeps deterministic SAF identities and file
@@ -370,6 +453,17 @@ class MusicRootAuthority(
                     sourceId = activeRoot.sourceId,
                 )
                 _revision.value += 1
+                val failedSources = HashSet<String>()
+                if (sourceChanged && reconcileOk) {
+                    root.sourceId?.takeIf { it != indexed.sourceId }?.let { oldSource ->
+                        if (!clearRemovedSafSource(oldSource, SafSourceRemovalReason.LEGACY_SOURCE_MIGRATED)) {
+                            failedSources += oldSource
+                        }
+                    }
+                }
+                if (reconcileOk) {
+                    drainPendingSafCleanupsLocked(excludeSources = failedSources)
+                }
                 MusicRootChange(success = true, root = activeRoot, trackCount = indexed.trackCount)
             }
             TreeIndexResult.PermissionDenied -> MusicRootChange(
@@ -387,58 +481,136 @@ class MusicRootAuthority(
         }
     }
 
+    /** Explicitly retries any SAF source cleanups deferred by error or cancellation (R23-AUD-01 / R2.4). */
+    suspend fun retryPendingSafCleanups(): Int = changeMutex.withLock {
+        drainPendingSafCleanupsLocked()
+    }
+
+    private suspend fun drainPendingSafCleanupsLocked(excludeSources: Set<String> = emptySet()): Int {
+        if (pendingSafCleanups.isEmpty()) return 0
+        var cleared = 0
+        val snapshot = pendingSafCleanups.entries.map { it.key to it.value }
+        for ((pendingSource, reason) in snapshot) {
+            if (pendingSource in excludeSources) continue
+            if (_currentRoot.value.sourceId == pendingSource) {
+                pendingSafCleanups.remove(pendingSource)
+                continue
+            }
+            if (clearRemovedSafSource(pendingSource, reason)) {
+                cleared++
+            }
+        }
+        persistPendingCleanupsLocked()
+        return cleared
+    }
+
+    private fun recordPendingSafCleanup(sourceId: String, reason: SafSourceRemovalReason, detail: String) {
+        enqueuePendingSafCleanupLocked(sourceId, reason, detail)
+    }
+
     private suspend fun clearRemovedSafSource(
         sourceId: String,
         reason: SafSourceRemovalReason,
-    ) {
-        val expectedActive = _currentRoot.value.sourceId
+    ): Boolean {
+        val snap = preferences.currentRootAndStamp()
+        @Suppress("SENSELESS_COMPARISON")
+        val expectedActiveRoot = if (snap != null && snap.first != null) snap.first else _currentRoot.value
+        @Suppress("SENSELESS_COMPARISON")
+        val expectedActiveStamp = if (snap != null && snap.second != null) snap.second else preferences.currentRootStamp()
+        val expectedActiveSource = expectedActiveRoot.takeUnless { it.isDefault }?.sourceId
         val authority = SafSourceRemovalAuthority(
             sourceId = sourceId,
             reason = reason,
             accessStatus = SafSourceAccessStatus.REMOVED_AUTHORIZED,
-            expectedActiveSourceId = expectedActive,
+            expectedActiveSourceId = expectedActiveSource,
+            expectedActiveRootStamp = expectedActiveStamp,
         )
-        if (!authority.allowsMembershipCleanup()) return
-        try {
-            val snapshot = safRepository.readIndexedSourceSnapshot(sourceId)
-            // MockK relaxed test doubles may return null even with non-null Kotlin return types.
+        if (!authority.allowsMembershipCleanup()) return false
+        return try {
+            val outcome = safRepository.clearSourceWithAuthority(
+                authority = authority,
+                stillAuthorized = {
+                    val live = preferences.currentRootAndStamp()
+                    live.second == expectedActiveStamp &&
+                        (live.first.isDefault || live.first.sourceId != sourceId)
+                },
+            )
+            // Guard against relaxed mock return values in unit tests without treating null as success.
             @Suppress("SENSELESS_COMPARISON")
-            if (snapshot != null) {
-                val outcome = safRepository.reconcileRemovedSourceMemberships(
-                    authority = authority,
-                    snapshot = snapshot,
-                    stillAuthorized = {
-                        val activeNow = preferences.currentRoot().sourceId
-                        activeNow != sourceId && activeNow == expectedActive
-                    },
-                )
-                @Suppress("SENSELESS_COMPARISON")
-                if (outcome != null && outcome.isFailure) {
+            if (outcome == null) {
+                false
+            } else if (outcome.isFailure) {
+                val err = outcome.exceptionOrNull()
+                if (err is org.michimusic.data.repository.ReconciliationAuthorizationRevokedException) {
+                    android.util.Log.d(
+                        "MusicRootAuthority",
+                        "SAF source cleanup revoked by newer root change: ${err.message}",
+                    )
+                } else {
+                    val code = err?.javaClass?.simpleName ?: "CleanupFailed"
+                    recordPendingSafCleanup(sourceId, reason, code)
                     android.util.Log.w(
                         "MusicRootAuthority",
-                        "Deferred SAF source clear because membership cleanup failed: ${outcome.exceptionOrNull()?.javaClass?.simpleName}",
+                        "Deferred SAF source clear because cleanup failed: $code",
                     )
-                    return
                 }
+                false
+            } else {
+                clearPendingSafCleanupLocked(sourceId)
+                true
             }
-            safRepository.clearSource(sourceId)
         } catch (cancelled: CancellationException) {
+            recordPendingSafCleanup(sourceId, reason, "Cancelled")
             throw cancelled
         } catch (err: Exception) {
+            val code = err.javaClass.simpleName
+            recordPendingSafCleanup(sourceId, reason, code)
             android.util.Log.w(
                 "MusicRootAuthority",
-                "Deferred SAF source clear after unexpected error: ${err.javaClass.simpleName}",
+                "Deferred SAF source clear after unexpected error: $code",
             )
+            false
         }
     }
 
     private suspend fun activateLocked(previous: MusicRoot) {
+        val activeRoot = _currentRoot.value
+        val previousSource = previous.sourceId
+        // Persist pending cleanup before any cancellable call so cancellation cannot drop it.
+        if (!previous.isDefault && previousSource != null && previousSource != activeRoot.sourceId) {
+            enqueuePendingSafCleanupLocked(previousSource, SafSourceRemovalReason.EXPLICIT_ROOT_REPLACED)
+        }
         audioController.clearQueue()
+        val confirmedStamp = preferences.currentRootStamp()
+        var reconcileOk = true
+        if (!activeRoot.isDefault) {
+            activeRoot.sourceId?.let { activeSourceId ->
+                val recOutcome = safRepository.reconcileIndexedSource(
+                    sourceId = activeSourceId,
+                    isFullSnapshot = true,
+                    stillAuthorized = {
+                        val live = preferences.currentRootAndStamp()
+                        live.second == confirmedStamp &&
+                            !live.first.isDefault &&
+                            live.first.sourceId == activeSourceId
+                    },
+                )
+                @Suppress("SENSELESS_COMPARISON")
+                if (recOutcome != null && recOutcome.isFailure) {
+                    reconcileOk = false
+                }
+            }
+        }
         localMediaRepository.invalidateCache()
         _revision.value += 1
-        val previousSource = previous.sourceId
-        if (!previous.isDefault && previousSource != _currentRoot.value.sourceId) {
-            previousSource?.let { clearRemovedSafSource(it, SafSourceRemovalReason.EXPLICIT_ROOT_REPLACED) }
+        val failedSources = HashSet<String>()
+        if (reconcileOk && !previous.isDefault && previousSource != null && previousSource != activeRoot.sourceId) {
+            if (!clearRemovedSafSource(previousSource, SafSourceRemovalReason.EXPLICIT_ROOT_REPLACED)) {
+                failedSources += previousSource
+            }
+        }
+        if (reconcileOk) {
+            drainPendingSafCleanupsLocked(excludeSources = failedSources)
         }
     }
 }

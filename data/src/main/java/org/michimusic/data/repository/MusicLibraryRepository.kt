@@ -82,6 +82,28 @@ interface MusicLibraryRepository {
         activeSourceTrackIds: Set<String> = emptySet(),
         stillAuthorized: () -> Boolean,
     ): Result<Int> = Result.success(0)
+
+    /**
+     * Single-transaction cleanup of `origin = 'SAF'` memberships, unreferenced SAF
+     * `track_locations`, and `cached_tracks` + tag evidence for an explicitly removed SAF
+     * source (R23-AUD-01). Caller MUST already hold [MusicRootCommitGate].
+     */
+    suspend fun removeSafSourceAndClearIndexLocked(
+        trackDao: org.michimusic.data.cache.TrackDao,
+        libraryId: String = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+        sourceId: String,
+        expectedActiveSourceId: String? = null,
+        stillAuthorized: () -> Boolean,
+    ): Result<Int> {
+        val validSafSource = sourceId == CUSTOM_ROOT_SOURCE_ID ||
+            sourceId.startsWith("safroot_") ||
+            sourceId.startsWith("saf_")
+        return if (libraryId.isBlank() || sourceId.isBlank() || !validSafSource || sourceId == expectedActiveSourceId) {
+            Result.failure(IllegalArgumentException("SAF cleanup requires non-blank libraryId, SAF sourceId, and inactive source"))
+        } else {
+            Result.failure(UnsupportedOperationException("Atomic SAF cleanup requires DefaultMusicLibraryRepository"))
+        }
+    }
 }
 
 class DefaultMusicLibraryRepository(
@@ -365,32 +387,31 @@ class DefaultMusicLibraryRepository(
                             }
                         }
                     } else {
-                        var aborted = false
-                        for (idxs in identities.indices.chunked(200)) {
-                            if (stillAuthorized != null && !stillAuthorized()) {
-                                aborted = true
-                                break
+                        // R23-AUD-01: Non-destructive batch writes MUST share MusicRootCommitGate
+                        // with root commits and SAF cleanup, revalidating authority before the
+                        // gate, after acquiring it, at transaction entry, per chunk, and before commit.
+                        withContext(Dispatchers.IO) {
+                            MusicRootCommitGate.withCommitLock {
+                                if (stillAuthorized != null && !stillAuthorized()) {
+                                    Result.failure(
+                                        ReconciliationAuthorizationRevokedException(
+                                            "Authority changed while awaiting commit gate",
+                                        ),
+                                    )
+                                } else {
+                                    membershipDao.registerLocalTracksBatchAtomic(
+                                        libraryDao = libraryDao,
+                                        identityDao = identityDao,
+                                        locationDao = locationDao,
+                                        library = library,
+                                        identities = identities,
+                                        locations = locations,
+                                        crossRefs = crossRefs,
+                                        stillAuthorized = stillAuthorized,
+                                    )
+                                    Result.success(eligible.size)
+                                }
                             }
-                            val lo = idxs.first()
-                            val hi = idxs.last() + 1
-                            membershipDao.registerLocalTracksBatchAtomic(
-                                libraryDao = libraryDao,
-                                identityDao = identityDao,
-                                locationDao = locationDao,
-                                library = library,
-                                identities = identities.subList(lo, hi),
-                                locations = locations.subList(lo, hi),
-                                crossRefs = crossRefs.subList(lo, hi),
-                            )
-                        }
-                        if (aborted) {
-                            Result.failure(
-                                ReconciliationAuthorizationRevokedException(
-                                    "Authority changed mid-batch while reconciling library tracks",
-                                ),
-                            )
-                        } else {
-                            Result.success(eligible.size)
                         }
                     }
                 }
@@ -450,6 +471,41 @@ class DefaultMusicLibraryRepository(
                 candidateTrackIds = candidateTrackIds.toList(),
                 candidateUrisByTrackId = candidateUrisByTrackId,
                 activeSourceTrackIds = activeSourceTrackIds,
+                stillAuthorized = stillAuthorized,
+            )
+            Result.success(removed)
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
+    override suspend fun removeSafSourceAndClearIndexLocked(
+        trackDao: org.michimusic.data.cache.TrackDao,
+        libraryId: String,
+        sourceId: String,
+        expectedActiveSourceId: String?,
+        stillAuthorized: () -> Boolean,
+    ): Result<Int> = try {
+        val validSafSource = sourceId == CUSTOM_ROOT_SOURCE_ID ||
+            sourceId.startsWith("safroot_") ||
+            sourceId.startsWith("saf_")
+        if (libraryId.isBlank() || sourceId.isBlank() || !validSafSource || sourceId == expectedActiveSourceId) {
+            Result.failure(IllegalArgumentException("SAF cleanup requires non-blank libraryId, SAF sourceId, and inactive source"))
+        } else if (!stillAuthorized()) {
+            Result.failure(
+                ReconciliationAuthorizationRevokedException(
+                    "SAF source removal authority revoked before commit",
+                ),
+            )
+        } else {
+            val removed = membershipDao.removeSafMembershipsAndClearSourceAtomic(
+                trackDao = trackDao,
+                locationDao = locationDao,
+                libraryId = libraryId,
+                sourceId = sourceId,
+                expectedActiveSourceId = expectedActiveSourceId,
                 stillAuthorized = stillAuthorized,
             )
             Result.success(removed)

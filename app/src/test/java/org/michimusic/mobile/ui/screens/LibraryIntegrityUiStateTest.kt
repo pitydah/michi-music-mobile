@@ -41,7 +41,7 @@ class LibraryIntegrityUiStateTest {
     fun `R22_03_failed_rerun_demotes_prior_complete_report_to_historical_and_disables_export`() {
         val initial = LibraryIntegrityUiState.Idle
             .onAnalysisStarted()
-            .onAnalysisSucceeded(report(), capturedRevision = 1L, capturedStamp = stampA)
+            .onAnalysisSucceeded(report(), capturedRevision = 1L, capturedStamp = stampA, nowMs = 105_000L)
         assertTrue(initial is LibraryIntegrityUiState.Complete)
         assertTrue(initial.canExport(liveRevision = 1L, liveStamp = stampA, nowMs = 105_000L))
 
@@ -72,7 +72,12 @@ class LibraryIntegrityUiStateTest {
         assertFalse(invalidated.canExport(2L, stampB, nowMs = 105_000L))
 
         val safPartial = LibraryIntegrityUiState.Idle
-            .onAnalysisSucceeded(report(origin = DiagnosticOrigin.SAF_INDEX_CACHE, coverage = DiagnosticCoverage.PARTIAL), 1L, stampA)
+            .onAnalysisSucceeded(
+                report(origin = DiagnosticOrigin.SAF_INDEX_CACHE, coverage = DiagnosticCoverage.PARTIAL),
+                1L,
+                stampA,
+                nowMs = 105_000L,
+            )
         assertTrue(safPartial is LibraryIntegrityUiState.Partial)
         assertFalse((safPartial as LibraryIntegrityUiState.Partial).report.stagingVerifiable)
         assertEquals(5, safPartial.report.indexOnlyUnverifiedRowCount)
@@ -91,5 +96,69 @@ class LibraryIntegrityUiStateTest {
         assertFalse(unknown.canExport(1L, stampA, nowMs = 105_000L))
         assertEquals("Sin fecha", formatDiagnosticCapturedTimestamp(0L))
         assertTrue(formatDiagnosticCapturedTimestamp(1_700_000_000_000L).contains("/"))
+    }
+
+    @Test
+    fun `R23_AUD_02_complete_and_partial_expire_explicitly_to_historical_and_recover_on_reanalysis`() {
+        val maxAge = 300_000L
+        val t0 = 100_000L
+        val complete = LibraryIntegrityUiState.Idle.onAnalysisSucceeded(
+            report = report(coverage = DiagnosticCoverage.COMPLETE, capturedAtMs = t0),
+            capturedRevision = 1L,
+            capturedStamp = stampA,
+            nowMs = t0 + 1_000L,
+            maxAgeMs = maxAge,
+        )
+        assertTrue(complete is LibraryIntegrityUiState.Complete)
+        assertTrue(complete.canExport(1L, stampA, nowMs = t0 + maxAge, maxAgeMs = maxAge))
+
+        // At maxAge + 1 ms, reconcileValidity MUST explicitly demote to Historical(isExpired = true)
+        val expiredComplete = complete.reconcileValidity(1L, stampA, nowMs = t0 + maxAge + 1L, maxAgeMs = maxAge)
+        assertTrue(expiredComplete is LibraryIntegrityUiState.Historical)
+        expiredComplete as LibraryIntegrityUiState.Historical
+        assertTrue(expiredComplete.isExpired)
+        assertEquals("Histórico — informe vencido", expiredComplete.statusLabelEs())
+        assertEquals(t0, expiredComplete.report.capturedAtMs)
+        assertFalse(expiredComplete.canExport(1L, stampA, nowMs = t0 + maxAge + 1L, maxAgeMs = maxAge))
+        assertEquals(0L, complete.remainingFreshnessMs(nowMs = t0 + maxAge + 1L, maxAgeMs = maxAge))
+
+        // Partial (SAF) expiration behaves identically
+        val partial = LibraryIntegrityUiState.Idle.onAnalysisSucceeded(
+            report = report(origin = DiagnosticOrigin.SAF_INDEX_CACHE, coverage = DiagnosticCoverage.PARTIAL, capturedAtMs = t0),
+            capturedRevision = 1L,
+            capturedStamp = stampA,
+            nowMs = t0 + 1_000L,
+            maxAgeMs = maxAge,
+        )
+        assertTrue(partial is LibraryIntegrityUiState.Partial)
+        val expiredPartial = partial.reconcileValidity(1L, stampA, nowMs = t0 + maxAge + 1L, maxAgeMs = maxAge)
+        assertTrue(expiredPartial is LibraryIntegrityUiState.Historical)
+        assertTrue((expiredPartial as LibraryIntegrityUiState.Historical).isExpired)
+        assertEquals("Histórico — informe vencido", expiredPartial.statusLabelEs())
+        assertFalse(expiredPartial.canExport(1L, stampA, nowMs = t0 + maxAge + 1L, maxAgeMs = maxAge))
+
+        // Already-expired report never enters Complete on analysis success
+        val staleOnArrival = LibraryIntegrityUiState.Idle.onAnalysisSucceeded(
+            report = report(coverage = DiagnosticCoverage.COMPLETE, capturedAtMs = t0),
+            capturedRevision = 1L,
+            capturedStamp = stampA,
+            nowMs = t0 + maxAge + 50L,
+            maxAgeMs = maxAge,
+        )
+        assertTrue(staleOnArrival is LibraryIntegrityUiState.Historical)
+        assertTrue((staleOnArrival as LibraryIntegrityUiState.Historical).isExpired)
+
+        // Fresh reanalysis recovers cleanly to Complete with export enabled
+        val tFresh = t0 + maxAge + 10_000L
+        val refreshed = expiredComplete.onAnalysisSucceeded(
+            report = report(coverage = DiagnosticCoverage.COMPLETE, capturedAtMs = tFresh),
+            capturedRevision = 1L,
+            capturedStamp = stampA,
+            nowMs = tFresh,
+            maxAgeMs = maxAge,
+        )
+        assertTrue(refreshed is LibraryIntegrityUiState.Complete)
+        assertNull(refreshed.historicalReportOrNull())
+        assertTrue(refreshed.canExport(1L, stampA, nowMs = tFresh + 100L, maxAgeMs = maxAge))
     }
 }

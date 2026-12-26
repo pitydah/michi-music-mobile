@@ -48,6 +48,24 @@ interface TrackDao {
         deleteTagEvidenceForSource(sourceId)
     }
 
+    @Transaction
+    suspend fun clearSourceWithEvidenceAuthorized(
+        sourceId: String,
+        stillAuthorized: () -> Boolean,
+    ) {
+        if (!stillAuthorized()) {
+            throw org.michimusic.data.repository.ReconciliationAuthorizationRevokedException(
+                "SAF source clear authority revoked before start",
+            )
+        }
+        clearSourceWithEvidence(sourceId)
+        if (!stillAuthorized()) {
+            throw org.michimusic.data.repository.ReconciliationAuthorizationRevokedException(
+                "SAF source clear authority revoked before commit",
+            )
+        }
+    }
+
     /** Updates only missing genres; guard prevents racing with a changed SAF document. */
     @Query(
         "UPDATE cached_tracks SET genre = :genre WHERE sourceId = :sourceId " +
@@ -200,6 +218,12 @@ interface TrackDao {
 
     @Query("SELECT * FROM cached_tracks WHERE sourceId = :sourceId ORDER BY title")
     fun getTracksForSource(sourceId: String): Flow<List<CachedTrack>>
+
+    @Query("SELECT * FROM cached_tracks WHERE sourceId = :sourceId ORDER BY title")
+    suspend fun getTracksForSourceNow(sourceId: String): List<CachedTrack>
+
+    @Query("SELECT id FROM cached_tracks WHERE sourceId = :sourceId")
+    suspend fun getTrackIdsForSourceNow(sourceId: String): List<String>
 
     @Query("DELETE FROM cached_tracks WHERE sourceId = :sourceId")
     suspend fun deleteForSource(sourceId: String)
