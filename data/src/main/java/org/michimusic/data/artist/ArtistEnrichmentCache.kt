@@ -631,6 +631,27 @@ interface ArtistEnrichmentDao {
         confirmedMbid: String,
     ): List<ArtistArtworkSelectionRecord>
 
+    /** Read-only snapshot of artwork selections across normalized lowercase credit keys for merge journaling. */
+    @Query("SELECT * FROM artist_artwork_selection WHERE libraryId = :libraryId AND creditKey IN (:creditKeys) ORDER BY creditKey, albumGroupKey, slot")
+    suspend fun getAllArtworkSelectionsForCredits(
+        libraryId: String,
+        creditKeys: List<String>,
+    ): List<ArtistArtworkSelectionRecord>
+
+    /** Read-only snapshot of artwork links across normalized lowercase credit keys for merge journaling. */
+    @Query("SELECT * FROM artist_artwork_link WHERE libraryId = :libraryId AND creditKey IN (:creditKeys) ORDER BY creditKey, albumGroupKey, slot, confirmedMbid")
+    suspend fun getAllArtworkLinksForCredits(
+        libraryId: String,
+        creditKeys: List<String>,
+    ): List<ArtistArtworkLinkRecord>
+
+    /** Read-only snapshot of enrichment profiles across normalized lowercase credit keys for merge journaling. */
+    @Query("SELECT * FROM artist_enrichment WHERE libraryId = :libraryId AND creditKey IN (:creditKeys) ORDER BY creditKey, albumGroupKey")
+    suspend fun getAllEnrichmentsForCredits(
+        libraryId: String,
+        creditKeys: List<String>,
+    ): List<ArtistEnrichmentRecord>
+
     @Query("SELECT * FROM artist_artwork_link WHERE libraryId = :libraryId AND creditKey = :creditKey AND albumGroupKey = :albumGroupKey AND slot = :slot AND confirmedMbid = :confirmedMbid LIMIT 1")
     suspend fun getArtworkLink(
         libraryId: String,

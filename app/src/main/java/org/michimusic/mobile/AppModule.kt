@@ -61,5 +61,15 @@ val appModule = module {
         PlaylistsViewModel(repo = get(), localMediaRepository = get(),
             ioDispatcher = get(), rootAuthority = get())
     }
-    viewModelOf(::SearchViewModel)
+    viewModel {
+        SearchViewModel(
+            localRepo = get(),
+            syncedRepo = get(),
+            rootAuthority = getOrNull(),
+            artistIdentityDao = runCatching {
+                org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(get()).artistIdentityDao()
+            }.getOrNull(),
+            scopeStore = getOrNull(),
+        )
+    }
 }

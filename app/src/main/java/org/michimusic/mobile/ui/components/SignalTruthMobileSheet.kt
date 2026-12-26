@@ -144,6 +144,8 @@ private data class SenderSample(val sessionId: String? = null, val packets: Long
 
 /** Immutable geometry of one real graph edge, reused across animation frames.
  * Sampling happens only when layout changes; onDraw never allocates PathMeasure. */
+private const val NEON_FLOW_PATTERN_DP = 128f
+
 private data class SignalRailGeometry(
     val fromId: String,
     val toId: String,
@@ -766,6 +768,23 @@ fun SignalTruthMobileSheet(
                             }
                         }
                     } else null)
+                // Soften hard glyph/sliver clipping directly beneath the pinned header when scrolled.
+                if (!prefs.highContrast) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(14.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color(0xFF2E3945),
+                                        Color(0xFF2E3945).copy(alpha = 0f),
+                                    ),
+                                ),
+                            ),
+                    )
+                }
             }
         }
             }
@@ -968,7 +987,7 @@ private fun SignalGraphList(
         while (true) {
             withFrameNanos { now ->
                 val dt = ((now - lastFrame).coerceAtLeast(0L) / 1_000_000_000f).coerceAtMost(0.1f)
-                accumulated = (accumulated + dt * 60f) % 132f
+                accumulated = (accumulated + dt * 60f) % NEON_FLOW_PATTERN_DP
                 phaseDp = accumulated
                 lastFrame = now
             }
@@ -1108,11 +1127,11 @@ private fun SignalGraphList(
                     }
                     if (motionAllowed) {
                         val phasePx = phaseDp * density
-                        val patternPx = 132.dp.toPx()
-                        val outerHazeWidth = 9.dp.toPx()
-                        val haloWidth = 5.8.dp.toPx()
-                        val coreWidth = 2.65.dp.toPx()
-                        val highlight = Color(0xFFEAFFFC)
+                        val patternPx = NEON_FLOW_PATTERN_DP.dp.toPx()
+                        val outerHazeWidth = 10.5.dp.toPx()
+                        val haloWidth = 6.2.dp.toPx()
+                        val coreWidth = 2.75.dp.toPx()
+                        val highlight = Color(0xFFF0FFFD)
                         railEdges.forEach { geometry ->
                             if (geometry.key !in activeEdgeKeys) return@forEach
                             val fromNode = nodesById[geometry.fromId]
@@ -1134,26 +1153,26 @@ private fun SignalGraphList(
                                 val prev = previous
                                 if (prev != null && (intensity > 0.015f || previousIntensity > 0.015f)) {
                                     val alpha = maxOf(intensity, previousIntensity)
-                                    // 3-layer Aero Neon Flow: soft diffuse bloom + mid halo + crisp #EAFFFC core.
+                                    // 3-layer Aero Neon Flow: soft diffuse dispersion + focused mid halo + crisp Hi-Fi core.
                                     drawLine(
-                                        color = lerp(toneColor, highlight, alpha * 0.22f)
-                                            .copy(alpha = alpha * 0.16f),
+                                        color = lerp(toneColor, highlight, alpha * 0.24f)
+                                            .copy(alpha = alpha * 0.19f),
                                         start = prev,
                                         end = point,
                                         strokeWidth = outerHazeWidth,
                                         cap = StrokeCap.Round,
                                     )
                                     drawLine(
-                                        color = lerp(toneColor, highlight, alpha * 0.52f)
-                                            .copy(alpha = alpha * 0.36f),
+                                        color = lerp(toneColor, highlight, alpha * 0.56f)
+                                            .copy(alpha = alpha * 0.42f),
                                         start = prev,
                                         end = point,
                                         strokeWidth = haloWidth,
                                         cap = StrokeCap.Round,
                                     )
                                     drawLine(
-                                        color = lerp(toneColor, highlight, alpha * 0.88f)
-                                            .copy(alpha = 0.34f + alpha * 0.66f),
+                                        color = lerp(toneColor, highlight, alpha * 0.90f)
+                                            .copy(alpha = (alpha * 0.96f).coerceIn(0f, 1f)),
                                         start = prev,
                                         end = point,
                                         strokeWidth = coreWidth,

@@ -526,4 +526,43 @@ class AorRecoveryRootCauseTest {
             ),
         )
     }
+
+    @Test
+    fun `usb detach during buffering pauses safely and allows single explicit resume to speaker`() {
+        val speakerDesc = OutputDescriptor(7, "Altavoz", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val dacDesc = OutputDescriptor(101, "HA01", AudioDeviceInfo.TYPE_USB_DEVICE)
+        val nativeSpeaker = nativeDevice(7, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val nativeDac = nativeDevice(101, AudioDeviceInfo.TYPE_USB_DEVICE)
+
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeDac)
+        source.update(listOf(speakerDesc, dacDesc))
+        usbManager.selectDevice(dacDesc.androidDeviceId)
+
+        playerCtrl.playQueue(
+            listOf(Track(id = "aor-buf", title = "BufferingTrack", filepath = "http://fake.local/b.mp3", duration = 60_000L)),
+            0,
+        )
+        val playerField = playerCtrl.javaClass.getDeclaredField("player").apply { isAccessible = true }
+        val exoPlayer = playerField.get(playerCtrl) as androidx.media3.common.Player
+        // Detach DAC while playback is buffering/preparing (playWhenReady = true, not yet emitting audio):
+        // must pause & require explicit recovery (no implicit speaker playback).
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker)
+        source.update(listOf(speakerDesc))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(usbManager.isRecoveryRequired)
+        assertFalse(exoPlayer.playWhenReady)
+        assertEquals(LocalPlayAdmission.Rejected, playerCtrl.admitLocalPlay(PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK))
+        assertEquals(LocalPlayRejectionReason.GESTURE_REQUIRED, playerCtrl.lastLocalPlayRejectionReason)
+
+        // Single explicit user tap selecting speaker resumes cleanly without losing queue/recovery safety.
+        assertTrue(usbManager.selectRecoveryDestinationWhilePaused(speakerDesc.androidDeviceId))
+        armLease()
+        val admission = playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON)
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(LocalPlayAdmission.PlaybackHandled, admission)
+        assertFalse(usbManager.isRecoveryRequired)
+        assertEquals(speakerDesc.androidDeviceId, usbManager.selectedDeviceId.value)
+        assertTrue("onPlayWhenReadyChanged must NOT re-pause after authorized recovery", exoPlayer.playWhenReady)
+    }
 }

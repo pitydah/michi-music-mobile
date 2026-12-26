@@ -1,0 +1,7 @@
+run_id	tool	model	mode	sprint	cost_usd	status	summary
+D-01	deepseek-delegate	deepseek/deepseek-flash	readonly	S01,S02	0.049	OK	Initial USB DAC & Aero Audio Output design audit (R2)
+D-02	deepseek-delegate	deepseek/deepseek-flash	readonly	S06,S07	0.029070	OK	Room-v20-safe identity merge design review (R2)
+D-03	deepseek-delegate	deepseek/deepseek-v4-pro	readonly	S09	0.000000	TIMEOUT	Timed out at 240s; replaced by D-04 Flash (R2)
+D-04	deepseek-delegate	deepseek/deepseek-flash	readonly	S09	0.044075	OK	Second adversarial audit post-remediation (R2)
+D-05	deepseek-delegate	deepseek/deepseek-flash	readonly	S06,S07	0.049379	OK	R2.1 manual-slot journal & Search/ArtistDetail projection design (20261225-205759-0801f2)
+D-06	deepseek-delegate	deepseek/deepseek-flash	readonly	S05,S06,S07	0.052304	OK	R2.1 adversarial audit — caught expectedOrigin, safroot_, SAF staging & link audit (20261225-210814-2724b9)

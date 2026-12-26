@@ -1,0 +1,21 @@
+# OMEGA R2.1 — Durable Run State (`docs/development/omega-r2/`)
+
+- **Branch:** `master` (MODO BÚNKER ABSOLUTO — cero ramas nuevas, worktrees, PRs, force-push o releases)
+- **Prior verified SHA:** `5d0a8ae0b1dabb039d0ec14845ec64f241443c2d` (CI `51862117096` **9/9 `success`**)
+- **Mega Wave 13 pending items:** `FROZEN` (`scripts/verify_mega_wave_integration.py` **12/12 PASS** R8 static wiring)
+- **Room v20 schema (`data/schemas/.../20.json`):** `0 lines diff` (strictly read-only DAO `@Query` additions)
+- **Static checks verified on R2.1 tree:**
+  - `python3 tools/check_settings_architecture.py` — PASS
+  - `tools/atlas` (`test_maip_review.py`, `test_release_preflight.py`) — **25/25 OK**
+  - `scripts/verify_mega_wave_integration.py` — **PASS**
+  - `git diff data/schemas` — **0 lines**
+- **Targeted R2.1 test run (`task-4089`):** `BUILD SUCCESSFUL in 27s` (`:data`, `:player`, `:app` including `LibraryReferenceReconcilerTest`, `F01LocalLibraryReconciliationTest`, `AorRecoveryRootCauseTest` incl. buffering-detach, `ArtistIdentityProjectionTest`, `ArtistManualSlotJournalTest`, `ArtistIdentityResolutionAndMergeTest`, `OmegaCrossDomainConvergenceTest`, `OmegaR2CrossDomainIntegrationTest` 9/9 scenarios)
+- **Independent audits completed:** `security-reviewer` (`8d9606e3`), `kotlin-reviewer` (`c83036ac`), DeepSeek Flash (`task-3892` `$0.049379` + `task-4013` `$0.052304`) — all CRITICAL, HIGH, and actionable MEDIUM findings remediated before terminal gate.
+- **Visual sign-off:** `ST_VISUAL_GO=VISUAL_REVIEW_PENDING`
+- **External / Hardware / Authority gates:**
+  - `AOR_PHYSICAL_GO=BLOCKED_HARDWARE`
+  - `GHOST_PHONE_DIAG_GO=BLOCKED_HARDWARE`
+  - `ARTFIX3_R4_LIVE_GO=BLOCKED_EXTERNAL`
+  - `ATLAS_R4_EDITORIAL_GO=BLOCKED_AUTHORITY`
+  - `QA06_POLICY_GO=BLOCKED_AUTHORITY`
+  - `RELEASE_GO=NO_GO`

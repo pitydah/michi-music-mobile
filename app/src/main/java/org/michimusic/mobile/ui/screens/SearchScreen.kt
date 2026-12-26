@@ -162,6 +162,18 @@ fun SearchScreen(
         currentResults().requestGeneration >= 0L && searchActionPermitted(
             viewModel.query.value, viewModel.selectedFilter.value.name, kind, label,
         )
+    fun artistActionAllowed(artist: SearchArtistResult): Boolean =
+        currentResults().requestGeneration >= 0L && (
+            listOf(artist.artist) + artist.aliasCredits
+            ).any { label ->
+                searchActionPermitted(
+                    viewModel.query.value, viewModel.selectedFilter.value.name, "ARTIST", label,
+                )
+            }
+    fun artistMatchesLive(artist: SearchArtistResult, liveQuery: String, liveFilter: String): Boolean =
+        (listOf(artist.artist) + artist.aliasCredits).any { label ->
+            searchActionPermitted(liveQuery, liveFilter, "ARTIST", label)
+        }
     val isSearching by viewModel.isSearching.collectAsStateWithLifecycle()
     val searchError by viewModel.error.collectAsStateWithLifecycle()
     // A retry must not restart the catalog scan twice: the second request cancels
@@ -211,7 +223,7 @@ fun SearchScreen(
         )
     } ?: StructuredSearchResults()
     val visibleArtists = displayResults.artists.filter {
-        searchActionPermitted(query, selectedFilter.name, "ARTIST", it.artist)
+        artistMatchesLive(it, query, selectedFilter.name)
     }
     val visibleAlbums = displayResults.albums.filter {
         searchActionPermitted(query, selectedFilter.name, "ALBUM", it.album)
@@ -230,7 +242,7 @@ fun SearchScreen(
     }
 
     val searchScrollMemory = rememberUI9ScrollMemory("search:${query.length}:$query:${selectedFilter.name}")
-    val artistScrollKeys = remember(visibleArtists) { ui9StableKeys("search-artist", visibleArtists.map { it.artist }) }
+    val artistScrollKeys = remember(visibleArtists) { ui9StableKeys("search-artist", visibleArtists.map { it.identityKey }) }
     val albumScrollKeys = remember(visibleAlbums) {
         ui9StableKeys("search-album", visibleAlbums.map { "${it.artist.length}:${it.artist}${it.album}" })
     }
@@ -256,11 +268,11 @@ fun SearchScreen(
     var selectedAlbumForDetail by remember { mutableStateOf<SearchAlbumResult?>(null) }
 
     // A hidden stale snapshot must not reopen when a future search happens to match.
-    LaunchedEffect(query, selectedFilter, structuredResults, selectedArtistForDetail?.artist,
+    LaunchedEffect(query, selectedFilter, structuredResults, selectedArtistForDetail?.identityKey,
         selectedAlbumForDetail?.artist, selectedAlbumForDetail?.album) {
         selectedArtistForDetail?.let { snapshot ->
-            if (!actionAllowed("ARTIST", snapshot.artist) ||
-                currentResults().artists.none { it.artist == snapshot.artist }) selectedArtistForDetail = null
+            if (!artistActionAllowed(snapshot) ||
+                currentResults().artists.none { it.identityKey == snapshot.identityKey }) selectedArtistForDetail = null
         }
         selectedAlbumForDetail?.let { snapshot ->
             if (!actionAllowed("ALBUM", snapshot.album) ||
@@ -569,7 +581,7 @@ fun SearchScreen(
                             ArtistSearchRow(
                                 artist = artist,
                                 onClick = {
-                                    if (actionAllowed("ARTIST", artist.artist)) selectedArtistForDetail = artist
+                                    if (artistActionAllowed(artist)) selectedArtistForDetail = artist
                                 },
                             )
                         }
@@ -636,23 +648,23 @@ fun SearchScreen(
         // Artist Detail Dialog
         selectedArtistForDetail?.let { snapshot ->
             // Never queue captured artist tracks after a search refresh/removal.
-            currentResults().artists.firstOrNull { it.artist == snapshot.artist }?.let { artistResult ->
+            currentResults().artists.firstOrNull { it.identityKey == snapshot.identityKey }?.let { artistResult ->
                 ArtistDetailDialog(
                     artist = artistResult,
                     onDismiss = { selectedArtistForDetail = null },
                     onPlayAll = {
-                        if (actionAllowed("ARTIST", snapshot.artist)) currentResults().artists.firstOrNull { it.artist == snapshot.artist }
+                        if (artistActionAllowed(snapshot)) currentResults().artists.firstOrNull { it.identityKey == snapshot.identityKey }
                             ?.tracks?.takeIf { it.isNotEmpty() }?.let { playQueueSafe(it, 0) }
                         selectedArtistForDetail = null
                     },
                     onShuffle = {
-                        if (actionAllowed("ARTIST", snapshot.artist)) currentResults().artists.firstOrNull { it.artist == snapshot.artist }
+                        if (artistActionAllowed(snapshot)) currentResults().artists.firstOrNull { it.identityKey == snapshot.identityKey }
                             ?.tracks?.takeIf { it.isNotEmpty() }?.shuffled()?.let { playQueueSafe(it, 0) }
                         selectedArtistForDetail = null
                     },
                     onTrackClick = { track ->
-                        if (!actionAllowed("ARTIST", snapshot.artist)) return@ArtistDetailDialog
-                        val currentTracks = currentResults().artists.firstOrNull { it.artist == snapshot.artist }?.tracks.orEmpty()
+                        if (!artistActionAllowed(snapshot)) return@ArtistDetailDialog
+                        val currentTracks = currentResults().artists.firstOrNull { it.identityKey == snapshot.identityKey }?.tracks.orEmpty()
                         playCurrentTrack(currentTracks, track)
                     },
                 )
@@ -769,7 +781,9 @@ private fun ArtistSearchRow(
                 }
             }
 
-            Column(modifier = Modifier.weight(1f)) {
+            val secondaryAliases = artist.aliasCredits.filter { it.isNotBlank() && it != artist.artist }.distinct()
+            val aliasSuffix = if (secondaryAliases.isNotEmpty()) " · ${secondaryAliases.joinToString(", ")}" else ""
+            Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                 Text(
                     text = artist.artist,
                     style = MichiTypography.cardTitle,
@@ -777,8 +791,10 @@ private fun ArtistSearchRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = pluralStringResource(R.plurals.songs_in_library, artist.trackCount, artist.trackCount),
+                    text = pluralStringResource(R.plurals.songs_in_library, artist.trackCount, artist.trackCount) + aliasSuffix,
                     style = MichiTypography.metadata,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

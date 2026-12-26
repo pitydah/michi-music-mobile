@@ -66,6 +66,16 @@ open class LocalMediaRepository(
     private var cacheTime = 0L
     @Volatile private var cacheRootStamp: MusicRootStamp? = null
     private val cacheMutex = Mutex()
+    private val _reconciliationWarning = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val reconciliationWarning: kotlinx.coroutines.flow.StateFlow<String?> = _reconciliationWarning
+
+    private data class LocalFetchOutcome(
+        val resolved: MediaResult<List<Track>>,
+        val notification: LocalCatalogObservation?,
+        val scannedRoot: MusicRoot?,
+        val rawFullSnapshot: List<Track>?,
+        val scannedStamp: MusicRootStamp?,
+    )
 
     data class LocalAlbum(
         val album: Album,
@@ -107,16 +117,23 @@ open class LocalMediaRepository(
     internal fun groupAlbums(tracks: List<Track>): List<LocalAlbum> =
         groupAlbumsFromTracks(tracks)
 
-    open suspend fun fetchTracksResult(): MediaResult<List<Track>> {
+    open suspend fun fetchTracksResult(): MediaResult<List<Track>> =
+        fetchTracksResult(reconcileAndNotify = true)
+
+    /** Side-effect-free read for diagnostics; never writes/prunes Room or notifies listeners. */
+    open suspend fun fetchTracksReadOnly(): MediaResult<List<Track>> =
+        fetchTracksResult(reconcileAndNotify = false)
+
+    suspend fun fetchTracksResult(reconcileAndNotify: Boolean): MediaResult<List<Track>> {
         // Construct only one notification from an actual fresh query; callback is invoked
         // AFTER cacheMutex releases, never during MediaStore/SAF traversal or composition.
-        val (resolved, notification, scannedRoot) = cacheMutex.withLock {
+        val (resolved, notification, scannedRoot, rawFullSnapshot, scannedStamp) = cacheMutex.withLock {
             withContext(Dispatchers.IO) {
                 val now = System.currentTimeMillis()
                 val stamp = playbackRootStamp()
                 val cached = cachedTracks
                 if (cached != null && cacheRootStamp == stamp && now - cacheTime < CACHE_TTL_MS) {
-                    return@withContext Triple(MediaResult.Success(cached, cachedCoverage), null, null)
+                    return@withContext LocalFetchOutcome(MediaResult.Success(cached, cachedCoverage), null, null, null, null)
                 }
                 val root = rootPreferences?.currentRoot() ?: MusicRoot.Default
                 val query = queryTracksResult()
@@ -129,8 +146,10 @@ open class LocalMediaRepository(
                         isLibraryTrackHidden(excluded[track.id], source, track)
                     }
                     if (stamp != playbackRootStamp()) {
-                        return@withContext Triple(
+                        return@withContext LocalFetchOutcome(
                             MediaResult.QueryFailed(IllegalStateException("La biblioteca cambió durante la lectura")),
+                            null,
+                            null,
                             null,
                             null,
                         )
@@ -148,11 +167,17 @@ open class LocalMediaRepository(
                             rows,
                         )
                     } else null
-                    Triple(MediaResult.Success(visible, query.coverage), event, if (isCurrentFullRoot) root else null)
+                    LocalFetchOutcome(
+                        resolved = MediaResult.Success(visible, query.coverage),
+                        notification = event,
+                        scannedRoot = if (isCurrentFullRoot) root else null,
+                        rawFullSnapshot = if (isCurrentFullRoot) deduped else null,
+                        scannedStamp = if (isCurrentFullRoot) stamp else null,
+                    )
                 } else {
                     cachedTracks = null
                     cacheRootStamp = null
-                    Triple(query, null, null)
+                    LocalFetchOutcome(query, null, null, null, null)
                 }
             }
         }
@@ -160,28 +185,47 @@ open class LocalMediaRepository(
         val activeSourceId = if (activeRoot.isDefault) DEFAULT_LOCAL_CATALOG_SOURCE else activeRoot.sourceId.orEmpty()
         // F01: Register scanned local tracks independently of catalogListener?.isEnabled()
         // so Artist Enrichment, Artist Identity, and Atlas always see verified ownership.
-        if (musicLibraryRepository != null &&
+        // Restrict full-snapshot pruning strictly to fresh default MediaStore scans with matching
+        // root stamp (never prune from custom SAF cache snapshots or across ABA root switches).
+        if (reconcileAndNotify &&
+            musicLibraryRepository != null &&
             resolved is MediaResult.Success &&
             resolved.coverage == MediaCoverage.FULL &&
             scannedRoot != null &&
-            activeRoot == scannedRoot
+            scannedStamp != null &&
+            activeRoot == scannedRoot &&
+            playbackRootStamp() == scannedStamp &&
+            rawFullSnapshot != null
         ) {
             try {
+                val isDefaultLocal = scannedRoot.isDefault && activeRoot.isDefault
+                val isSafOrigin = !isDefaultLocal ||
+                    activeSourceId == "saf_root" ||
+                    activeSourceId.startsWith("safroot_") ||
+                    activeSourceId.startsWith("saf_")
+                val origin = if (isSafOrigin) "SAF" else "LOCAL"
+                val safeFullSnapshot = isDefaultLocal && !isSafOrigin && rawFullSnapshot.isNotEmpty()
                 musicLibraryRepository.reconcileLocalLibraryTracks(
-                    tracks = resolved.data,
+                    tracks = rawFullSnapshot,
                     libraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
-                    origin = if (activeSourceId.startsWith("saf_")) "SAF" else "LOCAL",
-                    // Keep pruning disabled here until raw unfiltered MediaStore snapshot is exposed separately.
-                    isFullSnapshot = false,
-                ).onFailure { error ->
-                    android.util.Log.w("LocalMediaRepository", "Local library reconciliation failed: ${error.javaClass.simpleName}")
+                    origin = origin,
+                    isFullSnapshot = safeFullSnapshot,
+                    expectedOrigin = if (safeFullSnapshot) "LOCAL" else null,
+                ).onSuccess {
+                    _reconciliationWarning.value = null
+                }.onFailure { error ->
+                    val reason = error.javaClass.simpleName
+                    _reconciliationWarning.value = "Reconciliación local incompleta ($reason)"
+                    android.util.Log.w("LocalMediaRepository", "Local library reconciliation failed: $reason")
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (error: Exception) {
-                android.util.Log.w("LocalMediaRepository", "Local library reconciliation failed: ${error.javaClass.simpleName}")
+                val reason = error.javaClass.simpleName
+                _reconciliationWarning.value = "Reconciliación local incompleta ($reason)"
+                android.util.Log.w("LocalMediaRepository", "Local library reconciliation failed: $reason")
             }
         }
-        if (notification != null && activeSourceId == notification.sourceId) {
+        if (reconcileAndNotify && notification != null && activeSourceId == notification.sourceId) {
             try { catalogListener?.onCatalogRead(notification) }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { /* library load succeeds even when optional scheduling fails */ }

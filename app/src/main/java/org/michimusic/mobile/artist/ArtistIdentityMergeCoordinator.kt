@@ -3,6 +3,7 @@ package org.michimusic.mobile.artist
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.michimusic.data.artist.ArtistEnrichmentDao
 import org.michimusic.data.artist.ArtistIdentityAliasRecord
 import org.michimusic.data.artist.ArtistIdentityDao
 import org.michimusic.data.artist.ArtistIdentityGroupRecord
@@ -100,8 +101,32 @@ sealed interface ArtistMergeCommitResult {
     data class Rejected(val reasonEs: String) : ArtistMergeCommitResult
 }
 
+@Serializable
+data class ArtistManualSlotSnapshot(
+    val libraryId: String,
+    val normalizedCreditKey: String,
+    val albumGroupKey: String,
+    val slot: String,
+    val mutatedByMerge: Boolean = false,
+    val manuallyChosen: Boolean = false,
+    val assetId: String? = null,
+    val confirmedMbid: String? = null,
+    val focusX: Float = 0.5f,
+    val focusY: Float = 0.5f,
+    val selectionRevision: Long = 0L,
+    val selectionUpdatedAtMs: Long = 0L,
+    val linkCount: Int = 0,
+    val latestLinkAtMs: Long = 0L,
+    val enrichmentSavedAtMs: Long? = null,
+    val libraryArtworkRevision: Long = 0L,
+)
+
 sealed interface ArtistUndoResult {
-    data class Undone(val journalId: String, val restoredCredits: Int) : ArtistUndoResult
+    data class Undone(
+        val journalId: String,
+        val restoredCredits: Int,
+        val preservedManualEdits: Int = 0,
+    ) : ArtistUndoResult
     data class Conflict(val reasonEs: String) : ArtistUndoResult
 }
 
@@ -116,6 +141,7 @@ sealed interface ArtistUndoResult {
  */
 class ArtistIdentityMergeCoordinator(
     private val dao: ArtistIdentityDao,
+    private val enrichmentDao: ArtistEnrichmentDao? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -324,6 +350,10 @@ class ArtistIdentityMergeCoordinator(
             )
         }
 
+        val manualSlotSnapshots = captureManualSlotSnapshots(
+            libraryId = preview.libraryId,
+            credits = preview.credits,
+        )
         val journalId = "amj_${UUID.randomUUID()}"
         val journal = ArtistIdentityMergeJournalRecord(
             journalId = journalId,
@@ -331,8 +361,11 @@ class ArtistIdentityMergeCoordinator(
             targetIdentityId = preview.targetIdentityId,
             beforeBindingsJson = json.encodeToString(beforeSnapshots),
             afterBindingsJson = json.encodeToString(afterSnapshots),
-            // Current merge path never mutates artist_artwork_selection / artist_artwork_link rows.
-            affectedManualSlotsJson = "[]",
+            // Durable structural snapshot of manual artwork selections, links, and biography/enrichment
+            // slots across merged normalized credit keys. Merge never deletes or rewrites enrichment
+            // rows (protecting ON DELETE CASCADE bindings and manual choices), and undo validates this
+            // journal so subsequent manual edits are never clobbered.
+            affectedManualSlotsJson = json.encodeToString(manualSlotSnapshots),
             catalogueEpoch = preview.catalogueEpoch,
             status = "APPLIED",
             createdAtMs = now,
@@ -369,6 +402,22 @@ class ArtistIdentityMergeCoordinator(
         }.getOrNull() ?: return ArtistUndoResult.Conflict("Registro de rollback ilegible.")
         if (before.isEmpty()) {
             return ArtistUndoResult.Conflict("Registro de rollback vacío o corrupto.")
+        }
+        val manualSlots = runCatching {
+            json.decodeFromString<List<ArtistManualSlotSnapshot>>(entry.affectedManualSlotsJson)
+        }.getOrNull() ?: return ArtistUndoResult.Conflict("Registro de slots manuales ilegible.")
+
+        val mergedNormalizedCredits = before
+            .map { it.literalCredit.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val manualAudit = auditManualSlotsBeforeUndo(
+            libraryId = entry.libraryId,
+            snapshots = manualSlots,
+            mergedNormalizedCredits = mergedNormalizedCredits,
+        )
+        if (manualAudit.conflictReason != null) {
+            return ArtistUndoResult.Conflict(manualAudit.conflictReason)
         }
 
         val expectedAfterRevs = before.associate { it.creditKey to it.newRevision }
@@ -413,12 +462,212 @@ class ArtistIdentityMergeCoordinator(
             recreateGroups = toRecreateGroups,
         )
         return if (ok) {
-            ArtistUndoResult.Undone(journalId = entry.journalId, restoredCredits = before.size)
+            ArtistUndoResult.Undone(
+                journalId = entry.journalId,
+                restoredCredits = before.size,
+                preservedManualEdits = manualAudit.preservedLaterEdits,
+            )
         } else {
             ArtistUndoResult.Conflict(
                 "No se puede deshacer automáticamente: uno o más créditos fueron modificados después de la unificación.",
             )
         }
+    }
+
+    private data class ManualSlotAuditOutcome(
+        val preservedLaterEdits: Int = 0,
+        val conflictReason: String? = null,
+    )
+
+    private suspend fun captureManualSlotSnapshots(
+        libraryId: String,
+        credits: List<ArtistMergeCreditInput>,
+    ): List<ArtistManualSlotSnapshot> {
+        val store = enrichmentDao ?: return emptyList()
+        val normalizedKeys = credits
+            .map { it.literalCredit.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sorted()
+        if (normalizedKeys.isEmpty()) return emptyList()
+
+        val selections = normalizedKeys.chunked(CREDIT_QUERY_CHUNK_SIZE)
+            .flatMap { chunk -> store.getAllArtworkSelectionsForCredits(libraryId, chunk) }
+        val links = normalizedKeys.chunked(CREDIT_QUERY_CHUNK_SIZE)
+            .flatMap { chunk -> store.getAllArtworkLinksForCredits(libraryId, chunk) }
+        val enrichments = normalizedKeys.chunked(CREDIT_QUERY_CHUNK_SIZE)
+            .flatMap { chunk -> store.getAllEnrichmentsForCredits(libraryId, chunk) }
+        val libraryArtworkRev = store.artworkRevision(libraryId) ?: 0L
+
+        val linksByKey = links.groupBy { Triple(it.creditKey, it.albumGroupKey, it.slot) }
+        val enrichmentByKey = enrichments.associateBy { it.creditKey to it.albumGroupKey }
+        val snapshots = mutableListOf<ArtistManualSlotSnapshot>()
+        val recordedSelectionKeys = mutableSetOf<Triple<String, String, String>>()
+
+        selections.forEach { sel ->
+            val key = Triple(sel.creditKey, sel.albumGroupKey, sel.slot)
+            recordedSelectionKeys += key
+            val slotLinks = linksByKey[key].orEmpty()
+            val enrichment = enrichmentByKey[sel.creditKey to sel.albumGroupKey]
+            snapshots += ArtistManualSlotSnapshot(
+                libraryId = libraryId,
+                normalizedCreditKey = sel.creditKey,
+                albumGroupKey = sel.albumGroupKey,
+                slot = sel.slot,
+                mutatedByMerge = false,
+                manuallyChosen = sel.manuallyChosen,
+                assetId = sel.assetId,
+                confirmedMbid = sel.confirmedMbid,
+                focusX = sel.focusX,
+                focusY = sel.focusY,
+                selectionRevision = sel.revision,
+                selectionUpdatedAtMs = sel.updatedAtMs,
+                linkCount = slotLinks.size,
+                latestLinkAtMs = slotLinks.maxOfOrNull { it.linkedAtMs } ?: 0L,
+                enrichmentSavedAtMs = enrichment?.savedAtMs,
+                libraryArtworkRevision = libraryArtworkRev,
+            )
+        }
+        // Record orphan artwork link rows that lack a selection row.
+        linksByKey.forEach { (key, slotLinks) ->
+            if (key !in recordedSelectionKeys) {
+                snapshots += ArtistManualSlotSnapshot(
+                    libraryId = libraryId,
+                    normalizedCreditKey = key.first,
+                    albumGroupKey = key.second,
+                    slot = key.third,
+                    mutatedByMerge = false,
+                    manuallyChosen = false,
+                    confirmedMbid = slotLinks.firstOrNull()?.confirmedMbid,
+                    linkCount = slotLinks.size,
+                    latestLinkAtMs = slotLinks.maxOfOrNull { it.linkedAtMs } ?: 0L,
+                    libraryArtworkRevision = libraryArtworkRev,
+                )
+            }
+        }
+        // Always record biography/profile rows independently of artwork selections so
+        // concurrent biography updates/deletions are never masked by a thumbnail slot.
+        enrichments.forEach { enr ->
+            snapshots += ArtistManualSlotSnapshot(
+                libraryId = libraryId,
+                normalizedCreditKey = enr.creditKey,
+                albumGroupKey = enr.albumGroupKey,
+                slot = BIOGRAPHY_PROFILE_SLOT,
+                mutatedByMerge = false,
+                manuallyChosen = false,
+                confirmedMbid = enr.confirmedMbid,
+                enrichmentSavedAtMs = enr.savedAtMs,
+                libraryArtworkRevision = libraryArtworkRev,
+            )
+        }
+        return snapshots.sortedWith(
+            compareBy<ArtistManualSlotSnapshot> { it.normalizedCreditKey }
+                .thenBy { it.albumGroupKey }
+                .thenBy { it.slot },
+        )
+    }
+
+    private suspend fun auditManualSlotsBeforeUndo(
+        libraryId: String,
+        snapshots: List<ArtistManualSlotSnapshot>,
+        mergedNormalizedCredits: List<String>,
+    ): ManualSlotAuditOutcome {
+        val store = enrichmentDao
+        if (store == null) {
+            return if (snapshots.isNotEmpty()) {
+                ManualSlotAuditOutcome(
+                    conflictReason = "No se puede verificar la protección de slots manuales sin acceso al almacén de enriquecimiento.",
+                )
+            } else ManualSlotAuditOutcome()
+        }
+        // Validate snapshot integrity (library match, lowercase normalization, uniqueness).
+        val seenKeys = mutableSetOf<Triple<String, String, String>>()
+        for (snap in snapshots) {
+            if (snap.libraryId != libraryId ||
+                snap.normalizedCreditKey.isBlank() ||
+                snap.normalizedCreditKey != snap.normalizedCreditKey.trim().lowercase(Locale.ROOT) ||
+                snap.slot.isBlank() ||
+                !seenKeys.add(Triple(snap.normalizedCreditKey, snap.albumGroupKey, snap.slot))
+            ) {
+                return ManualSlotAuditOutcome(
+                    conflictReason = "Registro de slots manuales inválido o inconsistente; rollback cancelado.",
+                )
+            }
+        }
+
+        val normalizedKeys = (snapshots.map { it.normalizedCreditKey } + mergedNormalizedCredits)
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (normalizedKeys.isEmpty()) return ManualSlotAuditOutcome()
+
+        val liveSelections = normalizedKeys.chunked(CREDIT_QUERY_CHUNK_SIZE)
+            .flatMap { chunk -> store.getAllArtworkSelectionsForCredits(libraryId, chunk) }
+            .associateBy { Triple(it.creditKey, it.albumGroupKey, it.slot) }
+        val liveLinksByKey = normalizedKeys.chunked(CREDIT_QUERY_CHUNK_SIZE)
+            .flatMap { chunk -> store.getAllArtworkLinksForCredits(libraryId, chunk) }
+            .groupBy { Triple(it.creditKey, it.albumGroupKey, it.slot) }
+        val liveEnrichments = normalizedKeys.chunked(CREDIT_QUERY_CHUNK_SIZE)
+            .flatMap { chunk -> store.getAllEnrichmentsForCredits(libraryId, chunk) }
+            .associateBy { it.creditKey to it.albumGroupKey }
+
+        var preservedLaterEdits = 0
+        for (snap in snapshots) {
+            if (snap.slot == BIOGRAPHY_PROFILE_SLOT) {
+                val liveEnr = liveEnrichments[snap.normalizedCreditKey to snap.albumGroupKey]
+                val changedLater = when {
+                    liveEnr == null && snap.enrichmentSavedAtMs != null -> true
+                    liveEnr != null -> snap.enrichmentSavedAtMs == null ||
+                        liveEnr.savedAtMs != snap.enrichmentSavedAtMs ||
+                        liveEnr.confirmedMbid != snap.confirmedMbid
+                    else -> false
+                }
+                if (changedLater) {
+                    if (snap.mutatedByMerge) {
+                        return ManualSlotAuditOutcome(
+                            conflictReason = "Se detectó una edición posterior de biografía/perfil; rollback cancelado para protegerla.",
+                        )
+                    }
+                    preservedLaterEdits++
+                }
+                continue
+            }
+            val key = Triple(snap.normalizedCreditKey, snap.albumGroupKey, snap.slot)
+            val liveSel = liveSelections[key]
+            val liveLinks = liveLinksByKey[key].orEmpty()
+            val liveLinkCount = liveLinks.size
+            val liveLatestLinkAtMs = liveLinks.maxOfOrNull { it.linkedAtMs } ?: 0L
+            val changedLater = when {
+                liveSel == null && snap.assetId != null -> true
+                liveSel != null && snap.assetId == null -> true
+                liveSel != null -> liveSel.revision != snap.selectionRevision ||
+                    liveSel.updatedAtMs != snap.selectionUpdatedAtMs ||
+                    liveSel.assetId != snap.assetId ||
+                    liveSel.confirmedMbid != snap.confirmedMbid ||
+                    liveSel.manuallyChosen != snap.manuallyChosen ||
+                    liveSel.focusX != snap.focusX ||
+                    liveSel.focusY != snap.focusY
+                else -> false
+            } || liveLinkCount != snap.linkCount || liveLatestLinkAtMs != snap.latestLinkAtMs
+            if (changedLater) {
+                if (snap.mutatedByMerge) {
+                    return ManualSlotAuditOutcome(
+                        conflictReason = "Se detectó una edición manual posterior en retrato/arte; rollback cancelado para protegerla.",
+                    )
+                }
+                preservedLaterEdits++
+            }
+        }
+        // Also detect post-merge newly created artwork selections or biography rows not present in snapshot.
+        preservedLaterEdits += liveSelections.keys.count { it !in seenKeys }
+        preservedLaterEdits += liveEnrichments.keys.count { (creditKey, groupKey) ->
+            Triple(creditKey, groupKey, BIOGRAPHY_PROFILE_SLOT) !in seenKeys
+        }
+        return ManualSlotAuditOutcome(preservedLaterEdits = preservedLaterEdits)
+    }
+
+    companion object {
+        const val BIOGRAPHY_PROFILE_SLOT = "BIOGRAPHY_PROFILE"
+        private const val CREDIT_QUERY_CHUNK_SIZE = 400
     }
 
     /** Matches a search query against canonical preferred names AND all unified aliases. */

@@ -972,11 +972,18 @@ internal fun ArtistBatchCenterHost(
         val visible = remember(displayResult, filter, query, libraryNames) { artistAuditVisibleRows(displayResult, filter, query, libraryNames) }
         var centreTab by rememberSaveable { mutableStateOf("resumen") }
         val activeLibraryId = scoped.identityLibraryId
-        val identityDao = remember(context) {
-            runCatching { org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(context).artistIdentityDao() }.getOrNull()
+        val identityDb = remember(context) {
+            runCatching { org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(context) }.getOrNull()
         }
-        val identityCoordinator = remember(identityDao) {
-            identityDao?.let { org.michimusic.mobile.artist.ArtistIdentityMergeCoordinator(it) }
+        val identityDao = remember(identityDb) { identityDb?.artistIdentityDao() }
+        val enrichmentDao = remember(identityDb) { identityDb?.artistEnrichmentDao() }
+        val identityCoordinator = remember(identityDao, enrichmentDao) {
+            identityDao?.let {
+                org.michimusic.mobile.artist.ArtistIdentityMergeCoordinator(
+                    dao = it,
+                    enrichmentDao = enrichmentDao,
+                )
+            }
         }
         var identityGroups by remember(activeLibraryId) { mutableStateOf<List<org.michimusic.data.artist.ArtistIdentityGroupRecord>>(emptyList()) }
         var identityAliases by remember(activeLibraryId) { mutableStateOf<List<org.michimusic.data.artist.ArtistIdentityAliasRecord>>(emptyList()) }

@@ -10,14 +10,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.michimusic.core.models.LibraryScope
 import org.michimusic.core.models.Track
 import org.michimusic.core.models.TrackSource
+import org.michimusic.data.artist.ArtistIdentityDao
+import org.michimusic.data.cache.MichiDatabase
 import org.michimusic.data.repository.LocalMediaRepository
 import org.michimusic.data.repository.SyncedTrackRepository
+import org.michimusic.mobile.artist.ArtistIdentityProjectionMap
+import org.michimusic.mobile.artist.projectSearchArtistResults
+import org.michimusic.mobile.library.LibraryScopeStore
 import org.michimusic.mobile.library.MusicRootAuthority
 import org.michimusic.mobile.ui.metadata.MetadataLibraryRefreshSignal
 
@@ -41,6 +50,9 @@ data class SearchArtistResult(
     val trackCount: Int,
     val sampleTrack: Track?,
     val tracks: List<Track> = emptyList(),
+    val identityKey: String = "literal:${artist.trim()}",
+    val identityId: String? = null,
+    val aliasCredits: List<String> = listOf(artist),
 )
 
 data class SearchAlbumResult(
@@ -71,6 +83,8 @@ class SearchViewModel(
     private val syncedRepo: SyncedTrackRepository,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     rootAuthority: MusicRootAuthority? = null,
+    private val artistIdentityDao: ArtistIdentityDao? = null,
+    private val scopeStore: LibraryScopeStore? = null,
 ) : ViewModel() {
 
     private val _query = MutableStateFlow("")
@@ -111,6 +125,50 @@ class SearchViewModel(
     private var lastPublishedSyncedRows: List<org.michimusic.data.cache.CachedTrack>? = null
     private var syncedObservationFailed = false
     private var metadataObservationJob: Job? = null
+    private var identityObservationJob: Job? = null
+    @Volatile
+    private var identityProjection: ArtistIdentityProjectionMap = ArtistIdentityProjectionMap.EMPTY
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun observeArtistIdentitiesOnce() {
+        val dao = artistIdentityDao ?: return
+        if (identityObservationJob != null) return
+        val scopeFlow = scopeStore?.activeScope ?: flowOf(LibraryScope.One(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID))
+        identityObservationJob = viewModelScope.launch(ioDispatcher) {
+            try {
+                scopeFlow.flatMapLatest { scope ->
+                    when (scope) {
+                        is LibraryScope.One -> combine(
+                            dao.observeGroups(scope.libraryId),
+                            dao.observeAliases(scope.libraryId),
+                        ) { groups, aliases ->
+                            ArtistIdentityProjectionMap.from(groups, aliases)
+                        }
+                        LibraryScope.All -> flowOf(ArtistIdentityProjectionMap.EMPTY)
+                    }
+                }.collect { next ->
+                    publicationFence.write {
+                        if (identityProjection == next) return@write
+                        identityProjection = next
+                        if (catalogGate.current() is SearchCatalogLoad.Ready) {
+                            scheduleSearch(_query.value, debounce = false)
+                        }
+                    }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                publicationFence.write {
+                    val wasNonEmpty = identityProjection != ArtistIdentityProjectionMap.EMPTY
+                    identityProjection = ArtistIdentityProjectionMap.EMPTY
+                    identityObservationJob = null
+                    if (wasNonEmpty && catalogGate.current() is SearchCatalogLoad.Ready) {
+                        scheduleSearch(_query.value, debounce = false)
+                    }
+                }
+            }
+        }
+    }
 
     private fun observeSyncedUpdatesOnce() {
         if (syncedObservationJob != null) return
@@ -279,6 +337,7 @@ class SearchViewModel(
 
     init {
         observeMetadataChangesOnce()
+        observeArtistIdentitiesOnce()
         if (rootAuthority != null) {
             viewModelScope.launch {
                 rootAuthority.revision.drop(1).collect {
@@ -293,6 +352,7 @@ class SearchViewModel(
     fun loadLocalTracks(force: Boolean = false) {
         publicationFence.write {
         observeSyncedUpdatesOnce()
+        observeArtistIdentitiesOnce()
         // Normal retries keep an in-flight scan authoritative. A confirmed root
         // revision is different: its old scan can never publish into the new root.
         if (!force && loadJob?.isActive == true) return@write
@@ -466,19 +526,14 @@ class SearchViewModel(
         val lower = normalizedSearchText(q)
         val allCombinedTracks = catalog.tracks
 
-        // Typed Artists
+        // Typed Artists (projected through Room v20 local-only unified identities)
         val artistMatches = if (filter == SearchFilter.ALL || filter == SearchFilter.ARTISTS) {
-            allCombinedTracks.filter { searchTextMatches(it.artist, lower) }
-                .groupBy { it.artist }
-                .map { (artistName, tracks) ->
-                    SearchArtistResult(
-                        artist = artistName,
-                        trackCount = tracks.size,
-                        sampleTrack = tracks.firstOrNull(),
-                        tracks = tracks,
-                    )
-                }.sortedWith(compareBy<SearchArtistResult> { searchMatchRank(it.artist, lower) }
-                    .thenBy { normalizedSearchText(it.artist) }).take(10)
+            projectSearchArtistResults(
+                tracks = allCombinedTracks,
+                normalizedQuery = lower,
+                projection = identityProjection,
+                limit = 10,
+            )
         } else emptyList()
 
         // Typed Albums
@@ -543,7 +598,7 @@ class SearchViewModel(
         // No hidden artist/album results that UI cannot render or safely activate.
         val legacyList = when (filter) {
             SearchFilter.ALL, SearchFilter.TRACKS -> allCombinedTracks.asSequence().filter { trackSearchMatches(it, lower) }
-            SearchFilter.ARTISTS -> allCombinedTracks.asSequence().filter { searchTextMatches(it.artist, lower) }
+            SearchFilter.ARTISTS -> artistMatches.asSequence().flatMap { it.tracks.asSequence() }
             SearchFilter.ALBUMS -> allCombinedTracks.asSequence().filter { trackAlbumMatches(it, lower) }
             SearchFilter.PLAYLISTS -> emptySequence()
             SearchFilter.LOSSLESS -> allCombinedTracks.asSequence().filter {

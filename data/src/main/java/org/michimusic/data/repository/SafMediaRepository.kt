@@ -44,6 +44,8 @@ class SafMediaRepository(
     private val catalogListener: LocalCatalogListener? = null,
     private val musicLibraryRepository: MusicLibraryRepository? = null,
 ) {
+    private val _reconciliationWarning = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val reconciliationWarning: kotlinx.coroutines.flow.StateFlow<String?> = _reconciliationWarning
 
     fun takePersistablePermission(uri: Uri): Boolean = try {
         context.contentResolver.takePersistableUriPermission(
@@ -84,6 +86,7 @@ class SafMediaRepository(
     suspend fun indexTree(
         treeUri: Uri,
         onProgress: (Int) -> Unit = {},
+        commitFullSnapshot: Boolean = false,
     ): TreeIndexResult = withContext(Dispatchers.IO) {
         if (!hasPermission(treeUri) && !takePersistablePermission(treeUri)) {
             return@withContext TreeIndexResult.PermissionDenied
@@ -224,19 +227,28 @@ class SafMediaRepository(
             )
         }
         // F01: Register SAF-indexed local tracks into Room canonical ownership tables.
+        // Only pass isFullSnapshot=true when caller explicitly confirms this tree is the
+        // already-persisted active root (never during staged root switches/rollbacks).
         if (musicLibraryRepository != null && indexed.isNotEmpty()) {
             try {
                 musicLibraryRepository.reconcileLocalLibraryTracks(
                     tracks = indexed.map { it.toTrack() },
                     libraryId = org.michimusic.data.cache.MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
                     origin = "SAF",
-                    isFullSnapshot = false,
-                ).onFailure { error ->
-                    android.util.Log.w("SafMediaRepository", "SAF library reconciliation failed: ${error.javaClass.simpleName}")
+                    isFullSnapshot = commitFullSnapshot,
+                    expectedOrigin = if (commitFullSnapshot) "SAF" else null,
+                ).onSuccess {
+                    _reconciliationWarning.value = null
+                }.onFailure { error ->
+                    val reason = error.javaClass.simpleName
+                    _reconciliationWarning.value = "Reconciliación SAF incompleta ($reason)"
+                    android.util.Log.w("SafMediaRepository", "SAF library reconciliation failed: $reason")
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
-                android.util.Log.w("SafMediaRepository", "SAF library reconciliation failed: ${error.javaClass.simpleName}")
+                val reason = error.javaClass.simpleName
+                _reconciliationWarning.value = "Reconciliación SAF incompleta ($reason)"
+                android.util.Log.w("SafMediaRepository", "SAF library reconciliation failed: $reason")
             }
         }
         // Index has COMMITTED. Optional artist observations never participate in its

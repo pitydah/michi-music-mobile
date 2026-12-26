@@ -270,7 +270,11 @@ class DefaultMusicLibraryRepository(
                     )
                 }
                 val locations = eligible.map { t ->
-                    val isSaf = t.filepath.startsWith("content://") && t.sourceId.startsWith("saf_")
+                    val isSaf = t.filepath.startsWith("content://") && (
+                        t.sourceId == "saf_root" ||
+                            t.sourceId.startsWith("safroot_") ||
+                            t.sourceId.startsWith("saf_")
+                        )
                     val locKind = if (isSaf || origin == "SAF") "SAF" else "MEDIASTORE"
                     TrackLocationEntity(
                         locationId = "loc_${locKind.lowercase()}_${t.id}",

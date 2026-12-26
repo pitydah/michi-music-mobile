@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -60,11 +61,27 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.koin.compose.koinInject
+import org.michimusic.data.repository.FavoritesRepository
+import org.michimusic.data.repository.LibraryReferenceReconciler
+import org.michimusic.data.repository.LocalMediaRepository
+import org.michimusic.data.repository.MediaResult
+import org.michimusic.data.repository.PlaylistRepository
+import org.michimusic.data.repository.SafMediaRepository
 import org.michimusic.link.LinkClient
 import org.michimusic.link.LinkDiagnostics
 import org.michimusic.link.TokenStore
@@ -103,6 +120,15 @@ fun DiagnosticsScreen() {
     val tokenStore = remember { TokenStore(context) }
     val savedUrl = remember { tokenStore.getServerUrl() }
     val hasToken = remember { !tokenStore.getDeviceToken().isNullOrEmpty() }
+    val localRepo: LocalMediaRepository = koinInject()
+    val safRepo: SafMediaRepository = koinInject()
+    val favoritesRepo: FavoritesRepository = koinInject()
+    val playlistRepo: PlaylistRepository = koinInject()
+    val localReconcileWarning by localRepo.reconciliationWarning.collectAsStateWithLifecycle()
+    val safReconcileWarning by safRepo.reconciliationWarning.collectAsStateWithLifecycle()
+    var integrityReport by remember { mutableStateOf<LibraryReferenceReconciler.LibraryIntegrityReport?>(null) }
+    var auditError by remember { mutableStateOf<String?>(null) }
+    var auditingLibrary by remember { mutableStateOf(false) }
 
     Box(
         modifier = Modifier
@@ -132,6 +158,7 @@ fun DiagnosticsScreen() {
                         text = "Diagnóstico Michi Link",
                         style = MichiTypography.sectionTitle,
                         maxLines = 2,
+                        modifier = Modifier.semantics { heading() },
                     )
                 }
 
@@ -418,6 +445,160 @@ fun DiagnosticsScreen() {
                                 Icon(Icons.Default.DeleteSweep, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("Limpiar", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(20.dp))
+
+            // Non-destructive Library Integrity & Ghost Track Diagnostics (OMEGA R2.1 S05)
+            AeroSurface(
+                role = AeroSurfaceRole.Content,
+                finish = AeroFinish.Plain,
+                modifier = Modifier.fillMaxWidth().testTag("diagnostics_library_integrity_card"),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Integridad de biblioteca y pistas fantasma",
+                        style = MichiTypography.cardTitle,
+                        color = PureWhite,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    Text(
+                        text = "Análisis de solo lectura: nunca elimina música, carátulas ni registros legítimos.",
+                        fontSize = 12.sp,
+                        color = TextSecondary,
+                    )
+                    val activeWarning = listOfNotNull(localReconcileWarning, safReconcileWarning)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                        .ifBlank { null }
+                    if (!activeWarning.isNullOrBlank()) {
+                        Text(
+                            text = activeWarning,
+                            fontSize = 12.sp,
+                            color = PrimaryPink,
+                            modifier = Modifier
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("diagnostics_reconciliation_warning"),
+                        )
+                    }
+                    auditError?.let { err ->
+                        Text(
+                            text = err,
+                            fontSize = 12.sp,
+                            color = PrimaryPink,
+                            modifier = Modifier
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("diagnostics_library_integrity_error"),
+                        )
+                    }
+                    integrityReport?.let { rep ->
+                        Text(
+                            text = "Pistas: ${rep.totalTracks} · Duplicados exactos: ${rep.exactDuplicateCount} · " +
+                                "Variantes legítimas: ${rep.legitimateVariantCount} · Staging: ${rep.stagingArtifactCount} · " +
+                                "Favoritos obsoletos: ${rep.staleFavoriteIds.size} · Refs. playlist: ${rep.stalePlaylistRefCount}",
+                            fontSize = 12.sp,
+                            color = TextPrimary,
+                            modifier = Modifier
+                                .semantics { liveRegion = LiveRegionMode.Polite }
+                                .testTag("diagnostics_library_integrity_summary"),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                if (!auditingLibrary) {
+                                    auditingLibrary = true
+                                    auditError = null
+                                    scope.launch {
+                                        try {
+                                            val result = withContext(Dispatchers.IO) {
+                                                val media = localRepo.fetchTracksReadOnly()
+                                                when (media) {
+                                                    is MediaResult.PermissionDenied -> Result.failure<LibraryReferenceReconciler.LibraryIntegrityReport>(
+                                                        SecurityException("Permiso de lectura de audio no concedido."),
+                                                    )
+                                                    is MediaResult.QueryFailed -> Result.failure(media.cause)
+                                                    is MediaResult.Success -> {
+                                                        val liveWarning = listOfNotNull(
+                                                            localRepo.reconciliationWarning.value,
+                                                            safRepo.reconciliationWarning.value,
+                                                        ).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null }
+                                                        Result.success(
+                                                            LibraryReferenceReconciler.audit(
+                                                                tracks = media.data,
+                                                                favoritesRepository = favoritesRepo,
+                                                                playlistRepository = playlistRepo,
+                                                                reconciliationWarning = liveWarning,
+                                                            ),
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            result.onSuccess {
+                                                integrityReport = it
+                                                auditError = null
+                                            }.onFailure { err ->
+                                                auditError = if (err is SecurityException) {
+                                                    "Permiso de lectura de audio no concedido."
+                                                } else {
+                                                    "No se pudo analizar la biblioteca (${err.javaClass.simpleName})."
+                                                }
+                                            }
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (err: Exception) {
+                                            auditError = "No se pudo analizar la biblioteca (${err.javaClass.simpleName})."
+                                        } finally {
+                                            auditingLibrary = false
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !auditingLibrary,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("diagnostics_library_audit_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PrimaryPinkContainer,
+                                contentColor = SurfaceObsidian,
+                            ),
+                        ) {
+                            Text(
+                                text = if (auditingLibrary) "Analizando…" else "Analizar biblioteca",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        if (integrityReport != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    integrityReport?.let { rep ->
+                                        val formatted = LibraryReferenceReconciler.formatRedactedSummary(rep)
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        clipboard?.setPrimaryClip(
+                                            android.content.ClipData.newPlainText("michi_library_integrity", formatted),
+                                        )
+                                        Toast.makeText(context, "Resumen de integridad copiado", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, TertiaryCyan.copy(alpha = 0.5f)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TertiaryCyan),
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copiar resumen", modifier = Modifier.size(18.dp))
                             }
                         }
                     }

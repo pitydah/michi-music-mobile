@@ -261,10 +261,58 @@ fun ArtistDetailScreen(
     val exactRouteLoading = exactRoute?.second == true
     val exactRouteBlocked = exactMembershipTicketId != null && scoped.ready &&
         !exactRouteLoading && exactRoute?.first == null
-    val localAlbums = remember(scoped, artistCredit, exactMembershipTicketId, exactRoute) {
+    // Room v20 unified identity projection (only for direct non-ticket routes with one proven local owner).
+    val unifiedOwnerLib = remember(authorizedScope, scoped.identityLibraryId, scoped.albums, contextualLibraryId, exactMembershipTicketId, reviewContext) {
+        when {
+            exactMembershipTicketId != null || reviewContext != null -> null
+            authorizedScope is org.michimusic.core.models.LibraryScope.One &&
+                scoped.identityLibraryId == authorizedScope.libraryId -> authorizedScope.libraryId
+            authorizedScope is org.michimusic.core.models.LibraryScope.All &&
+                contextualLibraryId != null &&
+                scoped.albums.flatMap { it.tracks }.all { it.source == TrackSource.LOCAL } -> contextualLibraryId
+            else -> null
+        }
+    }
+    val unifiedContext = androidx.compose.ui.platform.LocalContext.current
+    val unifiedIdentityDao = remember(unifiedContext) {
+        runCatching {
+            org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(unifiedContext).artistIdentityDao()
+        }.getOrNull()
+    }
+    val taggedUnifiedProjection by remember(unifiedIdentityDao, unifiedOwnerLib) {
+        if (unifiedIdentityDao != null && unifiedOwnerLib != null) {
+            kotlinx.coroutines.flow.combine(
+                unifiedIdentityDao.observeGroups(unifiedOwnerLib),
+                unifiedIdentityDao.observeAliases(unifiedOwnerLib),
+            ) { groups, aliases ->
+                unifiedOwnerLib to org.michimusic.mobile.artist.ArtistIdentityProjectionMap.from(groups, aliases)
+            }
+        } else {
+            kotlinx.coroutines.flow.flowOf(null)
+        }
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val unifiedDetail = remember(artistCredit, unifiedOwnerLib, taggedUnifiedProjection) {
+        val current = taggedUnifiedProjection
+        if (unifiedOwnerLib == null || current == null || current.first != unifiedOwnerLib) null
+        else org.michimusic.mobile.artist.resolveUnifiedArtistDetailProjection(
+            artistCredit = artistCredit,
+            projection = current.second,
+        )
+    }
+    val localAlbums = remember(scoped, artistCredit, exactMembershipTicketId, exactRoute, unifiedDetail) {
         when {
             !scoped.ready -> emptyList()
             exactMembershipTicketId != null -> exactRoute?.first.orEmpty()
+            unifiedDetail != null -> {
+                val aliasKeys = unifiedDetail.aliasCredits.toSet()
+                val merged = scoped.albums
+                    .filter { entry ->
+                        entry.album.artist.trim() in aliasKeys &&
+                            entry.tracks.all { it.source == TrackSource.LOCAL }
+                    }
+                    .distinctBy { it.album.id }
+                merged.ifEmpty { scoped.albums.filter { it.album.artist == artistCredit } }
+            }
             else -> scoped.albums.filter { it.album.artist == artistCredit }
         }
     }
@@ -391,7 +439,7 @@ fun ArtistDetailScreen(
         detailProjectionRoot.epoch, detailProjectionRevision, detailProjectionEpoch)
     val profileScopes = remember(authorizedScope, scoped, memberships, localAlbums, artistCredit,
         exactMembershipTicketId, aggregateAllowed, ticketPreview, presentationEpoch, reviewScopeValid, libraryId, albumIds,
-        exactRouteBlocked, exactRouteLoading) {
+        exactRouteBlocked, exactRouteLoading, unifiedDetail) {
         when {
             !reviewScopeValid || !scoped.ready -> emptyList()
             (authorizedScope is org.michimusic.core.models.LibraryScope.One || aggregateAllowed) &&
@@ -402,10 +450,19 @@ fun ArtistDetailScreen(
                     memberships = memberships, epoch = presentationEpoch) }
                     ?.let { listOf(it) }.orEmpty()
             authorizedScope is org.michimusic.core.models.LibraryScope.All &&
+                unifiedDetail == null &&
                 (exactMembershipTicketId == null || (aggregateAllowed && ticketPreview?.verifiedMbid == null)) ->
                 org.michimusic.mobile.library.planArtistContextDestinations(artistCredit,
                     exactMembershipTicketId ?: "literal:$artistCredit", scoped, localAlbums, memberships, presentationEpoch)
                     .presentationScopes(artistCredit)
+            libraryId != null && exactMembershipTicketId == null && unifiedDetail != null -> {
+                // Keep one verified scope for the opened literal credit so resolveArtistProfileConsensus
+                // never rejects multiple same-libraryId alias scopes as UNRESOLVED.
+                val anchorAlbums = org.michimusic.mobile.library.artistCompleteLiteralAlbums(scoped)[artistCredit].orEmpty()
+                val anchorIds = anchorAlbums.map { it.album.id }.sorted()
+                if (anchorIds.isEmpty()) emptyList()
+                else listOf(org.michimusic.mobile.artist.ArtistProfileScope(libraryId, artistCredit, anchorIds))
+            }
             libraryId != null && exactMembershipTicketId == null && albumIds.isNotEmpty() &&
                 org.michimusic.mobile.library.artistCompleteLiteralAlbums(scoped)[artistCredit]?.let {
                     org.michimusic.mobile.library.artistContextAlbumShape(it) ==
@@ -544,7 +601,7 @@ fun ArtistDetailScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("BIBLIOTECA / ARTISTA", color = PrimaryPinkContainer, fontSize = 10.sp,
                         fontFamily = InterFontFamily, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-                    Text(artistCredit.ifBlank { "Artista desconocido" }, color = PureWhite,
+                    Text(unifiedDetail?.preferredName ?: artistCredit.ifBlank { "Artista desconocido" }, color = PureWhite,
                         fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }

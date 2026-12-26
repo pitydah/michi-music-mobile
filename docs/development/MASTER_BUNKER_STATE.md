@@ -148,5 +148,26 @@ Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original
 - **Checks estáticos y seguridad:** `verify_mega_wave_integration.py` **99/99 PASS**; `check_settings_architecture.py` PASS; `tools/atlas` **25/25 OK**; `data/schemas` diff **0 líneas**; `gitleaks` **0 hits** en archivos R2.
 
 ### Veredictos honestos separados
-- `OMEGA_R2_SOFTWARE_GO`: sujeto a CI 9/9 exacta del SHA final en `master`.
+- `OMEGA_R2_SOFTWARE_GO`: **`TESTED` / `INTEGRATED` — CI 9/9 `51862117096` sobre `5d0a8ae0b1dabb039d0ec14845ec64f241443c2d`**.
+- `ST_VISUAL_GO=VISUAL_REVIEW_PENDING`, `AOR_PHYSICAL_GO=BLOCKED_HARDWARE`, `GHOST_PHONE_DIAG_GO=BLOCKED_HARDWARE`, `ARTFIX3_R4_LIVE_GO=BLOCKED_EXTERNAL`, `ATLAS_R4_EDITORIAL_GO=BLOCKED_AUTHORITY`, `MEGA_WAVE_13=FROZEN`, `QA06_POLICY_GO=BLOCKED_AUTHORITY`, `RELEASE_GO=NO_GO`.
+
+## 2026-12-25 — OMEGA R2.1 (cierre de los 8 pendientes de software auditados)
+
+### Base y alcance
+- Base: `5d0a8ae0b1dabb039d0ec14845ec64f241443c2d` en `master` (Modo Búnker absoluto — cero ramas nuevas, worktrees, PRs, force-push o releases; Mega Wave 13 congelado; Room v20 `20.json` con **0 líneas de diff**).
+- **S06 (Journal manual + Search + ArtistDetail):** 3 `@Query` SELECT de solo lectura en `ArtistEnrichmentDao`; `ArtistManualSlotSnapshot` real en `affectedManualSlotsJson` con `BIOGRAPHY_PROFILE_SLOT` independiente, auditoría de `artist_artwork_link`/`confirmedMbid`/eliminaciones/filas nuevas, chunks de 400, fail-closed con `enrichmentDao == null`; `ArtistIdentityProjection.kt` cableado en `SearchViewModel`/`SearchScreen` (aislado por `LibraryScopeStore`, `SYNCED` aislado, `publicationFence` atómico, `legacyList` unificado, a11y de alias) y `ArtistDetailScreen` (`combine` etiquetado por `unifiedOwnerLib`, `unifiedDetail` en `remember`, solo `TrackSource.LOCAL`, consenso anclado).
+- **S05 / S07 (Diagnóstico fantasma + reconciliación segura):** `LibraryReferenceReconciler.kt` (auditoría no destructiva, guard contra IDs en blanco, `staleOccurrenceCount`, sanitización de warning); tarjeta `"Integridad de biblioteca y pistas fantasma"` en `DiagnosticsScreen.kt` (solo lectura en `Dispatchers.IO`, rethrow de `CancellationException`, estado de error explícito, `liveRegion`, `heightIn(min = 48.dp)`); `LocalMediaRepository`/`SafMediaRepository` con `expectedOrigin`, `safroot_`/`saf_root`/`saf_`, `playbackRootStamp() == scannedStamp`, `commitFullSnapshot = false` por defecto en `indexTree()`, `reconciliationWarning: StateFlow<String?>`, y `fetchTracksReadOnly()`.
+- **S01 / S09:** nuevo test adversarial USB detach durante `STATE_BUFFERING` en `AorRecoveryRootCauseTest.kt`; `ArtistIdentityProjectionTest.kt`, `ArtistManualSlotJournalTest.kt` (E2E `a-ha`/`A-ha` Room v20 + edición manual posterior preservada en undo), `LibraryReferenceReconcilerTest.kt`; `OmegaR2CrossDomainIntegrationTest.kt` ampliado a los **9 escenarios distintos** (incl. cierre/reapertura real de DB en archivo).
+- **S03 (Signal Truth):** constante compartida `NEON_FLOW_PATTERN_DP = 128f` (sin salto de 4 dp) + fade-in suave `0f` en núcleo Neon Flow + degradado superior de `14.dp` bajo el encabezado fijo para eliminar cortes bruscos de glifos en scroll.
+- **Ledgers persistentes versionados en git:** `docs/development/omega-r2/{RUN_STATE.md,requirements_matrix.tsv,delegations.tsv,audit_findings.tsv}`.
+
+### Auditorías y validación
+- **3 auditorías independientes R2.1 remediadas antes del gate:** `security-reviewer` (`8d9606e3`), `kotlin-reviewer` (`c83036ac`), DeepSeek Flash (`task-3892` `$0.049379` + `task-4013` `$0.052304`), además de auditoría visual dedicada `visual-fidelity-auditor` (`5b125c51`) sobre 12 PNGs multi-ancho/escala + 4 frames Aero Wavy.
+- **Broad Terminal Gate (`task-4109`, `BUILD SUCCESSFUL in 33m 18s`):** `:core` 1183/0/0, `:data` 1134/0/0, `:player` 1422/0/0 (4 skip), `:michi-link-client` 373/0/0 (2 skip), `:aircat-transfer` 421/0/0, `:app` Normal 5265/0/0 (10 skip), `:app` F-Droid 5265/0/0 (10 skip) — **TOTAL 15.063 tests JVM, 0 fallos, 0 errores, 26 skip opt-in/live**; `lintNormalDebug` 0 errores.
+- **APKs debug:** Normal `515d6defc8876d76358abd02d80194f2c8232fa208a8bee0ce9c5d2f5226eb82` (258.8M), F-Droid `749ab4da9fc8897690ed429286b97016dbad21ca9086bd9907986f2c5df62c70` (258.8M), Playstore `dc6c7655c485cdd1e0a22e0f66752e3950584458984876ef4aaf36c5284a362c` (258.8M).
+- **Instrumentadas API 31 (`SciR3Api31`, `animator_duration_scale=1.0`, `task-4128`):** `SignalTruthR26VisualMatrixTest` **8/8 PASS** en 4 perfiles (`360dp@1.0x`, `393dp@1.0x`, `393dp@1.3x`, `412dp@1.0x`, 12 PNGs sin grano ni ripple); `AeroWavyMotionInstrumentedTest` **6/6 PASS (0 skip)** (fase continua `t0`→`t250`→`t500`→`t750` confirmada por `visual-fidelity-auditor`).
+- **Checks estáticos y seguridad:** `scripts/verify_mega_wave_integration.py` **PASS**, `tools/check_settings_architecture.py` **PASS**, `tools/atlas` **25/25 OK**, `data/schemas` **0 líneas de diff**, `gitleaks` **0 hits** en archivos R2.1.
+
+### Veredictos honestos separados
+- `OMEGA_R2_1_SOFTWARE_GO`: sujeto a CI 9/9 exacta del SHA final en `master`.
 - `ST_VISUAL_GO=VISUAL_REVIEW_PENDING`, `AOR_PHYSICAL_GO=BLOCKED_HARDWARE`, `GHOST_PHONE_DIAG_GO=BLOCKED_HARDWARE`, `ARTFIX3_R4_LIVE_GO=BLOCKED_EXTERNAL`, `ATLAS_R4_EDITORIAL_GO=BLOCKED_AUTHORITY`, `MEGA_WAVE_13=FROZEN`, `QA06_POLICY_GO=BLOCKED_AUTHORITY`, `RELEASE_GO=NO_GO`.
