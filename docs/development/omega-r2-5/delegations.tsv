@@ -1,0 +1,6 @@
+TOOL_AGENT	ROLE	AVAILABILITY	TASK	RESULT	EVIDENCE	RESOLUTION
+deepseek-delegate	Auditor readonly (deepseek/deepseek-flash)	AVAILABLE	Initial adversarial audit on R2.5 diff (R24-AUD-01 & R24-AUD-02)	OK ($0.024612, 2m9s)	run 20261226-190229-91bd84	3 HIGH + 1 MEDIUM remediated
+kotlin-reviewer	Independent Kotlin/concurrency/Room reviewer	AVAILABLE	Full R2.5 diff & concurrency review	OK (0 CRITICAL, 3 HIGH, 6 MEDIUM, 1 LOW)	subagent 0424fbb7-b4f2-4cba-bbe8-3f1f01499c0b	Material findings remediated
+security-reviewer	Independent security & data-integrity reviewer	AVAILABLE	Full R2.5 diff security & fail-closed review	OK (0 CRITICAL, 1 HIGH, 5 MEDIUM, 5 LOW)	subagent dc1cc895-704b-47d5-8130-f30f6b7ac794	All material findings remediated
+deepseek-delegate	Auditor readonly (deepseek/deepseek-flash)	AVAILABLE	Final re-verification audit on remediated R2.5 diff	OK ($0.024013, 1m45s)	run 20261226-190913-c9af77	0 CRITICAL / 0 HIGH / 1 MEDIUM (fixed in SafMediaRepository.kt + test)
+antigravity-coordinator	Single writer & integrator	AVAILABLE	OMEGA R2.5 implementation, tests, remediations, local gates, emulator, ledgers, commit & push master	COMPLETE_PRE_PUSH	docs/development/omega-r2-5/	Exclusively on master (Modo Bunker)

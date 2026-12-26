@@ -415,4 +415,201 @@ class SafRaceHardeningTest {
             db.close()
         }
     }
+
+    @Test
+    fun `R24_AUD_02 verified empty SAF snapshot prunes only stale SAF memberships and unverified or denied empty fails closed`() = runTest {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val db = newDb(ctx)
+        try {
+            val musicRepo = newRepo(db)
+            val libId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID
+            val treeA = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AEmptyTest")
+            val srcA = customRootSourceId(treeA)
+            val mockCtx = io.mockk.mockk<Context>(relaxed = true)
+            val mockResolver = io.mockk.mockk<android.content.ContentResolver>(relaxed = true)
+            val grant = io.mockk.mockk<android.content.UriPermission>()
+            io.mockk.every { grant.uri } returns treeA
+            io.mockk.every { grant.isReadPermission } returns true
+            io.mockk.every { mockCtx.contentResolver } returns mockResolver
+            val grantedList = mutableListOf(grant)
+            io.mockk.every { mockResolver.persistedUriPermissions } answers { grantedList }
+            val safRepo = SafMediaRepository(mockCtx, db.trackDao(), musicLibraryRepository = musicRepo)
+
+            val localT = Track(id = "local_keep", title = "L", artist = "A", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/1")
+            val syncedT = Track(id = "synced_keep", title = "S", artist = "A", source = TrackSource.LOCAL, sourceId = "sync", filepath = "file:///sync/1")
+            val safT = safTrack("safroot_empty_1", srcA, "$treeA/doc/1")
+
+            assertTrue(musicRepo.reconcileLocalLibraryTracks(listOf(localT), libId, origin = "LOCAL").isSuccess)
+            assertTrue(musicRepo.reconcileLocalLibraryTracks(listOf(syncedT), libId, origin = "SYNCED").isSuccess)
+            assertTrue(musicRepo.reconcileLocalLibraryTracks(listOf(safT), libId, origin = "SAF").isSuccess)
+            // Another library holds safT too
+            db.libraryDao().insertLibraryIfAbsent(LibraryEntity("lib_other", "Other", "USER_CUSTOM", null, true))
+            db.libraryMembershipDao().addMembership(LibraryTrackCrossRef("lib_other", safT.id, 1L, "SAF"))
+            // Favorite + playlist reference
+            val favRepo = DefaultFavoritesRepository(db.appDao())
+            favRepo.addFavorite(safT.id)
+            db.normalizedPlaylistDao().insertHeader(PlaylistHeaderEntity(playlistId = "pl_empty", name = "Mix", libraryId = null, scope = "GLOBAL", createdAt = 1L, updatedAt = 1L))
+            db.normalizedPlaylistDao().replacePlaylistEntries("pl_empty", listOf(safT.id))
+            // Index for srcA is now EMPTY (last file deleted & scanned cleanly)
+            db.trackDao().replaceForSource(srcA, emptyList())
+
+            // 1. Unverified empty snapshot MUST NOT prune!
+            val unverified = safRepo.reconcileIndexedSource(
+                sourceId = srcA,
+                isFullSnapshot = true,
+                verifiedEmptySnapshot = false,
+                treeUriForPermissionCheck = treeA,
+                stillAuthorized = { true },
+            )
+            assertTrue(unverified.isSuccess)
+            assertEquals(listOf(safT.id), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF"))
+
+            // 2. Revoked permission MUST fail closed without pruning!
+            grantedList.clear()
+            val denied = safRepo.reconcileIndexedSource(
+                sourceId = srcA,
+                isFullSnapshot = true,
+                verifiedEmptySnapshot = true,
+                treeUriForPermissionCheck = treeA,
+                stillAuthorized = { true },
+            )
+            assertTrue(denied.isFailure)
+            assertTrue(denied.exceptionOrNull() is SecurityException)
+            assertEquals(listOf(safT.id), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF"))
+
+            // 2b. Null treeUriForPermissionCheck MUST fail closed with SecurityException!
+            val missingUri = safRepo.reconcileIndexedSource(
+                sourceId = srcA,
+                isFullSnapshot = true,
+                verifiedEmptySnapshot = true,
+                treeUriForPermissionCheck = null,
+                stillAuthorized = { true },
+            )
+            assertTrue(missingUri.isFailure)
+            assertTrue(missingUri.exceptionOrNull() is SecurityException)
+            assertEquals(listOf(safT.id), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF"))
+
+            // 3. Revoked stillAuthorized MUST fail closed without pruning!
+            grantedList.add(grant)
+            val revoked = safRepo.reconcileIndexedSource(
+                sourceId = srcA,
+                isFullSnapshot = true,
+                verifiedEmptySnapshot = true,
+                treeUriForPermissionCheck = treeA,
+                stillAuthorized = { false },
+            )
+            assertTrue(revoked.isFailure)
+            assertEquals(listOf(safT.id), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF"))
+
+            // 4. Verified empty + permission held + stillAuthorized -> prunes ONLY lib_device_local SAF membership!
+            val pruned = safRepo.reconcileIndexedSource(
+                sourceId = srcA,
+                isFullSnapshot = true,
+                verifiedEmptySnapshot = true,
+                treeUriForPermissionCheck = treeA,
+                stillAuthorized = { true },
+            )
+            assertTrue(pruned.isSuccess)
+            assertTrue(db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF").isEmpty())
+            // Preserves LOCAL, SYNCED, other library, identity, favorite, playlist!
+            assertEquals(listOf("local_keep"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "LOCAL"))
+            assertEquals(listOf("synced_keep"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SYNCED"))
+            assertEquals(listOf(safT.id), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin("lib_other", "SAF"))
+            assertNotNull(musicRepo.getTrackIdentity(safT.id))
+            assertTrue(favRepo.isFavorite(safT.id))
+            assertEquals(listOf(safT.id), db.normalizedPlaylistDao().getEntries("pl_empty").map { it.trackId })
+            // Verify repeating empty reconcile while lib_other still holds safT is idempotent and keeps lib_other.
+            assertTrue(
+                safRepo.reconcileIndexedSource(
+                    sourceId = srcA,
+                    isFullSnapshot = true,
+                    verifiedEmptySnapshot = true,
+                    treeUriForPermissionCheck = treeA,
+                    stillAuthorized = { true },
+                ).isSuccess,
+            )
+            assertEquals(listOf(safT.id), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin("lib_other", "SAF"))
+            assertTrue(db.trackLocationDao().getLocationsForTrack(safT.id).isNotEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `R24_AUD_02 indexTree fails closed on EXTRA_ERROR EXTRA_LOADING and blank directory documentId`() = runTest {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val db = newDb(ctx)
+        try {
+            val treeA = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AExtrasTest")
+            val mockCtx = io.mockk.mockk<Context>(relaxed = true)
+            val mockResolver = io.mockk.mockk<android.content.ContentResolver>(relaxed = true)
+            val grant = io.mockk.mockk<android.content.UriPermission>()
+            io.mockk.every { grant.uri } returns treeA
+            io.mockk.every { grant.isReadPermission } returns true
+            io.mockk.every { mockCtx.contentResolver } returns mockResolver
+            io.mockk.every { mockResolver.persistedUriPermissions } returns listOf(grant)
+            val safRepo = SafMediaRepository(mockCtx, db.trackDao(), musicLibraryRepository = newRepo(db))
+
+            val cols = arrayOf(
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE,
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+            )
+
+            // Use answers() returning a fresh cursor for each query so readableDisplayNameOrNull()
+            // never consumes/closes the cursor returned to the child-traversal query.
+            val errBundle = android.os.Bundle().apply { putString(android.provider.DocumentsContract.EXTRA_ERROR, "I/O error") }
+            val loadingBundle = android.os.Bundle().apply { putBoolean(android.provider.DocumentsContract.EXTRA_LOADING, true) }
+            val rootDocId = android.provider.DocumentsContract.getTreeDocumentId(treeA)
+            val childUri = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(treeA, rootDocId)
+
+            // 1. EXTRA_ERROR in cursor extras -> TreeIndexResult.Failed
+            io.mockk.every { mockResolver.query(any(), any(), any(), any(), any()) } answers {
+                val uri = firstArg<Uri>()
+                android.database.MatrixCursor(cols).apply {
+                    if (uri == childUri) extras = errBundle
+                }
+            }
+            val errRes = safRepo.indexTree(treeA)
+            assertTrue("Expected Failed on EXTRA_ERROR, got $errRes", errRes is TreeIndexResult.Failed)
+
+            // 2. EXTRA_LOADING = true in cursor extras -> TreeIndexResult.Failed
+            io.mockk.every { mockResolver.query(any(), any(), any(), any(), any()) } answers {
+                val uri = firstArg<Uri>()
+                android.database.MatrixCursor(cols).apply {
+                    if (uri == childUri) extras = loadingBundle
+                }
+            }
+            val loadRes = safRepo.indexTree(treeA)
+            assertTrue("Expected Failed on EXTRA_LOADING, got $loadRes", loadRes is TreeIndexResult.Failed)
+
+            // 3. Directory row with blank documentId -> TreeIndexResult.Failed
+            io.mockk.every { mockResolver.query(any(), any(), any(), any(), any()) } answers {
+                val uri = firstArg<Uri>()
+                android.database.MatrixCursor(cols).apply {
+                    if (uri == childUri) {
+                        addRow(arrayOf("", "BrokenDir", android.provider.DocumentsContract.Document.MIME_TYPE_DIR, 0L, 0L))
+                    }
+                }
+            }
+            val blankRes = safRepo.indexTree(treeA)
+            assertTrue("Expected Failed on blank dir documentId, got $blankRes", blankRes is TreeIndexResult.Failed)
+
+            // 4. Audio row with blank/null documentId -> TreeIndexResult.Failed (cannot masquerade as verified empty)
+            io.mockk.every { mockResolver.query(any(), any(), any(), any(), any()) } answers {
+                val uri = firstArg<Uri>()
+                android.database.MatrixCursor(cols).apply {
+                    if (uri == childUri) {
+                        addRow(arrayOf("", "track.flac", "audio/flac", 1024L, 1L))
+                    }
+                }
+            }
+            val blankAudioRes = safRepo.indexTree(treeA)
+            assertTrue("Expected Failed on blank audio documentId, got $blankAudioRes", blankAudioRes is TreeIndexResult.Failed)
+        } finally {
+            db.close()
+        }
+    }
 }

@@ -166,7 +166,8 @@ class SafMediaRepository(
         val sourceId = customRootSourceId(treeUri)
         val displayName = readableDisplayNameOrNull(treeUri) ?: MusicRoot.CUSTOM_FALLBACK_NAME
         val rootDocumentId = try {
-            DocumentsContract.getTreeDocumentId(treeUri)
+            DocumentsContract.getTreeDocumentId(treeUri)?.takeIf { it.isNotBlank() }
+                ?: return@withContext TreeIndexResult.Failed("La carpeta elegida no es válida.")
         } catch (_: IllegalArgumentException) {
             return@withContext TreeIndexResult.Failed("La carpeta elegida no es válida.")
         }
@@ -209,6 +210,15 @@ class SafMediaRepository(
                 continue
             }
             cursor.use { c ->
+                val extras = c.extras
+                if (extras != null && (
+                        extras.containsKey(DocumentsContract.EXTRA_ERROR) ||
+                            extras.getBoolean(DocumentsContract.EXTRA_LOADING, false)
+                        )
+                ) {
+                    queryFailed = true
+                    return@use
+                }
                 val idCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                 val nameCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                 val mimeCol = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
@@ -220,9 +230,13 @@ class SafMediaRepository(
                 }
                 while (c.moveToNext()) {
                     ensureActive()
-                    val documentId = c.getString(idCol) ?: continue
+                    val documentId = c.getString(idCol)?.takeIf { it.isNotBlank() }
                     val childName = c.getString(nameCol).orEmpty()
                     val mime = c.getString(mimeCol).orEmpty()
+                    if (documentId == null) {
+                        queryFailed = true
+                        return@use
+                    }
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                         if (seenDocuments.add(documentId)) pendingDirs.add(documentId)
                         continue
@@ -504,12 +518,19 @@ class SafMediaRepository(
 
     /**
      * Reconciles already-indexed SAF tracks into canonical Room ownership tables ONLY after the
-     * root is confirmed active (R23-AUD-01). Bound to [MusicRootCommitGate] and [stillAuthorized].
+     * root is confirmed active (R23-AUD-01 / R24-AUD-02). Bound to [MusicRootCommitGate] and
+     * [stillAuthorized].
+     *
+     * An empty index ONLY triggers stale SAF pruning when [isFullSnapshot] AND
+     * [verifiedEmptySnapshot] are both true (a complete, authorized traversal succeeded with 0
+     * audio files) and any supplied [treeUriForPermissionCheck] still holds a persisted read grant.
      */
     suspend fun reconcileIndexedSource(
         sourceId: String,
         libraryId: String = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
         isFullSnapshot: Boolean = false,
+        verifiedEmptySnapshot: Boolean = false,
+        treeUriForPermissionCheck: Uri? = null,
         stillAuthorized: () -> Boolean,
     ): Result<Int> = withContext(Dispatchers.IO) {
         val validSafPrefix = sourceId == CUSTOM_ROOT_SOURCE_ID ||
@@ -524,8 +545,22 @@ class SafMediaRepository(
         val repo = musicLibraryRepository ?: return@withContext Result.success(0)
         try {
             val rows = trackDao.getTracksForSourceNow(sourceId)
-            if (rows.isEmpty()) return@withContext Result.success(0)
-            val fullPrune = isFullSnapshot && rows.isNotEmpty()
+            if (rows.isEmpty()) {
+                if (!(isFullSnapshot && verifiedEmptySnapshot)) {
+                    return@withContext Result.success(0)
+                }
+                val validUri = treeUriForPermissionCheck != null &&
+                    (sourceId == CUSTOM_ROOT_SOURCE_ID || customRootSourceId(treeUriForPermissionCheck) == sourceId) &&
+                    hasPermission(treeUriForPermissionCheck)
+                if (!validUri) {
+                    val denied = SecurityException("SAF permission or tree URI invalid before empty prune")
+                    if (stillAuthorized()) {
+                        setReconcileErrorWarning("Reconciliación SAF incompleta (PermissionDenied)")
+                    }
+                    return@withContext Result.failure(denied)
+                }
+            }
+            val fullPrune = isFullSnapshot && (rows.isNotEmpty() || verifiedEmptySnapshot)
             val outcome = repo.reconcileLocalLibraryTracks(
                 tracks = rows.map { it.toTrack() },
                 libraryId = libraryId,

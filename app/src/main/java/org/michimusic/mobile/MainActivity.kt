@@ -54,13 +54,17 @@ class MainActivity : ComponentActivity() {
             var loadError by remember { mutableStateOf(false) }
             var reloadAttempt by remember { androidx.compose.runtime.mutableIntStateOf(0) }
             LaunchedEffect(musicRootAuthority) {
-                if (musicRootAuthority.pendingSafCleanupSources.value.isNotEmpty()) {
+                if (musicRootAuthority.pendingSafCleanupSources.value.isNotEmpty() ||
+                    musicRootAuthority.pendingSafReconcileSource.value != null
+                ) {
                     try {
-                        musicRootAuthority.retryPendingSafCleanups()
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            musicRootAuthority.recoverPendingSafOperations()
+                        }
                     } catch (e: kotlinx.coroutines.CancellationException) {
                         throw e
-                    } catch (_: Exception) {
-                        // Deferred cleanup stays persisted and retryable on subsequent root ops.
+                    } catch (e: Exception) {
+                        android.util.Log.w("MainActivity", "Deferred SAF recovery failed: ${e.javaClass.simpleName}")
                     }
                 }
             }

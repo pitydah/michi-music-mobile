@@ -158,7 +158,8 @@ class MusicRootAuthorityTest {
         every { prefs.currentRoot() } returns MusicRoot.Default
         every { prefs.currentRootStamp() } returns MusicRootStamp("device_music_root", 1L)
         every { prefs.currentRootAndStamp() } returns (MusicRoot.Default to MusicRootStamp("device_music_root", 1L))
-        every { prefs.saveRoot(any()) } returns false
+        every { prefs.saveRootWithSafState(any(), any(), any(), any(), any()) } returns false
+        every { prefs.savePendingSafCleanups(any()) } returns true
         coEvery { saf.indexTree(tree, any(), any(), false, any()) } returns TreeIndexResult.Success(tree, sourceId, "Mi música", 1)
         coEvery { saf.clearSourceWithAuthority(any(), any()) } returns Result.success(0)
         val authority = authority(prefs, saf, local, audio)
@@ -188,8 +189,10 @@ class MusicRootAuthorityTest {
         val audio = mockk<AudioController>(relaxed = true)
         val sourceId = customRootSourceId(tree)
         every { prefs.currentRoot() } returns MusicRoot.Default
-        every { prefs.saveRoot(any()) } returns true
+        every { prefs.saveRootWithSafState(any(), any(), any(), any(), any()) } returns true
+        every { prefs.savePendingSafReconcileState(any()) } returns true
         coEvery { saf.indexTree(tree, any(), any(), false, any()) } returns TreeIndexResult.Success(tree, sourceId, "Mi música", 4)
+        coEvery { saf.reconcileIndexedSource(any(), any(), any(), any(), any(), any()) } returns Result.success(4)
 
         val result = authority(prefs, saf, local, audio)
             .apply(MusicRootSelection.CustomTree(tree))
@@ -209,18 +212,20 @@ class MusicRootAuthorityTest {
         val audio = mockk<AudioController>(relaxed = true)
         val sourceId = customRootSourceId(tree)
         every { prefs.currentRoot() } returns MusicRoot.Default
-        every { prefs.saveRoot(any()) } returns true
+        every { prefs.saveRootWithSafState(any(), any(), any(), any(), any()) } returns true
+        every { prefs.savePendingSafReconcileState(any()) } returns true
         coEvery { saf.indexTree(tree, any(), any(), false, any()) } returns TreeIndexResult.Success(tree, sourceId, "Mi música", 2)
+        coEvery { saf.reconcileIndexedSource(any(), any(), any(), any(), any(), any()) } returns Result.success(2)
         val authority = authority(prefs, saf, local, audio)
 
         val result = authority.apply(MusicRootSelection.CustomTree(tree), clearPlayback = false)
 
         assertTrue(result.success)
         verify(exactly = 0) { audio.clearQueue() }
-        coVerify(exactly = 0) { saf.reconcileIndexedSource(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { saf.reconcileIndexedSource(any(), any(), any(), any(), any(), any()) }
         authority.activate(result)
         verify(exactly = 1) { audio.clearQueue() }
-        coVerify(exactly = 1) { saf.reconcileIndexedSource(sourceId, any(), true, any()) }
+        coVerify(exactly = 1) { saf.reconcileIndexedSource(sourceId, any(), true, false, any(), any()) }
         coVerify { local.invalidateCache() }
     }
 
@@ -242,8 +247,10 @@ class MusicRootAuthorityTest {
         val oldStamp = MusicRootStamp(oldRoot.sourceId!!, 1L)
         every { prefs.currentRootStamp() } returns oldStamp
         every { prefs.currentRootAndStamp() } returns (oldRoot to oldStamp)
-        every { prefs.saveRoot(any()) } returns true
+        every { prefs.saveRootWithSafState(any(), any(), any(), any(), any()) } returns true
+        every { prefs.savePendingSafReconcileState(any()) } returns true
         coEvery { saf.indexTree(tree, any(), any(), false, any()) } returns TreeIndexResult.Success(tree, newSource, "New", 1)
+        coEvery { saf.reconcileIndexedSource(any(), any(), any(), any(), any(), any()) } returns Result.success(1)
         coEvery { saf.clearSourceWithAuthority(any(), any()) } returns Result.success(0)
         val authority = authority(prefs, saf, local, audio)
 
@@ -251,7 +258,7 @@ class MusicRootAuthorityTest {
         assertTrue(change.success)
         assertTrue(authority.rollback(change))
 
-        verify { prefs.saveRoot(oldRoot) }
+        verify { prefs.saveRootWithSafState(oldRoot, any(), any(), any(), any()) }
         coVerify {
             saf.clearSourceWithAuthority(
                 match {
@@ -280,8 +287,10 @@ class MusicRootAuthorityTest {
         val migratedStamp = MusicRootStamp(newSource, 2L)
         every { prefs.currentRootStamp() } returns migratedStamp
         every { prefs.currentRootAndStamp() } returns (legacy.copy(sourceId = newSource) to migratedStamp)
-        every { prefs.saveRoot(any()) } returns true
+        every { prefs.saveRootWithSafState(any(), any(), any(), any(), any()) } returns true
+        every { prefs.savePendingSafReconcileState(any()) } returns true
         coEvery { saf.indexTree(tree, any(), any(), false, any()) } returns TreeIndexResult.Success(tree, newSource, "Mi música", 3)
+        coEvery { saf.reconcileIndexedSource(any(), any(), any(), any(), any(), any()) } returns Result.success(3)
         coEvery { saf.clearSourceWithAuthority(any(), any()) } returns Result.success(0)
         val authority = authority(prefs, saf)
 
@@ -289,7 +298,7 @@ class MusicRootAuthorityTest {
 
         assertTrue(result.success)
         assertEquals(newSource, result.root.sourceId)
-        verify { prefs.saveRoot(legacy.copy(sourceId = newSource)) }
+        verify { prefs.saveRootWithSafState(legacy.copy(sourceId = newSource), any(), any(), any(), any()) }
         coVerify {
             saf.clearSourceWithAuthority(
                 match {
@@ -316,13 +325,15 @@ class MusicRootAuthorityTest {
         val local = mockk<LocalMediaRepository>(relaxed = true)
         val audio = mockk<AudioController>(relaxed = true)
         every { prefs.currentRoot() } returns custom
+        every { prefs.savePendingSafReconcileState(any()) } returns true
         coEvery { saf.indexTree(tree, any(), any(), false, any()) } returns TreeIndexResult.Success(tree, source, "Mi música", 4)
+        coEvery { saf.reconcileIndexedSource(any(), any(), any(), any(), any(), any()) } returns Result.success(4)
         val authority = authority(prefs, saf, local, audio)
 
         val result = authority.rescan()
 
         assertTrue(result.success)
-        verify(exactly = 0) { prefs.saveRoot(any()) }
+        verify(exactly = 0) { prefs.saveRootWithSafState(any(), any(), any(), any(), any()) }
         verify(exactly = 0) { audio.clearQueue() }
         coVerify { local.invalidateCache() }
     }
@@ -347,7 +358,7 @@ class MusicRootAuthorityTest {
 
         assertFalse(result.success)
         assertEquals(MusicRootError.PERMISSION_DENIED, result.error)
-        verify(exactly = 0) { prefs.saveRoot(any()) }
+        verify(exactly = 0) { prefs.saveRootWithSafState(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -478,9 +489,9 @@ class MusicRootAuthorityTest {
                 if (failNextCleanup.getAndSet(false)) Result.failure(IllegalStateException("disk busy"))
                 else rawSafRepo.clearSourceWithAuthority(firstArg(), secondArg())
             }
-            coEvery { safRepo.reconcileIndexedSource(any(), any(), any(), any()) } coAnswers {
+            coEvery { safRepo.reconcileIndexedSource(any(), any(), any(), any(), any(), any()) } coAnswers {
                 if (failNextReconcile.getAndSet(false)) Result.failure(IllegalStateException("sqlite busy"))
-                else rawSafRepo.reconcileIndexedSource(firstArg(), secondArg(), thirdArg(), arg(3))
+                else rawSafRepo.reconcileIndexedSource(firstArg(), secondArg(), thirdArg(), arg(3), arg(4), arg(5))
             }
 
             val libId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID
@@ -522,5 +533,193 @@ class MusicRootAuthorityTest {
         } finally {
             db.close()
         }
+    }
+
+    @Test
+    fun `R24_AUD_01 startup recovery reconciles new root before cleaning previous root and surfaces persist failure`() = runTest {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("michi_library", Context.MODE_PRIVATE).edit().clear().commit()
+        val db = Room.inMemoryDatabaseBuilder(ctx, MichiDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val prefs = io.mockk.spyk(MusicRootPreferences(ctx))
+            val musicRepo = DefaultMusicLibraryRepository(
+                libraryDao = db.libraryDao(),
+                identityDao = db.trackIdentityDao(),
+                locationDao = db.trackLocationDao(),
+                membershipDao = db.libraryMembershipDao(),
+            )
+            val treeA = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AA")
+            val treeB = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AB")
+            val srcA = customRootSourceId(treeA)
+            val srcB = customRootSourceId(treeB)
+            val rawSafRepo = SafMediaRepository(ctx, db.trackDao(), musicLibraryRepository = musicRepo)
+            val safRepo = io.mockk.spyk(rawSafRepo)
+            val failNextReconcile = java.util.concurrent.atomic.AtomicBoolean(false)
+            coEvery { safRepo.indexTree(any(), any(), any(), any(), any()) } coAnswers {
+                val treeUri = firstArg<Uri>()
+                val src = customRootSourceId(treeUri)
+                val id = if (src == srcA) "safroot_r25_a" else "safroot_r25_b"
+                db.trackDao().replaceForSource(
+                    src,
+                    listOf(CachedTrack(id = id, title = id, artist = "Art", album = "", duration = 1000L, filepath = "$treeUri/doc/$id", sourceId = src)),
+                )
+                TreeIndexResult.Success(treeUri, src, if (src == srcA) "A" else "B", 1)
+            }
+            coEvery { safRepo.reconcileIndexedSource(any(), any(), any(), any(), any(), any()) } coAnswers {
+                if (failNextReconcile.getAndSet(false)) Result.failure(IllegalStateException("reconcile failed"))
+                else rawSafRepo.reconcileIndexedSource(firstArg(), secondArg(), thirdArg(), arg(3), arg(4), arg(5))
+            }
+            coEvery { safRepo.clearSourceWithAuthority(any(), any()) } coAnswers {
+                rawSafRepo.clearSourceWithAuthority(firstArg(), secondArg())
+            }
+
+            val libId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID
+            val auth1 = MusicRootAuthority(prefs, safRepo, mockk(relaxed = true), mockk(relaxed = true))
+            assertTrue(auth1.apply(MusicRootSelection.CustomTree(treeA)).success)
+            // Wizard staged switch A -> B (clearPlayback = false): simulates process death before activate()!
+            assertTrue(auth1.apply(MusicRootSelection.CustomTree(treeB), clearPlayback = false).success)
+
+            // Restart loads BOTH pending active reconciliation (srcB) AND pending cleanup (srcA).
+            val auth2 = MusicRootAuthority(prefs, safRepo, mockk(relaxed = true), mockk(relaxed = true))
+            assertEquals(srcB, auth2.pendingSafReconcileSource.value)
+            assertEquals(setOf(srcA), auth2.pendingSafCleanupSources.value)
+
+            // If active root srcB reconciliation fails on recovery, srcA MUST NOT be cleaned yet!
+            failNextReconcile.set(true)
+            assertEquals(0, auth2.recoverPendingSafOperations())
+            assertEquals(srcB, auth2.pendingSafReconcileSource.value)
+            assertEquals(setOf(srcA), auth2.pendingSafCleanupSources.value)
+            assertEquals(1, db.trackDao().getTracksForSourceNow(srcA).size)
+
+            // Once srcB reconciliation succeeds, srcB is in library_tracks, reconcile marker clears, and srcA is cleaned!
+            assertEquals(1, auth2.recoverPendingSafOperations())
+            assertEquals(null, auth2.pendingSafReconcileSource.value)
+            assertTrue(auth2.pendingSafCleanupSources.value.isEmpty())
+            assertTrue(db.trackDao().getTracksForSourceNow(srcA).isEmpty())
+            assertEquals(listOf("safroot_r25_b"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF"))
+
+            // Failed savePendingSafCleanups MUST surface PersistFailed warning (never silently swallowed).
+            every { prefs.savePendingSafCleanups(any()) } returns false
+            coEvery { safRepo.clearSourceWithAuthority(any(), any()) } returns Result.failure(IllegalStateException("cleanup err"))
+            assertTrue(auth2.apply(MusicRootSelection.CustomTree(treeA), clearPlayback = false).success)
+            auth2.recoverPendingSafOperations()
+            assertTrue(safRepo.reconciliationWarning.value?.contains("PersistFailed") == true)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `R24_AUD_02 rescan emptying SAF root prunes stale memberships while failed rescan preserves them`() = runTest {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("michi_library", Context.MODE_PRIVATE).edit().clear().commit()
+        val db = Room.inMemoryDatabaseBuilder(ctx, MichiDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val prefs = MusicRootPreferences(ctx)
+            val musicRepo = DefaultMusicLibraryRepository(
+                libraryDao = db.libraryDao(),
+                identityDao = db.trackIdentityDao(),
+                locationDao = db.trackLocationDao(),
+                membershipDao = db.libraryMembershipDao(),
+            )
+            val treeA = Uri.parse("content://com.android.externalstorage.documents/tree/primary%3AA")
+            ctx.contentResolver.takePersistableUriPermission(treeA, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val srcA = customRootSourceId(treeA)
+            val libId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID
+            var nextResult: TreeIndexResult = TreeIndexResult.Success(treeA, srcA, "A", 1)
+            val rawSafRepo = SafMediaRepository(ctx, db.trackDao(), musicLibraryRepository = musicRepo)
+            val safRepo = io.mockk.spyk(rawSafRepo)
+            every { safRepo.hasPermission(treeA) } returns true
+            coEvery { safRepo.indexTree(any(), any(), any(), any(), any()) } coAnswers {
+                if (nextResult is TreeIndexResult.Success) {
+                    val count = (nextResult as TreeIndexResult.Success).trackCount
+                    val rows = if (count == 0) emptyList() else listOf(
+                        CachedTrack(id = "safroot_last", title = "Last", artist = "Art", album = "", duration = 1000L, filepath = "$treeA/doc/last", sourceId = srcA),
+                    )
+                    db.trackDao().replaceForSource(srcA, rows)
+                }
+                nextResult
+            }
+            coEvery { safRepo.reconcileIndexedSource(any(), any(), any(), any(), any(), any()) } coAnswers {
+                rawSafRepo.reconcileIndexedSource(firstArg(), secondArg(), thirdArg(), arg(3), arg(4), arg(5))
+            }
+
+            assertTrue(
+                musicRepo.reconcileLocalLibraryTracks(
+                    listOf(Track(id = "local_keep", title = "Keep", artist = "A", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/1")),
+                    libId,
+                    origin = "LOCAL",
+                ).isSuccess,
+            )
+            val auth = MusicRootAuthority(prefs, safRepo, mockk(relaxed = true), mockk(relaxed = true))
+            assertTrue(auth.apply(MusicRootSelection.CustomTree(treeA)).success)
+            assertEquals(listOf("safroot_last"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF"))
+
+            // Failed or permission-denied rescan MUST preserve existing SAF memberships.
+            nextResult = TreeIndexResult.Failed("provider down")
+            assertFalse(auth.rescan().success)
+            assertEquals(listOf("safroot_last"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF"))
+            nextResult = TreeIndexResult.PermissionDenied
+            assertFalse(auth.rescan().success)
+            assertEquals(listOf("safroot_last"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF"))
+
+            // Complete authorized empty rescan prunes the last stale SAF membership & location while keeping LOCAL!
+            nextResult = TreeIndexResult.Success(treeA, srcA, "A", 0)
+            assertTrue(auth.rescan().success)
+            assertTrue(db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF").isEmpty())
+            assertTrue(db.trackLocationDao().getLocationsForTrack("safroot_last").isEmpty())
+            assertEquals(listOf("local_keep"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "LOCAL"))
+            assertEquals(null, prefs.pendingSafReconcileState())
+
+            // Verified empty rescan where reconcileIndexedSource fails persists verifiedEmpty=true marker,
+            // and startup recovery completes pruning + clears marker!
+            nextResult = TreeIndexResult.Success(treeA, srcA, "A", 1)
+            assertTrue(auth.rescan().success)
+            assertEquals(listOf("safroot_last"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF"))
+            val failOnce = java.util.concurrent.atomic.AtomicBoolean(true)
+            coEvery { safRepo.reconcileIndexedSource(any(), any(), any(), any(), any(), any()) } coAnswers {
+                if (failOnce.getAndSet(false)) Result.failure(IllegalStateException("db busy"))
+                else rawSafRepo.reconcileIndexedSource(firstArg(), secondArg(), thirdArg(), arg(3), arg(4), arg(5))
+            }
+            nextResult = TreeIndexResult.Success(treeA, srcA, "A", 0)
+            assertFalse(auth.rescan().success)
+            assertEquals(org.michimusic.data.repository.PendingSafReconcile(srcA, verifiedEmpty = true), prefs.pendingSafReconcileState())
+            assertEquals(listOf("safroot_last"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF"))
+            // Simulate restart recovery
+            val authRestart = MusicRootAuthority(prefs, safRepo, mockk(relaxed = true), mockk(relaxed = true))
+            authRestart.recoverPendingSafOperations()
+            assertEquals(null, prefs.pendingSafReconcileState())
+            assertTrue(db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF").isEmpty())
+            assertTrue(db.trackLocationDao().getLocationsForTrack("safroot_last").isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `R24_AUD_01 failed savePendingSafReconcileState clear keeps PersistFailed warning`() = runTest {
+        val prefs = mockk<MusicRootPreferences>(relaxed = true)
+        val saf = mockk<SafMediaRepository>(relaxed = true)
+        val sourceId = customRootSourceId(tree)
+        val custom = MusicRoot(
+            type = MusicRootType.CUSTOM_TREE,
+            treeUri = tree.toString(),
+            displayName = "Mi música",
+            sourceId = sourceId,
+        )
+        val stamp = MusicRootStamp(sourceId, 1L)
+        every { prefs.currentRoot() } returns custom
+        every { prefs.currentRootStamp() } returns stamp
+        every { prefs.currentRootAndStamp() } returns (custom to stamp)
+        every { prefs.pendingSafReconcileState() } returns org.michimusic.data.repository.PendingSafReconcile(sourceId, false)
+        every { prefs.savePendingSafReconcileState(null) } returns false
+        coEvery { saf.reconcileIndexedSource(any(), any(), any(), any(), any(), any()) } returns Result.success(1)
+        val auth = authority(prefs, saf)
+        assertEquals(0, auth.recoverPendingSafOperations())
+        verify { saf.reportPendingCleanupWarning(match { it?.contains("PersistFailed") == true }) }
     }
 }

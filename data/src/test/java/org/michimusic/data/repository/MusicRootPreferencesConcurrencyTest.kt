@@ -249,4 +249,116 @@ class MusicRootPreferencesConcurrencyTest {
         assertTrue(p2.savePendingSafCleanups(emptyMap()))
         assertTrue(p1.pendingSafCleanups().isEmpty())
     }
+
+    @Test
+    fun `R24_AUD_01 saveRootWithSafState persists root epoch cleanups and reconcile marker in one commit`() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val backing = ctx.getSharedPreferences("r25_atomic_${System.nanoTime()}", Context.MODE_PRIVATE)
+        val commitCount = AtomicInteger(0)
+        val failCommit = AtomicBoolean(false)
+        val wrapper = object : SharedPreferences by backing {
+            override fun edit(): SharedPreferences.Editor {
+                val base = backing.edit()
+                return object : SharedPreferences.Editor {
+                    override fun putString(key: String?, value: String?) = apply { base.putString(key, value) }
+                    override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { base.putStringSet(key, values) }
+                    override fun putInt(key: String?, value: Int) = apply { base.putInt(key, value) }
+                    override fun putLong(key: String?, value: Long) = apply { base.putLong(key, value) }
+                    override fun putFloat(key: String?, value: Float) = apply { base.putFloat(key, value) }
+                    override fun putBoolean(key: String?, value: Boolean) = apply { base.putBoolean(key, value) }
+                    override fun remove(key: String?) = apply { base.remove(key) }
+                    override fun clear() = apply { base.clear() }
+                    override fun apply() { base.apply() }
+                    override fun commit(): Boolean {
+                        commitCount.incrementAndGet()
+                        if (failCommit.get()) {
+                            // Simulate Android SharedPreferencesImpl mutating in-memory map before flush fails.
+                            base.commit()
+                            return false
+                        }
+                        return base.commit()
+                    }
+                }
+            }
+        }
+        val prefs1 = MusicRootPreferences(wrapper)
+        val rootB = MusicRoot(
+            type = MusicRootType.CUSTOM_TREE,
+            treeUri = "content://example/tree/B",
+            displayName = "B",
+            sourceId = "safroot_b",
+        )
+        assertTrue(
+            prefs1.saveRootWithSafState(
+                root = rootB,
+                enqueuePendingCleanup = "safroot_a" to SafSourceRemovalReason.EXPLICIT_ROOT_REPLACED,
+                pendingReconcileSourceId = "safroot_b",
+            ),
+        )
+        assertEquals("Root + epoch + pending cleanup + pending reconcile MUST be ONE commit", 1, commitCount.get())
+
+        val prefs2 = MusicRootPreferences(backing)
+        assertEquals("safroot_b", prefs2.currentRoot().sourceId)
+        assertEquals(1L, prefs2.currentRootStamp().epoch)
+        assertEquals(
+            mapOf("safroot_a" to SafSourceRemovalReason.EXPLICIT_ROOT_REPLACED),
+            prefs2.pendingSafCleanups(),
+        )
+        assertEquals("safroot_b", prefs2.pendingSafReconcileSource())
+
+        // Clearing reconcile marker persists across fresh instance
+        assertTrue(prefs2.savePendingSafReconcileSource(null))
+        assertEquals(null, MusicRootPreferences(backing).pendingSafReconcileSource())
+
+        // Cold-cache failed saveRootWithSafState never leaks uncommitted root, cleanup, or reconcile marker
+        val coldBacking = ctx.getSharedPreferences("r25_cold_atomic_${System.nanoTime()}", Context.MODE_PRIVATE)
+        val failColdCommit = AtomicBoolean(true)
+        val coldFailWrapper = object : SharedPreferences by coldBacking {
+            override fun edit(): SharedPreferences.Editor {
+                val base = coldBacking.edit()
+                return object : SharedPreferences.Editor {
+                    override fun putString(key: String?, value: String?) = apply { base.putString(key, value) }
+                    override fun putStringSet(key: String?, values: MutableSet<String>?) = apply { base.putStringSet(key, values) }
+                    override fun putInt(key: String?, value: Int) = apply { base.putInt(key, value) }
+                    override fun putLong(key: String?, value: Long) = apply { base.putLong(key, value) }
+                    override fun putFloat(key: String?, value: Float) = apply { base.putFloat(key, value) }
+                    override fun putBoolean(key: String?, value: Boolean) = apply { base.putBoolean(key, value) }
+                    override fun remove(key: String?) = apply { base.remove(key) }
+                    override fun clear() = apply { base.clear() }
+                    override fun apply() { base.apply() }
+                    override fun commit(): Boolean {
+                        if (failColdCommit.get()) {
+                            // First mutate in-memory map like Android SharedPreferencesImpl, then return false
+                            base.commit()
+                            return false
+                        }
+                        return base.commit()
+                    }
+                }
+            }
+        }
+        val coldPrefs = MusicRootPreferences(coldFailWrapper)
+        assertFalse(
+            coldPrefs.saveRootWithSafState(
+                root = rootB,
+                enqueuePendingCleanup = "safroot_a" to SafSourceRemovalReason.EXPLICIT_ROOT_REPLACED,
+                pendingReconcileSourceId = "safroot_b",
+                pendingReconcileVerifiedEmpty = true,
+            ),
+        )
+        assertTrue(coldPrefs.currentRoot().isDefault)
+        assertEquals(0L, coldPrefs.currentRootStamp().epoch)
+        assertTrue(coldPrefs.pendingSafCleanups().isEmpty())
+        assertEquals(null, coldPrefs.pendingSafReconcileState())
+
+        // Subsequent unrelated commit (recordScan) MUST NOT flush the failed root/cleanup/reconcile marker
+        // because restoreSnapshotToPrefsLocked rolled back SharedPreferencesImpl.mMap.
+        failColdCommit.set(false)
+        assertTrue(coldPrefs.recordScan(trackCount = 0, sourceId = "device_music_root"))
+        val reloadedAfterScan = MusicRootPreferences(coldBacking)
+        assertTrue(reloadedAfterScan.currentRoot().isDefault)
+        assertEquals(0L, reloadedAfterScan.currentRootStamp().epoch)
+        assertTrue(reloadedAfterScan.pendingSafCleanups().isEmpty())
+        assertEquals(null, reloadedAfterScan.pendingSafReconcileState())
+    }
 }

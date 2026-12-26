@@ -51,11 +51,24 @@ data class RootScanSummary(
 /** Root write generation, distinct from sourceId. A->B->A is never the same epoch. */
 data class MusicRootStamp(val sourceId: String, val epoch: Long)
 
+/** Durable active-root reconciliation obligation (R24-AUD-01 / R24-AUD-02). */
+data class PendingSafReconcile(
+    val sourceId: String,
+    val verifiedEmpty: Boolean = false,
+)
+
 class MusicRootPreferences internal constructor(
     private val preferences: SharedPreferences,
 ) {
+    private class Snapshot(
+        val root: MusicRoot,
+        val stamp: MusicRootStamp,
+        val pendingCleanups: Map<String, SafSourceRemovalReason>,
+        val pendingReconcile: PendingSafReconcile?,
+    )
+
     private class CachedRootEntry(
-        @Volatile var state: Pair<MusicRoot, MusicRootStamp>? = null,
+        @Volatile var state: Snapshot? = null,
     )
 
     // In-memory entry handle resolved once; warm reads are completely lock-free (no fsync blocking).
@@ -82,41 +95,106 @@ class MusicRootPreferences internal constructor(
         )
     }
 
-    private fun readStateFromPrefsLocked(): Pair<MusicRoot, MusicRootStamp> {
+    private fun readPendingSafCleanupsFromPrefsLocked(): Map<String, SafSourceRemovalReason> {
+        val raw = preferences.getString(KEY_PENDING_SAF_CLEANUPS, null) ?: return emptyMap()
+        if (raw.isBlank()) return emptyMap()
+        val result = LinkedHashMap<String, SafSourceRemovalReason>()
+        for (line in raw.lineSequence()) {
+            val sep = line.indexOf('\t')
+            if (sep <= 0 || sep >= line.length - 1) continue
+            val src = line.substring(0, sep).trim()
+            val reasonName = line.substring(sep + 1).trim()
+            val reason = runCatching { SafSourceRemovalReason.valueOf(reasonName) }.getOrNull()
+            if (src.isNotEmpty() && reason != null) {
+                result[src] = reason
+            }
+        }
+        return result
+    }
+
+    private fun readPendingReconcileFromPrefsLocked(): PendingSafReconcile? {
+        val src = preferences.getString(KEY_PENDING_SAF_RECONCILE_SOURCE, null)?.takeIf { it.isNotBlank() }
+            ?: return null
+        val verifiedEmpty = preferences.getBoolean(KEY_PENDING_SAF_RECONCILE_VERIFIED_EMPTY, false)
+        return PendingSafReconcile(src, verifiedEmpty)
+    }
+
+    private fun readStateFromPrefsLocked(): Snapshot {
         val root = readRootFromPrefs()
         val stamp = MusicRootStamp(
             if (root.isDefault) "device_music_root" else root.sourceId.orEmpty(),
             preferences.getLong(KEY_ROOT_EPOCH, 0L),
         )
-        return (root to stamp).also { cacheEntry.state = it }
+        val cleanups = readPendingSafCleanupsFromPrefsLocked()
+        val pendingRec = readPendingReconcileFromPrefsLocked()
+        return Snapshot(root, stamp, cleanups, pendingRec).also { cacheEntry.state = it }
+    }
+
+    private fun writeSnapshotToEditor(editor: SharedPreferences.Editor, snapshot: Snapshot) {
+        if (snapshot.root.isDefault) {
+            editor.remove(KEY_TREE_URI)
+                .remove(KEY_TREE_NAME)
+                .remove(KEY_TREE_SOURCE)
+        } else {
+            editor.putString(KEY_TREE_URI, snapshot.root.treeUri)
+                .putString(KEY_TREE_NAME, snapshot.root.displayName)
+                .putString(KEY_TREE_SOURCE, snapshot.root.sourceId)
+        }
+        editor.putLong(KEY_ROOT_EPOCH, snapshot.stamp.epoch)
+            .remove(LEGACY_INCLUDED_FOLDERS)
+        if (snapshot.pendingCleanups.isEmpty()) {
+            editor.remove(KEY_PENDING_SAF_CLEANUPS)
+        } else {
+            editor.putString(KEY_PENDING_SAF_CLEANUPS, serializePendingCleanups(snapshot.pendingCleanups))
+        }
+        val rec = snapshot.pendingReconcile
+        if (rec == null) {
+            editor.remove(KEY_PENDING_SAF_RECONCILE_SOURCE)
+                .remove(KEY_PENDING_SAF_RECONCILE_VERIFIED_EMPTY)
+        } else {
+            editor.putString(KEY_PENDING_SAF_RECONCILE_SOURCE, rec.sourceId)
+                .putBoolean(KEY_PENDING_SAF_RECONCILE_VERIFIED_EMPTY, rec.verifiedEmpty)
+        }
+    }
+
+    /** Best-effort rollback of Android `SharedPreferencesImpl.mMap` after a failed `commit()`. */
+    private fun restoreSnapshotToPrefsLocked(prior: Snapshot) {
+        runCatching {
+            val editor = preferences.edit()
+            writeSnapshotToEditor(editor, prior)
+            editor.commit()
+        }
     }
 
     /**
-     * R23-AUD-03 / R2.4:
+     * R23-AUD-03 / R24-AUD-01:
      * - Warm reads return the `@Volatile` snapshot lock-free (never stall UI thread on disk fsync).
-     * - Cold reads and all writes serialize under one universal leaf lock (`stateLock`), eliminating
-     *   the former AB-BA lock inversion (`cacheLock -> preferences` vs `preferences -> cacheLock`).
-     * - Writes warm the cache BEFORE calling `commit()` so a failed Android `SharedPreferencesImpl`
-     *   flush (which mutates `mMap` in memory before returning false) can never be cached on read.
+     * - Cold reads and ALL writes (root, epoch, pending cleanups, pending reconcile, scan summary)
+     *   serialize under one universal leaf lock (`stateLock`).
+     * - Writes warm the cache BEFORE calling `commit()` and restore `mMap` to the prior snapshot
+     *   if `commit()` returns `false`, so a subsequent commit can never flush uncommitted state.
      */
-    private fun currentStateSnapshot(): Pair<MusicRoot, MusicRootStamp> {
+    private fun currentSnapshot(): Snapshot {
         cacheEntry.state?.let { return it }
         return synchronized(stateLock) {
             cacheEntry.state ?: readStateFromPrefsLocked()
         }
     }
 
-    fun currentRoot(): MusicRoot = currentStateSnapshot().first
+    fun currentRoot(): MusicRoot = currentSnapshot().root
 
     /** Atomically capture the source and monotonic generation between root commits. */
-    fun currentRootStamp(): MusicRootStamp = currentStateSnapshot().second
+    fun currentRootStamp(): MusicRootStamp = currentSnapshot().stamp
 
     /** Atomically capture BOTH the confirmed root and its monotonic generation. */
-    fun currentRootAndStamp(): Pair<MusicRoot, MusicRootStamp> = currentStateSnapshot()
+    fun currentRootAndStamp(): Pair<MusicRoot, MusicRootStamp> {
+        val snap = currentSnapshot()
+        return snap.root to snap.stamp
+    }
 
     /** An overflow stops mutation rather than recycling an authorization token. */
-    private fun nextEpoch(): Long {
-        val old = preferences.getLong(KEY_ROOT_EPOCH, 0L)
+    private fun nextEpochLocked(prior: Snapshot): Long {
+        val old = prior.stamp.epoch
         check(old < Long.MAX_VALUE) { "Root epoch exhausted" }
         return old + 1L
     }
@@ -126,62 +204,83 @@ class MusicRootPreferences internal constructor(
         uri: Uri,
         displayName: String,
         sourceId: String = customRootSourceId(uri),
-    ): Boolean = synchronized(stateLock) {
-        if (cacheEntry.state == null) readStateFromPrefsLocked()
-        val epoch = nextEpoch()
-        val normalizedName = normalizeTreeDisplayName(displayName)
-        val ok = preferences.edit()
-            .putString(KEY_TREE_URI, uri.toString())
-            .putString(KEY_TREE_NAME, normalizedName)
-            .putString(KEY_TREE_SOURCE, sourceId)
-            .putLong(KEY_ROOT_EPOCH, epoch)
-            .remove(LEGACY_INCLUDED_FOLDERS)
-            .commit()
-        if (ok) {
-            val root = MusicRoot(
-                type = MusicRootType.CUSTOM_TREE,
-                treeUri = uri.toString(),
-                displayName = normalizedName,
-                sourceId = sourceId,
-            )
-            cacheEntry.state = root to MusicRootStamp(sourceId, epoch)
-        }
-        ok
-    }
+    ): Boolean = saveRootWithSafState(
+        root = MusicRoot(
+            type = MusicRootType.CUSTOM_TREE,
+            treeUri = uri.toString(),
+            displayName = normalizeTreeDisplayName(displayName),
+            sourceId = sourceId,
+        ),
+    )
 
     /** Restores Music/ and removes any previous custom-tree selection. */
-    fun restoreDefault(): Boolean = synchronized(stateLock) {
-        if (cacheEntry.state == null) readStateFromPrefsLocked()
-        val epoch = nextEpoch()
-        val ok = preferences.edit()
-            .remove(KEY_TREE_URI)
-            .remove(KEY_TREE_NAME)
-            .remove(KEY_TREE_SOURCE)
-            .putLong(KEY_ROOT_EPOCH, epoch)
-            .remove(LEGACY_INCLUDED_FOLDERS)
-            .commit()
-        if (ok) {
-            cacheEntry.state = MusicRoot.Default to MusicRootStamp("device_music_root", epoch)
-        }
-        ok
-    }
+    fun restoreDefault(): Boolean = saveRootWithSafState(root = MusicRoot.Default)
 
     fun clear(): Boolean = restoreDefault()
 
     /** Persists an already-confirmed root, used for rollback and migration. */
-    fun saveRoot(root: MusicRoot): Boolean {
-        return if (root.isDefault) restoreDefault() else {
+    fun saveRoot(root: MusicRoot): Boolean = saveRootWithSafState(root = root)
+
+    /**
+     * R24-AUD-01: Atomically persists the new root, its monotonic generation, the updated
+     * pending SAF cleanup queue, and the pending active-root reconciliation marker in ONE
+     * `SharedPreferences.Editor.commit()` under the single leaf lock (`stateLock`).
+     * A crash or disk-flush failure leaves all four fields consistent with the prior state.
+     */
+    fun saveRootWithSafState(
+        root: MusicRoot,
+        enqueuePendingCleanup: Pair<String, SafSourceRemovalReason>? = null,
+        clearPendingCleanupSourceId: String? = null,
+        pendingReconcileSourceId: String? = null,
+        pendingReconcileVerifiedEmpty: Boolean = false,
+    ): Boolean = synchronized(stateLock) {
+        val prior = cacheEntry.state ?: readStateFromPrefsLocked()
+        val persistedRoot = if (root.isDefault) {
+            MusicRoot.Default
+        } else {
             val treeUri = root.treeUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
                 ?: return false
-            setCustomRoot(
-                uri = treeUri,
-                displayName = root.displayName,
-                sourceId = root.sourceId ?: customRootSourceId(treeUri),
+            val normalizedName = normalizeTreeDisplayName(root.displayName)
+            val sourceId = root.sourceId?.takeIf { it.isNotBlank() } ?: customRootSourceId(treeUri)
+            MusicRoot(
+                type = MusicRootType.CUSTOM_TREE,
+                treeUri = treeUri.toString(),
+                displayName = normalizedName,
+                sourceId = sourceId,
             )
         }
+        val epoch = nextEpochLocked(prior)
+        val nextCleanups = LinkedHashMap(prior.pendingCleanups)
+        clearPendingCleanupSourceId?.let { nextCleanups.remove(it) }
+        persistedRoot.sourceId?.let { nextCleanups.remove(it) }
+        if (enqueuePendingCleanup != null &&
+            enqueuePendingCleanup.first.isNotBlank() &&
+            enqueuePendingCleanup.first != persistedRoot.sourceId
+        ) {
+            nextCleanups[enqueuePendingCleanup.first] = enqueuePendingCleanup.second
+        }
+        val cleanReconcile = pendingReconcileSourceId
+            ?.takeIf { it.isNotBlank() && !persistedRoot.isDefault && it == persistedRoot.sourceId }
+            ?.let { PendingSafReconcile(it, pendingReconcileVerifiedEmpty) }
+        val stampSource = if (persistedRoot.isDefault) "device_music_root" else persistedRoot.sourceId.orEmpty()
+        val next = Snapshot(
+            root = persistedRoot,
+            stamp = MusicRootStamp(stampSource, epoch),
+            pendingCleanups = java.util.Collections.unmodifiableMap(LinkedHashMap(nextCleanups)),
+            pendingReconcile = cleanReconcile,
+        )
+        val editor = preferences.edit()
+        writeSnapshotToEditor(editor, next)
+        val ok = editor.commit()
+        if (ok) {
+            cacheEntry.state = next
+        } else {
+            restoreSnapshotToPrefsLocked(prior)
+        }
+        ok
     }
 
-    fun lastScan(): RootScanSummary? = synchronized(scanLock) {
+    fun lastScan(): RootScanSummary? = synchronized(stateLock) {
         val at = preferences.getLong(KEY_LAST_SCAN_AT, 0L)
         if (at <= 0L) return null
         RootScanSummary(
@@ -197,7 +296,7 @@ class MusicRootPreferences internal constructor(
         error: String? = null,
         atMillis: Long = System.currentTimeMillis(),
         sourceId: String? = null,
-    ): Boolean = synchronized(scanLock) {
+    ): Boolean = synchronized(stateLock) {
         preferences.edit()
             .putLong(KEY_LAST_SCAN_AT, atMillis)
             .putInt(KEY_LAST_SCAN_COUNT, trackCount.coerceAtLeast(0))
@@ -206,42 +305,56 @@ class MusicRootPreferences internal constructor(
             .commit()
     }
 
+    private fun serializePendingCleanups(entries: Map<String, SafSourceRemovalReason>): String =
+        entries.entries.joinToString("\n") { (src, reason) -> "$src\t${reason.name}" }
+
     /**
-     * Durable pending SAF source cleanups (R2.4) so cancelled/failed cleanups and Wizard
-     * staged commits survive process death and are retried idempotently.
+     * Durable pending SAF source cleanups (R2.4 / R24-AUD-01) guarded by `stateLock` and served
+     * from the coherent cached snapshot so failed commits never expose uncommitted entries.
      */
-    fun pendingSafCleanups(): Map<String, SafSourceRemovalReason> = synchronized(scanLock) {
-        val raw = preferences.getString(KEY_PENDING_SAF_CLEANUPS, null) ?: return emptyMap()
-        if (raw.isBlank()) return emptyMap()
-        val result = LinkedHashMap<String, SafSourceRemovalReason>()
-        for (line in raw.lineSequence()) {
-            val sep = line.indexOf('\t')
-            if (sep <= 0 || sep >= line.length - 1) continue
-            val src = line.substring(0, sep).trim()
-            val reasonName = line.substring(sep + 1).trim()
-            val reason = runCatching { SafSourceRemovalReason.valueOf(reasonName) }.getOrNull()
-            if (src.isNotEmpty() && reason != null) {
-                result[src] = reason
-            }
+    fun pendingSafCleanups(): Map<String, SafSourceRemovalReason> = currentSnapshot().pendingCleanups
+
+    fun savePendingSafCleanups(entries: Map<String, SafSourceRemovalReason>): Boolean = synchronized(stateLock) {
+        val prior = cacheEntry.state ?: readStateFromPrefsLocked()
+        val copy = java.util.Collections.unmodifiableMap(LinkedHashMap(entries))
+        val next = Snapshot(prior.root, prior.stamp, copy, prior.pendingReconcile)
+        val editor = preferences.edit()
+        writeSnapshotToEditor(editor, next)
+        val ok = editor.commit()
+        if (ok) {
+            cacheEntry.state = next
+        } else {
+            restoreSnapshotToPrefsLocked(prior)
         }
-        result
+        ok
     }
 
-    fun savePendingSafCleanups(entries: Map<String, SafSourceRemovalReason>): Boolean = synchronized(scanLock) {
+    /** Active SAF source whose Room reconciliation has not yet been confirmed complete (R24-AUD-01). */
+    fun pendingSafReconcileState(): PendingSafReconcile? = currentSnapshot().pendingReconcile
+
+    fun pendingSafReconcileSource(): String? = pendingSafReconcileState()?.sourceId
+
+    fun savePendingSafReconcileState(state: PendingSafReconcile?): Boolean = synchronized(stateLock) {
+        val prior = cacheEntry.state ?: readStateFromPrefsLocked()
+        val clean = state?.takeIf { it.sourceId.isNotBlank() }
+        val next = Snapshot(prior.root, prior.stamp, prior.pendingCleanups, clean)
         val editor = preferences.edit()
-        if (entries.isEmpty()) {
-            editor.remove(KEY_PENDING_SAF_CLEANUPS)
+        writeSnapshotToEditor(editor, next)
+        val ok = editor.commit()
+        if (ok) {
+            cacheEntry.state = next
         } else {
-            val serialized = entries.entries.joinToString("\n") { (src, reason) -> "$src\t${reason.name}" }
-            editor.putString(KEY_PENDING_SAF_CLEANUPS, serialized)
+            restoreSnapshotToPrefsLocked(prior)
         }
-        editor.commit()
+        ok
     }
+
+    fun savePendingSafReconcileSource(sourceId: String?): Boolean =
+        savePendingSafReconcileState(sourceId?.takeIf { it.isNotBlank() }?.let { PendingSafReconcile(it, false) })
 
     private companion object {
         val entryMapLock = Any()
         val stateLock = Any()
-        val scanLock = Any()
         val cachedEntries = WeakHashMap<SharedPreferences, CachedRootEntry>()
         const val PREFERENCES_NAME = "michi_library"
         const val KEY_ROOT_EPOCH = "root_generation_artist_artwork_v1"
@@ -253,6 +366,8 @@ class MusicRootPreferences internal constructor(
         const val KEY_LAST_SCAN_ERROR = "root_last_scan_error_v1"
         const val KEY_LAST_SCAN_SOURCE = "root_last_scan_source_v1"
         const val KEY_PENDING_SAF_CLEANUPS = "root_pending_saf_cleanups_v1"
+        const val KEY_PENDING_SAF_RECONCILE_SOURCE = "root_pending_saf_reconcile_source_v1"
+        const val KEY_PENDING_SAF_RECONCILE_VERIFIED_EMPTY = "root_pending_saf_reconcile_empty_v1"
         const val LEGACY_INCLUDED_FOLDERS = "included_folders_v1"
     }
 }
