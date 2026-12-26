@@ -205,4 +205,33 @@ class LibraryScopeStoreTest {
             )
             assertEquals(LibraryScope.One("lib_custom_1"), store.activeScope.value)
         }
+
+    @Test
+    fun `R22_AUD_12 snapshot pairs resolution and monotonic epoch atomically across A to B to A`() =
+        runTest(StandardTestDispatcher()) {
+            val store = LibraryScopeStore(appDao, libraryRepo, this)
+            testScheduler.advanceUntilIdle()
+            val epoch0 = store.currentSnapshot().selectionEpoch
+
+            store.setScope(LibraryScope.One("lib_device_local"))
+            val snapA1 = store.currentSnapshot()
+            store.setScope(LibraryScope.One("lib_custom_1"))
+            val snapB = store.currentSnapshot()
+            store.setScope(LibraryScope.One("lib_device_local"))
+            val snapA2 = store.currentSnapshot()
+
+            assertTrue(snapA1.selectionEpoch > epoch0)
+            assertTrue(snapB.selectionEpoch > snapA1.selectionEpoch)
+            assertTrue(snapA2.selectionEpoch > snapB.selectionEpoch)
+            assertEquals(LibraryScope.One("lib_device_local"), snapA1.authorizedScope())
+            assertEquals(LibraryScope.One("lib_custom_1"), snapB.authorizedScope())
+            assertEquals(LibraryScope.One("lib_device_local"), snapA2.authorizedScope())
+
+            // Persist drains cleanly and only the latest epoch (A2) becomes persisted=true.
+            testScheduler.advanceUntilIdle()
+            val finalSnap = store.currentSnapshot()
+            assertEquals(snapA2.selectionEpoch, finalSnap.selectionEpoch)
+            assertEquals(LibraryScopeResolution.Ready(LibraryScope.One("lib_device_local"), persisted = true), finalSnap.resolution)
+            assertEquals("lib_device_local", settingsMap[LibraryScopeStore.KEY_ACTIVE_SCOPE])
+        }
 }

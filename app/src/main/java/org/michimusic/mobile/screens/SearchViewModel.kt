@@ -135,11 +135,17 @@ class SearchViewModel(
     private var lastPublishedSyncedRows: List<org.michimusic.data.cache.CachedTrack>? = null
     private var syncedObservationFailed = false
     private var metadataObservationJob: Job? = null
+    private var scopeObservationJob: Job? = null
     private var identityObservationJob: Job? = null
     private var ownedTrackObservationJob: Job? = null
+    @Volatile
+    private var identityObservationDegraded: Boolean = false
+    @Volatile
+    private var lastIdentityFailureAtMs: Long = 0L
+    private val identityRetryCooldownMs: Long = 5_000L
     private val projectionRevisionCounter = java.util.concurrent.atomic.AtomicLong(0L)
     val currentProjectionRevision: Long get() = projectionRevisionCounter.get()
-    val currentScopeEpoch: Long get() = scopeStore?.currentSelectionEpoch() ?: 0L
+    val currentScopeEpoch: Long get() = scopeStore?.currentSnapshot()?.selectionEpoch ?: 0L
     @Volatile
     private var identityProjection: ArtistIdentityProjectionMap = ArtistIdentityProjectionMap.EMPTY
     @Volatile
@@ -149,191 +155,330 @@ class SearchViewModel(
     @Volatile
     private var observedScopeKey: Pair<String?, Long>? = null
 
+    private fun currentScopeTarget(): Pair<String?, Long> {
+        val store = scopeStore ?: return MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID to 0L
+        val snap = store.currentSnapshot()
+        val ownerLib = (snap.authorizedScope() as? LibraryScope.One)?.libraryId
+        return ownerLib to snap.selectionEpoch
+    }
+
+    /**
+     * Must be called with [publicationFence] held. Synchronizes the live atomic
+     * `(ownerLibraryId, selectionEpoch)` into a valid literal fallback projection so
+     * `scopeEpoch > 0` never deadlocks [executeSearch] even when the identity DAO is
+     * absent or failing (R22-01).
+     */
+    private fun syncScopeStateLocked(scheduleIfReady: Boolean): Boolean {
+        val nextKey = currentScopeTarget()
+        if (observedScopeKey == nextKey &&
+            identityProjection.ownerLibraryId == nextKey.first &&
+            identityProjection.scopeEpoch == nextKey.second &&
+            identityProjection.projectionRevision > 0L
+        ) {
+            return false
+        }
+        val scopeChanged = observedScopeKey != nextKey
+        observedScopeKey = nextKey
+        val rev = projectionRevisionCounter.incrementAndGet()
+        identityProjection = ArtistIdentityProjectionMap(
+            ownerLibraryId = nextKey.first,
+            scopeEpoch = nextKey.second,
+            projectionRevision = rev,
+        )
+        if (scopeChanged) {
+            ownedLocalTrackIds = null
+            ownedLocalTrackOwner = nextKey.first
+            ownedTrackObservationJob?.cancel()
+            ownedTrackObservationJob = null
+            identityObservationJob?.cancel()
+            identityObservationJob = null
+            identityObservationDegraded = false
+            searchGeneration.incrementAndGet()
+            searchJob?.cancel()
+            searchJob = null
+            _results.value = emptyList()
+            _structuredResults.value = StructuredSearchResults()
+            if (scheduleIfReady) {
+                when (catalogGate.current()) {
+                    is SearchCatalogLoad.Ready -> scheduleSearch(_query.value, debounce = false)
+                    is SearchCatalogLoad.Failed -> _isSearching.value = false
+                    else -> {
+                        if (!searchCatalogNeedsLoading(_query.value, _selectedFilter.value == SearchFilter.PLAYLISTS)) {
+                            _isSearching.value = false
+                        }
+                    }
+                }
+            } else {
+                if (catalogGate.current() !is SearchCatalogLoad.Ready &&
+                    !searchCatalogNeedsLoading(_query.value, _selectedFilter.value == SearchFilter.PLAYLISTS)
+                ) {
+                    _isSearching.value = false
+                }
+            }
+        }
+        return scopeChanged
+    }
+
+    /**
+     * Separate scope observer (R22-01): runs whenever [scopeStore] is present,
+     * completely independent of whether [artistIdentityDao] is absent or failing.
+     */
+    private fun observeScopeUpdatesOnce() {
+        val store = scopeStore ?: return
+        val launched = publicationFence.write {
+            if (scopeObservationJob?.isActive == true) {
+                null
+            } else {
+                viewModelScope.launch(ioDispatcher, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                    store.snapshot.collect { snap ->
+                        val ownerLib = (snap.authorizedScope() as? LibraryScope.One)?.libraryId
+                        val epoch = snap.selectionEpoch
+                        val targetKey = ownerLib to epoch
+                        val shouldRebind = publicationFence.write {
+                            syncScopeStateLocked(scheduleIfReady = true) ||
+                                (observedScopeKey == targetKey &&
+                                    ((artistIdentityDao != null && identityObservationJob?.isActive != true) ||
+                                        (ownerLib != null && musicLibraryRepository != null && ownedTrackObservationJob?.isActive != true)))
+                        }
+                        if (shouldRebind) {
+                            observeOwnedTracksForScope(targetKey)
+                            observeArtistIdentitiesOnce()
+                        }
+                    }
+                }.also { scopeObservationJob = it }
+            }
+        }
+        launched?.start()
+    }
+
+    private fun observeOwnedTracksForScope(targetKey: Pair<String?, Long>) {
+        val repo = musicLibraryRepository ?: return
+        val (ownerLib, epoch) = targetKey
+        if (ownerLib == null) return
+        val (prevToCancel, newOwnedJob) = publicationFence.write {
+            if (observedScopeKey != targetKey ||
+                (ownedTrackObservationJob?.isActive == true && ownedLocalTrackOwner == ownerLib)
+            ) {
+                null to null
+            } else {
+                val prev = ownedTrackObservationJob
+                lateinit var jobRef: Job
+                val created = viewModelScope.launch(ioDispatcher, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                    try {
+                        repo.observeTracks(LibraryScope.One(ownerLib)).collect { resolved ->
+                            val ids = LinkedHashSet<String>(resolved.size)
+                            for (entry in resolved) {
+                                val hasLocalLocation = entry.locations.any { loc ->
+                                    loc.type == org.michimusic.core.models.TrackLocationType.MEDIASTORE ||
+                                        loc.type == org.michimusic.core.models.TrackLocationType.SAF
+                                }
+                                if (hasLocalLocation) {
+                                    ids.add(entry.identity.id)
+                                }
+                            }
+                            publicationFence.write {
+                                if (observedScopeKey == targetKey &&
+                                    currentScopeTarget() == targetKey &&
+                                    ownedTrackObservationJob === jobRef
+                                ) {
+                                    val changed = ownedLocalTrackIds != ids || ownedLocalTrackOwner != ownerLib
+                                    ownedLocalTrackOwner = ownerLib
+                                    ownedLocalTrackIds = ids
+                                    if (changed) {
+                                        val nextRev = projectionRevisionCounter.incrementAndGet()
+                                        identityProjection = identityProjection.copy(
+                                            ownerLibraryId = ownerLib,
+                                            scopeEpoch = epoch,
+                                            projectionRevision = nextRev,
+                                        )
+                                        if (catalogGate.current() is SearchCatalogLoad.Ready) {
+                                            scheduleSearch(_query.value, debounce = false)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (e: Exception) {
+                        android.util.Log.w("SearchViewModel", "ownedTrackObservation failed: ${e.javaClass.simpleName}")
+                        publicationFence.write {
+                            if (observedScopeKey == targetKey &&
+                                currentScopeTarget() == targetKey &&
+                                ownedTrackObservationJob === jobRef
+                            ) {
+                                val nextRev = projectionRevisionCounter.incrementAndGet()
+                                ownedLocalTrackIds = null
+                                ownedLocalTrackOwner = ownerLib
+                                ownedTrackObservationJob = null
+                                identityProjection = ArtistIdentityProjectionMap(
+                                    ownerLibraryId = ownerLib,
+                                    scopeEpoch = epoch,
+                                    projectionRevision = nextRev,
+                                )
+                                searchGeneration.incrementAndGet()
+                                searchJob?.cancel()
+                                searchJob = null
+                                _results.value = emptyList()
+                                _structuredResults.value = StructuredSearchResults()
+                                if (catalogGate.current() is SearchCatalogLoad.Ready) {
+                                    scheduleSearch(_query.value, debounce = false)
+                                } else {
+                                    _isSearching.value = false
+                                }
+                            }
+                        }
+                    }
+                }
+                jobRef = created
+                ownedTrackObservationJob = created
+                prev to created
+            }
+        }
+        prevToCancel?.cancel()
+        newOwnedJob?.start()
+    }
+
+    /** Explicitly retries the artist identity DAO observer after a transient failure (R22-01). */
+    fun retryArtistIdentityObserver() {
+        val target = publicationFence.write {
+            syncScopeStateLocked(scheduleIfReady = true)
+            lastIdentityFailureAtMs = 0L
+            if (artistIdentityDao == null || identityObservationJob?.isActive == true) {
+                null
+            } else {
+                observedScopeKey
+            }
+        } ?: return
+        observeOwnedTracksForScope(target)
+        observeArtistIdentitiesOnce()
+    }
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun observeArtistIdentitiesOnce() {
         val dao = artistIdentityDao ?: return
-        val shouldStart = publicationFence.write {
-            if (identityObservationJob?.isActive == true) false else true
-        }
-        if (!shouldStart) return
-        val scopeFlow = if (scopeStore != null) {
-            scopeStore.resolution
-        } else {
-            flowOf(null)
-        }
-        val launched = viewModelScope.launch(ioDispatcher) {
-            try {
-                scopeFlow.flatMapLatest { resolution ->
-                    val authorized = if (scopeStore != null) {
-                        resolution?.authority()?.authorizedScope()
-                    } else {
-                        LibraryScope.One(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID)
-                    }
-                    val epoch = scopeStore?.currentSelectionEpoch() ?: 0L
-                    val ownerLib = (authorized as? LibraryScope.One)?.libraryId
-                    // Synchronously revoke previous owner's projection and results on ANY
-                    // scope/owner/epoch change (including A->B->A) before launching new reads.
-                    val ownerChanged = publicationFence.write {
-                        val nextScopeKey = ownerLib to epoch
-                        if (observedScopeKey != nextScopeKey) {
-                            observedScopeKey = nextScopeKey
-                            val rev = projectionRevisionCounter.incrementAndGet()
-                            identityProjection = ArtistIdentityProjectionMap(
-                                ownerLibraryId = ownerLib,
-                                scopeEpoch = epoch,
-                                projectionRevision = rev,
-                            )
-                            ownedLocalTrackIds = null
-                            ownedLocalTrackOwner = ownerLib
-                            searchGeneration.incrementAndGet()
-                            searchJob?.cancel()
-                            searchJob = null
-                            _results.value = emptyList()
-                            _structuredResults.value = StructuredSearchResults()
-                            if (catalogGate.current() is SearchCatalogLoad.Ready) {
-                                scheduleSearch(_query.value, debounce = false)
-                            }
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    if (ownerChanged || (ownerLib != null && publicationFence.write { ownedTrackObservationJob?.isActive != true })) {
-                        publicationFence.write { ownedTrackObservationJob?.cancel() }
-                        val newOwnedJob = if (ownerLib != null && musicLibraryRepository != null) {
-                            viewModelScope.launch(ioDispatcher) {
-                                try {
-                                    musicLibraryRepository.observeTracks(LibraryScope.One(ownerLib)).collect { resolved ->
-                                        val ids = LinkedHashSet<String>(resolved.size)
-                                        for (entry in resolved) {
-                                            val hasLocalLocation = entry.locations.any { loc ->
-                                                loc.type == org.michimusic.core.models.TrackLocationType.MEDIASTORE ||
-                                                    loc.type == org.michimusic.core.models.TrackLocationType.SAF
-                                            }
-                                            if (hasLocalLocation) {
-                                                ids.add(entry.identity.id)
-                                            }
-                                        }
-                                        publicationFence.write {
-                                            if (observedScopeKey == (ownerLib to epoch)) {
-                                                val changed = ownedLocalTrackIds != ids || ownedLocalTrackOwner != ownerLib
-                                                ownedLocalTrackOwner = ownerLib
-                                                ownedLocalTrackIds = ids
-                                                if (changed) {
-                                                    val nextRev = projectionRevisionCounter.incrementAndGet()
-                                                    identityProjection = identityProjection.copy(projectionRevision = nextRev)
-                                                    if (catalogGate.current() is SearchCatalogLoad.Ready) {
-                                                        scheduleSearch(_query.value, debounce = false)
-                                                    }
-                                                }
-                                            }
-                                        }
+        val launchSpec = publicationFence.write {
+            syncScopeStateLocked(scheduleIfReady = true)
+            if (identityObservationJob?.isActive == true) {
+                null
+            } else {
+                val targetKey = observedScopeKey ?: currentScopeTarget()
+                val ownerLib = targetKey.first
+                if (ownerLib == null) {
+                    targetKey to null
+                } else {
+                    val epoch = targetKey.second
+                    lateinit var jobRef: Job
+                    val created = viewModelScope.launch(ioDispatcher, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                        try {
+                            combine(
+                                dao.observeGroups(ownerLib),
+                                dao.observeAliases(ownerLib),
+                            ) { _, _ -> Unit }
+                                .flatMapLatest {
+                                    // Always read a coherent transactional snapshot rather than mixing
+                                    // two asynchronous Flow emissions from groups and aliases.
+                                    kotlinx.coroutines.flow.flow<Pair<List<org.michimusic.data.artist.ArtistIdentityGroupRecord>, List<org.michimusic.data.artist.ArtistIdentityAliasRecord>>> {
+                                        val (groups, aliases) = dao.getGroupsAndAliasesSnapshot(ownerLib)
+                                        emit(groups to aliases)
                                     }
-                                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                                    throw cancelled
-                                } catch (e: Exception) {
-                                    android.util.Log.w("SearchViewModel", "ownedTrackObservation failed: ${e.javaClass.simpleName}")
+                                }
+                                .collect { (groups, aliases) ->
                                     publicationFence.write {
-                                        if (observedScopeKey == (ownerLib to epoch)) {
-                                            val nextRev = projectionRevisionCounter.incrementAndGet()
-                                            ownedLocalTrackIds = null
-                                            ownedLocalTrackOwner = null
-                                            identityProjection = ArtistIdentityProjectionMap(
-                                                ownerLibraryId = ownerLib,
-                                                scopeEpoch = epoch,
-                                                projectionRevision = nextRev,
-                                            )
-                                            searchGeneration.incrementAndGet()
-                                            searchJob?.cancel()
-                                            searchJob = null
-                                            _results.value = emptyList()
-                                            _structuredResults.value = StructuredSearchResults()
+                                        if (observedScopeKey != targetKey ||
+                                            currentScopeTarget() != targetKey ||
+                                            identityObservationJob !== jobRef
+                                        ) return@write
+                                        val wasDegraded = identityObservationDegraded
+                                        identityObservationDegraded = false
+                                        lastIdentityFailureAtMs = 0L
+                                        val prev = identityProjection
+                                        val candidate = ArtistIdentityProjectionMap.from(
+                                            groups = groups,
+                                            aliases = aliases,
+                                            ownerLibraryId = ownerLib,
+                                            scopeEpoch = epoch,
+                                            projectionRevision = prev.projectionRevision,
+                                        )
+                                        val semanticallyChanged = wasDegraded ||
+                                            prev.ownerLibraryId != candidate.ownerLibraryId ||
+                                            prev.scopeEpoch != candidate.scopeEpoch ||
+                                            prev.groupsById != candidate.groupsById ||
+                                            prev.aliasToIdentityId != candidate.aliasToIdentityId ||
+                                            prev.aliasesByIdentityId != candidate.aliasesByIdentityId ||
+                                            prev.ambiguousCreditKeys != candidate.ambiguousCreditKeys
+                                        if (semanticallyChanged) {
+                                            val rev = projectionRevisionCounter.incrementAndGet()
+                                            identityProjection = candidate.copy(projectionRevision = rev)
                                             if (catalogGate.current() is SearchCatalogLoad.Ready) {
                                                 scheduleSearch(_query.value, debounce = false)
                                             }
                                         }
                                     }
                                 }
-                            }
-                        } else {
-                            null
-                        }
-                        publicationFence.write { ownedTrackObservationJob = newOwnedJob }
-                    }
-                    if (ownerLib != null) {
-                        combine(
-                            dao.observeGroups(ownerLib),
-                            dao.observeAliases(ownerLib),
-                        ) { _, _ -> Unit }
-                            .flatMapLatest {
-                                // Always read a coherent transactional snapshot rather than mixing
-                                // two asynchronous Flow emissions from groups and aliases.
-                                kotlinx.coroutines.flow.flow<Triple<String?, Long, Pair<List<org.michimusic.data.artist.ArtistIdentityGroupRecord>, List<org.michimusic.data.artist.ArtistIdentityAliasRecord>>>> {
-                                    val (groups, aliases) = dao.getGroupsAndAliasesSnapshot(ownerLib)
-                                    emit(Triple(ownerLib, epoch, groups to aliases))
+                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                            throw cancelled
+                        } catch (e: Exception) {
+                            android.util.Log.w("SearchViewModel", "identityObservation failed: ${e.javaClass.simpleName}")
+                            publicationFence.write {
+                                // Guard against stale A->B->A jobs clobbering a newer healthy scope/observer.
+                                if (observedScopeKey != targetKey ||
+                                    currentScopeTarget() != targetKey ||
+                                    (identityObservationJob != null && identityObservationJob !== jobRef)
+                                ) {
+                                    return@write
+                                }
+                                // Retain live (ownerLibraryId, scopeEpoch) + valid projectionRevision so literal
+                                // search for songs, albums, and artists keeps working and _isSearching never hangs.
+                                val liveKey = currentScopeTarget()
+                                val (liveOwner, liveEpoch) = liveKey
+                                val hadUnifiedGroups = identityProjection.groupsById.isNotEmpty() ||
+                                    identityProjection.aliasToIdentityId.isNotEmpty()
+                                identityObservationDegraded = true
+                                lastIdentityFailureAtMs = android.os.SystemClock.elapsedRealtime()
+                                identityObservationJob = null
+                                // Only bump projection / cancel searches when previously unified groups must be revoked
+                                // or the scope actually changed; avoid cancelling healthy ownedTrackObservationJob or
+                                // bypassing typing debounce on repeated DAO errors.
+                                if (hadUnifiedGroups || liveKey != targetKey) {
+                                    val rev = projectionRevisionCounter.incrementAndGet()
+                                    observedScopeKey = liveKey
+                                    identityProjection = ArtistIdentityProjectionMap(
+                                        ownerLibraryId = liveOwner,
+                                        scopeEpoch = liveEpoch,
+                                        projectionRevision = rev,
+                                    )
+                                    if (liveKey != targetKey) {
+                                        ownedLocalTrackIds = null
+                                        ownedLocalTrackOwner = liveOwner
+                                        ownedTrackObservationJob?.cancel()
+                                        ownedTrackObservationJob = null
+                                    }
+                                    searchGeneration.incrementAndGet()
+                                    searchJob?.cancel()
+                                    searchJob = null
+                                    _results.value = emptyList()
+                                    _structuredResults.value = StructuredSearchResults()
+                                    if (catalogGate.current() is SearchCatalogLoad.Ready) {
+                                        scheduleSearch(_query.value, debounce = false)
+                                    } else {
+                                        _isSearching.value = false
+                                    }
                                 }
                             }
-                    } else {
-                        flowOf(
-                            Triple<String?, Long, Pair<List<org.michimusic.data.artist.ArtistIdentityGroupRecord>, List<org.michimusic.data.artist.ArtistIdentityAliasRecord>>>(
-                                null,
-                                epoch,
-                                emptyList<org.michimusic.data.artist.ArtistIdentityGroupRecord>() to emptyList<org.michimusic.data.artist.ArtistIdentityAliasRecord>(),
-                            ),
-                        )
-                    }
-                }.collect { (ownerLib, epoch, pair) ->
-                    val (groups, aliases) = pair
-                    publicationFence.write {
-                        if (observedScopeKey != (ownerLib to epoch)) return@write
-                        val prev = identityProjection
-                        val candidate = ArtistIdentityProjectionMap.from(
-                            groups = groups,
-                            aliases = aliases,
-                            ownerLibraryId = ownerLib,
-                            scopeEpoch = epoch,
-                            projectionRevision = prev.projectionRevision,
-                        )
-                        val semanticallyChanged = prev.ownerLibraryId != candidate.ownerLibraryId ||
-                            prev.scopeEpoch != candidate.scopeEpoch ||
-                            prev.groupsById != candidate.groupsById ||
-                            prev.aliasToIdentityId != candidate.aliasToIdentityId ||
-                            prev.aliasesByIdentityId != candidate.aliasesByIdentityId ||
-                            prev.ambiguousCreditKeys != candidate.ambiguousCreditKeys
-                        if (semanticallyChanged) {
-                            val rev = projectionRevisionCounter.incrementAndGet()
-                            identityProjection = candidate.copy(projectionRevision = rev)
-                            if (catalogGate.current() is SearchCatalogLoad.Ready) {
-                                scheduleSearch(_query.value, debounce = false)
-                            }
                         }
                     }
-                }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (e: Exception) {
-                android.util.Log.w("SearchViewModel", "identityObservation failed: ${e.javaClass.simpleName}")
-                publicationFence.write {
-                    val rev = projectionRevisionCounter.incrementAndGet()
-                    identityProjection = ArtistIdentityProjectionMap(projectionRevision = rev)
-                    ownedLocalTrackIds = null
-                    ownedLocalTrackOwner = null
-                    observedScopeKey = null
-                    identityObservationJob = null
-                    ownedTrackObservationJob?.cancel()
-                    ownedTrackObservationJob = null
-                    searchGeneration.incrementAndGet()
-                    searchJob?.cancel()
-                    searchJob = null
-                    _results.value = emptyList()
-                    _structuredResults.value = StructuredSearchResults()
-                    if (catalogGate.current() is SearchCatalogLoad.Ready) {
-                        scheduleSearch(_query.value, debounce = false)
-                    }
+                    jobRef = created
+                    identityObservationJob = created
+                    targetKey to created
                 }
             }
+        } ?: return
+        val (targetKey, jobToStart) = launchSpec
+        if (targetKey.first != null && musicLibraryRepository != null) {
+            observeOwnedTracksForScope(targetKey)
         }
-        publicationFence.write { identityObservationJob = launched }
+        jobToStart?.start()
     }
 
     private fun observeSyncedUpdatesOnce() {
@@ -502,7 +647,9 @@ class SearchViewModel(
     }
 
     init {
+        publicationFence.write { syncScopeStateLocked(scheduleIfReady = false) }
         observeMetadataChangesOnce()
+        observeScopeUpdatesOnce()
         observeArtistIdentitiesOnce()
         if (rootAuthority != null) {
             viewModelScope.launch {
@@ -516,12 +663,17 @@ class SearchViewModel(
     }
 
     fun loadLocalTracks(force: Boolean = false) {
+        var shouldRetryIdentity = false
         publicationFence.write {
-        observeSyncedUpdatesOnce()
-        observeArtistIdentitiesOnce()
-        // Normal retries keep an in-flight scan authoritative. A confirmed root
-        // revision is different: its old scan can never publish into the new root.
-        if (!force && loadJob?.isActive == true) return@write
+            syncScopeStateLocked(scheduleIfReady = false)
+            observeSyncedUpdatesOnce()
+            observeScopeUpdatesOnce()
+            if (artistIdentityDao != null && identityObservationJob?.isActive != true) {
+                shouldRetryIdentity = true
+            }
+            // Normal retries keep an in-flight scan authoritative. A confirmed root
+            // revision is different: its old scan can never publish into the new root.
+            if (!force && loadJob?.isActive == true) return@write
         val ticket = catalogGate.begin()
         // Revocation and query invalidation happen before launch; even if the old
         // search is CPU-bound and ignores cancellation, its epoch cannot publish.
@@ -601,20 +753,43 @@ class SearchViewModel(
             }
         }
         }
+        if (shouldRetryIdentity) {
+            observeArtistIdentitiesOnce()
+        }
+    }
+
+    private fun canAutoRetryIdentity(): Boolean {
+        if (!identityObservationDegraded || identityObservationJob?.isActive == true) return false
+        val lastFail = lastIdentityFailureAtMs
+        return lastFail == 0L || (android.os.SystemClock.elapsedRealtime() - lastFail) >= identityRetryCooldownMs
     }
 
     fun setFilter(filter: SearchFilter) {
+        var shouldRetryIdentity = false
         publicationFence.write {
+            if (canAutoRetryIdentity()) {
+                shouldRetryIdentity = true
+            }
             if (_selectedFilter.value == filter) return@write
             _selectedFilter.value = filter
             scheduleSearch(_query.value, debounce = false)
         }
+        if (shouldRetryIdentity) {
+            observeArtistIdentitiesOnce()
+        }
     }
 
     fun setQuery(q: String) {
+        var shouldRetryIdentity = false
         publicationFence.write {
+            if (canAutoRetryIdentity()) {
+                shouldRetryIdentity = true
+            }
             _query.value = q
             scheduleSearch(q, debounce = true)
+        }
+        if (shouldRetryIdentity) {
+            observeArtistIdentitiesOnce()
         }
     }
 
@@ -687,12 +862,20 @@ class SearchViewModel(
     }
 
     private fun executeSearch(q: String, filter: SearchFilter, generation: Long) {
-        if (generation != searchGeneration.get() || q != _query.value.trim() || filter != _selectedFilter.value) return
-        val catalog = catalogGate.current() as? SearchCatalogLoad.Ready ?: return
-        val lower = normalizedSearchText(q)
-        val allCombinedTracks = catalog.tracks
-
-        val (capturedProjection, capturedOwnedIds) = publicationFence.write {
+        val (catalog, capturedProjection, capturedOwnedIds) = publicationFence.write {
+            if (generation != searchGeneration.get() || q != _query.value.trim() || filter != _selectedFilter.value) {
+                return@write null
+            }
+            val currentCatalog = catalogGate.current()
+            if (currentCatalog !is SearchCatalogLoad.Ready) {
+                if (currentCatalog is SearchCatalogLoad.Failed) {
+                    _isSearching.value = false
+                }
+                return@write null
+            }
+            if (syncScopeStateLocked(scheduleIfReady = true)) {
+                return@write null
+            }
             val proj = identityProjection
             val ids = if (proj.ownerLibraryId != null &&
                 ownedLocalTrackOwner == proj.ownerLibraryId &&
@@ -702,8 +885,10 @@ class SearchViewModel(
             } else {
                 null
             }
-            proj to ids
-        }
+            Triple(currentCatalog, proj, ids)
+        } ?: return
+        val lower = normalizedSearchText(q)
+        val allCombinedTracks = catalog.tracks
 
         // Typed Artists (projected through owner-isolated Room v20 unified identities)
         val artistMatches = if (filter == SearchFilter.ALL || filter == SearchFilter.ARTISTS) {
@@ -798,15 +983,26 @@ class SearchViewModel(
         // obsolete A->B->A searches from publishing into a newer request.
         publicationFence.write {
             if (generation == searchGeneration.get() && catalogGate.current() === catalog &&
-                q == _query.value.trim() && filter == _selectedFilter.value &&
-                capturedProjection.ownerLibraryId == identityProjection.ownerLibraryId &&
-                capturedProjection.scopeEpoch == identityProjection.scopeEpoch &&
-                capturedProjection.scopeEpoch == currentScopeEpoch &&
-                capturedProjection.projectionRevision == identityProjection.projectionRevision &&
-                capturedOwnedIds === ownedLocalTrackIds
+                q == _query.value.trim() && filter == _selectedFilter.value
             ) {
-                _structuredResults.value = newStructuredResults
-                _results.value = legacyList
+                val liveKey = currentScopeTarget()
+                val projectionStillMatches =
+                    capturedProjection.ownerLibraryId == identityProjection.ownerLibraryId &&
+                        capturedProjection.scopeEpoch == identityProjection.scopeEpoch &&
+                        (capturedProjection.ownerLibraryId to capturedProjection.scopeEpoch) == liveKey &&
+                        capturedProjection.projectionRevision == identityProjection.projectionRevision &&
+                        capturedOwnedIds === ownedLocalTrackIds
+                if (projectionStillMatches) {
+                    _structuredResults.value = newStructuredResults
+                    _results.value = legacyList
+                    _isSearching.value = false
+                } else {
+                    // Scope or projection moved ahead during CPU work without publishing:
+                    // resynchronize and reschedule so _isSearching never hangs true (R22-01).
+                    syncScopeStateLocked(scheduleIfReady = false)
+                    scheduleSearch(_query.value, debounce = false)
+                }
+            } else if (generation == searchGeneration.get()) {
                 _isSearching.value = false
             }
         }

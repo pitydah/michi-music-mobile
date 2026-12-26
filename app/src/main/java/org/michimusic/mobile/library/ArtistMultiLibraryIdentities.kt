@@ -38,7 +38,7 @@ internal data class ArtistContextEpoch(
 internal fun artistContextEpoch(rootAuthority: MusicRootAuthority, scopeStore: LibraryScopeStore): ArtistContextEpoch {
     val root = rootAuthority.currentReviewStamp()
     return ArtistContextEpoch(root.sourceId, root.epoch, rootAuthority.revision.value,
-        scopeStore.currentSelectionEpoch())
+        scopeStore.currentSnapshot().selectionEpoch)
 }
 
 /** Reuse a single shared membership observer for the entire grid, not one per portrait tile. */
@@ -116,11 +116,16 @@ internal fun rememberArtistIdentityMemberships(
     val identities = libraries.map { it.id }.sorted()
     val rootStamp by rootAuthority.reviewStamp.collectAsStateWithLifecycle()
     val revision by rootAuthority.revision.collectAsStateWithLifecycle()
-    val resolution by scopeStore.resolution.collectAsStateWithLifecycle()
+    val scopeSnapshot by scopeStore.snapshot.collectAsStateWithLifecycle()
+    val resolution = scopeSnapshot.resolution
     val epoch = ArtistContextEpoch(rootStamp.sourceId, rootStamp.epoch, revision,
-        scopeStore.currentSelectionEpoch())
-    fun current(): Boolean = artistContextEpoch(rootAuthority, scopeStore) == epoch &&
-        scopeStore.resolution.value.authority().authorizedScope() == aggregate.scope
+        scopeSnapshot.selectionEpoch)
+    fun current(): Boolean {
+        val liveSnap = scopeStore.currentSnapshot()
+        val liveRoot = rootAuthority.currentReviewStamp()
+        val liveEpoch = ArtistContextEpoch(liveRoot.sourceId, liveRoot.epoch, rootAuthority.revision.value, liveSnap.selectionEpoch)
+        return liveEpoch == epoch && liveSnap.authorizedScope() == aggregate.scope
+    }
     // produceState alone retains its old value while a new producer starts. A
     // composition key gives a new state holder when any catalogue input changes.
     return key(aggregate, localAlbums, identities, repository, rootAuthority, scopeStore, epoch, resolution, retryKey) {

@@ -33,13 +33,20 @@ class LibraryScopeStore(
     private val _resolution = MutableStateFlow<LibraryScopeResolution>(LibraryScopeResolution.Loading)
     val resolution: StateFlow<LibraryScopeResolution> = _resolution.asStateFlow()
     private val selectionEpoch = AtomicLong()
+    private val _snapshot = MutableStateFlow(LibraryScopeSnapshot(LibraryScopeResolution.Loading, 0L))
+    /** Atomic pair of resolution and monotonic selectionEpoch (R22-AUD-12). */
+    val snapshot: StateFlow<LibraryScopeSnapshot> = _snapshot.asStateFlow()
+
+    /** Atomic read of the current resolution and selectionEpoch without torn reads. */
+    fun currentSnapshot(): LibraryScopeSnapshot = _snapshot.value
 
     /** D19: read-only epoch of the canonical selection, including A->B->A. */
-    fun currentSelectionEpoch(): Long = selectionEpoch.get()
+    fun currentSelectionEpoch(): Long = _snapshot.value.selectionEpoch
     private val persistenceMutex = Mutex()
 
     init {
         scope.launch {
+            val expected = selectionEpoch.get()
             // K48: the owner scope is long lived (application/IO). A failing
             // settings or library provider must never surface as an uncaught
             // coroutine exception, which is exactly what made the F-Droid CI
@@ -52,7 +59,7 @@ class LibraryScopeStore(
                 // K48-R02: never publish All as if the user had chosen it. Keep
                 // the placeholder unauthorised (hydrated = false) and expose a
                 // retryable failure to the selector.
-                reportReadFailure(LibraryScopeFailure.SETTINGS_UNAVAILABLE, selectionEpoch.get())
+                reportReadFailure(LibraryScopeFailure.SETTINGS_UNAVAILABLE, expected)
             }
         }
     }
@@ -98,26 +105,30 @@ class LibraryScopeStore(
     /** K48-R02: explicit retry for a selector that failed to restore. */
     fun retryLoading() {
         scope.launch {
+            val expected = selectionEpoch.get()
             try {
                 loadPersistedScope(force = true)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                reportReadFailure(LibraryScopeFailure.SETTINGS_UNAVAILABLE, selectionEpoch.get())
+                reportReadFailure(LibraryScopeFailure.SETTINGS_UNAVAILABLE, expected)
             }
         }
     }
 
     /** K48-R02: explicit retry for a selection that could not be persisted. */
     fun retryPersist() {
-        val current = synchronized(this) { _activeScope.value }
-        persist(current)
+        val (current, issued) = synchronized(this) { _activeScope.value to selectionEpoch.get() }
+        persist(current, issued)
     }
 
     private fun reportReadFailure(reason: LibraryScopeFailure, expected: Long) {
         synchronized(this) {
             if (expected != selectionEpoch.get()) return
-            _resolution.value = LibraryScopeResolution.ReadFailed(reason)
+            _hydrated.value = false
+            val next = LibraryScopeResolution.ReadFailed(reason)
+            _resolution.value = next
+            _snapshot.value = LibraryScopeSnapshot(next, expected)
         }
     }
 
@@ -125,25 +136,29 @@ class LibraryScopeStore(
         if (expected != selectionEpoch.get()) false else {
             _activeScope.value = restored
             _hydrated.value = true
-            _resolution.value = LibraryScopeResolution.Ready(restored, persisted = true)
+            val next = LibraryScopeResolution.Ready(restored, persisted = true)
+            _resolution.value = next
+            _snapshot.value = LibraryScopeSnapshot(next, expected)
             true
         }
     }
 
     fun setScope(newScope: LibraryScope) {
-        synchronized(this) {
-            selectionEpoch.incrementAndGet()
+        val issued = synchronized(this) {
+            val epoch = selectionEpoch.incrementAndGet()
             _activeScope.value = newScope
             _hydrated.value = true
             // Published immediately, but not persisted yet: the selector must not
             // claim the choice was saved until the write succeeded (K48-R02).
-            _resolution.value = LibraryScopeResolution.Ready(newScope, persisted = false)
+            val next = LibraryScopeResolution.Ready(newScope, persisted = false)
+            _resolution.value = next
+            _snapshot.value = LibraryScopeSnapshot(next, epoch)
+            epoch
         }
-        persist(newScope)
+        persist(newScope, issued)
     }
 
-    private fun persist(scopeToStore: LibraryScope) {
-        val issued = selectionEpoch.get()
+    private fun persist(scopeToStore: LibraryScope, issued: Long) {
         scope.launch {
             val valueToStore = when (scopeToStore) {
                 is LibraryScope.All -> VALUE_ALL
@@ -161,7 +176,9 @@ class LibraryScopeStore(
                 }
                 synchronized(this@LibraryScopeStore) {
                     if (selectionEpoch.get() == issued) {
-                        _resolution.value = LibraryScopeResolution.Ready(scopeToStore, persisted = true)
+                        val next = LibraryScopeResolution.Ready(scopeToStore, persisted = true)
+                        _resolution.value = next
+                        _snapshot.value = LibraryScopeSnapshot(next, issued)
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -171,10 +188,12 @@ class LibraryScopeStore(
                 // active but was not stored. retryPersist() is the only retry.
                 synchronized(this@LibraryScopeStore) {
                     if (selectionEpoch.get() == issued) {
-                        _resolution.value = LibraryScopeResolution.WriteFailed(
+                        val next = LibraryScopeResolution.WriteFailed(
                             activeScope = scopeToStore,
                             reason = LibraryScopeFailure.WRITE_UNAVAILABLE,
                         )
+                        _resolution.value = next
+                        _snapshot.value = LibraryScopeSnapshot(next, issued)
                     }
                 }
             }
@@ -185,6 +204,19 @@ class LibraryScopeStore(
         const val KEY_ACTIVE_SCOPE = "active_library_scope"
         const val VALUE_ALL = "SCOPE_ALL"
     }
+}
+
+/**
+ * R22-AUD-12 — atomically paired scope resolution and monotonic selection epoch.
+ * Eliminates torn reads between [LibraryScopeStore.resolution] and
+ * [LibraryScopeStore.currentSelectionEpoch].
+ */
+data class LibraryScopeSnapshot(
+    val resolution: LibraryScopeResolution,
+    val selectionEpoch: Long,
+) {
+    fun authority(): LibraryScopeAuthority = resolution.authority()
+    fun authorizedScope(): LibraryScope? = resolution.authority().authorizedScope()
 }
 
 /**

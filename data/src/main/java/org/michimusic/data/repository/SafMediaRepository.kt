@@ -8,11 +8,57 @@ import android.provider.DocumentsContract
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import org.michimusic.data.cache.CachedTrack
 import org.michimusic.data.cache.EmbeddedTagEvidence
+import org.michimusic.data.cache.MichiDatabase
 import org.michimusic.data.cache.TrackDao
 import org.michimusic.data.cache.toTrack
+
+/** Explicit reason a SAF source may be removed from Room memberships (R22-AUD-12). */
+enum class SafSourceRemovalReason {
+    EXPLICIT_ROOT_REPLACED,
+    STAGED_ROLLBACK,
+    LEGACY_SOURCE_MIGRATED,
+}
+
+/** Explicit access classification so disconnected/inaccessible sources are NEVER pruned. */
+enum class SafSourceAccessStatus {
+    REMOVED_AUTHORIZED,
+    DISCONNECTED,
+    TEMPORARILY_INACCESSIBLE,
+}
+
+/**
+ * Verified provenance attestation for cleaning up `library_tracks` rows belonging to an
+ * explicitly removed SAF source (R22-AUD-12). Disconnected or temporarily inaccessible
+ * sources fail [allowsMembershipCleanup] unconditionally.
+ */
+data class SafSourceRemovalAuthority(
+    val sourceId: String,
+    val reason: SafSourceRemovalReason,
+    val ownerLibraryId: String = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+    val accessStatus: SafSourceAccessStatus = SafSourceAccessStatus.DISCONNECTED,
+    val expectedActiveSourceId: String? = null,
+) {
+    fun allowsMembershipCleanup(): Boolean {
+        val validSafPrefix = sourceId == CUSTOM_ROOT_SOURCE_ID ||
+            sourceId.startsWith("safroot_") ||
+            sourceId.startsWith("saf_")
+        return accessStatus == SafSourceAccessStatus.REMOVED_AUTHORIZED &&
+            ownerLibraryId.isNotBlank() &&
+            sourceId.isNotBlank() &&
+            validSafPrefix &&
+            sourceId != expectedActiveSourceId
+    }
+}
+
+/** Snapshot of indexed SAF rows captured before clearing `trackDao` for safe cleanup. */
+data class SafIndexedSourceSnapshot(
+    val trackIds: List<String>,
+    val urisByTrackId: Map<String, String>,
+)
 
 /** Explicit outcome so a revoked grant is never reported as an empty library. */
 sealed interface TreeIndexResult {
@@ -353,8 +399,131 @@ class SafMediaRepository(
 
     /** Removes an inactive/staged source after a confirmed replacement or rollback. */
     suspend fun clearSource(sourceId: String) = withContext(Dispatchers.IO) {
-        trackDao.clearSourceWithEvidence(sourceId)
+        val validSafPrefix = sourceId == CUSTOM_ROOT_SOURCE_ID ||
+            sourceId.startsWith("safroot_") ||
+            sourceId.startsWith("saf_")
+        if (!validSafPrefix) return@withContext
+        MusicRootCommitGate.withCommitLock {
+            trackDao.clearSourceWithEvidence(sourceId)
+        }
         localMediaRepository?.invalidateCache()
+    }
+
+    /** Captures indexed track IDs and URIs strictly read-only before clearing a SAF source (R22-AUD-12). */
+    suspend fun readIndexedSourceSnapshot(sourceId: String): SafIndexedSourceSnapshot = withContext(Dispatchers.IO) {
+        val rows = trackDao.getTracksForSource(sourceId).first()
+        val ids = ArrayList<String>(rows.size)
+        val uris = LinkedHashMap<String, String>(rows.size)
+        for (row in rows) {
+            val cleanId = row.id.trim()
+            if (cleanId.isNotEmpty()) {
+                ids.add(cleanId)
+                if (row.filepath.isNotBlank()) {
+                    uris[cleanId] = row.filepath.trim()
+                }
+            }
+        }
+        SafIndexedSourceSnapshot(ids.distinct(), uris)
+    }
+
+    /**
+     * Reconciles `library_tracks` (origin='SAF' ONLY) and matching SAF `track_locations`
+     * after an explicitly authorized removal. Refuses cleanup when [authority] marks the
+     * source disconnected or temporarily inaccessible, or when [stillAuthorized] returns false.
+     */
+    suspend fun reconcileRemovedSourceMemberships(
+        authority: SafSourceRemovalAuthority,
+        snapshot: SafIndexedSourceSnapshot,
+        stillAuthorized: () -> Boolean,
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        if (!authority.allowsMembershipCleanup()) {
+            return@withContext Result.failure(
+                ReconciliationAuthorizationRevokedException(
+                    "SAF source cleanup denied for status=${authority.accessStatus.name}",
+                ),
+            )
+        }
+        if (!stillAuthorized()) {
+            return@withContext Result.failure(
+                ReconciliationAuthorizationRevokedException("SAF source removal authority revoked"),
+            )
+        }
+        val activeSource = authority.expectedActiveSourceId?.takeIf { it.isNotBlank() }
+        val activeIds = if (activeSource != null && activeSource != authority.sourceId) {
+            readIndexedSourceSnapshot(activeSource).trackIds.toSet()
+        } else {
+            emptySet()
+        }
+        val repo = musicLibraryRepository ?: return@withContext Result.success(0)
+        repo.removeSafSourceMemberships(
+            libraryId = authority.ownerLibraryId,
+            sourceId = authority.sourceId,
+            candidateTrackIds = snapshot.trackIds,
+            candidateUrisByTrackId = snapshot.urisByTrackId,
+            activeSourceTrackIds = activeIds,
+            stillAuthorized = stillAuthorized,
+        )
+    }
+
+    /**
+     * Removes an inactive/staged source AND cleans up verified `origin = 'SAF'` memberships
+     * when [musicLibraryRepository] is attached. Uses the atomic [clearSource] path for callers
+     * that already hold verified removal authority.
+     */
+    suspend fun clearSourceWithAuthority(
+        authority: SafSourceRemovalAuthority,
+        stillAuthorized: () -> Boolean,
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        if (!authority.allowsMembershipCleanup()) {
+            return@withContext Result.failure(
+                ReconciliationAuthorizationRevokedException(
+                    "SAF source removal denied for status=${authority.accessStatus.name}",
+                ),
+            )
+        }
+        if (!stillAuthorized()) {
+            return@withContext Result.failure(
+                ReconciliationAuthorizationRevokedException("SAF source removal authority revoked"),
+            )
+        }
+        val outcome = MusicRootCommitGate.withCommitLock {
+            if (!stillAuthorized()) {
+                return@withCommitLock Result.failure<Int>(
+                    ReconciliationAuthorizationRevokedException("SAF source removal authority revoked at commit"),
+                )
+            }
+            // Capture source & active snapshots INSIDE MusicRootCommitGate, and clean memberships
+            // BEFORE wiping trackDao so a failure/revocation never loses the snapshot needed to retry.
+            val snapshot = readIndexedSourceSnapshot(authority.sourceId)
+            val activeSource = authority.expectedActiveSourceId?.takeIf { it.isNotBlank() }
+            val activeIds = if (activeSource != null && activeSource != authority.sourceId) {
+                readIndexedSourceSnapshot(activeSource).trackIds.toSet()
+            } else {
+                emptySet()
+            }
+            val repo = musicLibraryRepository
+            if (repo == null) {
+                trackDao.clearSourceWithEvidence(authority.sourceId)
+                Result.success(0)
+            } else {
+                val removed = repo.removeSafSourceMembershipsLocked(
+                    libraryId = authority.ownerLibraryId,
+                    sourceId = authority.sourceId,
+                    candidateTrackIds = snapshot.trackIds,
+                    candidateUrisByTrackId = snapshot.urisByTrackId,
+                    activeSourceTrackIds = activeIds,
+                    stillAuthorized = stillAuthorized,
+                )
+                if (removed.isSuccess) {
+                    trackDao.clearSourceWithEvidence(authority.sourceId)
+                }
+                removed
+            }
+        }
+        if (outcome.isSuccess) {
+            localMediaRepository?.invalidateCache()
+        }
+        outcome
     }
 
     fun treeDisplayName(treeUri: Uri): String =

@@ -135,8 +135,11 @@ class LibraryLargeScrollPerformanceTest {
             flowOf(emptySet())
         }
         val scopeStore = mockk<LibraryScopeStore>(relaxed = true)
+        val scopeSnap = org.michimusic.mobile.library.LibraryScopeSnapshot(LibraryScopeResolution.Loading, 0L)
         every { scopeStore.activeScope } returns MutableStateFlow<LibraryScope>(LibraryScope.All)
-        every { scopeStore.resolution } returns MutableStateFlow(LibraryScopeResolution.Loading)
+        every { scopeStore.resolution } returns MutableStateFlow(scopeSnap.resolution)
+        every { scopeStore.snapshot } returns MutableStateFlow(scopeSnap)
+        every { scopeStore.currentSnapshot() } returns scopeSnap
         val libraryRepository = mockk<MusicLibraryRepository>(relaxed = true)
         every { libraryRepository.observeLibraries() } returns flowOf(emptyList())
         val audio = mockk<org.michimusic.player.AudioController>(relaxed = true)

@@ -286,7 +286,13 @@ class OmegaR2CrossDomainIntegrationTest {
         assertTrue(musicRepo.reconcileLocalLibraryTracks(listOf(a, b), origin = "LOCAL").isSuccess)
         assertTrue(musicRepo.reconcileLocalLibraryTracks(listOf(s), origin = "SAF").isSuccess)
 
-        val pruned = musicRepo.reconcileLocalLibraryTracks(listOf(a), origin = "LOCAL", isFullSnapshot = true, expectedOrigin = "LOCAL")
+        val pruned = musicRepo.reconcileLocalLibraryTracks(
+            listOf(a),
+            origin = "LOCAL",
+            isFullSnapshot = true,
+            expectedOrigin = "LOCAL",
+            stillAuthorized = { true },
+        )
         assertTrue(pruned.isSuccess)
         assertEquals(listOf("l1"), musicDb.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "LOCAL"))
         assertEquals(listOf("s1"), musicDb.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "SAF"))
@@ -297,7 +303,9 @@ class OmegaR2CrossDomainIntegrationTest {
         val report = LibraryReferenceReconciler.audit(listOf(a, a.copy()), favoritesRepository = favRepo)
         assertEquals(1, report.exactDuplicateCount)
         assertEquals(0, report.verifiedAbsentFavoriteCount)
-        assertEquals(1, report.unverifiableFavoriteCount)
+        // R22-04: In a legacy list-only audit (UNKNOWN origin, blank snapshot source),
+        // neither `l1` (unverified owner/source mismatch) nor `l2` (absent) can be certified.
+        assertEquals(2, report.unverifiableFavoriteCount)
         val diag = GhostTrackProvenanceDiagnostics.diagnose(listOf(a, a.copy()))
         assertEquals(1, diag.exactDuplicateCount)
     }

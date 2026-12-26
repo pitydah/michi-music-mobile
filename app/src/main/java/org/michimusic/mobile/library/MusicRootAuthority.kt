@@ -9,10 +9,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.michimusic.data.repository.LocalMediaRepository
 import org.michimusic.data.repository.MusicRoot
+import org.michimusic.data.repository.MusicRootCommitGate
 import org.michimusic.data.repository.MusicRootPreferences
 import org.michimusic.data.repository.MusicRootType
 import org.michimusic.data.repository.RootScanSummary
 import org.michimusic.data.repository.SafMediaRepository
+import org.michimusic.data.repository.SafSourceAccessStatus
+import org.michimusic.data.repository.SafSourceRemovalAuthority
+import org.michimusic.data.repository.SafSourceRemovalReason
 import org.michimusic.data.repository.TreeIndexResult
 import org.michimusic.player.AudioController
 import org.michimusic.mobile.artist.artwork.ArtistArtworkWriteGate
@@ -226,11 +230,15 @@ class MusicRootAuthority(
         val count = candidate.second
         val changed = root != previous
 
-        // D17: manual/automatic Room commits and a committed SAF root change
-        // share a short process-local gate. Indexing occurs OUTSIDE this gate.
-        if (changed && !ArtistArtworkWriteGate.guarding { preferences.saveRoot(root) }) {
+        // D17 / R22-AUD-11: manual/automatic Room commits, root saves, and destructive
+        // membership pruning share strict lock order:
+        // changeMutex -> ArtistArtworkWriteGate -> MusicRootCommitGate.
+        if (changed && !ArtistArtworkWriteGate.guarding {
+                MusicRootCommitGate.withCommitLock { preferences.saveRoot(root) }
+            }
+        ) {
             if (selection is MusicRootSelection.CustomTree && root.sourceId != previousSource) {
-                root.sourceId?.let { safRepository.clearSource(it) }
+                root.sourceId?.let { clearRemovedSafSource(it, SafSourceRemovalReason.STAGED_ROLLBACK) }
             }
             return@withLock MusicRootChange(
                 success = false,
@@ -273,12 +281,15 @@ class MusicRootAuthority(
     /** Restores the prior root if the Wizard's completion transaction fails. */
     suspend fun rollback(change: MusicRootChange): Boolean = changeMutex.withLock {
         val previous = change.previousRoot ?: return@withLock true
-        if (!ArtistArtworkWriteGate.guarding { preferences.saveRoot(previous) }) return@withLock false
+        if (!ArtistArtworkWriteGate.guarding {
+                MusicRootCommitGate.withCommitLock { preferences.saveRoot(previous) }
+            }
+        ) return@withLock false
         _currentRoot.value = previous
         publishReviewStamp() // The existing persisted epoch advanced on rollback.
         val newSource = change.newSourceId
         if (newSource != null && newSource != change.previousSourceId) {
-            safRepository.clearSource(newSource)
+            clearRemovedSafSource(newSource, SafSourceRemovalReason.STAGED_ROLLBACK)
         }
         true
     }
@@ -328,7 +339,10 @@ class MusicRootAuthority(
                             message = "No se pudo preservar la lista de canciones ocultas.",
                         )
                     }
-                    if (!ArtistArtworkWriteGate.guarding { preferences.saveRoot(migrated) }) {
+                    if (!ArtistArtworkWriteGate.guarding {
+                            MusicRootCommitGate.withCommitLock { preferences.saveRoot(migrated) }
+                        }
+                    ) {
                         return@withLock MusicRootChange(
                             success = false,
                             root = root,
@@ -338,7 +352,9 @@ class MusicRootAuthority(
                     }
                     _currentRoot.value = migrated
                     publishReviewStamp() // saveRoot() advanced the persisted epoch.
-                    root.sourceId?.takeIf { it != indexed.sourceId }?.let { safRepository.clearSource(it) }
+                    root.sourceId?.takeIf { it != indexed.sourceId }?.let {
+                        clearRemovedSafSource(it, SafSourceRemovalReason.LEGACY_SOURCE_MIGRATED)
+                    }
                     migrated
                 }
                 localMediaRepository.invalidateCache()
@@ -371,13 +387,58 @@ class MusicRootAuthority(
         }
     }
 
+    private suspend fun clearRemovedSafSource(
+        sourceId: String,
+        reason: SafSourceRemovalReason,
+    ) {
+        val expectedActive = _currentRoot.value.sourceId
+        val authority = SafSourceRemovalAuthority(
+            sourceId = sourceId,
+            reason = reason,
+            accessStatus = SafSourceAccessStatus.REMOVED_AUTHORIZED,
+            expectedActiveSourceId = expectedActive,
+        )
+        if (!authority.allowsMembershipCleanup()) return
+        try {
+            val snapshot = safRepository.readIndexedSourceSnapshot(sourceId)
+            // MockK relaxed test doubles may return null even with non-null Kotlin return types.
+            @Suppress("SENSELESS_COMPARISON")
+            if (snapshot != null) {
+                val outcome = safRepository.reconcileRemovedSourceMemberships(
+                    authority = authority,
+                    snapshot = snapshot,
+                    stillAuthorized = {
+                        val activeNow = preferences.currentRoot().sourceId
+                        activeNow != sourceId && activeNow == expectedActive
+                    },
+                )
+                @Suppress("SENSELESS_COMPARISON")
+                if (outcome != null && outcome.isFailure) {
+                    android.util.Log.w(
+                        "MusicRootAuthority",
+                        "Deferred SAF source clear because membership cleanup failed: ${outcome.exceptionOrNull()?.javaClass?.simpleName}",
+                    )
+                    return
+                }
+            }
+            safRepository.clearSource(sourceId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Exception) {
+            android.util.Log.w(
+                "MusicRootAuthority",
+                "Deferred SAF source clear after unexpected error: ${err.javaClass.simpleName}",
+            )
+        }
+    }
+
     private suspend fun activateLocked(previous: MusicRoot) {
         audioController.clearQueue()
         localMediaRepository.invalidateCache()
         _revision.value += 1
         val previousSource = previous.sourceId
         if (!previous.isDefault && previousSource != _currentRoot.value.sourceId) {
-            previousSource?.let { safRepository.clearSource(it) }
+            previousSource?.let { clearRemovedSafSource(it, SafSourceRemovalReason.EXPLICIT_ROOT_REPLACED) }
         }
     }
 }

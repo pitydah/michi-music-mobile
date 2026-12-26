@@ -399,6 +399,7 @@ class LibraryDiagnosticSnapshotTest {
             context = ctx,
             replayGainDao = spyReplayGainDao,
             importedTrackDao = db.trackDao(),
+            libraryExclusionDao = db.libraryExclusionDao(),
             catalogListener = object : LocalCatalogListener {
                 override fun isEnabled(): Boolean = true
                 override suspend fun onCatalogRead(observation: LocalCatalogObservation) { notifyCount.incrementAndGet() }
@@ -422,5 +423,301 @@ class LibraryDiagnosticSnapshotTest {
         assertEquals(0, notifyCount.get())
         assertTrue(db.trackDao().getTagEvidenceForSource(TagEvidencePolicy.MEDIASTORE_OWNER).isEmpty())
         assertNull(repo.playbackCatalogSnapshot())
+    }
+
+    @Test
+    fun `R22_02_mediastore_cursor_closes_on_cancellation_and_missing_exclusion_dao_fails_closed`() = runBlocking {
+        val app = ctx as Application
+        Shadows.shadowOf(app).grantPermissions(
+            Manifest.permission.READ_MEDIA_AUDIO,
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+        )
+        // Null libraryExclusionDao MUST return ERROR (includesHiddenRows=false), never COMPLETE.
+        val repoNoExclusion = LocalMediaRepository(context = ctx, libraryExclusionDao = null, importedTrackDao = db.trackDao())
+        val deniedSnap = repoNoExclusion.readDiagnosticSnapshot()
+        assertEquals(DiagnosticCoverage.ERROR, deniedSnap.coverage)
+        assertFalse(deniedSnap.includesHiddenRows)
+        assertFalse(deniedSnap.stagingVerifiable)
+
+        // Real exclusion DAO present, cancel coroutine during cursor iteration -> cursor MUST close!
+        val cols = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.TRACK,
+            MediaStore.Audio.Media.YEAR,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.IS_RINGTONE,
+            MediaStore.Audio.Media.IS_ALARM,
+            MediaStore.Audio.Media.IS_NOTIFICATION,
+            MediaStore.Audio.Media.IS_PODCAST,
+            MediaStore.Audio.Media.IS_AUDIOBOOK,
+            MediaStore.Audio.Media.IS_RECORDING,
+            MediaStore.Audio.Media.RELATIVE_PATH,
+            MediaStore.Audio.Media.BUCKET_DISPLAY_NAME,
+        )
+        var cursorClosed = false
+        val jobRef = java.util.concurrent.atomic.AtomicReference<kotlinx.coroutines.Job?>()
+        val spyCursor = object : android.database.CursorWrapper(
+            MatrixCursor(cols).apply {
+                addRow(arrayOf(1L, "A", "Art", "Alb", 1L, 1000L, 1, 2024, 100L, "audio/mpeg", "a.mp3", 1L, 0, 0, 0, 0, 0, 0, "Music/", "Music"))
+                addRow(arrayOf(2L, "B", "Art", "Alb", 1L, 1000L, 2, 2024, 100L, "audio/mpeg", "b.mp3", 2L, 0, 0, 0, 0, 0, 0, "Music/", "Music"))
+            },
+        ) {
+            override fun moveToNext(): Boolean {
+                val moved = super.moveToNext()
+                if (moved) {
+                    jobRef.get()?.cancel()
+                }
+                return moved
+            }
+
+            override fun close() {
+                cursorClosed = true
+                super.close()
+            }
+        }
+        val primaryUri = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val provider = object : android.content.ContentProvider() {
+            override fun onCreate(): Boolean = true
+            override fun query(
+                uri: android.net.Uri,
+                projection: Array<out String>?,
+                selection: String?,
+                selectionArgs: Array<out String>?,
+                sortOrder: String?,
+            ): android.database.Cursor = spyCursor
+            override fun getType(uri: android.net.Uri): String? = null
+            override fun insert(uri: android.net.Uri, values: android.content.ContentValues?): android.net.Uri? = null
+            override fun delete(uri: android.net.Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+            override fun update(uri: android.net.Uri, values: android.content.ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
+        }
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(primaryUri.authority, provider)
+
+        val repo = LocalMediaRepository(context = ctx, libraryExclusionDao = db.libraryExclusionDao(), importedTrackDao = db.trackDao())
+        val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).async {
+            repo.readDiagnosticSnapshot()
+        }
+        jobRef.set(job)
+        var cancelled = false
+        try {
+            job.await()
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+        assertTrue("MediaStore cursor must be closed on CancellationException", cursorClosed)
+    }
+
+    @Test
+    fun `R22_02_saf_custom_root_exclusion_dao_failure_returns_error_and_staging_unverifiable`() = runBlocking {
+        val prefs = MusicRootPreferences(ctx)
+        val treeUri = android.net.Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ASafMusic")
+        val sourceId = customRootSourceId(treeUri)
+        assertTrue(prefs.setCustomRoot(treeUri, "SafMusic", sourceId))
+        ctx.contentResolver.takePersistableUriPermission(
+            treeUri,
+            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        )
+
+        db.trackDao().insertAll(
+            listOf(
+                org.michimusic.data.cache.CachedTrack(
+                    id = "safroot_1",
+                    title = "Hidden Track",
+                    artist = "Art",
+                    album = "Alb",
+                    duration = 10_000L,
+                    filepath = "content://saf/1",
+                    sourceId = sourceId,
+                ),
+            ),
+        )
+        val failingExclusionDao = io.mockk.mockk<org.michimusic.data.cache.LibraryExclusionDao>()
+        io.mockk.coEvery { failingExclusionDao.forSource(any()) } throws IllegalStateException("room failure")
+        val repoErr = LocalMediaRepository(
+            context = ctx,
+            importedTrackDao = db.trackDao(),
+            rootPreferences = prefs,
+            libraryExclusionDao = failingExclusionDao,
+        )
+        val errSnap = repoErr.readDiagnosticSnapshot()
+        assertEquals(DiagnosticOrigin.SAF_INDEX_CACHE, errSnap.origin)
+        assertEquals(DiagnosticCoverage.ERROR, errSnap.coverage)
+        assertFalse(errSnap.includesHiddenRows)
+        assertFalse(errSnap.stagingVerifiable)
+        assertEquals(0, errSnap.visibleTrackCount)
+
+        // Healthy exclusion DAO -> SAF snapshot stays INDEX_ONLY_UNVERIFIED with stagingVerifiable=false.
+        val repoOk = LocalMediaRepository(
+            context = ctx,
+            importedTrackDao = db.trackDao(),
+            rootPreferences = prefs,
+            libraryExclusionDao = db.libraryExclusionDao(),
+        )
+        val okSnap = repoOk.readDiagnosticSnapshot()
+        assertEquals(DiagnosticOrigin.SAF_INDEX_CACHE, okSnap.origin)
+        assertEquals(DiagnosticCoverage.PARTIAL, okSnap.coverage)
+        assertTrue(okSnap.includesHiddenRows)
+        assertFalse(okSnap.stagingVerifiable)
+        assertEquals(0, okSnap.observedLiveRowCount)
+        assertEquals(1, okSnap.indexOnlyUnverifiedRowCount)
+    }
+
+    @Test
+    fun `R22_AUD_11_in_transaction_stillAuthorized_rolls_back_on_A_to_B_and_A_to_B_to_A`() = runBlocking {
+        val prefs = MusicRootPreferences(ctx)
+        assertTrue(prefs.saveRoot(MusicRoot.Default))
+        val rootB = MusicRoot(
+            treeUri = "content://com.android.externalstorage.documents/tree/primary%3AB",
+            sourceId = "safroot_b",
+            displayName = "B",
+        )
+        val oldT = Track(id = "local_old", title = "Old", artist = "A", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/old")
+        val liveT = Track(id = "local_live", title = "Live", artist = "A", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/live")
+        assertTrue(musicRepo.reconcileLocalLibraryTracks(listOf(oldT, liveT), origin = "LOCAL").isSuccess)
+
+        val stampA1 = prefs.currentRootStamp()
+        val checks = AtomicInteger(0)
+        // First 2 checks pass (entry + gate + txn start); flip root A->B->A right before prune diff!
+        val result = musicRepo.reconcileLocalLibraryTracks(
+            tracks = listOf(oldT),
+            libraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+            origin = "LOCAL",
+            isFullSnapshot = true,
+            expectedOrigin = "LOCAL",
+            stillAuthorized = {
+                val n = checks.incrementAndGet()
+                if (n == 4) {
+                    prefs.saveRoot(rootB)
+                    prefs.saveRoot(MusicRoot.Default)
+                }
+                prefs.currentRootStamp() == stampA1
+            },
+        )
+        assertTrue(result.isFailure)
+        assertTrue(result.exceptionOrNull() is ReconciliationAuthorizationRevokedException)
+        assertEquals(
+            setOf("local_old", "local_live"),
+            db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "LOCAL").toSet(),
+        )
+    }
+
+    @Test
+    fun `R22_AUD_11_two_coroutine_barrier_inside_transaction_rolls_back_A_to_B_and_A_to_B_to_A`() = runBlocking {
+        val prefs = MusicRootPreferences(ctx)
+        val rootB = MusicRoot(
+            treeUri = "content://com.android.externalstorage.documents/tree/primary%3AB",
+            sourceId = "safroot_b",
+            displayName = "B",
+        )
+        val oldT = Track(id = "local_old", title = "Old", artist = "A", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/old")
+        val liveT = Track(id = "local_live", title = "Live", artist = "A", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/live")
+        assertTrue(musicRepo.reconcileLocalLibraryTracks(listOf(oldT, liveT), origin = "LOCAL").isSuccess)
+
+        suspend fun runBarrierCase(label: String, flipRoot: () -> Unit) {
+            assertTrue(prefs.saveRoot(MusicRoot.Default))
+            val stampA1 = prefs.currentRootStamp()
+            val enteredTxn = java.util.concurrent.CountDownLatch(1)
+            val releaseTxn = java.util.concurrent.CountDownLatch(1)
+            val checks = AtomicInteger(0)
+            val realMembershipDao = db.libraryMembershipDao()
+            // Fire the barrier on the 4th stillAuthorized() invocation, which is `before_prune_diff`
+            // strictly INSIDE Room's real SQLite @Transaction (1=entry, 2=commitGate, 3=txn_start, 4=before_prune_diff).
+            val reconcileJob = async(kotlinx.coroutines.Dispatchers.Default) {
+                musicRepo.reconcileLocalLibraryTracks(
+                    tracks = listOf(oldT),
+                    libraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+                    origin = "LOCAL",
+                    isFullSnapshot = true,
+                    expectedOrigin = "LOCAL",
+                    stillAuthorized = {
+                        val n = checks.incrementAndGet()
+                        if (n == 4) {
+                            enteredTxn.countDown()
+                            assertTrue("$label barrier timed out", releaseTxn.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                        }
+                        prefs.currentRootStamp() == stampA1
+                    },
+                )
+            }
+            assertTrue(
+                "$label never entered inside @Transaction",
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    enteredTxn.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                },
+            )
+            flipRoot()
+            releaseTxn.countDown()
+            val outcome = kotlinx.coroutines.withTimeout(10_000L) { reconcileJob.await() }
+            assertTrue("$label must fail with revocation", outcome.isFailure)
+            assertTrue("$label must throw ReconciliationAuthorizationRevokedException", outcome.exceptionOrNull() is ReconciliationAuthorizationRevokedException)
+            assertEquals(
+                "$label must preserve all memberships",
+                setOf("local_old", "local_live"),
+                realMembershipDao.getTrackIdsForLibraryAndOrigin(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "LOCAL").toSet(),
+            )
+        }
+
+        // Case 1: A -> B inside active @Transaction right before prune diff
+        runBarrierCase("A->B") { prefs.saveRoot(rootB) }
+        // Case 2: A -> B -> A inside active @Transaction (monotonic epoch must reject stale stamp!)
+        runBarrierCase("A->B->A") {
+            prefs.saveRoot(rootB)
+            prefs.saveRoot(MusicRoot.Default)
+        }
+    }
+
+    @Test
+    fun `R22_AUD_11_MusicRootCommitGate_serializes_concurrent_saveRoot_and_pruning_without_deadlock`() = runBlocking {
+        kotlinx.coroutines.withTimeout(10_000L) {
+            val prefs = MusicRootPreferences(ctx)
+            assertTrue(prefs.saveRoot(MusicRoot.Default))
+            val stampA1 = prefs.currentRootStamp()
+            val oldT = Track(id = "local_old", title = "Old", artist = "A", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/old")
+            val liveT = Track(id = "local_live", title = "Live", artist = "A", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/live")
+            assertTrue(musicRepo.reconcileLocalLibraryTracks(listOf(oldT, liveT), origin = "LOCAL").isSuccess)
+
+            val rootEntered = CompletableDeferred<Unit>()
+            val releaseRoot = CompletableDeferred<Unit>()
+            val rootB = MusicRoot(
+                treeUri = "content://com.android.externalstorage.documents/tree/primary%3AB",
+                sourceId = "safroot_b",
+                displayName = "B",
+            )
+            val rootSwitchJob = async(kotlinx.coroutines.Dispatchers.Default) {
+                MusicRootCommitGate.withCommitLock {
+                    rootEntered.complete(Unit)
+                    releaseRoot.await()
+                    prefs.saveRoot(rootB)
+                }
+            }
+            rootEntered.await()
+            val reconcileJob = async(kotlinx.coroutines.Dispatchers.Default) {
+                musicRepo.reconcileLocalLibraryTracks(
+                    tracks = listOf(oldT),
+                    libraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+                    origin = "LOCAL",
+                    isFullSnapshot = true,
+                    expectedOrigin = "LOCAL",
+                    stillAuthorized = { prefs.currentRootStamp() == stampA1 },
+                )
+            }
+            releaseRoot.complete(Unit)
+            rootSwitchJob.await()
+            val outcome = reconcileJob.await()
+            assertTrue(outcome.isFailure)
+            assertTrue(outcome.exceptionOrNull() is ReconciliationAuthorizationRevokedException)
+            assertEquals(
+                setOf("local_old", "local_live"),
+                db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "LOCAL").toSet(),
+            )
+        }
     }
 }

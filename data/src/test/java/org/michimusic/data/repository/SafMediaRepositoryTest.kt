@@ -144,4 +144,95 @@ class SafMediaRepositoryTest {
 
         assertEquals(TreeIndexResult.PermissionDenied, result)
     }
+
+    @Test
+    fun `R22_AUD_12_clearSourceWithAuthority cleans only removed SAF memberships and preserves LOCAL and disconnected`() = runTest {
+        val ctx: Context = androidx.test.core.app.ApplicationProvider.getApplicationContext()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(ctx, org.michimusic.data.cache.MichiDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val musicRepo = DefaultMusicLibraryRepository(
+                libraryDao = db.libraryDao(),
+                identityDao = db.trackIdentityDao(),
+                locationDao = db.trackLocationDao(),
+                membershipDao = db.libraryMembershipDao(),
+            )
+            val safRepo = SafMediaRepository(ctx, db.trackDao(), musicLibraryRepository = musicRepo)
+            val libId = org.michimusic.data.cache.MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID
+            val removedSource = "safroot_removed123"
+            val activeSource = "safroot_active456"
+
+            val localTrack = org.michimusic.core.models.Track(
+                id = "local_1", title = "Local Song", artist = "Art",
+                source = org.michimusic.core.models.TrackSource.LOCAL, sourceId = "ms",
+                filepath = "content://media/1",
+            )
+            val safRemovedTrack = org.michimusic.core.models.Track(
+                id = "safroot_track_old", title = "Removed SAF", artist = "Art",
+                source = org.michimusic.core.models.TrackSource.LOCAL, sourceId = removedSource,
+                filepath = "content://saf/old/1",
+            )
+            val safSharedActiveTrack = org.michimusic.core.models.Track(
+                id = "safroot_track_shared", title = "Active SAF", artist = "Art",
+                source = org.michimusic.core.models.TrackSource.LOCAL, sourceId = activeSource,
+                filepath = "content://saf/active/1",
+            )
+            assertTrue(musicRepo.reconcileLocalLibraryTracks(listOf(localTrack), libId, origin = "LOCAL").isSuccess)
+            assertTrue(musicRepo.reconcileLocalLibraryTracks(listOf(safRemovedTrack, safSharedActiveTrack), libId, origin = "SAF").isSuccess)
+            db.trackDao().insertAll(
+                listOf(
+                    org.michimusic.data.cache.CachedTrack(id = safRemovedTrack.id, title = "Removed SAF", artist = "Art", album = "", duration = 1000L, filepath = safRemovedTrack.filepath, sourceId = removedSource),
+                    org.michimusic.data.cache.CachedTrack(id = safSharedActiveTrack.id, title = "Active SAF", artist = "Art", album = "", duration = 1000L, filepath = safSharedActiveTrack.filepath, sourceId = removedSource),
+                    org.michimusic.data.cache.CachedTrack(id = safSharedActiveTrack.id, title = "Active SAF", artist = "Art", album = "", duration = 1000L, filepath = safSharedActiveTrack.filepath, sourceId = activeSource),
+                ),
+            )
+
+            // Disconnected (also default fail-closed) and temporarily inaccessible sources MUST NEVER delete anything.
+            val defaultAuth = SafSourceRemovalAuthority(
+                sourceId = removedSource,
+                reason = SafSourceRemovalReason.EXPLICIT_ROOT_REPLACED,
+                expectedActiveSourceId = activeSource,
+            )
+            assertFalse(defaultAuth.allowsMembershipCleanup())
+            assertTrue(safRepo.clearSourceWithAuthority(defaultAuth) { true }.isFailure)
+            val disconnectedAuth = defaultAuth.copy(accessStatus = SafSourceAccessStatus.DISCONNECTED)
+            assertTrue(safRepo.clearSourceWithAuthority(disconnectedAuth) { true }.isFailure)
+            val inaccessibleAuth = disconnectedAuth.copy(accessStatus = SafSourceAccessStatus.TEMPORARILY_INACCESSIBLE)
+            assertTrue(safRepo.clearSourceWithAuthority(inaccessibleAuth) { true }.isFailure)
+            // Cannot remove the currently active source.
+            val activeAuth = disconnectedAuth.copy(accessStatus = SafSourceAccessStatus.REMOVED_AUTHORIZED, expectedActiveSourceId = removedSource)
+            assertTrue(safRepo.clearSourceWithAuthority(activeAuth) { true }.isFailure)
+
+            // Cross-library safety: if another library also holds a membership for safRemovedTrack,
+            // removing it from lib_device_local must NOT delete the global SAF track_location row.
+            db.libraryDao().insertLibraryIfAbsent(
+                org.michimusic.data.cache.LibraryEntity("lib_custom_other", "Other", "USER_CUSTOM", null, true),
+            )
+            db.libraryMembershipDao().addMembership(
+                org.michimusic.data.cache.LibraryTrackCrossRef("lib_custom_other", safRemovedTrack.id, 1L, "SAF"),
+            )
+
+            // Authorized removal removes ONLY origin='SAF' membership in lib_device_local not in activeSource.
+            val validAuth = SafSourceRemovalAuthority(
+                sourceId = removedSource,
+                reason = SafSourceRemovalReason.EXPLICIT_ROOT_REPLACED,
+                accessStatus = SafSourceAccessStatus.REMOVED_AUTHORIZED,
+                expectedActiveSourceId = activeSource,
+            )
+            val outcome = safRepo.clearSourceWithAuthority(validAuth) { true }
+            assertTrue(outcome.isSuccess)
+            assertEquals(1, outcome.getOrThrow())
+            assertEquals(listOf("local_1"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "LOCAL"))
+            assertEquals(listOf("safroot_track_shared"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(libId, "SAF"))
+            // Cross-library membership & its global SAF location remain intact!
+            assertEquals(listOf(safRemovedTrack.id), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin("lib_custom_other", "SAF"))
+            assertEquals(1, db.trackLocationDao().getLocationsForTrack("safroot_track_old").size)
+            // TrackIdentity row is preserved (never deleted).
+            assertTrue(musicRepo.getTrackIdentity("safroot_track_old") != null)
+            assertEquals(1, db.trackLocationDao().getLocationsForTrack("safroot_track_shared").size)
+        } finally {
+            db.close()
+        }
+    }
 }

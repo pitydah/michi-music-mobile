@@ -190,8 +190,12 @@ internal fun ArtistContextManagementPanel(
                         rows.singleOrNull()?.let { id to it.name }
                     }.toMap(),
                     onSelect = { option ->
-                        if (artistContextEpoch(rootAuthority, scopeStore) == epoch &&
-                            scopeStore.resolution.value.authority().authorizedScope() == panelScope && routeCurrent()) {
+                        val liveSnap = scopeStore.currentSnapshot()
+                        val liveRoot = rootAuthority.currentReviewStamp()
+                        val liveEpoch = org.michimusic.mobile.library.ArtistContextEpoch(
+                            liveRoot.sourceId, liveRoot.epoch, rootAuthority.revision.value, liveSnap.selectionEpoch,
+                        )
+                        if (liveEpoch == epoch && liveSnap.authorizedScope() == panelScope && routeCurrent()) {
                             generation.incrementAndGet()
                             explicit = option
                         }
@@ -227,10 +231,15 @@ internal fun ArtistContextManagementPanel(
                     val session = remember(receipt, expectedShape, expectedVisibleShape, repository, rootAuthority, scopeStore, panelScope) {
                         ArtistContextSessionGuard(
                             current = {
+                                val liveSnap = scopeStore.currentSnapshot()
+                                val liveRoot = rootAuthority.currentReviewStamp()
+                                val liveEpoch = org.michimusic.mobile.library.ArtistContextEpoch(
+                                    liveRoot.sourceId, liveRoot.epoch, rootAuthority.revision.value, liveSnap.selectionEpoch,
+                                )
                                 generation.get() == admittedGeneration && routeCurrent() &&
                                     currentVisibleShape == expectedVisibleShape && currentSelectedShape == expectedShape &&
-                                    artistContextEpoch(rootAuthority, scopeStore) == epoch &&
-                                    scopeStore.resolution.value.authority().authorizedScope() == panelScope &&
+                                    liveEpoch == epoch &&
+                                    liveSnap.authorizedScope() == panelScope &&
                                     receipt.isCurrent(currentPlanState, currentChoice)
                             },
                             fresh = {

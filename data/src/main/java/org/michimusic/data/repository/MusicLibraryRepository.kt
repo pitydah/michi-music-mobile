@@ -1,8 +1,10 @@
 package org.michimusic.data.repository
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import org.michimusic.core.models.LibraryScope
 import org.michimusic.core.models.LibraryType
 import org.michimusic.core.models.LocationAvailability
@@ -56,6 +58,29 @@ interface MusicLibraryRepository {
         isFullSnapshot: Boolean = false,
         expectedOrigin: String? = null,
         stillAuthorized: (() -> Boolean)? = null,
+    ): Result<Int> = Result.success(0)
+
+    /**
+     * Atomically removes `origin = 'SAF'` memberships and matching SAF location rows for an
+     * explicitly removed SAF source (R22-AUD-12). Caller does NOT hold [MusicRootCommitGate].
+     */
+    suspend fun removeSafSourceMemberships(
+        libraryId: String = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+        sourceId: String,
+        candidateTrackIds: Collection<String>,
+        candidateUrisByTrackId: Map<String, String> = emptyMap(),
+        activeSourceTrackIds: Set<String> = emptySet(),
+        stillAuthorized: () -> Boolean,
+    ): Result<Int> = Result.success(0)
+
+    /** Internal variant invoked when the caller already holds [MusicRootCommitGate]. */
+    suspend fun removeSafSourceMembershipsLocked(
+        libraryId: String = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+        sourceId: String,
+        candidateTrackIds: Collection<String>,
+        candidateUrisByTrackId: Map<String, String> = emptyMap(),
+        activeSourceTrackIds: Set<String> = emptySet(),
+        stillAuthorized: () -> Boolean,
     ): Result<Int> = Result.success(0)
 }
 
@@ -298,22 +323,47 @@ class DefaultMusicLibraryRepository(
                 }
                 if (stillAuthorized != null && !stillAuthorized()) {
                     Result.failure(
-                        IllegalStateException("Authority changed before reconciling library tracks"),
+                        ReconciliationAuthorizationRevokedException("Authority changed before reconciling library tracks"),
                     )
                 } else {
                     if (isFullSnapshot) {
-                        membershipDao.reconcileLocalTracksWithPruningAtomic(
-                            libraryDao = libraryDao,
-                            identityDao = identityDao,
-                            locationDao = locationDao,
-                            library = library,
-                            identities = identities,
-                            locations = locations,
-                            crossRefs = crossRefs,
-                            origin = origin,
-                            pruneStale = true,
-                        )
-                        Result.success(eligible.size)
+                        val guard = stillAuthorized
+                        if (guard == null) {
+                            Result.failure(
+                                ReconciliationAuthorizationRevokedException(
+                                    "Full snapshot pruning requires a non-null stillAuthorized guard",
+                                ),
+                            )
+                        } else {
+                            // R22-AUD-11: Bind authorization and SQLite pruning commit under
+                            // MusicRootCommitGate so saveRoot cannot interleave between the final
+                            // stillAuthorized() check and the Room transaction commit.
+                            withContext(Dispatchers.IO) {
+                                MusicRootCommitGate.withCommitLock {
+                                    if (!guard()) {
+                                        Result.failure(
+                                            ReconciliationAuthorizationRevokedException(
+                                                "Authority changed while awaiting commit gate",
+                                            ),
+                                        )
+                                    } else {
+                                        membershipDao.reconcileLocalTracksWithPruningAtomic(
+                                            libraryDao = libraryDao,
+                                            identityDao = identityDao,
+                                            locationDao = locationDao,
+                                            library = library,
+                                            identities = identities,
+                                            locations = locations,
+                                            crossRefs = crossRefs,
+                                            origin = origin,
+                                            pruneStale = true,
+                                            stillAuthorized = guard,
+                                        )
+                                        Result.success(eligible.size)
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         var aborted = false
                         for (idxs in identities.indices.chunked(200)) {
@@ -334,13 +384,75 @@ class DefaultMusicLibraryRepository(
                             )
                         }
                         if (aborted) {
-                            Result.failure(IllegalStateException("Authority changed mid-batch while reconciling library tracks"))
+                            Result.failure(
+                                ReconciliationAuthorizationRevokedException(
+                                    "Authority changed mid-batch while reconciling library tracks",
+                                ),
+                            )
                         } else {
                             Result.success(eligible.size)
                         }
                     }
                 }
             }
+        }
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
+    }
+
+    override suspend fun removeSafSourceMemberships(
+        libraryId: String,
+        sourceId: String,
+        candidateTrackIds: Collection<String>,
+        candidateUrisByTrackId: Map<String, String>,
+        activeSourceTrackIds: Set<String>,
+        stillAuthorized: () -> Boolean,
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        MusicRootCommitGate.withCommitLock {
+            removeSafSourceMembershipsLocked(
+                libraryId = libraryId,
+                sourceId = sourceId,
+                candidateTrackIds = candidateTrackIds,
+                candidateUrisByTrackId = candidateUrisByTrackId,
+                activeSourceTrackIds = activeSourceTrackIds,
+                stillAuthorized = stillAuthorized,
+            )
+        }
+    }
+
+    override suspend fun removeSafSourceMembershipsLocked(
+        libraryId: String,
+        sourceId: String,
+        candidateTrackIds: Collection<String>,
+        candidateUrisByTrackId: Map<String, String>,
+        activeSourceTrackIds: Set<String>,
+        stillAuthorized: () -> Boolean,
+    ): Result<Int> = try {
+        val validSafSource = sourceId == CUSTOM_ROOT_SOURCE_ID ||
+            sourceId.startsWith("safroot_") ||
+            sourceId.startsWith("saf_")
+        if (libraryId.isBlank() || sourceId.isBlank() || !validSafSource) {
+            Result.failure(IllegalArgumentException("SAF membership cleanup requires non-blank libraryId and SAF sourceId"))
+        } else if (candidateTrackIds.isEmpty()) {
+            Result.success(0)
+        } else if (!stillAuthorized()) {
+            Result.failure(
+                ReconciliationAuthorizationRevokedException(
+                    "SAF source removal authority revoked before commit",
+                ),
+            )
+        } else {
+            val removed = membershipDao.removeSafMembershipsVerifiedAtomic(
+                locationDao = locationDao,
+                libraryId = libraryId,
+                candidateTrackIds = candidateTrackIds.toList(),
+                candidateUrisByTrackId = candidateUrisByTrackId,
+                activeSourceTrackIds = activeSourceTrackIds,
+                stillAuthorized = stillAuthorized,
+            )
+            Result.success(removed)
         }
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled

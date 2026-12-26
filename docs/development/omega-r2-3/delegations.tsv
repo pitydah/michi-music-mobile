@@ -1,0 +1,7 @@
+TOOL_AGENT	ROLE	AVAILABILITY	TASK	RESULT	EVIDENCE	RESOLUTION
+deepseek-delegate	Auditor readonly (deepseek/deepseek-flash)	AVAILABLE	Initial OMEGA R2.3 design & counterexample audit (R22-01..04, R22-AUD-11, R22-AUD-12)	OK ($0.034187)	run 20261226-100810-c9b32b	Auditor only; 9 CRITICAL/HIGH findings (R23-INI-01..09) incorporated and FIXED
+deepseek-delegate	Auditor readonly (deepseek/deepseek-flash)	AVAILABLE	Broad final diff audit (initial attempt)	TIMEOUT_240S ($0.062778)	run 20261226-102856-ef0dc9	Superseded by focused final diff audit run 20261226-103318-0319e1
+deepseek-delegate	Auditor readonly (deepseek/deepseek-flash)	AVAILABLE	Focused final diff audit (R2.3 remediation verification)	OK ($0.034099)	run 20261226-103318-0319e1	Auditor only; 6 actionable micro-fixes applied and verified
+security-reviewer	Independent security & integrity auditor	AVAILABLE	Full R2.3 diff security, authority, provenance & destructive-guard review	OK (0 CRITICAL, 1 HIGH, 3 MEDIUM, 3 LOW)	subagent 3d896f1c-ea64-4c51-954d-0b50b6e28355	All findings remediated and verified
+kotlin-reviewer	Independent Kotlin & concurrency auditor	AVAILABLE	Full R2.3 diff coroutines, locking, Room, Compose & test review	OK (0 CRITICAL, 5 HIGH, 5 MEDIUM, 3 LOW)	subagent 64d7b9aa-1657-49df-9ea7-e4f6794a9742	All findings remediated and verified
+antigravity-coordinator	Single writer & integrator	AVAILABLE	OMEGA R2.3 implementation, tests, remediation, local gates, ledgers, commit & push master	COMPLETE_PRE_PUSH	docs/development/omega-r2-3/	Exclusively on master (Modo Bunker)

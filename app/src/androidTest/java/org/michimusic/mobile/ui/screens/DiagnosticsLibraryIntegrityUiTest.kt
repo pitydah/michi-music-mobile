@@ -2,6 +2,7 @@ package org.michimusic.mobile.ui.screens
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -78,28 +79,68 @@ class DiagnosticsLibraryIntegrityUiTest {
         prefs.saveRoot(MusicRoot.Default)
         val diagReads = AtomicInteger(0)
         val opScans = AtomicInteger(0)
+        val mode = AtomicInteger(0) // 0 = Complete MediaStore, 1 = Error, 2 = SAF index cache
 
         val fakeLocalRepo = object : LocalMediaRepository(context = ctx, rootPreferences = prefs) {
             override suspend fun readDiagnosticSnapshot(): LibraryDiagnosticSnapshot {
                 diagReads.incrementAndGet()
                 val stamp = prefs.currentRootStamp()
-                val real = Track(id = "local_1", title = "Real", artist = "A", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/1")
-                val stage = Track(id = "local_9", title = "Fix", artist = "Test", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/9")
-                return LibraryDiagnosticSnapshot(
-                    origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
-                    ownerLibraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
-                    sourceId = DEFAULT_LOCAL_CATALOG_SOURCE,
-                    rootStamp = stamp,
-                    isDefaultRoot = true,
-                    coverage = DiagnosticCoverage.COMPLETE,
-                    includesHiddenRows = true,
-                    capturedAtMs = 1_000L,
-                    rawRows = listOf(
-                        DiagnosticRawRow(0, DiagnosticOrigin.MEDIASTORE_PRIMARY, MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, DEFAULT_LOCAL_CATALOG_SOURCE, real.id, real.filepath, real.title, real.artist, "", 1000L, "Music/", "Music", discardReason = DiagnosticDiscardReason.NONE, visibleInCatalog = true, accessState = DiagnosticAccessState.OBSERVED, track = real),
-                        DiagnosticRawRow(1, DiagnosticOrigin.MEDIASTORE_PRIMARY, MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, DEFAULT_LOCAL_CATALOG_SOURCE, stage.id, stage.filepath, stage.title, stage.artist, "", 1000L, "Music/mpxhost/", "mpxhost", discardReason = DiagnosticDiscardReason.TEST_STAGING_PATH, visibleInCatalog = false, accessState = DiagnosticAccessState.OBSERVED, track = stage),
-                    ),
-                    visibleTrackCount = 1,
-                )
+                return when (mode.get()) {
+                    1 -> LibraryDiagnosticSnapshot(
+                        origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+                        ownerLibraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+                        sourceId = DEFAULT_LOCAL_CATALOG_SOURCE,
+                        rootStamp = stamp,
+                        isDefaultRoot = true,
+                        coverage = DiagnosticCoverage.ERROR,
+                        includesHiddenRows = false,
+                        capturedAtMs = System.currentTimeMillis(),
+                        rawRows = emptyList(),
+                        visibleTrackCount = 0,
+                        errorSimpleName = "SimulatedReadFailure",
+                        stagingVerifiable = false,
+                    )
+                    2 -> {
+                        val safTrack = Track(id = "safroot_1", title = "SafSong", artist = "B", source = TrackSource.LOCAL, sourceId = "safroot_x", filepath = "content://saf/1")
+                        LibraryDiagnosticSnapshot(
+                            origin = DiagnosticOrigin.SAF_INDEX_CACHE,
+                            ownerLibraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+                            sourceId = "safroot_x",
+                            rootStamp = stamp,
+                            isDefaultRoot = false,
+                            coverage = DiagnosticCoverage.PARTIAL,
+                            includesHiddenRows = true,
+                            capturedAtMs = System.currentTimeMillis(),
+                            rawRows = listOf(
+                                DiagnosticRawRow(0, DiagnosticOrigin.SAF_INDEX_CACHE, MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "safroot_x", safTrack.id, safTrack.filepath, safTrack.title, safTrack.artist, "", 1000L, null, null, discardReason = DiagnosticDiscardReason.NONE, visibleInCatalog = true, accessState = DiagnosticAccessState.INDEX_ONLY_UNVERIFIED, track = safTrack),
+                            ),
+                            visibleTrackCount = 1,
+                            stagingVerifiable = false,
+                            observedCursorRowCount = 0,
+                        )
+                    }
+                    else -> {
+                        val real = Track(id = "local_1", title = "Real", artist = "A", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/1")
+                        val stage = Track(id = "local_9", title = "Fix", artist = "Test", source = TrackSource.LOCAL, sourceId = "ms", filepath = "content://media/9")
+                        LibraryDiagnosticSnapshot(
+                            origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+                            ownerLibraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+                            sourceId = DEFAULT_LOCAL_CATALOG_SOURCE,
+                            rootStamp = stamp,
+                            isDefaultRoot = true,
+                            coverage = DiagnosticCoverage.COMPLETE,
+                            includesHiddenRows = true,
+                            capturedAtMs = System.currentTimeMillis(),
+                            rawRows = listOf(
+                                DiagnosticRawRow(0, DiagnosticOrigin.MEDIASTORE_PRIMARY, MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, DEFAULT_LOCAL_CATALOG_SOURCE, real.id, real.filepath, real.title, real.artist, "", 1000L, "Music/", "Music", discardReason = DiagnosticDiscardReason.NONE, visibleInCatalog = true, accessState = DiagnosticAccessState.OBSERVED, track = real),
+                                DiagnosticRawRow(1, DiagnosticOrigin.MEDIASTORE_PRIMARY, MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, DEFAULT_LOCAL_CATALOG_SOURCE, stage.id, stage.filepath, stage.title, stage.artist, "", 1000L, "Music/mpxhost/", "mpxhost", discardReason = DiagnosticDiscardReason.TEST_STAGING_PATH, visibleInCatalog = false, accessState = DiagnosticAccessState.OBSERVED, track = stage),
+                            ),
+                            visibleTrackCount = 1,
+                            stagingVerifiable = true,
+                            observedCursorRowCount = 2,
+                        )
+                    }
+                }
             }
 
             override suspend fun fetchTracksResult(): MediaResult<List<Track>> {
@@ -138,10 +179,29 @@ class DiagnosticsLibraryIntegrityUiTest {
         assertEquals(1, diagReads.get())
         assertEquals(0, opScans.get())
         composeRule.onNodeWithTag("diagnostics_library_integrity_summary").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Vigencia: Vigente", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Staging: 1", substring = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("diagnostics_library_copy_button").performScrollTo().assertIsDisplayed()
 
-        // Mutate persisted root stamp (A -> B) -> UI detects stale report and hides copy button
+        // R22-03: Failed re-run MUST demote prior report to Historical and disable export!
+        mode.set(1)
+        composeRule.onNodeWithTag("diagnostics_library_audit_button").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { diagReads.get() == 2 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("diagnostics_library_integrity_error").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("diagnostics_library_integrity_historical").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("diagnostics_library_integrity_summary").assertDoesNotExist()
+        composeRule.onNodeWithTag("diagnostics_library_copy_button").assertIsNotEnabled()
+
+        // R22-02/R22-03: SAF index snapshot renders "Staging: No verificable" and "Solo índice SAF"
+        mode.set(2)
+        composeRule.onNodeWithTag("diagnostics_library_audit_button").performScrollTo().performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { diagReads.get() == 3 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Staging: No verificable", substring = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("Solo índice SAF", substring = true).performScrollTo().assertIsDisplayed()
+
+        // Mutate persisted root stamp (A -> B) -> UI demotes report to Historical and disables copy button
         prefs.saveRoot(
             MusicRoot(
                 treeUri = "content://com.android.externalstorage.documents/tree/primary%3AB",
@@ -156,7 +216,8 @@ class DiagnosticsLibraryIntegrityUiTest {
         @Suppress("UNCHECKED_CAST")
         (stampField.get(rootAuthority) as MutableStateFlow<MusicRootStamp>).value = prefs.currentRootStamp()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("diagnostics_library_integrity_historical").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("Obsoleto por cambio de raíz", substring = true).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("diagnostics_library_copy_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("diagnostics_library_copy_button").assertIsNotEnabled()
     }
 }

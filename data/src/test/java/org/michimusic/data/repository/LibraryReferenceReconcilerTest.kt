@@ -87,8 +87,8 @@ class LibraryReferenceReconcilerTest {
     }
 
     @Test
-    fun `reconcileStaleFavoritesWithAuthority removes only verified absent favorites and guards staleness`() = runBlocking {
-        val favs = FakeFavoritesRepository(setOf("local_1", "local_hidden", "saf_9", "local_gone"))
+    fun `reconcileStaleFavoritesWithAuthority removes only verified absent numeric local ids and enforces digest and clock`() = runBlocking {
+        val favs = FakeFavoritesRepository(setOf("local_1", "local_hidden", "saf_9", "local_999", "local_gone", "bare_id"))
         val snap = completeSnapshot(
             tracks = listOf(
                 Track(id = "local_1", title = "A", artist = "X", source = TrackSource.LOCAL, filepath = "content://media/1"),
@@ -97,43 +97,137 @@ class LibraryReferenceReconcilerTest {
             nowMs = 10_000L,
             hiddenIds = setOf("local_hidden"),
         )
-        val partialAuthority = ReferenceAuditAuthority(
-            ownerLibraryId = snap.ownerLibraryId,
-            sourceId = snap.sourceId,
-            origin = snap.origin,
-            rootStamp = snap.rootStamp,
-            coverage = snap.coverage,
-            includesHiddenRows = true,
-            coversAllFavoriteSources = false,
-            capturedAtMs = 10_000L,
+        // Synthetic snapshot without live MediaStore provenance MUST NOT mint authority.
+        assertEquals(null, LibraryReferenceReconciler.mintScopedAuthority(snap, nowMs = 11_000L))
+
+        // Attach genuine in-module provenance (simulating live MediaStore factory)
+        snap.attachLiveMediaStoreProvenance(
+            DiagnosticProvenanceProof(
+                evidenceDigest = LibraryReferenceReconciler.computeSnapshotEvidenceDigest(snap),
+                capturedAtMs = 10_000L,
+            ),
         )
+        val authority = LibraryReferenceReconciler.mintScopedAuthority(snap, nowMs = 11_000L)!!
+        assertFalse(authority.coversAllFavoriteSources)
+
+        // Mutating snapshot via copy() drops non-constructor provenanceProof AND breaks digest.
+        val tamperedCopy = snap.copy(rawRows = snap.rawRows.dropLast(1))
         assertEquals(
             0,
             LibraryReferenceReconciler.reconcileStaleFavoritesWithAuthority(
-                favs, snap, partialAuthority, nowMs = 11_000L, stillCurrent = { true },
+                favs, tamperedCopy, authority, nowMs = 11_000L, stillCurrent = { true },
             ).staleRemovedCount,
         )
-        assertTrue(favs.isFavorite("local_gone"))
+        assertTrue(favs.isFavorite("local_hidden"))
 
-        val expired = partialAuthority.copy(coversAllFavoriteSources = true)
+        // Expired clock rejects deletion.
         assertEquals(
             0,
             LibraryReferenceReconciler.reconcileStaleFavoritesWithAuthority(
-                favs, snap, expired, nowMs = 99_999L, stillCurrent = { true },
+                favs, snap, authority, nowMs = 99_999L, stillCurrent = { true },
             ).staleRemovedCount,
         )
-        assertTrue(favs.isFavorite("local_gone"))
+        assertTrue(favs.isFavorite("local_999"))
 
-        val valid = partialAuthority.copy(coversAllFavoriteSources = true)
+        // Valid single-origin authority removes ONLY ^local_[0-9]+$ absent from snapshot;
+        // keeps hidden, saf_*, non-numeric local_gone, and bare_id intact.
         val outcome = LibraryReferenceReconciler.reconcileStaleFavoritesWithAuthority(
-            favs, snap, valid, nowMs = 11_000L, stillCurrent = { true },
+            favs, snap, authority, nowMs = 11_000L, stillCurrent = { true },
         )
         assertEquals(1, outcome.staleRemovedCount)
-        assertEquals(3, outcome.keptCount)
+        assertEquals(5, outcome.keptCount)
         assertTrue(favs.isFavorite("local_1"))
         assertTrue(favs.isFavorite("local_hidden"))
         assertTrue(favs.isFavorite("saf_9"))
-        assertFalse(favs.isFavorite("local_gone"))
+        assertTrue(favs.isFavorite("local_gone"))
+        assertTrue(favs.isFavorite("bare_id"))
+        assertFalse(favs.isFavorite("local_999"))
+    }
+
+    @Test
+    fun `R22_04_auditSnapshot ignores raw coversAllFavoriteSources flag and revalidates clock per removal`() = runBlocking {
+        val snap = completeSnapshot(
+            tracks = listOf(Track(id = "local_1", title = "A", artist = "X", source = TrackSource.LOCAL, filepath = "content://media/1")),
+            nowMs = 10_000L,
+        )
+        snap.attachLiveMediaStoreProvenance(
+            DiagnosticProvenanceProof(
+                evidenceDigest = LibraryReferenceReconciler.computeSnapshotEvidenceDigest(snap),
+                capturedAtMs = 10_000L,
+            ),
+        )
+        // Caller passing coversAllFavoriteSources=true without verified authority MUST NOT get AUSENCIA_VERIFICADA.
+        val favsAudit = FakeFavoritesRepository(setOf("local_2", "local_gone", "unknown"))
+        val auditReport = LibraryReferenceReconciler.auditSnapshot(
+            snapshot = snap,
+            favoritesRepository = favsAudit,
+            coversAllFavoriteSources = true,
+            authority = null,
+            nowMs = 11_000L,
+        )
+        assertEquals(0, auditReport.verifiedAbsentFavoriteCount)
+        assertEquals(3, auditReport.unverifiableFavoriteCount)
+
+        // Throwing isStillCurrent fails closed to PARTIAL rather than crashing.
+        var calls = 0
+        val throwingReport = LibraryReferenceReconciler.auditSnapshot(
+            snapshot = snap,
+            favoritesRepository = favsAudit,
+            authority = LibraryReferenceReconciler.mintScopedAuthority(snap, nowMs = 11_000L),
+            nowMs = 11_000L,
+            isStillCurrent = { if (++calls > 1) throw IllegalStateException("prefs") else true },
+        )
+        assertEquals(DiagnosticCoverage.PARTIAL, throwingReport.coverage)
+        assertEquals(0, throwingReport.verifiedAbsentFavoriteCount)
+
+        // Mid-loop clock expiry halts further removals immediately.
+        val favsLoop = FakeFavoritesRepository(setOf("local_2", "local_3", "local_4"))
+        val authority = LibraryReferenceReconciler.mintScopedAuthority(snap, nowMs = 11_000L)!!
+        var tick = 0
+        val outcome = LibraryReferenceReconciler.reconcileStaleFavoritesWithAuthority(
+            favoritesRepository = favsLoop,
+            snapshot = snap,
+            authority = authority,
+            stillCurrent = { true },
+            clock = {
+                tick++
+                // 1=entry, 2=first item fresh; 3=second item expires!
+                if (tick <= 2) 11_000L else 99_999L
+            },
+        )
+        assertEquals(1, outcome.staleRemovedCount)
+        assertEquals(2, outcome.keptCount)
+
+        // Combined warning allowlist encodes each segment instead of redacting valid tokens.
+        val combined = LibraryReferenceReconciler.auditSnapshot(
+            snapshot = snap,
+            reconciliationWarning = "Reconciliación local incompleta (IOException) · Reconciliación SAF incompleta (SQLiteException)",
+        )
+        val combinedSummary = LibraryReferenceReconciler.formatRedactedSummary(combined)
+        assertTrue(combinedSummary.contains("LOCAL_RECONCILIATION_INCOMPLETE(IOException)"))
+        assertTrue(combinedSummary.contains("SAF_RECONCILIATION_INCOMPLETE(SQLiteException)"))
+    }
+
+    @Test
+    fun `R22_02_formatRedactedSummary reports UNVERIFIABLE staging when stagingVerifiable is false`() = runBlocking {
+        val snap = LibraryDiagnosticSnapshot(
+            origin = DiagnosticOrigin.SAF_INDEX_CACHE,
+            ownerLibraryId = "lib_device_local",
+            sourceId = "safroot_abc",
+            rootStamp = MusicRootStamp("safroot_abc", 1L),
+            isDefaultRoot = false,
+            coverage = DiagnosticCoverage.PARTIAL,
+            includesHiddenRows = true,
+            capturedAtMs = 12_345L,
+            rawRows = emptyList(),
+            visibleTrackCount = 0,
+            stagingVerifiable = false,
+        )
+        val report = LibraryReferenceReconciler.auditSnapshot(snap)
+        val summary = LibraryReferenceReconciler.formatRedactedSummary(report)
+        assertTrue(summary.contains("captured_at_ms=12345"))
+        assertTrue(summary.contains("test_staging_artifacts=UNVERIFIABLE"))
+        assertFalse(summary.contains("test_staging_artifacts=0"))
     }
 
     @Test

@@ -133,23 +133,41 @@ fun DiagnosticsScreen(
     val currentRootRevision by rootAuthority.revision.collectAsStateWithLifecycle()
     val localReconcileWarning by localRepo.reconciliationWarning.collectAsStateWithLifecycle()
     val safReconcileWarning by safRepo.reconciliationWarning.collectAsStateWithLifecycle()
-    var integrityReport by remember(rootAuthority, localRepo, safRepo) { mutableStateOf<LibraryReferenceReconciler.LibraryIntegrityReport?>(null) }
-    var integrityReportRootRevision by remember(rootAuthority, localRepo, safRepo) { mutableStateOf<Long?>(null) }
-    var integrityReportRootStamp by remember(rootAuthority, localRepo, safRepo) { mutableStateOf<org.michimusic.data.repository.MusicRootStamp?>(null) }
-    var auditError by remember(rootAuthority, localRepo, safRepo) { mutableStateOf<String?>(null) }
-    var auditingLibrary by remember(rootAuthority, localRepo, safRepo) { mutableStateOf(false) }
+    var integrityUiState by remember(rootAuthority, localRepo, safRepo) {
+        mutableStateOf<LibraryIntegrityUiState>(LibraryIntegrityUiState.Idle)
+    }
     var auditJob by remember(rootAuthority, localRepo, safRepo) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val auditGeneration = remember(rootAuthority, localRepo, safRepo) { java.util.concurrent.atomic.AtomicLong(0L) }
-    val reportIsStale = integrityReport != null && (
-        integrityReportRootRevision != currentRootRevision ||
-            (integrityReportRootStamp != null && integrityReportRootStamp != currentRootStamp)
+    val auditingLibrary = integrityUiState is LibraryIntegrityUiState.Analyzing
+    var freshnessTick by remember(rootAuthority, localRepo, safRepo) { mutableStateOf(0) }
+    val activeCapturedAtMs = integrityUiState.activeReportOrNull()?.capturedAtMs ?: 0L
+    androidx.compose.runtime.LaunchedEffect(integrityUiState, activeCapturedAtMs) {
+        if (activeCapturedAtMs > 0L && integrityUiState.activeReportOrNull() != null) {
+            val remaining = (activeCapturedAtMs + LibraryIntegrityUiState.MAX_FRESH_AGE_MS + 1L) - System.currentTimeMillis()
+            if (remaining > 0L) {
+                kotlinx.coroutines.delay(remaining)
+                freshnessTick++
+            }
+        }
+    }
+    val canExportIntegrity = remember(integrityUiState, currentRootRevision, currentRootStamp, freshnessTick) {
+        integrityUiState.canExport(
+            liveRevision = currentRootRevision,
+            liveStamp = currentRootStamp,
         )
+    }
+    androidx.compose.runtime.DisposableEffect(rootAuthority, localRepo, safRepo) {
+        onDispose {
+            auditGeneration.incrementAndGet()
+            auditJob?.cancel()
+            auditJob = null
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(currentRootRevision, currentRootStamp) {
         auditGeneration.incrementAndGet()
         auditJob?.cancel()
         auditJob = null
-        auditingLibrary = false
-        auditError = null
+        integrityUiState = integrityUiState.onRootInvalidated()
     }
 
     Box(
@@ -510,7 +528,12 @@ fun DiagnosticsScreen(
                                 .testTag("diagnostics_reconciliation_warning"),
                         )
                     }
-                    auditError?.let { err ->
+                    val errorMessage = when (val s = integrityUiState) {
+                        is LibraryIntegrityUiState.Error -> s.messageEs
+                        is LibraryIntegrityUiState.PermissionDenied -> s.messageEs
+                        else -> null
+                    }
+                    errorMessage?.let { err ->
                         Text(
                             text = err,
                             fontSize = 12.sp,
@@ -520,62 +543,28 @@ fun DiagnosticsScreen(
                                 .testTag("diagnostics_library_integrity_error"),
                         )
                     }
-                    integrityReport?.let { rep ->
-                        val originLabel = when (rep.origin) {
-                            DiagnosticOrigin.MEDIASTORE_PRIMARY -> "MediaStore"
-                            DiagnosticOrigin.SAF_INDEX_CACHE -> "Índice SAF (sin verificar archivos vivos)"
-                            DiagnosticOrigin.UNKNOWN -> "Origen no verificado"
+                    val activeReport = integrityUiState.activeReportOrNull()
+                    if (activeReport != null) {
+                        val isComplete = integrityUiState is LibraryIntegrityUiState.Complete
+                        val statusLabel = when {
+                            isComplete -> "Vigente"
+                            activeReport.coverage == DiagnosticCoverage.EMPTY -> "Vigente (sin pistas)"
+                            else -> "Vigente (cobertura parcial)"
                         }
-                        val coverageLabel = when {
-                            reportIsStale -> "Obsoleto por cambio de raíz"
-                            rep.coverage == DiagnosticCoverage.COMPLETE -> "Completo"
-                            rep.coverage == DiagnosticCoverage.PARTIAL -> "Parcial (no verificable)"
-                            rep.coverage == DiagnosticCoverage.EMPTY -> "Vacío"
-                            rep.coverage == DiagnosticCoverage.PERMISSION_DENIED -> "Permiso denegado"
-                            rep.coverage == DiagnosticCoverage.ERROR -> "Error de lectura"
-                            else -> "No verificable"
-                        }
-                        val favText = if (rep.isCompleteCoverage && !reportIsStale) {
-                            "Ausencia verificada fav.: ${rep.verifiedAbsentFavoriteCount} · " +
-                                "No verificables fav.: ${rep.unverifiableFavoriteCount}"
-                        } else {
-                            "Favoritos obsoletos: No verificable"
-                        }
-                        val playlistText = if (rep.isCompleteCoverage && !reportIsStale) {
-                            "Refs. playlist ausentes: ${rep.stalePlaylistRefCount} · No verificables: ${rep.unverifiablePlaylistRefCount}"
-                        } else {
-                            "Refs. playlist: No verificable"
-                        }
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.testTag("diagnostics_library_integrity_summary"),
-                        ) {
-                            Text(
-                                text = "Alcance: $originLabel · Cobertura: $coverageLabel",
-                                fontSize = 11.sp,
-                                color = if (reportIsStale || !rep.isCompleteCoverage) PrimaryPink else TertiaryCyan,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                            )
-                            Text(
-                                text = "Filas brutas: ${rep.totalTracks} · Visibles: ${rep.visibleTrackCount} · " +
-                                    "Duplicados exactos: ${rep.exactDuplicateCount} · Variantes: ${rep.legitimateVariantCount} · " +
-                                    "Staging: ${rep.stagingArtifactCount} · Ocultas: ${rep.hiddenTrackCount}",
-                                fontSize = 12.sp,
-                                color = TextPrimary,
-                            )
-                            Text(
-                                text = "$favText · $playlistText",
-                                fontSize = 11.sp,
-                                color = TextSecondary,
-                            )
-                            rep.reconciliationWarning?.takeIf { it.isNotBlank() }?.let { warn ->
-                                Text(
-                                    text = warn,
-                                    fontSize = 11.sp,
-                                    color = PrimaryPink,
-                                )
-                            }
-                        }
+                        IntegrityDetailsBlock(
+                            rep = activeReport,
+                            isCurrent = true,
+                            statusLabel = statusLabel,
+                            containerTag = "diagnostics_library_integrity_summary",
+                        )
+                    }
+                    integrityUiState.historicalReportOrNull()?.let { hist ->
+                        IntegrityDetailsBlock(
+                            rep = hist.report,
+                            isCurrent = false,
+                            statusLabel = "Histórico (no vigente) · ${hist.reasonEs}",
+                            containerTag = "diagnostics_library_integrity_historical",
+                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -584,8 +573,7 @@ fun DiagnosticsScreen(
                         Button(
                             onClick = {
                                 if (!auditingLibrary) {
-                                    auditingLibrary = true
-                                    auditError = null
+                                    integrityUiState = integrityUiState.onAnalysisStarted()
                                     val myGen = auditGeneration.incrementAndGet()
                                     val capturedRevision = rootAuthority.revision.value
                                     val capturedStamp = rootAuthority.currentReviewStamp()
@@ -600,7 +588,7 @@ fun DiagnosticsScreen(
                                                         )
                                                     DiagnosticCoverage.ERROR ->
                                                         Result.failure(
-                                                            IllegalStateException(snapshot.errorSimpleName ?: "DiagnosticReadFailed"),
+                                                            DiagnosticSnapshotReadException(snapshot.errorSimpleName ?: "DiagnosticReadFailed"),
                                                         )
                                                     else -> {
                                                         val liveWarning = listOfNotNull(
@@ -612,7 +600,6 @@ fun DiagnosticsScreen(
                                                                 snapshot = snapshot,
                                                                 favoritesRepository = favoritesRepo,
                                                                 playlistRepository = playlistRepo,
-                                                                coversAllFavoriteSources = false,
                                                                 reconciliationWarning = liveWarning,
                                                                 isStillCurrent = {
                                                                     auditGeneration.get() == myGen &&
@@ -631,27 +618,47 @@ fun DiagnosticsScreen(
                                                 // Never publish stale results after root change or cancellation.
                                                 return@launch
                                             }
-                                            result.onSuccess {
-                                                integrityReport = it
-                                                integrityReportRootRevision = capturedRevision
-                                                integrityReportRootStamp = capturedStamp
-                                                auditError = null
+                                            result.onSuccess { rep ->
+                                                integrityUiState = integrityUiState.onAnalysisSucceeded(
+                                                    report = rep,
+                                                    capturedRevision = capturedRevision,
+                                                    capturedStamp = capturedStamp,
+                                                )
                                             }.onFailure { err ->
-                                                auditError = if (err is SecurityException) {
+                                                val isDenied = err is SecurityException
+                                                val code = when (err) {
+                                                    is DiagnosticSnapshotReadException -> err.errorCode
+                                                    else -> err.javaClass.simpleName
+                                                }
+                                                val message = if (isDenied) {
                                                     "Permiso de lectura de audio no concedido."
                                                 } else {
-                                                    "No se pudo analizar la biblioteca (${err.javaClass.simpleName})."
+                                                    "No se pudo analizar la biblioteca ($code)."
                                                 }
+                                                integrityUiState = integrityUiState.onAnalysisFailed(
+                                                    isPermissionDenied = isDenied,
+                                                    messageEs = message,
+                                                )
                                             }
                                         } catch (cancelled: CancellationException) {
                                             throw cancelled
                                         } catch (err: Exception) {
-                                            if (auditGeneration.get() == myGen) {
-                                                auditError = "No se pudo analizar la biblioteca (${err.javaClass.simpleName})."
+                                            val rootUnchanged = rootAuthority.revision.value == capturedRevision &&
+                                                rootAuthority.currentReviewStamp() == capturedStamp
+                                            if (auditGeneration.get() == myGen && rootUnchanged) {
+                                                integrityUiState = integrityUiState.onAnalysisFailed(
+                                                    isPermissionDenied = err is SecurityException,
+                                                    messageEs = "No se pudo analizar la biblioteca (${err.javaClass.simpleName}).",
+                                                )
                                             }
                                         } finally {
-                                            if (auditGeneration.get() == myGen) {
-                                                auditingLibrary = false
+                                            val rootUnchanged = rootAuthority.revision.value == capturedRevision &&
+                                                rootAuthority.currentReviewStamp() == capturedStamp
+                                            if (auditGeneration.get() == myGen && rootUnchanged && integrityUiState is LibraryIntegrityUiState.Analyzing) {
+                                                integrityUiState = integrityUiState.onAnalysisFailed(
+                                                    isPermissionDenied = false,
+                                                    messageEs = "Análisis interrumpido.",
+                                                )
                                             }
                                         }
                                     }
@@ -672,15 +679,18 @@ fun DiagnosticsScreen(
                                 text = if (auditingLibrary) "Analizando…" else "Analizar biblioteca",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                             )
                         }
-                        if (integrityReport != null && !reportIsStale && auditError == null) {
+                        if (activeReport != null || integrityUiState.historicalReportOrNull() != null) {
                             OutlinedButton(
                                 onClick = {
-                                    val liveStale = integrityReportRootRevision != rootAuthority.revision.value ||
-                                        (integrityReportRootStamp != null && integrityReportRootStamp != rootAuthority.currentReviewStamp())
-                                    if (!liveStale && auditError == null) {
-                                        integrityReport?.let { rep ->
+                                    val liveAllowed = integrityUiState.canExport(
+                                        liveRevision = rootAuthority.revision.value,
+                                        liveStamp = rootAuthority.currentReviewStamp(),
+                                    )
+                                    if (liveAllowed) {
+                                        integrityUiState.activeReportOrNull()?.let { rep ->
                                             val formatted = LibraryReferenceReconciler.formatRedactedSummary(rep)
                                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                             clipboard?.setPrimaryClip(
@@ -688,12 +698,22 @@ fun DiagnosticsScreen(
                                             )
                                             Toast.makeText(context, "Resumen de integridad copiado", Toast.LENGTH_SHORT).show()
                                         }
+                                    } else {
+                                        freshnessTick++
+                                        Toast.makeText(context, "El informe ya no está vigente; vuelve a analizar la biblioteca.", Toast.LENGTH_SHORT).show()
                                     }
                                 },
+                                enabled = canExportIntegrity,
                                 modifier = Modifier.heightIn(min = 48.dp).testTag("diagnostics_library_copy_button"),
                                 shape = RoundedCornerShape(12.dp),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, TertiaryCyan.copy(alpha = 0.5f)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TertiaryCyan),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (canExportIntegrity) TertiaryCyan.copy(alpha = 0.5f) else GlassBorderLow,
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = TertiaryCyan,
+                                    disabledContentColor = TextMuted,
+                                ),
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = "Copiar resumen", modifier = Modifier.size(18.dp))
                             }
@@ -703,6 +723,85 @@ fun DiagnosticsScreen(
             }
 
             Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+private class DiagnosticSnapshotReadException(val errorCode: String) : IllegalStateException(errorCode)
+
+@Composable
+private fun IntegrityDetailsBlock(
+    rep: LibraryReferenceReconciler.LibraryIntegrityReport,
+    isCurrent: Boolean,
+    statusLabel: String,
+    containerTag: String,
+) {
+    val originLabel = when (rep.origin) {
+        DiagnosticOrigin.MEDIASTORE_PRIMARY -> "MediaStore (en vivo)"
+        DiagnosticOrigin.SAF_INDEX_CACHE -> "Índice SAF (sin verificar archivos vivos)"
+        DiagnosticOrigin.UNKNOWN -> "Origen no verificado"
+    }
+    val coverageLabel = when (rep.coverage) {
+        DiagnosticCoverage.COMPLETE -> "Completa"
+        DiagnosticCoverage.PARTIAL -> "Parcial (no verificable)"
+        DiagnosticCoverage.EMPTY -> "Vacía"
+        DiagnosticCoverage.PERMISSION_DENIED -> "Permiso denegado"
+        DiagnosticCoverage.ERROR -> "Error de lectura"
+        DiagnosticCoverage.UNKNOWN -> "No verificable"
+    }
+    val stagingText = if (rep.stagingVerifiable) {
+        "Staging: ${rep.stagingArtifactCount}"
+    } else {
+        "Staging: No verificable"
+    }
+    val accessText = when (rep.origin) {
+        DiagnosticOrigin.MEDIASTORE_PRIMARY -> "Observadas en vivo: ${rep.observedLiveRowCount}"
+        DiagnosticOrigin.SAF_INDEX_CACHE -> "Solo índice SAF (existencia no verificada): ${rep.indexOnlyUnverifiedRowCount}"
+        DiagnosticOrigin.UNKNOWN -> "Acceso: No verificable"
+    }
+    val favText = if (isCurrent && rep.isCompleteCoverage && rep.origin == DiagnosticOrigin.MEDIASTORE_PRIMARY) {
+        "Ausencia verificada fav.: ${rep.verifiedAbsentFavoriteCount} · No verificables fav.: ${rep.unverifiableFavoriteCount}"
+    } else {
+        "Favoritos obsoletos: No verificable"
+    }
+    val playlistText = if (isCurrent && rep.isCompleteCoverage && rep.origin == DiagnosticOrigin.MEDIASTORE_PRIMARY) {
+        "Refs. playlist ausentes: ${rep.stalePlaylistRefCount} · No verificables: ${rep.unverifiablePlaylistRefCount}"
+    } else {
+        "Refs. playlist: No verificable"
+    }
+    Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.testTag(containerTag),
+    ) {
+        Text(
+            text = "Vigencia: $statusLabel · Capturado: ${formatDiagnosticCapturedTimestamp(rep.capturedAtMs)}",
+            fontSize = 11.sp,
+            color = if (isCurrent && rep.isCompleteCoverage) TertiaryCyan else PrimaryPink,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        Text(
+            text = "Alcance: $originLabel · Cobertura: $coverageLabel · $accessText",
+            fontSize = 11.sp,
+            color = if (isCurrent && rep.isCompleteCoverage) TertiaryCyan else TextSecondary,
+        )
+        Text(
+            text = "Filas brutas: ${rep.totalTracks} · Visibles: ${rep.visibleTrackCount} · " +
+                "Duplicados exactos: ${rep.exactDuplicateCount} · Variantes: ${rep.legitimateVariantCount} · " +
+                "$stagingText · Ocultas: ${rep.hiddenTrackCount}",
+            fontSize = 12.sp,
+            color = if (isCurrent) TextPrimary else TextSecondary,
+        )
+        Text(
+            text = "$favText · $playlistText",
+            fontSize = 11.sp,
+            color = TextSecondary,
+        )
+        rep.reconciliationWarning?.takeIf { it.isNotBlank() }?.let { warn ->
+            Text(
+                text = warn,
+                fontSize = 11.sp,
+                color = PrimaryPink,
+            )
         }
     }
 }

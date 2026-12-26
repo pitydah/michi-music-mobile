@@ -205,12 +205,12 @@ fun AlbumsScreen(
     val libraryScopeStore: org.michimusic.mobile.library.LibraryScopeStore = koinInject()
     val musicLibraryRepo: org.michimusic.data.repository.MusicLibraryRepository = koinInject()
     val database: org.michimusic.data.cache.MichiDatabase = koinInject()
-    val activeScope by libraryScopeStore.activeScope.collectAsStateWithLifecycle()
-    // K48-R12-02: `activeScope` is a placeholder until the store verifies it, so the
-    // collections below are only built from an authorized scope. While loading, or
-    // after a failed read, the screen shows the notice instead of another owner's data.
-    val scopeResolution by libraryScopeStore.resolution.collectAsStateWithLifecycle()
-    val authorizedScope = scopeResolution.authority().authorizedScope()
+    val libraryScopeSnapshot by libraryScopeStore.snapshot.collectAsStateWithLifecycle()
+    val activeScope = libraryScopeSnapshot.authorizedScope() ?: org.michimusic.core.models.LibraryScope.All
+    // K48-R12-02 / R22-AUD-12: `activeScope` is a placeholder until the store verifies it,
+    // and reading resolution/epoch from a single atomic snapshot prevents torn reads.
+    val scopeResolution = libraryScopeSnapshot.resolution
+    val authorizedScope = libraryScopeSnapshot.authorizedScope()
     val availableLibraries by musicLibraryRepo.observeLibraries().collectAsStateWithLifecycle(initialValue = emptyList())
 
     // S4: opening the library is the only activation. Receipts are bounded and
@@ -223,8 +223,7 @@ fun AlbumsScreen(
                     context.applicationContext, database,
                 ).reconcileAll(
                     ownerStillCurrent = {
-                        libraryScopeStore.resolution.value.authority()
-                            .authorizedScope() == expectedScope
+                        libraryScopeStore.currentSnapshot().authorizedScope() == expectedScope
                     },
                     playbackDescriptorClosed = { currentTrack == null },
                 )
@@ -266,7 +265,7 @@ fun AlbumsScreen(
     var artistScopeRetry by remember { mutableIntStateOf(0) }
     val artistProjectionRoot by rootAuthority.reviewStamp.collectAsStateWithLifecycle()
     val artistProjectionRevision by rootAuthority.revision.collectAsStateWithLifecycle()
-    val artistProjectionEpoch = libraryScopeStore.currentSelectionEpoch()
+    val artistProjectionEpoch = libraryScopeSnapshot.selectionEpoch
     val scopedArtistCollection = if (
         authorizedScope != null && (
             selectedTab == LibraryTab.ARTISTS ||
@@ -1400,10 +1399,14 @@ fun AlbumsScreen(
                                         val lib = scoped.identityLibraryId
                                         val isOne = activeScope is org.michimusic.core.models.LibraryScope.One
                                         val isAll = activeScope is org.michimusic.core.models.LibraryScope.All
-                                        val contextEpoch = org.michimusic.mobile.library.artistContextEpoch(rootAuthority, libraryScopeStore)
-                                        if (libraryScopeStore.resolution.value.authority().authorizedScope() != activeScope ||
+                                        val liveSnap = libraryScopeStore.currentSnapshot()
+                                        val liveRoot = rootAuthority.currentReviewStamp()
+                                        val contextEpoch = org.michimusic.mobile.library.ArtistContextEpoch(
+                                            liveRoot.sourceId, liveRoot.epoch, rootAuthority.revision.value, liveSnap.selectionEpoch,
+                                        )
+                                        if (liveSnap.authorizedScope() != activeScope ||
                                             contextEpoch.selectionEpoch != observedSelectionEpoch ||
-                                            rootAuthority.currentReviewStamp() != proofRoot || rootAuthority.revision.value != proofRevision ||
+                                            liveRoot != proofRoot || rootAuthority.revision.value != proofRevision ||
                                             proofRoot != artistProjectionRoot || proofRevision != artistProjectionRevision) {
                                             variantReviewWarning = "La biblioteca cambió. Vuelve a abrir la tarjeta."
                                             return false
@@ -1524,8 +1527,9 @@ fun AlbumsScreen(
                                         memberships = multiMemberships,
                                         epoch = presentationEpoch,
                                         contextCurrent = {
-                                            libraryScopeStore.resolution.value.authority().authorizedScope() == activeScope &&
-                                                libraryScopeStore.currentSelectionEpoch() == observedSelectionEpoch &&
+                                            val liveSnap = libraryScopeStore.currentSnapshot()
+                                            liveSnap.authorizedScope() == activeScope &&
+                                                liveSnap.selectionEpoch == observedSelectionEpoch &&
                                                 rootAuthority.currentReviewStamp() == proofRoot &&
                                                 rootAuthority.revision.value == proofRevision &&
                                                 proofRoot == artistProjectionRoot && proofRevision == artistProjectionRevision
@@ -1580,8 +1584,9 @@ fun AlbumsScreen(
                                                 ?.let { "one:${it.libraryId}" } ?: "all",
                                             reviewGeneration = proofRevision to observedSelectionEpoch,
                                             contextCurrent = {
-                                                libraryScopeStore.resolution.value.authority().authorizedScope() == activeScope &&
-                                                    libraryScopeStore.currentSelectionEpoch() == observedSelectionEpoch &&
+                                                val liveSnap = libraryScopeStore.currentSnapshot()
+                                                liveSnap.authorizedScope() == activeScope &&
+                                                    liveSnap.selectionEpoch == observedSelectionEpoch &&
                                                     rootAuthority.currentReviewStamp() == proofRoot &&
                                                     rootAuthority.revision.value == proofRevision &&
                                                     proofRoot == artistProjectionRoot && proofRevision == artistProjectionRevision
@@ -1802,8 +1807,9 @@ fun AlbumsScreen(
                                                 open = { projection ->
                                                     val currentRoot = rootAuthority.currentReviewStamp()
                                                     val currentRevision = rootAuthority.revision.value
-                                                    val currentEpoch = libraryScopeStore.currentSelectionEpoch()
-                                                    val authorized = libraryScopeStore.resolution.value.authority().authorizedScope()
+                                                    val liveSnap = libraryScopeStore.currentSnapshot()
+                                                    val currentEpoch = liveSnap.selectionEpoch
+                                                    val authorized = liveSnap.authorizedScope()
                                                     if (currentRoot != atlasRoot || currentRevision != atlasRevision ||
                                                         currentEpoch != atlasSelectionEpoch || authorized != renderedScope) {
                                                         false
@@ -1850,7 +1856,7 @@ fun AlbumsScreen(
                                                     canPlayLocally = {
                                                         val liveIndex = genreLibraryViewModel.state.value
                                                         val liveOwner = sessionManager.sessionState.value
-                                                        libraryScopeStore.activeScope.value == renderedScope &&
+                                                        libraryScopeStore.currentSnapshot().authorizedScope() == renderedScope &&
                                                             org.michimusic.core.intelligence.MichiLocalPlaybackGate.permits(
                                                                 liveOwner.activeEndpoint.id,
                                                                 liveOwner.activeEndpoint.isLocal,

@@ -53,7 +53,7 @@ class MusicRootPreferences(context: Context) {
     private val preferences = context.applicationContext
         .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    fun currentRoot(): MusicRoot {
+    private fun readRootFromPrefs(): MusicRoot {
         val uri = preferences.getString(KEY_TREE_URI, null)
         if (uri.isNullOrBlank()) return MusicRoot.Default
         return MusicRoot(
@@ -68,12 +68,22 @@ class MusicRootPreferences(context: Context) {
         )
     }
 
-    /** Atomically capture the source and monotonic generation between root commits. */
-    fun currentRootStamp(): MusicRootStamp = synchronized(preferences) {
-        val root = currentRoot()
-        MusicRootStamp(if (root.isDefault) "device_music_root" else root.sourceId.orEmpty(),
-            preferences.getLong(KEY_ROOT_EPOCH, 0L))
+    private fun currentStateSnapshot(): Pair<MusicRoot, MusicRootStamp> = synchronized(cacheLock) {
+        cachedStates[preferences]?.let { return it }
+        synchronized(preferences) {
+            val root = readRootFromPrefs()
+            val stamp = MusicRootStamp(
+                if (root.isDefault) "device_music_root" else root.sourceId.orEmpty(),
+                preferences.getLong(KEY_ROOT_EPOCH, 0L),
+            )
+            (root to stamp).also { cachedStates[preferences] = it }
+        }
     }
+
+    fun currentRoot(): MusicRoot = currentStateSnapshot().first
+
+    /** Atomically capture the source and monotonic generation between root commits. */
+    fun currentRootStamp(): MusicRootStamp = currentStateSnapshot().second
 
     /** An overflow stops mutation rather than recycling an authorization token. */
     private fun nextEpoch(): Long {
@@ -88,24 +98,44 @@ class MusicRootPreferences(context: Context) {
         displayName: String,
         sourceId: String = customRootSourceId(uri),
     ): Boolean = synchronized(preferences) {
-        preferences.edit()
+        val epoch = nextEpoch()
+        val ok = preferences.edit()
             .putString(KEY_TREE_URI, uri.toString())
             .putString(KEY_TREE_NAME, normalizeTreeDisplayName(displayName))
             .putString(KEY_TREE_SOURCE, sourceId)
-            .putLong(KEY_ROOT_EPOCH, nextEpoch())
+            .putLong(KEY_ROOT_EPOCH, epoch)
             .remove(LEGACY_INCLUDED_FOLDERS)
             .commit()
+        if (ok) {
+            val root = MusicRoot(
+                type = MusicRootType.CUSTOM_TREE,
+                treeUri = uri.toString(),
+                displayName = normalizeTreeDisplayName(displayName),
+                sourceId = sourceId,
+            )
+            synchronized(cacheLock) {
+                cachedStates[preferences] = root to MusicRootStamp(sourceId, epoch)
+            }
+        }
+        ok
     }
 
     /** Restores Music/ and removes any previous custom-tree selection. */
     fun restoreDefault(): Boolean = synchronized(preferences) {
-        preferences.edit()
+        val epoch = nextEpoch()
+        val ok = preferences.edit()
             .remove(KEY_TREE_URI)
             .remove(KEY_TREE_NAME)
             .remove(KEY_TREE_SOURCE)
-            .putLong(KEY_ROOT_EPOCH, nextEpoch())
+            .putLong(KEY_ROOT_EPOCH, epoch)
             .remove(LEGACY_INCLUDED_FOLDERS)
             .commit()
+        if (ok) {
+            synchronized(cacheLock) {
+                cachedStates[preferences] = MusicRoot.Default to MusicRootStamp("device_music_root", epoch)
+            }
+        }
+        ok
     }
 
     fun clear(): Boolean = restoreDefault()
@@ -147,6 +177,8 @@ class MusicRootPreferences(context: Context) {
         .commit()
 
     private companion object {
+        val cacheLock = Any()
+        val cachedStates = java.util.WeakHashMap<android.content.SharedPreferences, Pair<MusicRoot, MusicRootStamp>>()
         const val PREFERENCES_NAME = "michi_library"
         const val KEY_ROOT_EPOCH = "root_generation_artist_artwork_v1"
         const val KEY_TREE_URI = "root_tree_uri_v2"

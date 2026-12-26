@@ -142,8 +142,20 @@ class F01LocalLibraryReconciliationTest {
         assertFalse(MichiTestFixtureSession.matchesStagingFolder("Music/MPXHost/../MyRealMusic", "Music/MPXHost"))
         assertEquals(setOf("p_local_a", "p_local_b"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "LOCAL").toSet())
 
-        // Valid full LOCAL snapshot prunes ONLY stale p_local_b membership; keeps SAF, other library, identity & location.
-        assertTrue(repo.reconcileLocalLibraryTracks(listOf(localA), origin = "LOCAL", isFullSnapshot = true, expectedOrigin = "LOCAL").isSuccess)
+        // Missing stillAuthorized guard MUST fail closed without pruning (R22-AUD-11).
+        assertTrue(repo.reconcileLocalLibraryTracks(listOf(localA), origin = "LOCAL", isFullSnapshot = true, expectedOrigin = "LOCAL").isFailure)
+        assertEquals(setOf("p_local_a", "p_local_b"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "LOCAL").toSet())
+
+        // Valid full LOCAL snapshot with stillAuthorized guard prunes ONLY stale p_local_b membership; keeps SAF, other library, identity & location.
+        assertTrue(
+            repo.reconcileLocalLibraryTracks(
+                listOf(localA),
+                origin = "LOCAL",
+                isFullSnapshot = true,
+                expectedOrigin = "LOCAL",
+                stillAuthorized = { true },
+            ).isSuccess,
+        )
         assertEquals(setOf("p_local_a"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "LOCAL").toSet())
         assertEquals(setOf("p_saf_c"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID, "SAF").toSet())
         assertEquals(setOf("p_other_d"), db.libraryMembershipDao().getTrackIdsForLibraryAndOrigin("lib_other", "LOCAL").toSet())

@@ -92,8 +92,11 @@ class UI8LibrarySongRowTest {
 
         val genreViewModel = mockk<GenreLibraryViewModel>(relaxed = true)
         val scopeStore = mockk<LibraryScopeStore>(relaxed = true)
+        val scopeSnap = org.michimusic.mobile.library.LibraryScopeSnapshot(LibraryScopeResolution.Loading, 0L)
         every { scopeStore.activeScope } returns MutableStateFlow<LibraryScope>(LibraryScope.All)
-        every { scopeStore.resolution } returns MutableStateFlow(LibraryScopeResolution.Loading)
+        every { scopeStore.resolution } returns MutableStateFlow(scopeSnap.resolution)
+        every { scopeStore.snapshot } returns MutableStateFlow(scopeSnap)
+        every { scopeStore.currentSnapshot() } returns scopeSnap
         val libraryRepository = mockk<org.michimusic.data.repository.MusicLibraryRepository>(relaxed = true)
         every { libraryRepository.observeLibraries() } returns flowOf(emptyList())
         val favorites = mockk<org.michimusic.data.repository.FavoritesRepository>(relaxed = true)

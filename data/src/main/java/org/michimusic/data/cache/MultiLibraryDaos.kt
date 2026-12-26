@@ -118,6 +118,12 @@ interface TrackLocationDao {
 
     @Query("DELETE FROM track_locations WHERE trackId = :trackId")
     suspend fun deleteLocationsForTrack(trackId: String)
+
+    @Query(
+        "DELETE FROM track_locations WHERE trackId = :trackId AND kind = 'SAF' AND uri = :uri " +
+            "AND NOT EXISTS (SELECT 1 FROM library_tracks WHERE trackId = :trackId AND origin = 'SAF')",
+    )
+    suspend fun deleteUnreferencedSafLocation(trackId: String, uri: String)
 }
 
 
@@ -175,7 +181,21 @@ interface LibraryMembershipDao {
         crossRefs: List<LibraryTrackCrossRef>,
         origin: String,
         pruneStale: Boolean,
+        stillAuthorized: (() -> Boolean)? = null,
     ) {
+        if (pruneStale && stillAuthorized == null) {
+            throw org.michimusic.data.repository.ReconciliationAuthorizationRevokedException(
+                "Destructive pruning requires non-null stillAuthorized guard",
+            )
+        }
+        fun assertAuthorized(phase: String) {
+            if (stillAuthorized != null && !stillAuthorized()) {
+                throw org.michimusic.data.repository.ReconciliationAuthorizationRevokedException(
+                    "Authorization revoked during $phase",
+                )
+            }
+        }
+        assertAuthorized("transaction_start")
         libraryDao.insertLibraryIfAbsent(library)
         identities.chunked(200).forEach { chunk ->
             chunk.forEach { identityDao.insertIdentityIfAbsent(it) }
@@ -191,13 +211,69 @@ interface LibraryMembershipDao {
             require(crossRefs.all { it.libraryId == library.libraryId && it.origin == origin }) {
                 "Cross-ref ownership mismatch during scoped pruning"
             }
+            assertAuthorized("before_prune_diff")
             val keepIds = crossRefs.mapTo(HashSet(crossRefs.size)) { it.trackId }
             val existingForOrigin = getTrackIdsForLibraryAndOrigin(library.libraryId, origin)
             val staleIds = existingForOrigin.filterNot { it in keepIds }
             staleIds.chunked(400).forEach { batch ->
+                assertAuthorized("before_prune_batch")
                 removeMembershipsForOrigin(library.libraryId, origin, batch)
             }
         }
+        assertAuthorized("transaction_commit")
+    }
+
+    /**
+     * Atomically removes ONLY `origin = 'SAF'` memberships belonging to a verified removed
+     * SAF source (excluding any [activeSourceTrackIds] still indexed by the current active
+     * root) and removes matching SAF `track_locations` rows so stale revoked SAF URIs can
+     * never remain preferred over legitimate `LOCAL` locations (R22-AUD-12).
+     *
+     * Never deletes `LOCAL`/`SYNCED`/other-library memberships, `track_identities`,
+     * favorites, playlists, files, or manual artist decisions.
+     */
+    @Transaction
+    suspend fun removeSafMembershipsVerifiedAtomic(
+        locationDao: TrackLocationDao,
+        libraryId: String,
+        candidateTrackIds: List<String>,
+        candidateUrisByTrackId: Map<String, String>,
+        activeSourceTrackIds: Set<String>,
+        stillAuthorized: () -> Boolean,
+    ): Int {
+        fun assertAuthorized(phase: String) {
+            if (!stillAuthorized()) {
+                throw org.michimusic.data.repository.ReconciliationAuthorizationRevokedException(
+                    "SAF removal authority revoked during $phase",
+                )
+            }
+        }
+        require(libraryId.isNotBlank()) { "libraryId must not be blank" }
+        assertAuthorized("saf_cleanup_start")
+        val targetIds = candidateTrackIds
+            .asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it !in activeSourceTrackIds }
+            .distinct()
+            .toList()
+        if (targetIds.isEmpty()) return 0
+        val existingSaf = getTrackIdsForLibraryAndOrigin(libraryId, "SAF").toHashSet()
+        val removable = targetIds.filter { it in existingSaf }
+        if (removable.isEmpty()) return 0
+        var removed = 0
+        removable.chunked(400).forEach { batch ->
+            assertAuthorized("saf_cleanup_batch")
+            removeMembershipsForOrigin(libraryId, "SAF", batch)
+            for (trackId in batch) {
+                val uri = candidateUrisByTrackId[trackId]?.trim()
+                if (!uri.isNullOrEmpty()) {
+                    locationDao.deleteUnreferencedSafLocation(trackId, uri)
+                }
+            }
+            removed += batch.size
+        }
+        assertAuthorized("saf_cleanup_commit")
+        return removed
     }
 
 

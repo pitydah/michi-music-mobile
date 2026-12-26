@@ -143,10 +143,12 @@ open class LocalMediaRepository(
             rootStamp = stamp,
             isDefaultRoot = root.isDefault,
             coverage = DiagnosticCoverage.EMPTY,
-            includesHiddenRows = true,
+            includesHiddenRows = false,
             capturedAtMs = now,
             rawRows = emptyList(),
             visibleTrackCount = 0,
+            stagingVerifiable = false,
+            observedCursorRowCount = 0,
         )
         if (!root.isDefault) {
             return@withContext readDiagnosticSnapshotFromCustomRoot(ctx, root, stamp, ownerLibraryId, now)
@@ -159,10 +161,12 @@ open class LocalMediaRepository(
                 rootStamp = stamp,
                 isDefaultRoot = true,
                 coverage = DiagnosticCoverage.PERMISSION_DENIED,
-                includesHiddenRows = true,
+                includesHiddenRows = false,
                 capturedAtMs = now,
                 rawRows = emptyList(),
                 visibleTrackCount = 0,
+                stagingVerifiable = false,
+                observedCursorRowCount = 0,
             )
         }
         readDiagnosticSnapshotFromDefaultRoot(ctx, root, stamp, ownerLibraryId, sourceId, now)
@@ -176,6 +180,47 @@ open class LocalMediaRepository(
         sourceId: String,
         now: Long,
     ): LibraryDiagnosticSnapshot {
+        // R22-02: Fetch exclusions BEFORE opening the MediaStore cursor so a coroutine
+        // cancellation never leaks an open cursor. A missing or failing exclusion DAO
+        // fails closed (ERROR, includesHiddenRows=false) rather than exposing hidden tracks.
+        val visibilitySource = libraryVisibilitySource(root)
+        val exclusionDao = libraryExclusionDao ?: return LibraryDiagnosticSnapshot(
+            origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+            ownerLibraryId = ownerLibraryId,
+            sourceId = sourceId,
+            rootStamp = stamp,
+            isDefaultRoot = true,
+            coverage = DiagnosticCoverage.ERROR,
+            includesHiddenRows = false,
+            capturedAtMs = now,
+            rawRows = emptyList(),
+            visibleTrackCount = 0,
+            errorSimpleName = "ExclusionDaoUnavailable",
+            stagingVerifiable = false,
+            observedCursorRowCount = 0,
+        )
+        val excluded = try {
+            exclusionDao.forSource(visibilitySource).associateBy { it.trackId }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (err: Exception) {
+            return LibraryDiagnosticSnapshot(
+                origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+                ownerLibraryId = ownerLibraryId,
+                sourceId = sourceId,
+                rootStamp = stamp,
+                isDefaultRoot = true,
+                coverage = DiagnosticCoverage.ERROR,
+                includesHiddenRows = false,
+                capturedAtMs = now,
+                rawRows = emptyList(),
+                visibleTrackCount = 0,
+                errorSimpleName = err.javaClass.simpleName,
+                stagingVerifiable = false,
+                observedCursorRowCount = 0,
+            )
+        }
+
         val primaryAudio = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val baseColumns = arrayOf(
             MediaStore.Audio.Media._ID,
@@ -216,11 +261,14 @@ open class LocalMediaRepository(
                 sourceId = sourceId,
                 rootStamp = stamp,
                 isDefaultRoot = true,
-                coverage = DiagnosticCoverage.EMPTY,
-                includesHiddenRows = true,
+                coverage = DiagnosticCoverage.ERROR,
+                includesHiddenRows = false,
                 capturedAtMs = now,
                 rawRows = emptyList(),
                 visibleTrackCount = 0,
+                errorSimpleName = "NullCursor",
+                stagingVerifiable = false,
+                observedCursorRowCount = 0,
             )
             is MediaResult.PermissionDenied -> return LibraryDiagnosticSnapshot(
                 origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
@@ -229,34 +277,14 @@ open class LocalMediaRepository(
                 rootStamp = stamp,
                 isDefaultRoot = true,
                 coverage = DiagnosticCoverage.PERMISSION_DENIED,
-                includesHiddenRows = true,
+                includesHiddenRows = false,
                 capturedAtMs = now,
                 rawRows = emptyList(),
                 visibleTrackCount = 0,
+                stagingVerifiable = false,
+                observedCursorRowCount = 0,
             )
             is MediaResult.QueryFailed -> return LibraryDiagnosticSnapshot(
-                origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
-                ownerLibraryId = ownerLibraryId,
-                sourceId = sourceId,
-                rootStamp = stamp,
-                isDefaultRoot = true,
-                coverage = DiagnosticCoverage.ERROR,
-                includesHiddenRows = true,
-                capturedAtMs = now,
-                rawRows = emptyList(),
-                visibleTrackCount = 0,
-                errorSimpleName = queryResult.cause.javaClass.simpleName,
-            )
-        }
-
-        val visibilitySource = libraryVisibilitySource(root)
-        val excluded = try {
-            libraryExclusionDao?.forSource(visibilitySource)?.associateBy { it.trackId }.orEmpty()
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (err: Exception) {
-            cursor.close()
-            return LibraryDiagnosticSnapshot(
                 origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
                 ownerLibraryId = ownerLibraryId,
                 sourceId = sourceId,
@@ -267,7 +295,9 @@ open class LocalMediaRepository(
                 capturedAtMs = now,
                 rawRows = emptyList(),
                 visibleTrackCount = 0,
-                errorSimpleName = err.javaClass.simpleName,
+                errorSimpleName = queryResult.cause.javaClass.simpleName,
+                stagingVerifiable = false,
+                observedCursorRowCount = 0,
             )
         }
 
@@ -303,8 +333,9 @@ open class LocalMediaRepository(
                     kotlin.coroutines.coroutineContext.ensureActive()
                     val currentRowIndex = rowIndex++
                     val id = c.getString(idCol)
-                    val numericId = id?.toLongOrNull()
-                    if (id.isNullOrBlank() || numericId == null) {
+                    val isUnsignedNumericId = !id.isNullOrEmpty() && id.all { it in '0'..'9' }
+                    val numericId = if (isUnsignedNumericId) id?.toLongOrNull() else null
+                    if (numericId == null) {
                         partialDueToMissingId = true
                         continue
                     }
@@ -394,11 +425,13 @@ open class LocalMediaRepository(
                 rootStamp = stamp,
                 isDefaultRoot = true,
                 coverage = DiagnosticCoverage.ERROR,
-                includesHiddenRows = true,
+                includesHiddenRows = false,
                 capturedAtMs = now,
                 rawRows = emptyList(),
                 visibleTrackCount = 0,
                 errorSimpleName = err.javaClass.simpleName,
+                stagingVerifiable = false,
+                observedCursorRowCount = rowIndex,
             )
         }
 
@@ -408,7 +441,9 @@ open class LocalMediaRepository(
             rawRows.isEmpty() -> DiagnosticCoverage.EMPTY
             else -> DiagnosticCoverage.COMPLETE
         }
-        return LibraryDiagnosticSnapshot(
+        val hasPathEvidence = rawRows.isEmpty() ||
+            rawRows.all { it.relativePath != null || it.bucketDisplayName != null }
+        val snapshot = LibraryDiagnosticSnapshot(
             origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
             ownerLibraryId = ownerLibraryId,
             sourceId = sourceId,
@@ -417,10 +452,25 @@ open class LocalMediaRepository(
             coverage = coverage,
             includesHiddenRows = true,
             capturedAtMs = now,
-            rawRows = rawRows,
+            rawRows = java.util.Collections.unmodifiableList(rawRows.toList()),
             visibleTrackCount = visibleCount,
             reconciliationWarning = if (rootChanged) "La biblioteca cambió durante la lectura diagnóstica" else null,
+            stagingVerifiable = hasPathEvidence && !partialDueToMissingId && coverage in setOf(
+                DiagnosticCoverage.COMPLETE,
+                DiagnosticCoverage.PARTIAL,
+                DiagnosticCoverage.EMPTY,
+            ),
+            observedCursorRowCount = rowIndex,
         )
+        if (coverage == DiagnosticCoverage.COMPLETE && rawRows.isNotEmpty()) {
+            snapshot.attachLiveMediaStoreProvenance(
+                DiagnosticProvenanceProof(
+                    evidenceDigest = LibraryReferenceReconciler.computeSnapshotEvidenceDigest(snapshot),
+                    capturedAtMs = now,
+                ),
+            )
+        }
+        return snapshot
     }
 
     private suspend fun readDiagnosticSnapshotFromCustomRoot(
@@ -438,11 +488,13 @@ open class LocalMediaRepository(
                 rootStamp = stamp,
                 isDefaultRoot = false,
                 coverage = DiagnosticCoverage.ERROR,
-                includesHiddenRows = true,
+                includesHiddenRows = false,
                 capturedAtMs = now,
                 rawRows = emptyList(),
                 visibleTrackCount = 0,
                 errorSimpleName = "InvalidTreeUri",
+                stagingVerifiable = false,
+                observedCursorRowCount = 0,
             )
         val sourceId = root.sourceId ?: customRootSourceId(treeUri)
         val hasGrant = ctx.contentResolver.persistedUriPermissions.any {
@@ -456,10 +508,12 @@ open class LocalMediaRepository(
                 rootStamp = stamp,
                 isDefaultRoot = false,
                 coverage = DiagnosticCoverage.PERMISSION_DENIED,
-                includesHiddenRows = true,
+                includesHiddenRows = false,
                 capturedAtMs = now,
                 rawRows = emptyList(),
                 visibleTrackCount = 0,
+                stagingVerifiable = false,
+                observedCursorRowCount = 0,
             )
         }
         val dao = importedTrackDao ?: return LibraryDiagnosticSnapshot(
@@ -469,11 +523,53 @@ open class LocalMediaRepository(
             rootStamp = stamp,
             isDefaultRoot = false,
             coverage = DiagnosticCoverage.UNKNOWN,
-            includesHiddenRows = true,
+            includesHiddenRows = false,
             capturedAtMs = now,
             rawRows = emptyList(),
             visibleTrackCount = 0,
+            stagingVerifiable = false,
+            observedCursorRowCount = 0,
         )
+        // R22-02: Parity with MediaStore — missing or failing exclusion DAO fails closed
+        // (DiagnosticCoverage.ERROR, includesHiddenRows=false) so hidden songs are never
+        // counted as visible.
+        val visibilitySource = libraryVisibilitySource(root)
+        val exclusionDao = libraryExclusionDao ?: return LibraryDiagnosticSnapshot(
+            origin = DiagnosticOrigin.SAF_INDEX_CACHE,
+            ownerLibraryId = ownerLibraryId,
+            sourceId = sourceId,
+            rootStamp = stamp,
+            isDefaultRoot = false,
+            coverage = DiagnosticCoverage.ERROR,
+            includesHiddenRows = false,
+            capturedAtMs = now,
+            rawRows = emptyList(),
+            visibleTrackCount = 0,
+            errorSimpleName = "ExclusionDaoUnavailable",
+            stagingVerifiable = false,
+            observedCursorRowCount = 0,
+        )
+        val excluded = try {
+            exclusionDao.forSource(visibilitySource).associateBy { it.trackId }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (err: Exception) {
+            return LibraryDiagnosticSnapshot(
+                origin = DiagnosticOrigin.SAF_INDEX_CACHE,
+                ownerLibraryId = ownerLibraryId,
+                sourceId = sourceId,
+                rootStamp = stamp,
+                isDefaultRoot = false,
+                coverage = DiagnosticCoverage.ERROR,
+                includesHiddenRows = false,
+                capturedAtMs = now,
+                rawRows = emptyList(),
+                visibleTrackCount = 0,
+                errorSimpleName = err.javaClass.simpleName,
+                stagingVerifiable = false,
+                observedCursorRowCount = 0,
+            )
+        }
         val rows = try {
             dao.getTracksForSource(sourceId).first()
         } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -486,24 +582,20 @@ open class LocalMediaRepository(
                 rootStamp = stamp,
                 isDefaultRoot = false,
                 coverage = DiagnosticCoverage.ERROR,
-                includesHiddenRows = true,
+                includesHiddenRows = false,
                 capturedAtMs = now,
                 rawRows = emptyList(),
                 visibleTrackCount = 0,
                 errorSimpleName = err.javaClass.simpleName,
+                stagingVerifiable = false,
+                observedCursorRowCount = 0,
             )
-        }
-        val visibilitySource = libraryVisibilitySource(root)
-        val excluded = try {
-            libraryExclusionDao?.forSource(visibilitySource)?.associateBy { it.trackId }.orEmpty()
-        } catch (cancel: kotlinx.coroutines.CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            emptyMap()
         }
         val seenCanonicalAliases = HashSet<String>()
         var visibleCount = 0
-        val rawRows = rows.mapIndexed { idx, row ->
+        val rawRows = ArrayList<DiagnosticRawRow>(rows.size)
+        for ((idx, row) in rows.withIndex()) {
+            kotlin.coroutines.coroutineContext.ensureActive()
             val track = row.toTrack()
             val discardReason = when {
                 isLikelyNonMusicGenericAudio(track.title, track.artist, track.album, null, null, track.duration) ->
@@ -516,7 +608,7 @@ open class LocalMediaRepository(
             }
             val visible = discardReason == DiagnosticDiscardReason.NONE
             if (visible) visibleCount++
-            DiagnosticRawRow(
+            rawRows += DiagnosticRawRow(
                 rowIndex = idx,
                 origin = DiagnosticOrigin.SAF_INDEX_CACHE,
                 ownerLibraryId = ownerLibraryId,
@@ -536,7 +628,7 @@ open class LocalMediaRepository(
                 track = track,
             )
         }
-        // Index cache never proves complete live filesystem coverage.
+        // Index cache never proves complete live filesystem coverage or staging paths.
         val rootChanged = stamp != playbackRootStamp()
         val coverage = when {
             rootChanged -> DiagnosticCoverage.PARTIAL
@@ -552,11 +644,13 @@ open class LocalMediaRepository(
             coverage = coverage,
             includesHiddenRows = true,
             capturedAtMs = now,
-            rawRows = rawRows,
+            rawRows = java.util.Collections.unmodifiableList(rawRows.toList()),
             visibleTrackCount = visibleCount,
             reconciliationWarning = if (rootChanged) {
                 "La biblioteca cambió durante la lectura diagnóstica"
             } else null,
+            stagingVerifiable = false,
+            observedCursorRowCount = 0,
         )
     }
 
@@ -696,7 +790,7 @@ open class LocalMediaRepository(
                             _reconciliationWarning.value = null
                         }
                     }.onFailure { error ->
-                        if (isStillAuthorized()) {
+                        if (isStillAuthorized() && error !is ReconciliationAuthorizationRevokedException) {
                             pendingReconcileRetry = true
                             val reason = error.javaClass.simpleName
                             _reconciliationWarning.value = "Reconciliación local incompleta ($reason)"
@@ -705,6 +799,9 @@ open class LocalMediaRepository(
                     }
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
+                } catch (revoked: ReconciliationAuthorizationRevokedException) {
+                    // Authority changed before commit: abort cleanly without marking retry loop.
+                    android.util.Log.d("LocalMediaRepository", "Local reconciliation aborted: ${revoked.message}")
                 } catch (error: Exception) {
                     if (isStillAuthorized()) {
                         pendingReconcileRetry = true

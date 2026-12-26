@@ -75,6 +75,16 @@ data class DiagnosticRawRow(
 )
 
 /**
+ * Non-copyable opaque attestation minted exclusively by a live MediaStore read inside `:data`
+ * (R22-04). Kept outside `LibraryDiagnosticSnapshot`'s public constructor and `copy()` method
+ * so external callers cannot forge or transplant provenance onto a mutated snapshot.
+ */
+internal class DiagnosticProvenanceProof internal constructor(
+    val evidenceDigest: String,
+    val capturedAtMs: Long,
+)
+
+/**
  * Immutable, strictly read-only diagnostic snapshot captured separately from the
  * operational catalog cache (`cachedTracks`), reconciliation, ReplayGain, tag evidence,
  * and genre scan cursor.
@@ -92,7 +102,24 @@ data class LibraryDiagnosticSnapshot(
     val visibleTrackCount: Int,
     val errorSimpleName: String? = null,
     val reconciliationWarning: String? = null,
+    /** True ONLY when actual relativePath/bucketDisplayName evidence supports staging detection. */
+    val stagingVerifiable: Boolean = false,
+    /** Live cursor rows inspected before skipping blank/non-numeric IDs (MediaStore only). */
+    val observedCursorRowCount: Int = rawRows.count { it.accessState == DiagnosticAccessState.OBSERVED },
 ) {
+    /**
+     * Private backing field outside the data-class primary constructor, so `copy()` NEVER
+     * preserves provenance when any snapshot field or `rawRows` list is altered (R22-04).
+     */
+    internal var provenanceProof: DiagnosticProvenanceProof? = null
+        private set
+
+    internal fun attachLiveMediaStoreProvenance(proof: DiagnosticProvenanceProof): LibraryDiagnosticSnapshot {
+        check(this.provenanceProof == null) { "Provenance proof is write-once" }
+        this.provenanceProof = proof
+        return this
+    }
+
     val stagingArtifactCount: Int
         get() = rawRows.count { it.discardReason == DiagnosticDiscardReason.TEST_STAGING_PATH }
 
@@ -106,6 +133,12 @@ data class LibraryDiagnosticSnapshot(
                 it.discardReason == DiagnosticDiscardReason.NON_MUSIC_AUDIO ||
                 it.discardReason == DiagnosticDiscardReason.LIKELY_NON_MUSIC_GENERIC
         }
+
+    val observedLiveRowCount: Int
+        get() = rawRows.count { it.accessState == DiagnosticAccessState.OBSERVED }
+
+    val indexOnlyUnverifiedRowCount: Int
+        get() = rawRows.count { it.accessState == DiagnosticAccessState.INDEX_ONLY_UNVERIFIED }
 
     val unverifiedAccessCount: Int
         get() = rawRows.count {

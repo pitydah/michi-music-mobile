@@ -106,12 +106,10 @@ fun AlbumDetailScreen(
     MediaPermissionWatcher(mediaState) { viewModel.loadMedia(forceRefresh = true) }
     val scopeStore: LibraryScopeStore = koinInject()
     val libraryRepository: MusicLibraryRepository = koinInject()
-    val activeScope by scopeStore.activeScope.collectAsStateWithLifecycle()
-    // K48-R12-02: this page is entirely scope-dependent. Building it from the
-    // provisional placeholder would show another owner's album/artist data, so it
-    // waits for a verified selection and shows the restore notice meanwhile.
-    val scopeResolution by scopeStore.resolution.collectAsStateWithLifecycle()
-    val authorizedScope = scopeResolution.authority().authorizedScope()
+    val scopeSnapshot by scopeStore.snapshot.collectAsStateWithLifecycle()
+    val scopeResolution = scopeSnapshot.resolution
+    val authorizedScope = scopeSnapshot.authorizedScope()
+    val activeScope = authorizedScope ?: org.michimusic.core.models.LibraryScope.All
     val libraries by libraryRepository.observeLibraries().collectAsStateWithLifecycle(initialValue = emptyList())
     var scopeRetry by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val scoped = if (authorizedScope != null) {

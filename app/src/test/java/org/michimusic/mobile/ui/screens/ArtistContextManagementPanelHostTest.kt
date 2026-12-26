@@ -123,9 +123,13 @@ class ArtistContextManagementPanelHostTest {
         every { rootAuthority.currentReviewStamp() } returns root
         every { rootAuthority.revision } returns MutableStateFlow(0L)
         scopeStore = mockk(relaxed = true)
-        every { scopeStore.resolution } returns MutableStateFlow(
+        val scopeSnap = org.michimusic.mobile.library.LibraryScopeSnapshot(
             LibraryScopeResolution.Ready(LibraryScope.One(libraryId), persisted = true),
+            0L,
         )
+        every { scopeStore.resolution } returns MutableStateFlow(scopeSnap.resolution)
+        every { scopeStore.snapshot } returns MutableStateFlow(scopeSnap)
+        every { scopeStore.currentSnapshot() } returns scopeSnap
         every { scopeStore.currentSelectionEpoch() } returns 0L
         repository = FakeRepository(
             libraries = listOf(library),

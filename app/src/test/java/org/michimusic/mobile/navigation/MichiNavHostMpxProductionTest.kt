@@ -223,11 +223,15 @@ class MichiNavHostMpxProductionTest {
         every { albumsViewModel.createPlaylistError } returns MutableStateFlow(null)
         val appDao = mockk<org.michimusic.data.cache.AppDao>(relaxed = true)
         val scopeStore = mockk<LibraryScopeStore>(relaxed = true)
+        val scopeSnap = org.michimusic.mobile.library.LibraryScopeSnapshot(
+            LibraryScopeResolution.Ready(LibraryScope.All, persisted = true),
+            0L,
+        )
         every { scopeStore.activeScope } returns MutableStateFlow<LibraryScope>(LibraryScope.All)
         every { scopeStore.hydrated } returns MutableStateFlow(true)
-        every { scopeStore.resolution } returns MutableStateFlow<LibraryScopeResolution>(
-            LibraryScopeResolution.Ready(LibraryScope.All, persisted = true),
-        )
+        every { scopeStore.resolution } returns MutableStateFlow<LibraryScopeResolution>(scopeSnap.resolution)
+        every { scopeStore.snapshot } returns MutableStateFlow(scopeSnap)
+        every { scopeStore.currentSnapshot() } returns scopeSnap
         every { scopeStore.currentSelectionEpoch() } returns 0L
         val genreViewModel = mockk<GenreLibraryViewModel>(relaxed = true)
         val libraryRepository = mockk<org.michimusic.data.repository.MusicLibraryRepository>(relaxed = true)

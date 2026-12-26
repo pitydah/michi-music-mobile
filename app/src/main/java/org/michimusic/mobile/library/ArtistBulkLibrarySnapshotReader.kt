@@ -24,8 +24,9 @@ class ArtistBulkLibrarySnapshotReader(
     override suspend fun current(): ArtistBulkReadSnapshot {
         require(libraryId.isNotBlank() && libraryId != "SCOPE_ALL")
         val expectedScope = LibraryScope.One(libraryId)
-        val scopeEpoch = scopeStore.currentSelectionEpoch()
-        check(scopeStore.resolution.value.authority().authorizedScope() == expectedScope) {
+        val beforeSnap = scopeStore.currentSnapshot()
+        val scopeEpoch = beforeSnap.selectionEpoch
+        check(beforeSnap.authorizedScope() == expectedScope) {
             "The active library scope is not authoritative for this preview"
         }
         val beforeRoot = rootAuthority.currentReviewStamp()
@@ -37,8 +38,7 @@ class ArtistBulkLibrarySnapshotReader(
         } catch (cancelled: CancellationException) {
             throw cancelled
         }
-        check(scopeStore.currentSelectionEpoch() == scopeEpoch &&
-            scopeStore.resolution.value.authority().authorizedScope() == expectedScope &&
+        check(scopeStore.currentSnapshot() == beforeSnap &&
             rootAuthority.currentReviewStamp() == beforeRoot &&
             rootAuthority.revision.value == beforeCatalog
         ) { "Library, root or catalog changed while reading the preview" }

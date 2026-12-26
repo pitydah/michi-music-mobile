@@ -147,12 +147,10 @@ fun ArtistDetailScreen(
     val scopeStore: LibraryScopeStore = koinInject()
     val rootAuthority: org.michimusic.mobile.library.MusicRootAuthority = koinInject()
     val libraryRepo: MusicLibraryRepository = koinInject()
-    val activeScope by scopeStore.activeScope.collectAsStateWithLifecycle()
-    // K48-R12-02: this page is entirely scope-dependent. Building it from the
-    // provisional placeholder would show another owner's album/artist data, so it
-    // waits for a verified selection and shows the restore notice meanwhile.
-    val scopeResolution by scopeStore.resolution.collectAsStateWithLifecycle()
-    val authorizedScope = scopeResolution.authority().authorizedScope()
+    val scopeSnapshot by scopeStore.snapshot.collectAsStateWithLifecycle()
+    val scopeResolution = scopeSnapshot.resolution
+    val authorizedScope = scopeSnapshot.authorizedScope()
+    val activeScope = authorizedScope ?: org.michimusic.core.models.LibraryScope.All
     val availableLibraries by libraryRepo.observeLibraries().collectAsStateWithLifecycle(initialValue = emptyList())
 
     LaunchedEffect(viewModel) { viewModel.loadMedia() }
@@ -162,7 +160,7 @@ fun ArtistDetailScreen(
     var scopeRetry by remember { mutableIntStateOf(0) }
     val detailProjectionRoot by rootAuthority.reviewStamp.collectAsStateWithLifecycle()
     val detailProjectionRevision by rootAuthority.revision.collectAsStateWithLifecycle()
-    val detailProjectionEpoch = scopeStore.currentSelectionEpoch()
+    val detailProjectionEpoch = scopeSnapshot.selectionEpoch
     val scoped = if (authorizedScope != null) {
         androidx.compose.runtime.key(authorizedScope, detailProjectionRoot, detailProjectionRevision,
             detailProjectionEpoch, scopeRetry) {
@@ -365,15 +363,17 @@ fun ArtistDetailScreen(
     var artistHideRunning by remember(artistCredit, activeScope) { mutableStateOf(false) }
 
     fun playEligible(selection: org.michimusic.mobile.library.ArtistQueueSelection?) {
+        val liveSnap = scopeStore.currentSnapshot()
+        val liveRootGuard = ArtistReviewRootGuard(rootAuthority.currentReviewStamp(), rootAuthority.revision.value)
         if (exactMembershipTicketId != null &&
             (exactRouteBlocked || exactRouteLoading || ArtistExactMembershipTickets.preview(
                 exactMembershipTicketId,
-                ArtistReviewRootGuard(rootAuthority.currentReviewStamp(), rootAuthority.revision.value),
-            ) == null || scopeStore.resolution.value.authority().authorizedScope() != authorizedScope ||
-                scopeStore.currentSelectionEpoch() != detailProjectionEpoch ||
+                liveRootGuard,
+            ) == null || liveSnap.authorizedScope() != authorizedScope ||
+                liveSnap.selectionEpoch != detailProjectionEpoch ||
                 (aggregateTicket && !ArtistExactMembershipTickets.aggregateContextCurrent(exactMembershipTicketId,
-                    ArtistReviewRootGuard(rootAuthority.currentReviewStamp(), rootAuthority.revision.value),
-                    scopeStore.currentSelectionEpoch())))) {
+                    liveRootGuard,
+                    liveSnap.selectionEpoch)))) {
             playbackNotice = "La biblioteca cambió; vuelve a abrir la ficha desde Artistas."
             return
         }
@@ -456,8 +456,9 @@ fun ArtistDetailScreen(
         detailProjectionRoot.epoch, detailProjectionRevision, detailProjectionEpoch)
     fun liveManagementStamp(): org.michimusic.mobile.artist.ArtistManagementRouteStamp {
         val root = rootAuthority.currentReviewStamp()
+        val liveSnap = scopeStore.currentSnapshot()
         return org.michimusic.mobile.artist.ArtistManagementRouteStamp(root.sourceId, root.epoch,
-            rootAuthority.revision.value, scopeStore.currentSelectionEpoch())
+            rootAuthority.revision.value, liveSnap.selectionEpoch)
     }
     val capturedManagementStamp = org.michimusic.mobile.artist.ArtistManagementRouteStamp(managementRootSource,
         managementRootEpoch, managementRevision, managementEpoch)
@@ -698,10 +699,11 @@ fun ArtistDetailScreen(
                         epoch = org.michimusic.mobile.library.ArtistContextEpoch(detailProjectionRoot.sourceId,
                             detailProjectionRoot.epoch, detailProjectionRevision, detailProjectionEpoch),
                         readContextCurrent = {
+                            val liveSnap = scopeStore.currentSnapshot()
                             exactMembershipTicketId == null || ArtistExactMembershipTickets.aggregateContextCurrent(
                                 exactMembershipTicketId,
                                 ArtistReviewRootGuard(rootAuthority.currentReviewStamp(), rootAuthority.revision.value),
-                                scopeStore.currentSelectionEpoch(),
+                                liveSnap.selectionEpoch,
                             )
                         },
                         onRetry = { membershipRetry++ },
