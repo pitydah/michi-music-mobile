@@ -4,11 +4,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.michimusic.core.models.Playlist
 import org.michimusic.core.models.Track
 import org.michimusic.core.models.TrackSource
+import org.michimusic.data.repository.LibraryReferenceReconciler.ReferenceAuditAuthority
+import org.michimusic.data.repository.LibraryReferenceReconciler.ReferenceAuditStatus
 
 class LibraryReferenceReconcilerTest {
 
@@ -25,8 +28,45 @@ class LibraryReferenceReconcilerTest {
         override suspend fun removeFavorite(trackId: String) { flow.value = flow.value - trackId }
     }
 
+    private fun completeSnapshot(
+        tracks: List<Track>,
+        nowMs: Long = 10_000L,
+        hiddenIds: Set<String> = emptySet(),
+    ): LibraryDiagnosticSnapshot = LibraryDiagnosticSnapshot(
+        origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+        ownerLibraryId = "lib_device_local",
+        sourceId = DEFAULT_LOCAL_CATALOG_SOURCE,
+        rootStamp = MusicRootStamp("device_music_root", 1L),
+        isDefaultRoot = true,
+        coverage = DiagnosticCoverage.COMPLETE,
+        includesHiddenRows = true,
+        capturedAtMs = nowMs,
+        rawRows = tracks.mapIndexed { idx, track ->
+            val hidden = track.id in hiddenIds
+            DiagnosticRawRow(
+                rowIndex = idx,
+                origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+                ownerLibraryId = "lib_device_local",
+                sourceId = DEFAULT_LOCAL_CATALOG_SOURCE,
+                trackId = track.id,
+                uri = track.filepath,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                durationMs = track.duration,
+                relativePath = "Music/",
+                bucketDisplayName = "Music",
+                discardReason = if (hidden) DiagnosticDiscardReason.USER_EXCLUDED else DiagnosticDiscardReason.NONE,
+                visibleInCatalog = !hidden,
+                accessState = DiagnosticAccessState.OBSERVED,
+                track = track,
+            )
+        },
+        visibleTrackCount = tracks.count { it.id !in hiddenIds },
+    )
+
     @Test
-    fun `reconcileStaleFavorites refuses partial and empty catalogs`() = runBlocking {
+    fun `legacy boolean reconcileStaleFavorites denies deletion even when isFullCatalog is true`() = runBlocking {
         val favs = FakeFavoritesRepository(setOf("t1", "gone"))
         val partial = LibraryReferenceReconciler.reconcileStaleFavorites(
             favoritesRepository = favs,
@@ -36,62 +76,121 @@ class LibraryReferenceReconcilerTest {
         assertEquals(0, partial.staleRemovedCount)
         assertTrue(favs.isFavorite("gone"))
 
-        val empty = LibraryReferenceReconciler.reconcileStaleFavorites(
+        val legacyTrue = LibraryReferenceReconciler.reconcileStaleFavorites(
             favoritesRepository = favs,
-            liveCatalogTracks = emptyList(),
+            liveCatalogTracks = listOf(Track(id = "t1", title = "A", artist = "X", source = TrackSource.LOCAL, filepath = "content://media/1")),
             isFullCatalog = true,
         )
-        assertEquals(0, empty.staleRemovedCount)
+        assertEquals(0, legacyTrue.staleRemovedCount)
+        assertEquals(2, legacyTrue.keptCount)
         assertTrue(favs.isFavorite("gone"))
     }
 
     @Test
-    fun `reconcileStaleFavorites removes only ids absent from full catalog and audits playlists`() = runBlocking {
-        val favs = FakeFavoritesRepository(setOf("t1", "gone"))
-        val live = listOf(Track(id = "t1", title = "A", artist = "X", source = TrackSource.LOCAL, filepath = "content://media/1"))
+    fun `reconcileStaleFavoritesWithAuthority removes only verified absent favorites and guards staleness`() = runBlocking {
+        val favs = FakeFavoritesRepository(setOf("local_1", "local_hidden", "saf_9", "local_gone"))
+        val snap = completeSnapshot(
+            tracks = listOf(
+                Track(id = "local_1", title = "A", artist = "X", source = TrackSource.LOCAL, filepath = "content://media/1"),
+                Track(id = "local_hidden", title = "H", artist = "X", source = TrackSource.LOCAL, filepath = "content://media/2"),
+            ),
+            nowMs = 10_000L,
+            hiddenIds = setOf("local_hidden"),
+        )
+        val partialAuthority = ReferenceAuditAuthority(
+            ownerLibraryId = snap.ownerLibraryId,
+            sourceId = snap.sourceId,
+            origin = snap.origin,
+            rootStamp = snap.rootStamp,
+            coverage = snap.coverage,
+            includesHiddenRows = true,
+            coversAllFavoriteSources = false,
+            capturedAtMs = 10_000L,
+        )
+        assertEquals(
+            0,
+            LibraryReferenceReconciler.reconcileStaleFavoritesWithAuthority(
+                favs, snap, partialAuthority, nowMs = 11_000L, stillCurrent = { true },
+            ).staleRemovedCount,
+        )
+        assertTrue(favs.isFavorite("local_gone"))
 
-        val outcome = LibraryReferenceReconciler.reconcileStaleFavorites(favs, live, isFullCatalog = true)
-        assertEquals(1, outcome.keptCount)
+        val expired = partialAuthority.copy(coversAllFavoriteSources = true)
+        assertEquals(
+            0,
+            LibraryReferenceReconciler.reconcileStaleFavoritesWithAuthority(
+                favs, snap, expired, nowMs = 99_999L, stillCurrent = { true },
+            ).staleRemovedCount,
+        )
+        assertTrue(favs.isFavorite("local_gone"))
+
+        val valid = partialAuthority.copy(coversAllFavoriteSources = true)
+        val outcome = LibraryReferenceReconciler.reconcileStaleFavoritesWithAuthority(
+            favs, snap, valid, nowMs = 11_000L, stillCurrent = { true },
+        )
         assertEquals(1, outcome.staleRemovedCount)
-        assertTrue(favs.isFavorite("t1"))
-        assertTrue(!favs.isFavorite("gone"))
-
-        val stalePlaylists = LibraryReferenceReconciler.auditStalePlaylistReferences(
-            playlists = listOf(Playlist(id = "p1", name = "Mix", trackIds = listOf("t1", "missing-1", "missing-1", "t1"))),
-            liveTrackIds = setOf("t1"),
-        )
-        assertEquals(1, stalePlaylists.size)
-        assertEquals(listOf("missing-1"), stalePlaylists[0].staleTrackIds)
-        assertEquals(2, stalePlaylists[0].staleOccurrenceCount)
+        assertEquals(3, outcome.keptCount)
+        assertTrue(favs.isFavorite("local_1"))
+        assertTrue(favs.isFavorite("local_hidden"))
+        assertTrue(favs.isFavorite("saf_9"))
+        assertFalse(favs.isFavorite("local_gone"))
     }
 
     @Test
-    fun `reconcileStaleFavorites protects favorites when catalog only contains blank ids`() = runBlocking {
-        val favs = FakeFavoritesRepository(setOf("t1", "t2"))
-        val outcome = LibraryReferenceReconciler.reconcileStaleFavorites(
+    fun `auditSnapshot classifies all reference certainty states and preserves ABA playlist occurrences`() = runBlocking {
+        val t1 = Track(id = "local_1", title = "A", artist = "X", source = TrackSource.LOCAL, filepath = "content://media/1")
+        val tHidden = Track(id = "local_h", title = "H", artist = "X", source = TrackSource.LOCAL, filepath = "content://media/2")
+        val snap = completeSnapshot(listOf(t1, tHidden), hiddenIds = setOf("local_h"))
+        val favs = FakeFavoritesRepository(setOf("local_1", "local_h", "saf_foreign", "local_gone", "   "))
+        val playlists = object : PlaylistRepository(
+            playlistDao = null,
+            trackDao = io.mockk.mockk(relaxed = true),
+            localMediaRepository = io.mockk.mockk(relaxed = true),
+        ) {
+            override suspend fun getAllPlaylists(): List<Playlist> = listOf(
+                Playlist(id = "p1", name = "Mix", trackIds = listOf("local_1", "local_gone", "local_1", "local_gone")),
+            )
+        }
+        val report = LibraryReferenceReconciler.auditSnapshot(
+            snapshot = snap,
             favoritesRepository = favs,
-            liveCatalogTracks = listOf(Track(id = "   ", title = "Bad", artist = "X", source = TrackSource.LOCAL)),
-            isFullCatalog = true,
+            playlistRepository = playlists,
+            coversAllFavoriteSources = false,
         )
-        assertEquals(0, outcome.staleRemovedCount)
-        assertEquals(2, outcome.keptCount)
-        assertTrue(favs.isFavorite("t1") && favs.isFavorite("t2"))
+        val byId = report.favoriteStatuses.associateBy { it.trackId }
+        assertEquals(ReferenceAuditStatus.PRESENTE, byId["local_1"]?.status)
+        assertEquals(ReferenceAuditStatus.OCULTA_EXCLUIDA_USUARIO, byId["local_h"]?.status)
+        assertEquals(ReferenceAuditStatus.FUERA_DEL_ALCANCE, byId["saf_foreign"]?.status)
+        assertEquals(ReferenceAuditStatus.NO_VERIFICABLE_AMBIGUA, byId["local_gone"]?.status)
+        assertEquals(ReferenceAuditStatus.NO_VERIFICABLE_AMBIGUA, byId["   "]?.status)
+        assertEquals(0, report.verifiedAbsentFavoriteCount)
+
+        val pl = report.stalePlaylists.single()
+        assertEquals(4, pl.totalReferences)
+        assertEquals(2, pl.distinctReferenceCount)
+        assertEquals(2, pl.presentOccurrenceCount)
+        assertEquals(2, pl.unverifiableOccurrenceCount)
     }
 
     @Test
-    fun `audit combines ghost diagnostics and produces redacted summary`() = runBlocking {
+    fun `legacy list audit treats missing ids as unverifiable and redacts sensitive warning strings`() = runBlocking {
         val t = Track(id = "t1", title = "Song", artist = "Art", source = TrackSource.LOCAL, filepath = "content://media/1")
         val report = LibraryReferenceReconciler.audit(
             tracks = listOf(t, t.copy()),
             favoritesRepository = FakeFavoritesRepository(setOf("t1", "stale-1")),
-            reconciliationWarning = "Reconciliación local incompleta\n(IllegalStateException)",
+            reconciliationWarning = "Fallo en /storage/emulated/0/Music/secret.mp3 content://media/1 Bearer tok123\n(IllegalStateException)",
         )
         assertEquals(2, report.totalTracks)
         assertEquals(1, report.exactDuplicateCount)
-        assertEquals(listOf("stale-1"), report.staleFavoriteIds)
+        assertEquals(0, report.verifiedAbsentFavoriteCount)
+        assertEquals(1, report.unverifiableFavoriteCount)
         val summary = LibraryReferenceReconciler.formatRedactedSummary(report)
         assertTrue(summary.contains("exact_duplicates=1"))
-        assertTrue(summary.contains("stale_favorites=1"))
-        assertTrue(summary.contains("reconciliation_warning=Reconciliación local incompleta (IllegalStateException)"))
+        assertTrue(summary.contains("favorites_unverifiable=1"))
+        assertFalse(summary.contains("/storage/"))
+        assertFalse(summary.contains("secret.mp3"))
+        assertFalse(summary.contains("content://"))
+        assertFalse(summary.contains("tok123"))
+        assertTrue(summary.contains("reconciliation_warning=[redacted-warning]"))
     }
 }

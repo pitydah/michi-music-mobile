@@ -34,7 +34,7 @@ import org.michimusic.mobile.artist.ArtistExternalMbidReceipt
 import org.michimusic.mobile.artist.ArtistIdentityEvidenceLevel
 import org.michimusic.mobile.artist.ArtistIdentityMergeCoordinator
 import org.michimusic.mobile.artist.ArtistIdentityProjectionMap
-import org.michimusic.mobile.artist.ArtistManualSlotSnapshot
+import org.michimusic.mobile.artist.ArtistManualSlotsJournalV2
 import org.michimusic.mobile.artist.ArtistMergeCommitResult
 import org.michimusic.mobile.artist.ArtistMergeCreditInput
 import org.michimusic.mobile.artist.ArtistUndoResult
@@ -170,7 +170,10 @@ class OmegaR2CrossDomainIntegrationTest {
         val applied = coordinator.commitMerge(preview, catalogueEpoch = 2L) as ArtistMergeCommitResult.Applied
         val journal = artistDb.artistIdentityDao().getJournalEntry(applied.journalId)!!
         assertEquals("APPLIED", journal.status)
-        assertTrue(json.decodeFromString<List<ArtistManualSlotSnapshot>>(journal.affectedManualSlotsJson).isEmpty())
+        val envelope = json.decodeFromString<ArtistManualSlotsJournalV2>(journal.affectedManualSlotsJson)
+        assertEquals(2, envelope.schemaVersion)
+        assertTrue(envelope.auditedWithEnrichmentStore)
+        assertTrue(envelope.slots.isEmpty())
 
         val projection = ArtistIdentityProjectionMap.from(
             artistDb.artistIdentityDao().getGroups(MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID),
@@ -223,9 +226,12 @@ class OmegaR2CrossDomainIntegrationTest {
         val preview = coordinator.buildPreview(libId, "a-ha", listOf(ArtistMergeCreditInput("a-ha", 1), ArtistMergeCreditInput("A-ha", 1)), catalogueEpoch = 4L)!!
         val applied = coordinator.commitMerge(preview, 4L) as ArtistMergeCommitResult.Applied
         val journal = artistDb.artistIdentityDao().getJournalEntry(applied.journalId)!!
-        val slots = json.decodeFromString<List<ArtistManualSlotSnapshot>>(journal.affectedManualSlotsJson)
-        assertEquals(1, slots.size)
-        assertTrue(slots[0].manuallyChosen)
+        val envelope = json.decodeFromString<ArtistManualSlotsJournalV2>(journal.affectedManualSlotsJson)
+        assertEquals(2, envelope.schemaVersion)
+        assertTrue(envelope.auditedWithEnrichmentStore)
+        assertEquals(1, envelope.slots.size)
+        assertTrue(envelope.slots[0].manuallyChosen)
+        assertTrue(envelope.slots[0].selectionPresent)
 
         assertTrue(coordinator.undoMerge(applied.journalId) is ArtistUndoResult.Undone)
         assertEquals(listOf("q1"), queue.map { it.id })
@@ -290,7 +296,8 @@ class OmegaR2CrossDomainIntegrationTest {
         favRepo.addFavorite("l2")
         val report = LibraryReferenceReconciler.audit(listOf(a, a.copy()), favoritesRepository = favRepo)
         assertEquals(1, report.exactDuplicateCount)
-        assertEquals(listOf("l2"), report.staleFavoriteIds)
+        assertEquals(0, report.verifiedAbsentFavoriteCount)
+        assertEquals(1, report.unverifiableFavoriteCount)
         val diag = GhostTrackProvenanceDiagnostics.diagnose(listOf(a, a.copy()))
         assertEquals(1, diag.exactDuplicateCount)
     }

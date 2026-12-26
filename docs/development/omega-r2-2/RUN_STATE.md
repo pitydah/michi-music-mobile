@@ -1,0 +1,29 @@
+# OMEGA R2.2 — Durable Run State (`docs/development/omega-r2-2/`)
+
+- **Contract:** `MICHI_MOBILE_OMEGA_R2_2_CORRECTIVE_MASTER_ANTIGRAVITY.md` (Rev. R2.2.1, 2026-12-25)
+- **Branch:** `master` (MODO BÚNKER ABSOLUTO — cero ramas nuevas, worktrees, PRs, tags, force-push o releases)
+- **Base SHA:** `e735edbad2edd9cfa3f0b803d992206dd02aa648` (OMEGA R2.1, CI `51874010151` 9/9 `success`)
+- **Final SHA:** `PENDING_COMMIT`
+- **CI Status:** `CI_PENDING` (pre-push — verify exact final SHA on GitHub Actions after push without creating a commit loop)
+- **Scope (7/7 CLOSED):** `LIB-01`, `LIB-02`, `LIB-03`, `LIB-04`, `ART-01`, `ART-02`, `QA-01`
+- **Room v20 schema (`data/schemas/.../20.json`):** `0 lines diff` (verified via `git diff e735edbad2edd9cfa3f0b803d992206dd02aa648 -- data/schemas`)
+- **Mega Wave 13 pending items:** `FROZEN` (`scripts/verify_mega_wave_integration.py` **12/12 R8 PASS**)
+- **JVM Gate (fresh XML counts, `task-4548`):** `15,114` tests (`15,088` passed, `0` failures, `0` errors, `26` skipped — +51 tests vs R2.1, 0 new skips)
+- **Lint (`lintNormalDebug`):** `0` errors (`155` Warning, `38` Information)
+- **API 31 Emulator (`SciR3Api31`, `animator_duration_scale=1.0`):** `10/10` PASS (`0` failures, `0` errors, `0` skipped) across `DiagnosticsLibraryIntegrityUiTest` (1/1), `SignalTruthR26VisualMatrixTest`, `AeroWavyMotionInstrumentedTest`, and `MiniPlayerHostNowPlayingIntegrationTest` (9/9)
+- **Static & Security Gates:** `buildSrc` 11/11, `check_settings_architecture.py` PASS, `verify_mega_wave_integration.py` PASS, `tools/atlas` 25/25 OK, `actionlint` OK, `gitleaks` 0 leaks on 30 changed/added files (804.46 KB), `git diff --check` OK
+- **Independent Audits (all 0 CRITICAL; all HIGH & actionable MEDIUM remediated):**
+  - `deepseek-delegate` (`deepseek/deepseek-flash`, auditor readonly ONLY): F0 `20261226-000344-060e11` (`$0.039217`) + F5 `20261226-001910-c45ff2` (`$0.059271`)
+  - `security-reviewer` (`d2677bad-9e8f-40d3-98b6-4879bae08f72`)
+  - `kotlin-reviewer` (`9be429e3-e52f-4e11-8e1c-472cad329482`)
+- **Separated Honest Verdicts:**
+  - `OMEGA_R2_2_SOFTWARE_GO=PENDING_CI_9_OF_9`
+  - `AOR_PHYSICAL_GO=BLOCKED_HARDWARE`
+  - `MPX_PHYSICAL_GO=PENDING_PHYSICAL_RETEST`
+  - `GHOST_PHONE_DIAG_GO=BLOCKED_HARDWARE`
+  - `ST_VISUAL_GO=VISUAL_REVIEW_PENDING`
+  - `ARTFIX3_R4_LIVE_GO=BLOCKED_EXTERNAL`
+  - `ATLAS_R4_EDITORIAL_GO=BLOCKED_AUTHORITY`
+  - `QA06_POLICY_GO=BLOCKED_AUTHORITY`
+  - `MEGA_WAVE_13=FROZEN`
+  - `RELEASE_GO=NO_GO`

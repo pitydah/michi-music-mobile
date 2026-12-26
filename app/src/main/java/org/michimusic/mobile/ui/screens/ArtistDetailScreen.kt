@@ -1,5 +1,7 @@
 package org.michimusic.mobile.ui.screens
 
+import kotlinx.coroutines.flow.flatMapLatest
+
 import org.michimusic.mobile.ui.components.UI9AnchoredLazyColumn
 import org.michimusic.mobile.ui.components.rememberUI9ScrollMemory
 import org.michimusic.mobile.ui.components.ui9AlbumScrollKeys
@@ -124,6 +126,7 @@ import org.michimusic.mobile.ui.theme.TextSecondary
  * tracks that belong to the visible local credit. Enrichment is opt-in and cannot change
  * playback metadata or silently associate homonymous performers.
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @Composable
 fun ArtistDetailScreen(
     artistCredit: String,
@@ -279,21 +282,45 @@ fun ArtistDetailScreen(
             org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(unifiedContext).artistIdentityDao()
         }.getOrNull()
     }
-    val taggedUnifiedProjection by remember(unifiedIdentityDao, unifiedOwnerLib) {
+    val taggedUnifiedProjection by remember(unifiedIdentityDao, unifiedOwnerLib, detailProjectionRoot, detailProjectionEpoch, detailProjectionRevision) {
         if (unifiedIdentityDao != null && unifiedOwnerLib != null) {
             kotlinx.coroutines.flow.combine(
                 unifiedIdentityDao.observeGroups(unifiedOwnerLib),
                 unifiedIdentityDao.observeAliases(unifiedOwnerLib),
-            ) { groups, aliases ->
-                unifiedOwnerLib to org.michimusic.mobile.artist.ArtistIdentityProjectionMap.from(groups, aliases)
-            }
+            ) { _, _ -> Unit }
+                .flatMapLatest {
+                    kotlinx.coroutines.flow.flow<Pair<Triple<String, org.michimusic.data.repository.MusicRootStamp, Pair<Long, Long>>, org.michimusic.mobile.artist.ArtistIdentityProjectionMap>?> {
+                        val (groups, aliases) = try {
+                            unifiedIdentityDao.getGroupsAndAliasesSnapshot(unifiedOwnerLib)
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {
+                            throw cancel
+                        } catch (_: Exception) {
+                            emit(null)
+                            return@flow
+                        }
+                        emit(
+                            Triple(
+                                unifiedOwnerLib,
+                                detailProjectionRoot,
+                                detailProjectionEpoch to detailProjectionRevision,
+                            ) to org.michimusic.mobile.artist.ArtistIdentityProjectionMap.from(
+                                groups = groups,
+                                aliases = aliases,
+                                ownerLibraryId = unifiedOwnerLib,
+                                scopeEpoch = detailProjectionEpoch,
+                                projectionRevision = detailProjectionRevision,
+                            ),
+                        )
+                    }
+                }
         } else {
-            kotlinx.coroutines.flow.flowOf(null)
+            kotlinx.coroutines.flow.flowOf<Pair<Triple<String, org.michimusic.data.repository.MusicRootStamp, Pair<Long, Long>>, org.michimusic.mobile.artist.ArtistIdentityProjectionMap>?>(null)
         }
     }.collectAsStateWithLifecycle(initialValue = null)
-    val unifiedDetail = remember(artistCredit, unifiedOwnerLib, taggedUnifiedProjection) {
+    val unifiedDetail = remember(artistCredit, unifiedOwnerLib, detailProjectionRoot, detailProjectionEpoch, detailProjectionRevision, taggedUnifiedProjection) {
         val current = taggedUnifiedProjection
-        if (unifiedOwnerLib == null || current == null || current.first != unifiedOwnerLib) null
+        val expectedTag = unifiedOwnerLib?.let { Triple(it, detailProjectionRoot, detailProjectionEpoch to detailProjectionRevision) }
+        if (expectedTag == null || current == null || current.first != expectedTag) null
         else org.michimusic.mobile.artist.resolveUnifiedArtistDetailProjection(
             artistCredit = artistCredit,
             projection = current.second,
@@ -1036,7 +1063,7 @@ fun ArtistDetailScreen(
                 isCurrentOwner = { artistHideRequest === request },
                 running = { artistHideRunning },
                 onRunningChanged = { artistHideRunning = it },
-                hide = { rootAuthority.hideLocalSelection(request.selection, request.source) },
+                hide = { rootAuthority.hideLocalSelection(request.selection, request.source, request.revision) },
                 onDismiss = { if (artistHideRequest === request) artistHideRequest = null },
                 onSuccess = {
                     if (artistHideRequest === request) {

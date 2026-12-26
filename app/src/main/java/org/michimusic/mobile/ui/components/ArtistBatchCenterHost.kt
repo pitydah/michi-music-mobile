@@ -1506,8 +1506,15 @@ internal fun ArtistBatchCenterHost(
                                                             identityCoordinator.undoMerge(activeJournal.journalId)
                                                         }
                                                         identityUndoNotice = when (undoResult) {
-                                                            is org.michimusic.mobile.artist.ArtistUndoResult.Undone ->
-                                                                "Unificación deshecha (${undoResult.restoredCredits} créditos restaurados)."
+                                                            is org.michimusic.mobile.artist.ArtistUndoResult.Undone -> buildString {
+                                                                append("Unificación deshecha (${undoResult.restoredCredits} créditos restaurados).")
+                                                                if (undoResult.preservedManualEdits > 0) {
+                                                                    append(" ${undoResult.preservedManualEdits} edición(es) manual(es) conservada(s).")
+                                                                }
+                                                                if (undoResult.manualSlotAuditLimited) {
+                                                                    append(" Auditoría de arte limitada.")
+                                                                }
+                                                            }
                                                             is org.michimusic.mobile.artist.ArtistUndoResult.Conflict ->
                                                                 undoResult.reasonEs
                                                         }

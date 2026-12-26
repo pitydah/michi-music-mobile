@@ -1,0 +1,6 @@
+TOOL_AGENT	ROLE	AVAILABILITY	TASK	RESULT	EVIDENCE	RESOLUTION
+deepseek-delegate	Auditor readonly (deepseek/deepseek-flash)	AVAILABLE	F0 initial design & edge-case audit (LIB-01..04, ART-01..02)	OK ($0.039217)	run 20261226-000344-060e11/result.md	Auditor only; counterexamples incorporated into F1-F3
+deepseek-delegate	Auditor readonly (deepseek/deepseek-flash)	AVAILABLE	F5 independent adversarial diff audit (R2.2)	OK ($0.059271)	run 20261226-001910-c45ff2	Auditor only; 7 HIGH/MEDIUM findings remediated
+security-reviewer	R2.2 Security & Integrity Auditor (read-only)	AVAILABLE	F5 security, zero-write, pruning, redaction, Room v20 audit	OK (0 CRITICAL, 2 HIGH, 5 MEDIUM, 2 LOW)	subagent d2677bad-9e8f-40d3-98b6-4879bae08f72	Confirmed zero writes & 0 schema diff; HIGH/MEDIUM remediated
+kotlin-reviewer	R2.2 Kotlin & Concurrency Auditor (read-only)	AVAILABLE	F5 coroutine, mutex, Room @Transaction, Compose hygiene audit	OK (0 CRITICAL, 9 HIGH, 7 MEDIUM, 6 LOW)	subagent 9be429e3-e52f-4e11-8e1c-472cad329482	Confirmed CancellationException & lock ordering; HIGH/MEDIUM remediated
+antigravity-coordinator	Single writer & integrator	AVAILABLE	F0-F6 implementation, test authoring, remediation, gates, push master	IN_PROGRESS	docs/development/omega-r2-2/	Exclusively on master (Modo Bunker)

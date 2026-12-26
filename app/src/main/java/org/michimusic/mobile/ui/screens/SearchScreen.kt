@@ -162,14 +162,26 @@ fun SearchScreen(
         currentResults().requestGeneration >= 0L && searchActionPermitted(
             viewModel.query.value, viewModel.selectedFilter.value.name, kind, label,
         )
-    fun artistActionAllowed(artist: SearchArtistResult): Boolean =
-        currentResults().requestGeneration >= 0L && (
-            listOf(artist.artist) + artist.aliasCredits
-            ).any { label ->
-                searchActionPermitted(
-                    viewModel.query.value, viewModel.selectedFilter.value.name, "ARTIST", label,
-                )
-            }
+    fun artistActionAllowed(artist: SearchArtistResult): Boolean {
+        val current = currentResults()
+        if (current.requestGeneration < 0L) return false
+        if (artist.scopeEpoch != viewModel.currentScopeEpoch) return false
+        if (artist.projectionRevision != current.projectionRevision) return false
+        if (artist.projectionRevision != viewModel.currentProjectionRevision) return false
+        if (artist.ownerLibraryId != null && artist.ownerLibraryId != current.ownerLibraryId) return false
+        return (listOf(artist.artist) + artist.aliasCredits).any { label ->
+            searchActionPermitted(
+                viewModel.query.value, viewModel.selectedFilter.value.name, "ARTIST", label,
+            )
+        }
+    }
+    fun findCurrentArtist(snapshot: SearchArtistResult): SearchArtistResult? =
+        currentResults().artists.firstOrNull {
+            it.identityKey == snapshot.identityKey &&
+                it.ownerLibraryId == snapshot.ownerLibraryId &&
+                it.scopeEpoch == snapshot.scopeEpoch &&
+                it.projectionRevision == snapshot.projectionRevision
+        }
     fun artistMatchesLive(artist: SearchArtistResult, liveQuery: String, liveFilter: String): Boolean =
         (listOf(artist.artist) + artist.aliasCredits).any { label ->
             searchActionPermitted(liveQuery, liveFilter, "ARTIST", label)
@@ -268,11 +280,21 @@ fun SearchScreen(
     var selectedAlbumForDetail by remember { mutableStateOf<SearchAlbumResult?>(null) }
 
     // A hidden stale snapshot must not reopen when a future search happens to match.
-    LaunchedEffect(query, selectedFilter, structuredResults, selectedArtistForDetail?.identityKey,
-        selectedAlbumForDetail?.artist, selectedAlbumForDetail?.album) {
+    LaunchedEffect(
+        query,
+        selectedFilter,
+        structuredResults,
+        selectedArtistForDetail?.identityKey,
+        selectedArtistForDetail?.ownerLibraryId,
+        selectedArtistForDetail?.scopeEpoch,
+        selectedArtistForDetail?.projectionRevision,
+        selectedAlbumForDetail?.artist,
+        selectedAlbumForDetail?.album,
+    ) {
         selectedArtistForDetail?.let { snapshot ->
             if (!artistActionAllowed(snapshot) ||
-                currentResults().artists.none { it.identityKey == snapshot.identityKey }) selectedArtistForDetail = null
+                findCurrentArtist(snapshot) == null
+            ) selectedArtistForDetail = null
         }
         selectedAlbumForDetail?.let { snapshot ->
             if (!actionAllowed("ALBUM", snapshot.album) ||
@@ -647,24 +669,30 @@ fun SearchScreen(
 
         // Artist Detail Dialog
         selectedArtistForDetail?.let { snapshot ->
-            // Never queue captured artist tracks after a search refresh/removal.
-            currentResults().artists.firstOrNull { it.identityKey == snapshot.identityKey }?.let { artistResult ->
+            // Never queue captured artist tracks after a search refresh/removal/owner/revision change.
+            val artistResult = if (artistActionAllowed(snapshot)) findCurrentArtist(snapshot) else null
+            if (artistResult == null) {
+                selectedArtistForDetail = null
+            } else {
                 ArtistDetailDialog(
                     artist = artistResult,
                     onDismiss = { selectedArtistForDetail = null },
                     onPlayAll = {
-                        if (artistActionAllowed(snapshot)) currentResults().artists.firstOrNull { it.identityKey == snapshot.identityKey }
+                        if (artistActionAllowed(snapshot)) findCurrentArtist(snapshot)
                             ?.tracks?.takeIf { it.isNotEmpty() }?.let { playQueueSafe(it, 0) }
                         selectedArtistForDetail = null
                     },
                     onShuffle = {
-                        if (artistActionAllowed(snapshot)) currentResults().artists.firstOrNull { it.identityKey == snapshot.identityKey }
+                        if (artistActionAllowed(snapshot)) findCurrentArtist(snapshot)
                             ?.tracks?.takeIf { it.isNotEmpty() }?.shuffled()?.let { playQueueSafe(it, 0) }
                         selectedArtistForDetail = null
                     },
                     onTrackClick = { track ->
-                        if (!artistActionAllowed(snapshot)) return@ArtistDetailDialog
-                        val currentTracks = currentResults().artists.firstOrNull { it.identityKey == snapshot.identityKey }?.tracks.orEmpty()
+                        if (!artistActionAllowed(snapshot)) {
+                            selectedArtistForDetail = null
+                            return@ArtistDetailDialog
+                        }
+                        val currentTracks = findCurrentArtist(snapshot)?.tracks.orEmpty()
                         playCurrentTrack(currentTracks, track)
                     },
                 )

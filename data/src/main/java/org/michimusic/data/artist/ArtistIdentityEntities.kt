@@ -101,17 +101,43 @@ interface ArtistIdentityDao {
     @Query("SELECT * FROM artist_identity_group WHERE libraryId = :libraryId AND identityId = :identityId")
     suspend fun getGroup(libraryId: String, identityId: String): ArtistIdentityGroupRecord?
 
-    @Query("SELECT * FROM artist_identity_alias WHERE libraryId = :libraryId")
+    @Query("SELECT * FROM artist_identity_alias WHERE libraryId = :libraryId ORDER BY creditKey ASC")
     fun observeAliases(libraryId: String): Flow<List<ArtistIdentityAliasRecord>>
 
-    @Query("SELECT * FROM artist_identity_alias WHERE libraryId = :libraryId")
+    @Query("SELECT * FROM artist_identity_alias WHERE libraryId = :libraryId ORDER BY creditKey ASC")
     suspend fun getAliases(libraryId: String): List<ArtistIdentityAliasRecord>
+
+    /** Coherent transactional snapshot of groups + aliases (read-only; Room v20 schema unchanged). */
+    @Transaction
+    suspend fun getGroupsAndAliasesSnapshot(
+        libraryId: String,
+    ): Pair<List<ArtistIdentityGroupRecord>, List<ArtistIdentityAliasRecord>> =
+        getGroups(libraryId) to getAliases(libraryId)
 
     @Query("SELECT * FROM artist_identity_alias WHERE libraryId = :libraryId AND identityId = :identityId")
     suspend fun getAliasesForIdentity(libraryId: String, identityId: String): List<ArtistIdentityAliasRecord>
 
     @Query("SELECT * FROM artist_identity_alias WHERE libraryId = :libraryId AND creditKey IN (:creditKeys)")
     suspend fun getAliasesByCreditKeys(libraryId: String, creditKeys: List<String>): List<ArtistIdentityAliasRecord>
+
+    suspend fun getAliasesByCreditKeysChunked(
+        libraryId: String,
+        creditKeys: List<String>,
+        chunkSize: Int = 400,
+    ): List<ArtistIdentityAliasRecord> =
+        creditKeys.distinct().chunked(chunkSize).flatMap { chunk ->
+            getAliasesByCreditKeys(libraryId, chunk)
+        }
+
+    suspend fun deleteAliasesChunked(
+        libraryId: String,
+        creditKeys: List<String>,
+        chunkSize: Int = 400,
+    ) {
+        creditKeys.distinct().chunked(chunkSize).forEach { chunk ->
+            deleteAliases(libraryId, chunk)
+        }
+    }
 
     @Query("SELECT * FROM artist_identity_merge_journal WHERE libraryId = :libraryId ORDER BY createdAtMs DESC")
     suspend fun getJournalForLibrary(libraryId: String): List<ArtistIdentityMergeJournalRecord>
@@ -157,8 +183,8 @@ interface ArtistIdentityDao {
         if (existing?.externalMbid != null && existing.externalMbid != group.externalMbid) {
             return false
         }
-        // Full CAS check on every alias row inside the transaction (prevents TOCTOU races).
-        val currentAliases = getAliasesByCreditKeys(group.libraryId, aliases.map { it.creditKey })
+        // Full CAS check on every alias row inside the transaction (chunked to stay below SQLite bind limits).
+        val currentAliases = getAliasesByCreditKeysChunked(group.libraryId, aliases.map { it.creditKey })
             .associateBy { it.creditKey }
         for (alias in aliases) {
             val expectedRev = expectedAliasRevisions[alias.creditKey]
@@ -202,7 +228,7 @@ interface ArtistIdentityDao {
             return false
         }
         // CAS verification: if any alias was modified independently since the merge, refuse blind undo.
-        val currentAliases = getAliasesByCreditKeys(libraryId, expectedAfterKeysAndRevs.keys.toList())
+        val currentAliases = getAliasesByCreditKeysChunked(libraryId, expectedAfterKeysAndRevs.keys.toList())
         if (currentAliases.size != expectedAfterKeysAndRevs.size) return false
         for (alias in currentAliases) {
             val expectedRev = expectedAfterKeysAndRevs[alias.creditKey] ?: return false
@@ -217,7 +243,7 @@ interface ArtistIdentityDao {
             }
         }
         if (deleteCreditKeys.isNotEmpty()) {
-            deleteAliases(libraryId, deleteCreditKeys)
+            deleteAliasesChunked(libraryId, deleteCreditKeys)
         }
         if (restoreAliases.isNotEmpty()) {
             upsertAliases(restoreAliases)

@@ -88,7 +88,7 @@ class ArtistIdentityProjectionTest {
         assertNotNull(detail)
         assertEquals("id-aha", detail!!.identityId)
         assertEquals("a-ha", detail.preferredName)
-        assertEquals(listOf("a-ha", "A-ha"), detail.aliasCredits)
+        assertEquals(listOf("A-ha", "a-ha"), detail.aliasCredits)
         assertNull(resolveUnifiedArtistDetailProjection("Unknown Artist", ahaProjection()))
     }
 }

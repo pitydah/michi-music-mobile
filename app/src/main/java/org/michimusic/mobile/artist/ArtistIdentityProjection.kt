@@ -11,22 +11,28 @@ import org.michimusic.mobile.screens.searchTextMatches
 
 /**
  * Pure, case-sensitive alias projection built from Room v20 `artist_identity_group` and
- * `artist_identity_alias` rows for a single proven library owner.
+ * `artist_identity_alias` rows for a single proven library owner (OMEGA R2.2 ART-01).
  *
  * Invariants:
  * - Lookup key is `literalCredit.trim()` (case-sensitive: `"a-ha"` != `"A-ha"`).
- * - Grouping key is `identityId` (never `preferredName`), so two homonyms sharing a display
- *   name never collide or merge.
+ * - Conflicting trimmed alias keys pointing at distinct identities are dropped from lookup
+ *   and recorded in [ambiguousCreditKeys] (never deterministic first-wins guesswork).
+ * - Foreign `libraryId` rows are ignored when [ownerLibraryId] is set.
+ * - Grouping key is `identityId` (never `preferredName`), so homonyms never merge.
  * - Never rewrites `Track.artist` or mixes `TrackSource.SYNCED` into local device aliases.
  */
 data class ArtistIdentityProjectionMap(
     val groupsById: Map<String, ArtistIdentityGroupRecord> = emptyMap(),
     val aliasToIdentityId: Map<String, String> = emptyMap(),
     val aliasesByIdentityId: Map<String, List<String>> = emptyMap(),
+    val ownerLibraryId: String? = null,
+    val scopeEpoch: Long = 0L,
+    val projectionRevision: Long = 0L,
+    val ambiguousCreditKeys: Set<String> = emptySet(),
 ) {
     fun resolveGroup(literalCredit: String): ArtistIdentityGroupRecord? {
         val key = literalCredit.trim()
-        if (key.isEmpty()) return null
+        if (key.isEmpty() || key in ambiguousCreditKeys) return null
         val identityId = aliasToIdentityId[key] ?: return null
         return groupsById[identityId]
     }
@@ -40,29 +46,75 @@ data class ArtistIdentityProjectionMap(
         fun from(
             groups: List<ArtistIdentityGroupRecord>,
             aliases: List<ArtistIdentityAliasRecord>,
+            ownerLibraryId: String? = null,
+            scopeEpoch: Long = 0L,
+            projectionRevision: Long = 0L,
         ): ArtistIdentityProjectionMap {
-            if (groups.isEmpty() || aliases.isEmpty()) return EMPTY
-            val byId = groups.associateBy { it.identityId }
-            val aliasMap = LinkedHashMap<String, String>(aliases.size)
-            val creditsByIdentity = LinkedHashMap<String, MutableList<String>>()
-            aliases.forEach { alias ->
+            val cleanOwner = ownerLibraryId?.takeIf { it.isNotBlank() }
+            if (groups.isEmpty() || aliases.isEmpty()) {
+                return ArtistIdentityProjectionMap(
+                    ownerLibraryId = cleanOwner,
+                    scopeEpoch = scopeEpoch,
+                    projectionRevision = projectionRevision,
+                )
+            }
+            val distinctLibraries = (groups.map { it.libraryId } + aliases.map { it.libraryId }).toSet()
+            if (cleanOwner == null && distinctLibraries.size > 1) {
+                return ArtistIdentityProjectionMap(
+                    ownerLibraryId = null,
+                    scopeEpoch = scopeEpoch,
+                    projectionRevision = projectionRevision,
+                )
+            }
+            val scopedGroups = if (cleanOwner != null) {
+                groups.filter { it.libraryId == cleanOwner }
+            } else {
+                groups
+            }
+            val scopedAliases = if (cleanOwner != null) {
+                aliases.filter { it.libraryId == cleanOwner }
+            } else {
+                aliases
+            }
+            if (scopedGroups.isEmpty() || scopedAliases.isEmpty()) {
+                return ArtistIdentityProjectionMap(
+                    ownerLibraryId = cleanOwner,
+                    scopeEpoch = scopeEpoch,
+                    projectionRevision = projectionRevision,
+                )
+            }
+            val byId = scopedGroups.associateBy { it.identityId }
+            val ownersByKey = LinkedHashMap<String, MutableSet<String>>()
+            scopedAliases.forEach { alias ->
                 if (alias.identityId in byId) {
                     val key = alias.creditKey.trim()
                     if (key.isNotEmpty()) {
-                        val existingOwner = aliasMap[key]
-                        if (existingOwner != null && existingOwner != alias.identityId) {
-                            // Never silently overwrite conflicting alias ownership.
-                            return@forEach
-                        }
-                        aliasMap[key] = alias.identityId
-                        creditsByIdentity.getOrPut(alias.identityId) { mutableListOf() }.add(alias.literalCredit)
+                        ownersByKey.getOrPut(key) { linkedSetOf() }.add(alias.identityId)
                     }
                 }
             }
+            val ambiguous = ownersByKey.filterValues { it.size > 1 }.keys.toSet()
+            val aliasMap = LinkedHashMap<String, String>()
+            val creditsByIdentity = LinkedHashMap<String, MutableList<String>>()
+            scopedAliases
+                .sortedWith(compareBy<ArtistIdentityAliasRecord> { it.creditKey }.thenBy { it.identityId })
+                .forEach { alias ->
+                    if (alias.identityId in byId) {
+                        val key = alias.creditKey.trim()
+                        if (key.isNotEmpty() && key !in ambiguous) {
+                            aliasMap[key] = alias.identityId
+                            creditsByIdentity.getOrPut(alias.identityId) { mutableListOf() }.add(alias.literalCredit.trim())
+                        }
+                    }
+                }
             return ArtistIdentityProjectionMap(
                 groupsById = byId,
                 aliasToIdentityId = aliasMap,
-                aliasesByIdentityId = creditsByIdentity.mapValues { (_, list) -> list.distinct() },
+                aliasesByIdentityId = creditsByIdentity.mapValues { (_, list) -> list.filter { it.isNotEmpty() }.distinct() },
+                ownerLibraryId = cleanOwner,
+                scopeEpoch = scopeEpoch,
+                projectionRevision = projectionRevision,
+                ambiguousCreditKeys = ambiguous,
             )
         }
     }
@@ -72,6 +124,9 @@ data class UnifiedArtistDetailProjection(
     val identityId: String,
     val preferredName: String,
     val aliasCredits: List<String>,
+    val ownerLibraryId: String? = null,
+    val scopeEpoch: Long = 0L,
+    val projectionRevision: Long = 0L,
 )
 
 /**
@@ -92,13 +147,17 @@ fun resolveUnifiedArtistDetailProjection(
         identityId = group.identityId,
         preferredName = group.preferredName.ifBlank { artistCredit },
         aliasCredits = aliases,
+        ownerLibraryId = projection.ownerLibraryId,
+        scopeEpoch = projection.scopeEpoch,
+        projectionRevision = projection.projectionRevision,
     )
 }
 
 /**
- * Projects search artist results while respecting local-only Room v20 unified identities.
- * - Local tracks (`TrackSource.LOCAL`) whose literal credit maps to a group are collapsed into one
- *   result keyed by `unified:<identityId>`, preserving all tracks and exposing all literal aliases.
+ * Projects search artist results while respecting owner-scoped Room v20 unified identities.
+ * - When [projection.ownerLibraryId] is set, a `TrackSource.LOCAL` track may ONLY resolve into
+ *   a unified group if its `id` is proven in [ownedLocalTrackIds]. Missing ownership proof fails
+ *   closed to literal credit (never merges across owners).
  * - Synced tracks (`TrackSource.SYNCED`) never inherit local device aliases by text coincidence.
  * - Matching checks `preferredName` OR any literal alias credit.
  */
@@ -107,6 +166,7 @@ fun projectSearchArtistResults(
     normalizedQuery: String,
     projection: ArtistIdentityProjectionMap,
     limit: Int = 10,
+    ownedLocalTrackIds: Set<String>? = null,
 ): List<SearchArtistResult> {
     if (tracks.isEmpty()) return emptyList()
 
@@ -114,21 +174,38 @@ fun projectSearchArtistResults(
         val identityKey: String,
         val identityId: String?,
         val displayName: String,
+        val ownerLibraryId: String?,
         val aliasCredits: LinkedHashSet<String> = linkedSetOf(),
         val tracks: MutableList<Track> = mutableListOf(),
     )
 
     val buckets = LinkedHashMap<String, Bucket>()
+    val projOwner = projection.ownerLibraryId
     for (track in tracks) {
         val literal = track.artist
-        val group = if (track.source == TrackSource.LOCAL) projection.resolveGroup(literal) else null
-        val key = if (group != null) "unified:${group.identityId}" else "literal:${literal.trim()}"
+        val ownershipProven = if (projOwner != null) {
+            ownedLocalTrackIds != null && track.id in ownedLocalTrackIds
+        } else {
+            true
+        }
+        val group = if (track.source == TrackSource.LOCAL && ownershipProven) {
+            projection.resolveGroup(literal)
+        } else {
+            null
+        }
+        val key = when {
+            group != null && projOwner != null -> "unified:$projOwner:${group.identityId}"
+            group != null -> "unified:${group.identityId}"
+            else -> "literal:${literal.trim()}"
+        }
+        val bucketOwner = if (group != null) projOwner else null
         val bucket = buckets.getOrPut(key) {
             val knownAliases = if (group != null) projection.aliasCreditsFor(group.identityId) else emptyList()
             Bucket(
                 identityKey = key,
                 identityId = group?.identityId,
                 displayName = group?.preferredName?.ifBlank { literal } ?: literal,
+                ownerLibraryId = bucketOwner,
             ).also { b ->
                 knownAliases.forEach { a -> if (a.isNotBlank()) b.aliasCredits.add(a) }
             }
@@ -155,6 +232,9 @@ fun projectSearchArtistResults(
                 identityKey = bucket.identityKey,
                 identityId = bucket.identityId,
                 aliasCredits = bucket.aliasCredits.toList(),
+                ownerLibraryId = bucket.ownerLibraryId,
+                scopeEpoch = projection.scopeEpoch,
+                projectionRevision = projection.projectionRevision,
             )
         }
         .sortedWith(

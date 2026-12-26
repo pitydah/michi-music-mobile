@@ -29,7 +29,10 @@ class ArtistIdentityResolutionAndMergeTest {
         db = Room.inMemoryDatabaseBuilder(ctx, ArtistEnrichmentCacheDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        coordinator = ArtistIdentityMergeCoordinator(db.artistIdentityDao()) { 1_000L }
+        coordinator = ArtistIdentityMergeCoordinator(
+            dao = db.artistIdentityDao(),
+            enrichmentDao = db.artistEnrichmentDao(),
+        ) { 1_000L }
     }
 
     @After

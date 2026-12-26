@@ -211,6 +211,14 @@ data class ArtistArtworkSelectionRecord(
  * describes bytes; this row keeps every attribution, licence and identity binding scoped
  * to one library/artist/MBID/slot so two artists can never overwrite each other.
  */
+/** Coherent transactional snapshot returned by [ArtistEnrichmentDao.captureManualSlotsSnapshot]. */
+data class ManualSlotsRoomSnapshot(
+    val selections: List<ArtistArtworkSelectionRecord> = emptyList(),
+    val links: List<ArtistArtworkLinkRecord> = emptyList(),
+    val enrichments: List<ArtistEnrichmentRecord> = emptyList(),
+    val libraryArtworkRevision: Long = 0L,
+)
+
 @Entity(
     tableName = "artist_artwork_link",
     primaryKeys = ["libraryId", "creditKey", "albumGroupKey", "slot", "confirmedMbid"],
@@ -651,6 +659,32 @@ interface ArtistEnrichmentDao {
         libraryId: String,
         creditKeys: List<String>,
     ): List<ArtistEnrichmentRecord>
+
+    /** Single-transaction coherent snapshot across chunked 400-key reads (Room v20 schema unchanged). */
+    @Transaction
+    suspend fun captureManualSlotsSnapshot(
+        libraryId: String,
+        normalizedCreditKeys: List<String>,
+        chunkSize: Int = 400,
+    ): ManualSlotsRoomSnapshot {
+        val keys = normalizedCreditKeys.distinct().sorted()
+        if (keys.isEmpty()) return ManualSlotsRoomSnapshot()
+        val selections = keys.chunked(chunkSize).flatMap { chunk ->
+            getAllArtworkSelectionsForCredits(libraryId, chunk)
+        }
+        val links = keys.chunked(chunkSize).flatMap { chunk ->
+            getAllArtworkLinksForCredits(libraryId, chunk)
+        }
+        val enrichments = keys.chunked(chunkSize).flatMap { chunk ->
+            getAllEnrichmentsForCredits(libraryId, chunk)
+        }
+        return ManualSlotsRoomSnapshot(
+            selections = selections,
+            links = links,
+            enrichments = enrichments,
+            libraryArtworkRevision = artworkRevision(libraryId) ?: 0L,
+        )
+    }
 
     @Query("SELECT * FROM artist_artwork_link WHERE libraryId = :libraryId AND creditKey = :creditKey AND albumGroupKey = :albumGroupKey AND slot = :slot AND confirmedMbid = :confirmedMbid LIMIT 1")
     suspend fun getArtworkLink(

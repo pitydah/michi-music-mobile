@@ -78,7 +78,10 @@ class OmegaCrossDomainConvergenceTest {
             locationDao = musicDb.trackLocationDao(),
             membershipDao = musicDb.libraryMembershipDao(),
         )
-        mergeCoordinator = ArtistIdentityMergeCoordinator(artistDb.artistIdentityDao()) { 5_000L }
+        mergeCoordinator = ArtistIdentityMergeCoordinator(
+            dao = artistDb.artistIdentityDao(),
+            enrichmentDao = artistDb.artistEnrichmentDao(),
+        ) { 5_000L }
     }
 
     @After

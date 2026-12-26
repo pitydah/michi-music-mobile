@@ -70,6 +70,7 @@ val appModule = module {
                 org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(get()).artistIdentityDao()
             }.getOrNull(),
             scopeStore = getOrNull(),
+            musicLibraryRepository = getOrNull(),
         )
     }
 }

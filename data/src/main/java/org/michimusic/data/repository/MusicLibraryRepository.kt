@@ -55,6 +55,7 @@ interface MusicLibraryRepository {
         origin: String = "LOCAL",
         isFullSnapshot: Boolean = false,
         expectedOrigin: String? = null,
+        stillAuthorized: (() -> Boolean)? = null,
     ): Result<Int> = Result.success(0)
 }
 
@@ -221,6 +222,7 @@ class DefaultMusicLibraryRepository(
         origin: String,
         isFullSnapshot: Boolean,
         expectedOrigin: String?,
+        stillAuthorized: (() -> Boolean)?,
     ): Result<Int> = try {
         val eligible = tracks
             .filter { it.id.isNotBlank() && it.filepath.isNotBlank() && it.source == TrackSource.LOCAL }
@@ -294,39 +296,55 @@ class DefaultMusicLibraryRepository(
                         origin = origin,
                     )
                 }
-                if (isFullSnapshot) {
-                    membershipDao.reconcileLocalTracksWithPruningAtomic(
-                        libraryDao = libraryDao,
-                        identityDao = identityDao,
-                        locationDao = locationDao,
-                        library = library,
-                        identities = identities,
-                        locations = locations,
-                        crossRefs = crossRefs,
-                        origin = origin,
-                        pruneStale = true,
+                if (stillAuthorized != null && !stillAuthorized()) {
+                    Result.failure(
+                        IllegalStateException("Authority changed before reconciling library tracks"),
                     )
                 } else {
-                    identities.indices.chunked(200).forEach { idxs ->
-                        val lo = idxs.first()
-                        val hi = idxs.last() + 1
-                        membershipDao.registerLocalTracksBatchAtomic(
+                    if (isFullSnapshot) {
+                        membershipDao.reconcileLocalTracksWithPruningAtomic(
                             libraryDao = libraryDao,
                             identityDao = identityDao,
                             locationDao = locationDao,
                             library = library,
-                            identities = identities.subList(lo, hi),
-                            locations = locations.subList(lo, hi),
-                            crossRefs = crossRefs.subList(lo, hi),
+                            identities = identities,
+                            locations = locations,
+                            crossRefs = crossRefs,
+                            origin = origin,
+                            pruneStale = true,
                         )
+                        Result.success(eligible.size)
+                    } else {
+                        var aborted = false
+                        for (idxs in identities.indices.chunked(200)) {
+                            if (stillAuthorized != null && !stillAuthorized()) {
+                                aborted = true
+                                break
+                            }
+                            val lo = idxs.first()
+                            val hi = idxs.last() + 1
+                            membershipDao.registerLocalTracksBatchAtomic(
+                                libraryDao = libraryDao,
+                                identityDao = identityDao,
+                                locationDao = locationDao,
+                                library = library,
+                                identities = identities.subList(lo, hi),
+                                locations = locations.subList(lo, hi),
+                                crossRefs = crossRefs.subList(lo, hi),
+                            )
+                        }
+                        if (aborted) {
+                            Result.failure(IllegalStateException("Authority changed mid-batch while reconciling library tracks"))
+                        } else {
+                            Result.success(eligible.size)
+                        }
                     }
                 }
-                Result.success(eligible.size)
             }
         }
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
-    } catch (error: Throwable) {
+    } catch (error: Exception) {
         Result.failure(error)
     }
 

@@ -51,6 +51,106 @@ object GhostTrackProvenanceDiagnostics {
         playlistOccurrenceId.orEmpty().trim(),
     ).joinToString("\u0000")
 
+    /**
+     * Pre-filter diagnostic classifier keyed strictly by [DiagnosticRawRow.rowIndex] so
+     * distinct rows sharing the same `trackId` never overwrite each other's `relativePath`
+     * or `bucketDisplayName`. Uses real staging evidence instead of null paths.
+     */
+    fun diagnoseRawRows(rows: List<DiagnosticRawRow>): Report {
+        val seenKeys = mutableSetOf<String>()
+        val seenTitleKeys = mutableMapOf<String, MutableSet<String>>()
+        val out = ArrayList<Entry>(rows.size)
+        var exactDuplicates = 0
+        var stagingArtifacts = 0
+        var variants = 0
+        var playlistOccurrences = 0
+
+        rows.sortedBy { it.rowIndex }.forEach { row ->
+            val track = row.track
+            val relPath = row.relativePath
+            val bucket = row.bucketDisplayName
+            val cueId = row.cueSegmentId
+            val occId = row.playlistOccurrenceId
+            val key = listOf(
+                row.origin.name,
+                row.ownerLibraryId.trim(),
+                row.sourceId.trim(),
+                row.trackId.trim(),
+                row.uri.trim(),
+                cueId.orEmpty().trim(),
+                occId.orEmpty().trim(),
+            ).joinToString("\u0000")
+            val baseKey = listOf(
+                row.origin.name,
+                row.ownerLibraryId.trim(),
+                row.sourceId.trim(),
+                row.trackId.trim(),
+                row.uri.trim(),
+                cueId.orEmpty().trim(),
+                "",
+            ).joinToString("\u0000")
+            val titleKey = "${track.title.trim().lowercase()}|${track.artist.trim().lowercase()}"
+
+            val isStaging = row.discardReason == DiagnosticDiscardReason.TEST_STAGING_PATH ||
+                isExcludedTestStagingPath(relPath, bucket)
+
+            val classification: Classification
+            val reason: String
+            when {
+                isStaging -> {
+                    classification = Classification.TEST_STAGING_ARTIFACT
+                    reason = "Archivo dentro de carpeta reservada de staging de pruebas."
+                    stagingArtifacts++
+                }
+                !occId.isNullOrBlank() && !seenKeys.add(key) -> {
+                    classification = Classification.EXACT_DUPLICATE
+                    reason = "Ocurrencia de playlist repetida con el mismo identificador."
+                    exactDuplicates++
+                }
+                !occId.isNullOrBlank() -> {
+                    classification = Classification.PLAYLIST_OCCURRENCE
+                    reason = "Ocurrencia legítima dentro de una playlist."
+                    playlistOccurrences++
+                }
+                !seenKeys.add(baseKey) -> {
+                    classification = Classification.EXACT_DUPLICATE
+                    reason = "Coincidencia exacta de fuente, propietario, ID y URI."
+                    exactDuplicates++
+                }
+                seenTitleKeys[titleKey]?.isNotEmpty() == true -> {
+                    classification = Classification.LEGITIMATE_VARIANT
+                    reason = "Mismo título/artista con URI, fuente o segmento CUE distinto."
+                    variants++
+                }
+                else -> {
+                    classification = Classification.UNIQUE
+                    reason = "Identidad canónica única en el catálogo inspeccionado."
+                }
+            }
+            if (classification != Classification.TEST_STAGING_ARTIFACT &&
+                classification != Classification.PLAYLIST_OCCURRENCE
+            ) {
+                seenTitleKeys.getOrPut(titleKey) { mutableSetOf() }.add(baseKey)
+            }
+            out += Entry(
+                track = track,
+                classification = classification,
+                provenanceKey = key,
+                relativePath = relPath,
+                playlistOccurrenceId = occId,
+                cueSegmentId = cueId,
+                reasonEs = reason,
+            )
+        }
+        return Report(
+            entries = out,
+            exactDuplicateCount = exactDuplicates,
+            stagingArtifactCount = stagingArtifacts,
+            legitimateVariantCount = variants,
+            playlistOccurrenceCount = playlistOccurrences,
+        )
+    }
+
     fun diagnose(
         tracks: List<Track>,
         relativePathsByTrackId: Map<String, String> = emptyMap(),

@@ -66,6 +66,9 @@ open class LocalMediaRepository(
     private var cacheTime = 0L
     @Volatile private var cacheRootStamp: MusicRootStamp? = null
     private val cacheMutex = Mutex()
+    private val reconcileMutex = Mutex()
+    private val scanGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile private var pendingReconcileRetry = false
     private val _reconciliationWarning = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val reconciliationWarning: kotlinx.coroutines.flow.StateFlow<String?> = _reconciliationWarning
 
@@ -75,6 +78,7 @@ open class LocalMediaRepository(
         val scannedRoot: MusicRoot?,
         val rawFullSnapshot: List<Track>?,
         val scannedStamp: MusicRootStamp?,
+        val scannedGeneration: Long = 0L,
     )
 
     data class LocalAlbum(
@@ -120,21 +124,479 @@ open class LocalMediaRepository(
     open suspend fun fetchTracksResult(): MediaResult<List<Track>> =
         fetchTracksResult(reconcileAndNotify = true)
 
-    /** Side-effect-free read for diagnostics; never writes/prunes Room or notifies listeners. */
-    open suspend fun fetchTracksReadOnly(): MediaResult<List<Track>> =
-        fetchTracksResult(reconcileAndNotify = false)
+    /**
+     * Strictly read-only pre-filter diagnostic snapshot (OMEGA R2.2 LIB-01 / LIB-02).
+     * Never writes Room, tag evidence, ReplayGain, `nextGenreScanRow`, operational cache
+     * (`cachedTracks`/`cacheRootStamp`/`cachedCoverage`/`cacheTime`), reconciliation warnings,
+     * or catalog callbacks. Never invokes `SafMediaRepository.indexTree`.
+     */
+    open suspend fun readDiagnosticSnapshot(): LibraryDiagnosticSnapshot = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val stamp = playbackRootStamp()
+        val root = rootPreferences?.currentRoot() ?: MusicRoot.Default
+        val ownerLibraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID
+        val sourceId = if (root.isDefault) DEFAULT_LOCAL_CATALOG_SOURCE else root.sourceId.orEmpty()
+        val ctx = context ?: return@withContext LibraryDiagnosticSnapshot(
+            origin = if (root.isDefault) DiagnosticOrigin.MEDIASTORE_PRIMARY else DiagnosticOrigin.SAF_INDEX_CACHE,
+            ownerLibraryId = ownerLibraryId,
+            sourceId = sourceId,
+            rootStamp = stamp,
+            isDefaultRoot = root.isDefault,
+            coverage = DiagnosticCoverage.EMPTY,
+            includesHiddenRows = true,
+            capturedAtMs = now,
+            rawRows = emptyList(),
+            visibleTrackCount = 0,
+        )
+        if (!root.isDefault) {
+            return@withContext readDiagnosticSnapshotFromCustomRoot(ctx, root, stamp, ownerLibraryId, now)
+        }
+        if (!hasAudioPermission(ctx)) {
+            return@withContext LibraryDiagnosticSnapshot(
+                origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+                ownerLibraryId = ownerLibraryId,
+                sourceId = sourceId,
+                rootStamp = stamp,
+                isDefaultRoot = true,
+                coverage = DiagnosticCoverage.PERMISSION_DENIED,
+                includesHiddenRows = true,
+                capturedAtMs = now,
+                rawRows = emptyList(),
+                visibleTrackCount = 0,
+            )
+        }
+        readDiagnosticSnapshotFromDefaultRoot(ctx, root, stamp, ownerLibraryId, sourceId, now)
+    }
+
+    private suspend fun readDiagnosticSnapshotFromDefaultRoot(
+        ctx: Context,
+        root: MusicRoot,
+        stamp: MusicRootStamp,
+        ownerLibraryId: String,
+        sourceId: String,
+        now: Long,
+    ): LibraryDiagnosticSnapshot {
+        val primaryAudio = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val baseColumns = arrayOf(
+            MediaStore.Audio.Media._ID,
+            MediaStore.Audio.Media.TITLE,
+            MediaStore.Audio.Media.ARTIST,
+            MediaStore.Audio.Media.ALBUM,
+            MediaStore.Audio.Media.ALBUM_ID,
+            MediaStore.Audio.Media.DURATION,
+            MediaStore.Audio.Media.TRACK,
+            MediaStore.Audio.Media.YEAR,
+            MediaStore.Audio.Media.SIZE,
+            MediaStore.Audio.Media.MIME_TYPE,
+            MediaStore.Audio.Media.DISPLAY_NAME,
+            MediaStore.Audio.Media.DATE_ADDED,
+            MediaStore.Audio.Media.IS_RINGTONE,
+            MediaStore.Audio.Media.IS_ALARM,
+            MediaStore.Audio.Media.IS_NOTIFICATION,
+            MediaStore.Audio.Media.IS_PODCAST,
+            MediaStore.Audio.Media.IS_AUDIOBOOK,
+            MediaStore.Audio.Media.IS_RECORDING,
+            MediaStore.Audio.Media.RELATIVE_PATH,
+            MediaStore.Audio.Media.BUCKET_DISPLAY_NAME,
+        )
+        val queryResult = MediaQueryDispatcher(
+            ctx.contentResolver,
+            primaryAudio,
+        )
+            .withColumns(*baseColumns)
+            .setSelection(mediaStoreMusicRootSelection(MediaStore.Audio.Media.RELATIVE_PATH))
+            .addArgs(*MUSIC_ROOT_QUERY_ARGS)
+            .setSortOrder(MediaStore.Audio.Media.TITLE + " ASC")
+            .dispatchWithResult()
+
+        val cursor = when (queryResult) {
+            is MediaResult.Success -> queryResult.data ?: return LibraryDiagnosticSnapshot(
+                origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+                ownerLibraryId = ownerLibraryId,
+                sourceId = sourceId,
+                rootStamp = stamp,
+                isDefaultRoot = true,
+                coverage = DiagnosticCoverage.EMPTY,
+                includesHiddenRows = true,
+                capturedAtMs = now,
+                rawRows = emptyList(),
+                visibleTrackCount = 0,
+            )
+            is MediaResult.PermissionDenied -> return LibraryDiagnosticSnapshot(
+                origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+                ownerLibraryId = ownerLibraryId,
+                sourceId = sourceId,
+                rootStamp = stamp,
+                isDefaultRoot = true,
+                coverage = DiagnosticCoverage.PERMISSION_DENIED,
+                includesHiddenRows = true,
+                capturedAtMs = now,
+                rawRows = emptyList(),
+                visibleTrackCount = 0,
+            )
+            is MediaResult.QueryFailed -> return LibraryDiagnosticSnapshot(
+                origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+                ownerLibraryId = ownerLibraryId,
+                sourceId = sourceId,
+                rootStamp = stamp,
+                isDefaultRoot = true,
+                coverage = DiagnosticCoverage.ERROR,
+                includesHiddenRows = true,
+                capturedAtMs = now,
+                rawRows = emptyList(),
+                visibleTrackCount = 0,
+                errorSimpleName = queryResult.cause.javaClass.simpleName,
+            )
+        }
+
+        val visibilitySource = libraryVisibilitySource(root)
+        val excluded = try {
+            libraryExclusionDao?.forSource(visibilitySource)?.associateBy { it.trackId }.orEmpty()
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (err: Exception) {
+            cursor.close()
+            return LibraryDiagnosticSnapshot(
+                origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+                ownerLibraryId = ownerLibraryId,
+                sourceId = sourceId,
+                rootStamp = stamp,
+                isDefaultRoot = true,
+                coverage = DiagnosticCoverage.ERROR,
+                includesHiddenRows = false,
+                capturedAtMs = now,
+                rawRows = emptyList(),
+                visibleTrackCount = 0,
+                errorSimpleName = err.javaClass.simpleName,
+            )
+        }
+
+        val rawRows = ArrayList<DiagnosticRawRow>()
+        val seenCanonicalAliases = HashSet<String>()
+        var visibleCount = 0
+        var partialDueToMissingId = false
+        var rowIndex = 0
+        try {
+            cursor.use { c ->
+                val idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                val titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                val artistCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                val albumCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                val albumIdCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
+                val durCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                val trackCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TRACK)
+                val yearCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.YEAR)
+                val sizeCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.SIZE)
+                val mimeCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.MIME_TYPE)
+                val displayNameCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
+                val dateCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
+                val ringtoneCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_RINGTONE)
+                val alarmCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_ALARM)
+                val notificationCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_NOTIFICATION)
+                val podcastCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_PODCAST)
+                val audiobookCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_AUDIOBOOK)
+                val recordingCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.IS_RECORDING)
+                val relativePathCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.RELATIVE_PATH)
+                val bucketCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.BUCKET_DISPLAY_NAME)
+
+                while (c.moveToNext()) {
+                    kotlin.coroutines.coroutineContext.ensureActive()
+                    val currentRowIndex = rowIndex++
+                    val id = c.getString(idCol)
+                    val numericId = id?.toLongOrNull()
+                    if (id.isNullOrBlank() || numericId == null) {
+                        partialDueToMissingId = true
+                        continue
+                    }
+                    val relativePath = c.getString(relativePathCol)
+                    val bucketDisplayName = c.getString(bucketCol)
+                    val isRecording = c.getInt(recordingCol) == 1
+                    val title = c.getString(titleCol)
+                    val artist = c.getString(artistCol)
+                    val album = c.getString(albumCol)
+                    val duration = c.getLong(durCol).coerceAtLeast(0L)
+                    val albumId = c.getString(albumIdCol) ?: ""
+                    val trackId = "local_$id"
+                    val contentUri = android.content.ContentUris.withAppendedId(
+                        primaryAudio,
+                        numericId,
+                    ).toString()
+                    val track = Track(
+                        id = trackId,
+                        title = title?.takeIf { it.isNotBlank() } ?: "Unknown",
+                        artist = artist?.takeIf { it.isNotBlank() } ?: "Unknown",
+                        album = album?.takeIf { it.isNotBlank() } ?: "Unknown",
+                        albumId = albumId,
+                        duration = duration,
+                        filepath = contentUri,
+                        trackNumber = c.getInt(trackCol).coerceAtLeast(0),
+                        year = c.getInt(yearCol).coerceAtLeast(0),
+                        size = c.getLong(sizeCol).coerceAtLeast(0L),
+                        format = (c.getString(mimeCol) ?: "").substringAfterLast("/"),
+                        coverId = albumId,
+                        dateAdded = if (dateCol >= 0) c.getLong(dateCol) else 0L,
+                        source = TrackSource.LOCAL,
+                        sourceMimeType = c.getString(mimeCol).orEmpty(),
+                        sourceFileExtension = sourceFileExtension(c.getString(displayNameCol)),
+                    )
+
+                    val discardReason = when {
+                        !isRealTrack(
+                            isRingtone = c.getInt(ringtoneCol) == 1,
+                            isAlarm = c.getInt(alarmCol) == 1,
+                            isNotification = c.getInt(notificationCol) == 1,
+                            isPodcast = c.getInt(podcastCol) == 1,
+                            isAudiobook = c.getInt(audiobookCol) == 1,
+                        ) -> DiagnosticDiscardReason.NON_REAL_TRACK_TYPE
+                        !isInsideMusicRoot(relativePath) -> DiagnosticDiscardReason.OUTSIDE_MUSIC_ROOT
+                        isNonMusicAudio(isRecording, relativePath, bucketDisplayName) ->
+                            DiagnosticDiscardReason.NON_MUSIC_AUDIO
+                        isExcludedTestStagingPath(relativePath, bucketDisplayName) ->
+                            DiagnosticDiscardReason.TEST_STAGING_PATH
+                        isLikelyNonMusicGenericAudio(title, artist, album, relativePath, bucketDisplayName, duration) ->
+                            DiagnosticDiscardReason.LIKELY_NON_MUSIC_GENERIC
+                        !seenCanonicalAliases.add(canonicalTrackAliasKey(track)) ->
+                            DiagnosticDiscardReason.DUPLICATE_ALIAS
+                        isLibraryTrackHidden(excluded[trackId], visibilitySource, track) ->
+                            DiagnosticDiscardReason.USER_EXCLUDED
+                        else -> DiagnosticDiscardReason.NONE
+                    }
+                    val visible = discardReason == DiagnosticDiscardReason.NONE
+                    if (visible) visibleCount++
+
+                    rawRows += DiagnosticRawRow(
+                        rowIndex = currentRowIndex,
+                        origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+                        ownerLibraryId = ownerLibraryId,
+                        sourceId = sourceId,
+                        trackId = trackId,
+                        uri = contentUri,
+                        title = track.title,
+                        artist = track.artist,
+                        album = track.album,
+                        durationMs = duration,
+                        relativePath = relativePath,
+                        bucketDisplayName = bucketDisplayName,
+                        discardReason = discardReason,
+                        visibleInCatalog = visible,
+                        accessState = DiagnosticAccessState.OBSERVED,
+                        track = track,
+                    )
+                }
+            }
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (err: Exception) {
+            return LibraryDiagnosticSnapshot(
+                origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+                ownerLibraryId = ownerLibraryId,
+                sourceId = sourceId,
+                rootStamp = stamp,
+                isDefaultRoot = true,
+                coverage = DiagnosticCoverage.ERROR,
+                includesHiddenRows = true,
+                capturedAtMs = now,
+                rawRows = emptyList(),
+                visibleTrackCount = 0,
+                errorSimpleName = err.javaClass.simpleName,
+            )
+        }
+
+        val rootChanged = stamp != playbackRootStamp()
+        val coverage = when {
+            rootChanged || partialDueToMissingId -> DiagnosticCoverage.PARTIAL
+            rawRows.isEmpty() -> DiagnosticCoverage.EMPTY
+            else -> DiagnosticCoverage.COMPLETE
+        }
+        return LibraryDiagnosticSnapshot(
+            origin = DiagnosticOrigin.MEDIASTORE_PRIMARY,
+            ownerLibraryId = ownerLibraryId,
+            sourceId = sourceId,
+            rootStamp = stamp,
+            isDefaultRoot = true,
+            coverage = coverage,
+            includesHiddenRows = true,
+            capturedAtMs = now,
+            rawRows = rawRows,
+            visibleTrackCount = visibleCount,
+            reconciliationWarning = if (rootChanged) "La biblioteca cambió durante la lectura diagnóstica" else null,
+        )
+    }
+
+    private suspend fun readDiagnosticSnapshotFromCustomRoot(
+        ctx: Context,
+        root: MusicRoot,
+        stamp: MusicRootStamp,
+        ownerLibraryId: String,
+        now: Long,
+    ): LibraryDiagnosticSnapshot {
+        val treeUri = root.treeUri?.let { runCatching { android.net.Uri.parse(it) }.getOrNull() }
+            ?: return LibraryDiagnosticSnapshot(
+                origin = DiagnosticOrigin.SAF_INDEX_CACHE,
+                ownerLibraryId = ownerLibraryId,
+                sourceId = root.sourceId.orEmpty(),
+                rootStamp = stamp,
+                isDefaultRoot = false,
+                coverage = DiagnosticCoverage.ERROR,
+                includesHiddenRows = true,
+                capturedAtMs = now,
+                rawRows = emptyList(),
+                visibleTrackCount = 0,
+                errorSimpleName = "InvalidTreeUri",
+            )
+        val sourceId = root.sourceId ?: customRootSourceId(treeUri)
+        val hasGrant = ctx.contentResolver.persistedUriPermissions.any {
+            it.uri == treeUri && it.isReadPermission
+        }
+        if (!hasGrant) {
+            return LibraryDiagnosticSnapshot(
+                origin = DiagnosticOrigin.SAF_INDEX_CACHE,
+                ownerLibraryId = ownerLibraryId,
+                sourceId = sourceId,
+                rootStamp = stamp,
+                isDefaultRoot = false,
+                coverage = DiagnosticCoverage.PERMISSION_DENIED,
+                includesHiddenRows = true,
+                capturedAtMs = now,
+                rawRows = emptyList(),
+                visibleTrackCount = 0,
+            )
+        }
+        val dao = importedTrackDao ?: return LibraryDiagnosticSnapshot(
+            origin = DiagnosticOrigin.SAF_INDEX_CACHE,
+            ownerLibraryId = ownerLibraryId,
+            sourceId = sourceId,
+            rootStamp = stamp,
+            isDefaultRoot = false,
+            coverage = DiagnosticCoverage.UNKNOWN,
+            includesHiddenRows = true,
+            capturedAtMs = now,
+            rawRows = emptyList(),
+            visibleTrackCount = 0,
+        )
+        val rows = try {
+            dao.getTracksForSource(sourceId).first()
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (err: Exception) {
+            return LibraryDiagnosticSnapshot(
+                origin = DiagnosticOrigin.SAF_INDEX_CACHE,
+                ownerLibraryId = ownerLibraryId,
+                sourceId = sourceId,
+                rootStamp = stamp,
+                isDefaultRoot = false,
+                coverage = DiagnosticCoverage.ERROR,
+                includesHiddenRows = true,
+                capturedAtMs = now,
+                rawRows = emptyList(),
+                visibleTrackCount = 0,
+                errorSimpleName = err.javaClass.simpleName,
+            )
+        }
+        val visibilitySource = libraryVisibilitySource(root)
+        val excluded = try {
+            libraryExclusionDao?.forSource(visibilitySource)?.associateBy { it.trackId }.orEmpty()
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            emptyMap()
+        }
+        val seenCanonicalAliases = HashSet<String>()
+        var visibleCount = 0
+        val rawRows = rows.mapIndexed { idx, row ->
+            val track = row.toTrack()
+            val discardReason = when {
+                isLikelyNonMusicGenericAudio(track.title, track.artist, track.album, null, null, track.duration) ->
+                    DiagnosticDiscardReason.LIKELY_NON_MUSIC_GENERIC
+                !seenCanonicalAliases.add(canonicalTrackAliasKey(track)) ->
+                    DiagnosticDiscardReason.DUPLICATE_ALIAS
+                isLibraryTrackHidden(excluded[track.id], visibilitySource, track) ->
+                    DiagnosticDiscardReason.USER_EXCLUDED
+                else -> DiagnosticDiscardReason.NONE
+            }
+            val visible = discardReason == DiagnosticDiscardReason.NONE
+            if (visible) visibleCount++
+            DiagnosticRawRow(
+                rowIndex = idx,
+                origin = DiagnosticOrigin.SAF_INDEX_CACHE,
+                ownerLibraryId = ownerLibraryId,
+                sourceId = sourceId,
+                trackId = track.id,
+                uri = track.filepath,
+                title = track.title,
+                artist = track.artist,
+                album = track.album,
+                durationMs = track.duration,
+                relativePath = null,
+                bucketDisplayName = null,
+                discardReason = discardReason,
+                visibleInCatalog = visible,
+                // SAF rows come from Room index cache; live document existence is never asserted.
+                accessState = DiagnosticAccessState.INDEX_ONLY_UNVERIFIED,
+                track = track,
+            )
+        }
+        // Index cache never proves complete live filesystem coverage.
+        val rootChanged = stamp != playbackRootStamp()
+        val coverage = when {
+            rootChanged -> DiagnosticCoverage.PARTIAL
+            rawRows.isEmpty() -> DiagnosticCoverage.EMPTY
+            else -> DiagnosticCoverage.PARTIAL
+        }
+        return LibraryDiagnosticSnapshot(
+            origin = DiagnosticOrigin.SAF_INDEX_CACHE,
+            ownerLibraryId = ownerLibraryId,
+            sourceId = sourceId,
+            rootStamp = stamp,
+            isDefaultRoot = false,
+            coverage = coverage,
+            includesHiddenRows = true,
+            capturedAtMs = now,
+            rawRows = rawRows,
+            visibleTrackCount = visibleCount,
+            reconciliationWarning = if (rootChanged) {
+                "La biblioteca cambió durante la lectura diagnóstica"
+            } else null,
+        )
+    }
+
+    /** Side-effect-free read for diagnostics; delegates strictly to [readDiagnosticSnapshot]. */
+    open suspend fun fetchTracksReadOnly(): MediaResult<List<Track>> {
+        val snapshot = readDiagnosticSnapshot()
+        return when (snapshot.coverage) {
+            DiagnosticCoverage.PERMISSION_DENIED -> MediaResult.PermissionDenied
+            DiagnosticCoverage.ERROR -> MediaResult.QueryFailed(
+                IllegalStateException(snapshot.errorSimpleName ?: "DiagnosticReadFailed"),
+            )
+            DiagnosticCoverage.COMPLETE -> MediaResult.Success(
+                snapshot.rawRows.filter { it.visibleInCatalog }.map { it.track },
+                MediaCoverage.FULL,
+            )
+            DiagnosticCoverage.EMPTY -> MediaResult.Success(
+                emptyList(),
+                if (snapshot.isDefaultRoot) MediaCoverage.FULL else MediaCoverage.SAF_ONLY_QUERY_FAILED,
+            )
+            DiagnosticCoverage.PARTIAL, DiagnosticCoverage.UNKNOWN -> MediaResult.Success(
+                snapshot.rawRows.filter { it.visibleInCatalog }.map { it.track },
+                MediaCoverage.SAF_ONLY_QUERY_FAILED,
+            )
+        }
+    }
 
     suspend fun fetchTracksResult(reconcileAndNotify: Boolean): MediaResult<List<Track>> {
         // Construct only one notification from an actual fresh query; callback is invoked
         // AFTER cacheMutex releases, never during MediaStore/SAF traversal or composition.
-        val (resolved, notification, scannedRoot, rawFullSnapshot, scannedStamp) = cacheMutex.withLock {
+        val (resolved, notification, scannedRoot, rawFullSnapshot, scannedStamp, scannedGeneration) = cacheMutex.withLock {
             withContext(Dispatchers.IO) {
                 val now = System.currentTimeMillis()
                 val stamp = playbackRootStamp()
                 val cached = cachedTracks
-                if (cached != null && cacheRootStamp == stamp && now - cacheTime < CACHE_TTL_MS) {
-                    return@withContext LocalFetchOutcome(MediaResult.Success(cached, cachedCoverage), null, null, null, null)
+                if (cached != null && cacheRootStamp == stamp && now - cacheTime < CACHE_TTL_MS &&
+                    !(reconcileAndNotify && pendingReconcileRetry)
+                ) {
+                    return@withContext LocalFetchOutcome(MediaResult.Success(cached, cachedCoverage), null, null, null, null, 0L)
                 }
+                val generation = scanGeneration.incrementAndGet()
                 val root = rootPreferences?.currentRoot() ?: MusicRoot.Default
                 val query = queryTracksResult()
                 if (query is MediaResult.Success) {
@@ -145,13 +607,14 @@ open class LocalMediaRepository(
                     val visible = deduped.filterNot { track ->
                         isLibraryTrackHidden(excluded[track.id], source, track)
                     }
-                    if (stamp != playbackRootStamp()) {
+                    if (stamp != playbackRootStamp() || generation != scanGeneration.get()) {
                         return@withContext LocalFetchOutcome(
                             MediaResult.QueryFailed(IllegalStateException("La biblioteca cambió durante la lectura")),
                             null,
                             null,
                             null,
                             null,
+                            0L,
                         )
                     }
                     cachedTracks = visible
@@ -160,6 +623,9 @@ open class LocalMediaRepository(
                     cacheTime = now
                     val isCurrentFullRoot = query.coverage == MediaCoverage.FULL &&
                         root == (rootPreferences?.currentRoot() ?: MusicRoot.Default)
+                    if (reconcileAndNotify && isCurrentFullRoot && musicLibraryRepository != null) {
+                        pendingReconcileRetry = true
+                    }
                     val event = if (isCurrentFullRoot && catalogListener?.isEnabled() == true) {
                         val rows = LocalCatalogProjection.fromTracks(deduped)
                         LocalCatalogObservation(
@@ -173,59 +639,87 @@ open class LocalMediaRepository(
                         scannedRoot = if (isCurrentFullRoot) root else null,
                         rawFullSnapshot = if (isCurrentFullRoot) deduped else null,
                         scannedStamp = if (isCurrentFullRoot) stamp else null,
+                        scannedGeneration = if (isCurrentFullRoot) generation else 0L,
                     )
                 } else {
                     cachedTracks = null
                     cacheRootStamp = null
-                    LocalFetchOutcome(query, null, null, null, null)
+                    LocalFetchOutcome(query, null, null, null, null, 0L)
                 }
             }
         }
         val activeRoot = rootPreferences?.currentRoot() ?: MusicRoot.Default
         val activeSourceId = if (activeRoot.isDefault) DEFAULT_LOCAL_CATALOG_SOURCE else activeRoot.sourceId.orEmpty()
-        // F01: Register scanned local tracks independently of catalogListener?.isEnabled()
-        // so Artist Enrichment, Artist Identity, and Atlas always see verified ownership.
-        // Restrict full-snapshot pruning strictly to fresh default MediaStore scans with matching
-        // root stamp (never prune from custom SAF cache snapshots or across ABA root switches).
+        fun isStillAuthorized(): Boolean {
+            if (scannedRoot == null || scannedStamp == null || scannedGeneration <= 0L) return false
+            val currentRoot = rootPreferences?.currentRoot() ?: MusicRoot.Default
+            return scanGeneration.get() == scannedGeneration &&
+                playbackRootStamp() == scannedStamp &&
+                currentRoot == scannedRoot
+        }
+        // F01 / LIB-03: Serialize reconciliation outside cacheMutex and revalidate generation +
+        // root stamp (including ABA A->B->A) immediately before commit and before publishing
+        // warnings or notifications.
         if (reconcileAndNotify &&
             musicLibraryRepository != null &&
             resolved is MediaResult.Success &&
             resolved.coverage == MediaCoverage.FULL &&
-            scannedRoot != null &&
-            scannedStamp != null &&
-            activeRoot == scannedRoot &&
-            playbackRootStamp() == scannedStamp &&
-            rawFullSnapshot != null
+            rawFullSnapshot != null &&
+            isStillAuthorized()
         ) {
-            try {
-                val isDefaultLocal = scannedRoot.isDefault && activeRoot.isDefault
+            reconcileMutex.withLock {
+                if (!isStillAuthorized()) return@withLock
+                val currentSourceId = if (scannedRoot!!.isDefault) {
+                    DEFAULT_LOCAL_CATALOG_SOURCE
+                } else {
+                    scannedRoot.sourceId.orEmpty()
+                }
+                val isDefaultLocal = scannedRoot.isDefault &&
+                    (rootPreferences?.currentRoot() ?: MusicRoot.Default).isDefault
                 val isSafOrigin = !isDefaultLocal ||
-                    activeSourceId == "saf_root" ||
-                    activeSourceId.startsWith("safroot_") ||
-                    activeSourceId.startsWith("saf_")
+                    currentSourceId == "saf_root" ||
+                    currentSourceId.startsWith("safroot_") ||
+                    currentSourceId.startsWith("saf_")
                 val origin = if (isSafOrigin) "SAF" else "LOCAL"
                 val safeFullSnapshot = isDefaultLocal && !isSafOrigin && rawFullSnapshot.isNotEmpty()
-                musicLibraryRepository.reconcileLocalLibraryTracks(
-                    tracks = rawFullSnapshot,
-                    libraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
-                    origin = origin,
-                    isFullSnapshot = safeFullSnapshot,
-                    expectedOrigin = if (safeFullSnapshot) "LOCAL" else null,
-                ).onSuccess {
-                    _reconciliationWarning.value = null
-                }.onFailure { error ->
-                    val reason = error.javaClass.simpleName
-                    _reconciliationWarning.value = "Reconciliación local incompleta ($reason)"
-                    android.util.Log.w("LocalMediaRepository", "Local library reconciliation failed: $reason")
+                try {
+                    musicLibraryRepository.reconcileLocalLibraryTracks(
+                        tracks = rawFullSnapshot,
+                        libraryId = MichiDatabase.DEFAULT_DEVICE_LIBRARY_ID,
+                        origin = origin,
+                        isFullSnapshot = safeFullSnapshot,
+                        expectedOrigin = if (safeFullSnapshot) "LOCAL" else null,
+                        stillAuthorized = ::isStillAuthorized,
+                    ).onSuccess {
+                        if (isStillAuthorized()) {
+                            pendingReconcileRetry = false
+                            _reconciliationWarning.value = null
+                        }
+                    }.onFailure { error ->
+                        if (isStillAuthorized()) {
+                            pendingReconcileRetry = true
+                            val reason = error.javaClass.simpleName
+                            _reconciliationWarning.value = "Reconciliación local incompleta ($reason)"
+                            android.util.Log.w("LocalMediaRepository", "Local library reconciliation failed: $reason")
+                        }
+                    }
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    if (isStillAuthorized()) {
+                        pendingReconcileRetry = true
+                        val reason = error.javaClass.simpleName
+                        _reconciliationWarning.value = "Reconciliación local incompleta ($reason)"
+                        android.util.Log.w("LocalMediaRepository", "Local library reconciliation failed: $reason")
+                    }
                 }
-            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (error: Exception) {
-                val reason = error.javaClass.simpleName
-                _reconciliationWarning.value = "Reconciliación local incompleta ($reason)"
-                android.util.Log.w("LocalMediaRepository", "Local library reconciliation failed: $reason")
             }
         }
-        if (reconcileAndNotify && notification != null && activeSourceId == notification.sourceId) {
+        if (reconcileAndNotify &&
+            notification != null &&
+            activeSourceId == notification.sourceId &&
+            isStillAuthorized()
+        ) {
             try { catalogListener?.onCatalogRead(notification) }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { /* library load succeeds even when optional scheduling fails */ }
@@ -268,6 +762,8 @@ open class LocalMediaRepository(
 
     open suspend fun invalidateCache() {
         cacheMutex.withLock {
+            scanGeneration.incrementAndGet()
+            pendingReconcileRetry = false
             cachedTracks = null
             cacheRootStamp = null
             cachedCoverage = MediaCoverage.FULL
