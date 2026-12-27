@@ -194,15 +194,22 @@ class UsbDacRealPlaybackRecoveryAndroidTest {
             var posAtPause = 0L
             var framesAtPause = 0L
             var playWhenReadyAfterDetach = true
+            var isPlayingAfterDetach = true
             inst.runOnMainSync {
                 mediaCountBefore = exoPlayer.mediaItemCount
                 source.update(listOf(speakerDesc))
                 playWhenReadyAfterDetach = exoPlayer.playWhenReady
+            }
+            // Allow any already-in-flight MediaCodec buffer to settle after pausing.
+            Thread.sleep(150L)
+            inst.runOnMainSync {
+                isPlayingAfterDetach = exoPlayer.isPlaying
                 posAtPause = exoPlayer.currentPosition
                 framesAtPause = postDspObserver.currentStageReceipt().processedFrames
             }
             assertTrue("Recovery MUST be required after USB DAC detach", mgr.isRecoveryRequired)
             assertFalse("Detach MUST NOT autoplay on speaker", playWhenReadyAfterDetach)
+            assertFalse("Player must be paused after in-flight buffer settles", isPlayingAfterDetach)
             assertEquals(2, mediaCountBefore)
             assertTrue("Position must be preserved across detach", posAtPause >= posBeforeDetach - 50L)
 
@@ -217,6 +224,7 @@ class UsbDacRealPlaybackRecoveryAndroidTest {
 
             // 3. Stage real speaker while paused -> MUST NOT trigger autoplay
             var framesAfterStage = 0L
+            var posAfterStage = 0L
             var pwrAfterStage = true
             inst.runOnMainSync {
                 assertTrue(mgr.selectRecoveryDestinationWhilePaused(speakerDesc.androidDeviceId))
@@ -224,9 +232,11 @@ class UsbDacRealPlaybackRecoveryAndroidTest {
             }
             Thread.sleep(250L)
             inst.runOnMainSync {
+                posAfterStage = exoPlayer.currentPosition
                 framesAfterStage = postDspObserver.currentStageReceipt().processedFrames
             }
             assertFalse("Selecting destination while paused MUST NOT autoplay", pwrAfterStage)
+            assertEquals("Playback position must not advance while paused", posAtPause, posAfterStage)
             assertEquals("No new PCM frames should process while paused", framesAtPause, framesAfterStage)
 
             // 4. Explicit authorized Play resumes real audio, advances position, and delivers new PCM frames

@@ -1100,4 +1100,50 @@ class SignalTruthMetrologyTest {
         assertFalse(verifier.isEpochBoundToOtherPeriod(2L, System.identityHashCode(periodA), periodA))
         assertFalse(verifier.isEpochBoundToOtherPeriod(3L, System.identityHashCode(periodB), periodB))
     }
+
+    // DeepSeek LOW-9 / MED-5: Confirmed layouts preallocate at construction; unconfirmed multichannel
+    // never allocates 288 KB even after >400 ms of PCM frames.
+    @Test fun r44_loudnessMeterPreallocatesExactBufferAtConstructionOnlyWhenLayoutConfirmed() {
+        val confirmed = SignalTruthLoudnessMeter(48_000, 2, channelLayoutConfirmed = true)
+        val unconfirmed = SignalTruthLoudnessMeter(48_000, 6, channelLayoutConfirmed = false)
+        assertTrue("Confirmed meter must preallocate at construction", confirmed.isExactBufferAllocated())
+        assertFalse("Unconfirmed multichannel meter must NOT allocate 288 KB", unconfirmed.isExactBufferAllocated())
+        val frame6 = DoubleArray(6) { 0.25 }
+        repeat(48_000 / 2) { unconfirmed.processFrame(frame6) }
+        assertFalse("Unconfirmed multichannel meter must stay zero-alloc past 400 ms", unconfirmed.isExactBufferAllocated())
+        assertEquals(SignalLevelState.SIN_DATOS, unconfirmed.snapshot().levelState)
+    }
+
+    // R4.4 (DeepSeek HIGH-3 / MED-7): Isolated SignalTruthObservedStreamMimeTracker tests.
+    @Test fun r44_observedStreamMimeTrackerIsolatesPeriodsRejectsLowerEpochsAndClears() {
+        val tracker = SignalTruthObservedStreamMimeTracker()
+        val pulse = org.michimusic.player.SignalTruthReactivePulse()
+        tracker.attachPulse(pulse)
+        val p1 = Any()
+        val p2 = Any()
+
+        // Bind epoch 10 to p1
+        tracker.beginStream("audio/mpeg", 10L, "srv:1", "s1", "q1", System.identityHashCode(p1), p1)
+        assertEquals("audio/mpeg", tracker.current().mimeType)
+        assertEquals(10L, tracker.current().mediaEpoch)
+
+        // Lower epoch MUST be rejected (never overwrite lastBoundEpoch/Ref)
+        assertTrue(tracker.isEpochBoundToOtherPeriod(9L, System.identityHashCode(p2), p2))
+        assertTrue(tracker.isEpochBoundToOtherPeriod(10L, System.identityHashCode(p2), p2))
+        assertFalse(tracker.isEpochBoundToOtherPeriod(10L, System.identityHashCode(p1), p1))
+        assertFalse(tracker.isEpochBoundToOtherPeriod(11L, System.identityHashCode(p2), p2))
+
+        // Unbound lookahead for p2 cannot steal epoch 10, reconciles cleanly to epoch 11
+        tracker.beginStream("audio/flac", 0L, "srv:2", null, "q2", System.identityHashCode(p2), p2)
+        assertFalse(tracker.reconcilePendingEpoch(10L, "s1", "q2", "srv:2"))
+        assertTrue(tracker.reconcilePendingEpoch(11L, "s1", "q2", "srv:2"))
+        assertEquals("audio/flac", tracker.current().mimeType)
+        assertEquals(11L, tracker.current().mediaEpoch)
+
+        // clear() resets active snapshot without letting lower epoch overwrite lastBoundEpoch
+        tracker.clear()
+        assertNull(tracker.current().mimeType)
+        assertEquals(0L, tracker.current().mediaEpoch)
+        assertTrue(tracker.isEpochBoundToOtherPeriod(10L, System.identityHashCode(p1), p1))
+    }
 }

@@ -298,9 +298,11 @@ class PlayerController(
                         context, MediaCodecSelector.DEFAULT, handler, audioRendererEventListener, audioSink,
                     ).also { renderer ->
                         signalTruthTracker?.attachFlacMd5Verifier(renderer.flacMd5Verifier)
+                        signalTruthTracker?.attachObservedStreamMimeTracker(renderer.observedStreamMimeTracker)
                     }
                 else {
                     signalTruthTracker?.attachFlacMd5Verifier(null)
+                    signalTruthTracker?.attachObservedStreamMimeTracker(null)
                     MediaCodecAudioRenderer(
                         context,
                         MediaCodecSelector.DEFAULT,
@@ -319,6 +321,7 @@ class PlayerController(
             if (!org.michimusic.player.wave2.Wave2ProcessHalQualificationFence.shared.registerUntrackedRenderer()) throw e
             canonicalRendererInstalled = false
             signalTruthTracker?.attachFlacMd5Verifier(null)
+            signalTruthTracker?.attachObservedStreamMimeTracker(null)
             signalTruthTracker?.markInstrumentationDegraded(permanent = true)
             DefaultRenderersFactory(context).createRenderers(
                 handler, videoListener, audioListener, textOutput, metadataOutput,

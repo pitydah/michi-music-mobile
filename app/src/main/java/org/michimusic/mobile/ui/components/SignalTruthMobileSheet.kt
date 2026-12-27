@@ -482,7 +482,13 @@ fun SignalTruthMobileSheet(
         sheetLifecycle.addObserver(observer)
         onDispose { sheetLifecycle.removeObserver(observer) }
     }
-    val remoteSourceVerdict = remember(destination, safeObservation.decodedFormat, safeObservation.decodedObservedAtMs, currentTrack) {
+    val remoteSourceVerdict = remember(
+        destination,
+        safeObservation.observedStreamInputMime,
+        safeObservation.decodedFormat,
+        safeObservation.decodedObservedAtMs,
+        currentTrack,
+    ) {
         if (destination != SignalDestination.REMOTE_HOST && currentTrack?.source == org.michimusic.core.models.TrackSource.STREAMING) {
             org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
                 org.michimusic.player.RemoteSourceTriangulationInput(
@@ -491,8 +497,8 @@ fun SignalTruthMobileSheet(
                     catalogSampleRateHz = currentTrack.sampleRate.takeIf { it > 0 },
                     catalogBitDepth = null,
                     serverDeclaredDirectPlay = null,
-                    // ST-WIRE-01: Do not pass declared catalog/source codec as observed stream MIME.
-                    media3ObservedMime = null,
+                    // R4.4 ST-WIRE-01: Real occurrence-bound Media3 input stream MIME (null until observed).
+                    media3ObservedMime = safeObservation.observedStreamInputMime,
                     media3ObservedSampleRateHz = safeObservation.decodedFormat
                         ?.takeIf { safeObservation.decodedObservedAtMs > 0L }
                         ?.sampleRate?.takeIf { it > 0 },

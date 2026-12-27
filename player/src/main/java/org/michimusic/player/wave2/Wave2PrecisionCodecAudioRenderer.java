@@ -33,6 +33,8 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
     @Nullable private final Wave2RendererStreamEpoch.SinkPort epochSink;
     private final org.michimusic.player.metrology.SignalTruthFlacMd5Verifier flacMd5Verifier =
             new org.michimusic.player.metrology.SignalTruthFlacMd5Verifier();
+    private final org.michimusic.player.metrology.SignalTruthObservedStreamMimeTracker observedStreamMimeTracker =
+            new org.michimusic.player.metrology.SignalTruthObservedStreamMimeTracker();
     private long flacMd5Generation = 0L;
     private long flacBufferToken = 0L;
     private int flacExpectedBytesPerSample = 0;
@@ -50,6 +52,8 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
     private final java.util.Map<Long, String> pendingFlacTrackKeyByOffset = new java.util.HashMap<>();
     private final java.util.Map<Long, Boolean> pendingFlacNativeProjectedByOffset = new java.util.HashMap<>();
     private final java.util.Map<Long, org.michimusic.player.Wave2PeriodGainRegistry.Key> pendingFlacPeriodKeyByOffset = new java.util.HashMap<>();
+    private final java.util.Map<Long, String> pendingStreamMimeByOffset = new java.util.HashMap<>();
+    private final java.util.Map<Long, org.michimusic.player.Wave2PeriodGainRegistry.Key> pendingStreamPeriodKeyByOffset = new java.util.HashMap<>();
     private long activeFlacStreamOffsetUs = Long.MIN_VALUE;
     private boolean activeFlacNativeProjected = false;
     private boolean flacDecodedAnyBuffer = false;
@@ -61,6 +65,10 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
 
     public org.michimusic.player.metrology.SignalTruthFlacMd5Verifier getFlacMd5Verifier() {
         return flacMd5Verifier;
+    }
+
+    public org.michimusic.player.metrology.SignalTruthObservedStreamMimeTracker getObservedStreamMimeTracker() {
+        return observedStreamMimeTracker;
     }
 
     @Nullable private static byte[] extractFlacStreamInfo(@Nullable Format format) {
@@ -82,9 +90,13 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
     }
 
     private void activateFlacStreamForOffset(long offsetUs) {
-        if (offsetUs == activeFlacStreamOffsetUs) return;
-        // Finalize gapless native predecessor cleanly before switching stream identity.
-        if (activeFlacNativeProjected && flacMd5Generation > 0L && flacDecodedAnyBuffer) {
+        // DeepSeek HIGH-2: Activate newly announced stream MIME even when offsetUs matches the
+        // previous offset (repeat-one/restart/reconfigure), without prematurely returning.
+        boolean hasPendingMime = pendingStreamMimeByOffset.containsKey(offsetUs);
+        if (offsetUs == activeFlacStreamOffsetUs && !hasPendingMime) return;
+        // Finalize gapless predecessor cleanly (both stock MediaCodec and native projected FLAC)
+        // before switching stream identity; finishAtEos verifies exact bytesFed == expectedBytesTotal.
+        if (offsetUs != activeFlacStreamOffsetUs && flacMd5Generation > 0L && flacDecodedAnyBuffer) {
             flacMd5Verifier.finishAtEos(flacMd5Generation);
         }
         activeFlacStreamOffsetUs = offsetUs;
@@ -97,7 +109,32 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         String trackKey = pendingFlacTrackKeyByOffset.remove(offsetUs);
         Boolean nativeProjected = pendingFlacNativeProjectedByOffset.remove(offsetUs);
         org.michimusic.player.Wave2PeriodGainRegistry.Key periodKey = pendingFlacPeriodKeyByOffset.remove(offsetUs);
+        String observedMime = pendingStreamMimeByOffset.remove(offsetUs);
+        org.michimusic.player.Wave2PeriodGainRegistry.Key streamPeriodKey = pendingStreamPeriodKeyByOffset.remove(offsetUs);
+        if (streamPeriodKey == null) streamPeriodKey = periodKey;
         activeFlacNativeProjected = Boolean.TRUE.equals(nativeProjected);
+
+        org.michimusic.core.models.SignalTruthPlaybackOccurrence occ =
+                org.michimusic.player.PlayerDependencies.INSTANCE.getPlaybackEvidenceOccurrence().getValue();
+        // R4.4: Track occurrence-bound observed stream input MIME for every format (not just FLAC).
+        long mimeEpoch = 0L;
+        String mimeSession = null;
+        String mimeEntry = streamPeriodKey != null ? streamPeriodKey.getEntry() : null;
+        String mimeTrackKey = streamPeriodKey != null
+                ? streamPeriodKey.getSource() + ":" + streamPeriodKey.getTrack() : null;
+        Object mimeUidObj = streamPeriodKey != null ? streamPeriodKey.getUid() : null;
+        int mimeUidHash = mimeUidObj != null ? System.identityHashCode(mimeUidObj) : 0;
+        if (streamPeriodKey != null && occ != null && occ.isBound()
+                && streamPeriodKey.getEntry().equals(occ.getQueueEntryId())
+                && streamPeriodKey.getTrack().equals(occ.getTrackId())
+                && streamPeriodKey.getSource().equals(occ.getSourceId())
+                && !observedStreamMimeTracker.isEpochBoundToOtherPeriod(
+                        occ.getMediaEpoch(), mimeUidHash, mimeUidObj)) {
+            mimeEpoch = occ.getMediaEpoch();
+            mimeSession = occ.getSessionId();
+        }
+        observedStreamMimeTracker.beginStream(
+                observedMime, mimeEpoch, mimeTrackKey, mimeSession, mimeEntry, mimeUidHash, mimeUidObj);
 
         long producerEpoch = 0L;
         String producerSession = null;
@@ -105,8 +142,6 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         Object periodUidObj = periodKey != null ? periodKey.getUid() : null;
         int periodUidHash = periodUidObj != null ? System.identityHashCode(periodUidObj) : 0;
         if (periodKey != null) {
-            org.michimusic.core.models.SignalTruthPlaybackOccurrence occ =
-                    org.michimusic.player.PlayerDependencies.INSTANCE.getPlaybackEvidenceOccurrence().getValue();
             if (occ != null && occ.isBound()
                     && periodKey.getEntry().equals(occ.getQueueEntryId())
                     && periodKey.getTrack().equals(occ.getTrackId())
@@ -174,6 +209,32 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         byte[] flacStreamInfo = extractFlacStreamInfo(declared);
         boolean isNativeProjectedFlac = flacStreamInfo != null && declared != null
                 && MimeTypes.AUDIO_RAW.equals(declared.sampleMimeType);
+        String observedMime = null;
+        if (isNativeProjectedFlac) {
+            observedMime = MimeTypes.AUDIO_FLAC;
+        } else if (declared != null && declared.sampleMimeType != null) {
+            if (MimeTypes.AUDIO_RAW.equals(declared.sampleMimeType) && declared.codecs != null) {
+                // DeepSeek HIGH-1: Support both v2 ("michi-native-lossless/v2/alac/...") and legacy markers.
+                if (declared.codecs.startsWith("michi-native-lossless/v2/alac/")
+                        || declared.codecs.startsWith("michi-native-lossless/alac/")) {
+                    observedMime = MimeTypes.AUDIO_ALAC;
+                } else if (declared.codecs.startsWith("michi-native-lossless/v2/flac/")
+                        || declared.codecs.startsWith("michi-native-lossless/flac/")) {
+                    observedMime = MimeTypes.AUDIO_FLAC;
+                } else {
+                    observedMime = declared.sampleMimeType;
+                }
+            } else {
+                observedMime = declared.sampleMimeType;
+            }
+        }
+        if (observedMime != null && periodKey != null) {
+            pendingStreamMimeByOffset.put(offsetUs, observedMime);
+            pendingStreamPeriodKeyByOffset.put(offsetUs, periodKey);
+        } else {
+            pendingStreamMimeByOffset.remove(offsetUs);
+            pendingStreamPeriodKeyByOffset.remove(offsetUs);
+        }
         if (flacStreamInfo != null) {
             pendingFlacStreamInfoByOffset.put(offsetUs, flacStreamInfo);
             pendingFlacAtStartByOffset.put(offsetUs, startPositionUs == offsetUs);
@@ -282,8 +343,11 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
                 before != null && before.streamOffsetUs == getOutputStreamOffsetUs();
         // Snapshot PCM bytes BEFORE super.processOutputBuffer(...) can release the MediaCodec buffer.
         long outOffsetUs = getOutputStreamOffsetUs();
-        if (outOffsetUs != Long.MIN_VALUE && outOffsetUs != activeFlacStreamOffsetUs
-                && (pendingFlacStreamInfoByOffset.containsKey(outOffsetUs) || pendingFlacAtStartByOffset.containsKey(outOffsetUs))) {
+        if (outOffsetUs != Long.MIN_VALUE
+                && ((outOffsetUs != activeFlacStreamOffsetUs
+                        && (pendingFlacStreamInfoByOffset.containsKey(outOffsetUs)
+                                || pendingFlacAtStartByOffset.containsKey(outOffsetUs)))
+                        || pendingStreamMimeByOffset.containsKey(outOffsetUs))) {
             activateFlacStreamForOffset(outOffsetUs);
         }
         int beforePos = (buffer != null) ? buffer.position() : 0;
@@ -426,11 +490,14 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
 
     @Override protected void onReset() {
         flacMd5Verifier.markNotComplete(flacMd5Generation);
+        observedStreamMimeTracker.clear();
         pendingFlacStreamInfoByOffset.clear();
         pendingFlacAtStartByOffset.clear();
         pendingFlacTrackKeyByOffset.clear();
         pendingFlacNativeProjectedByOffset.clear();
         pendingFlacPeriodKeyByOffset.clear();
+        pendingStreamMimeByOffset.clear();
+        pendingStreamPeriodKeyByOffset.clear();
         activeFlacStreamOffsetUs = Long.MIN_VALUE;
         activeFlacNativeProjected = false;
         flacDecodedAnyBuffer = false;
@@ -448,11 +515,14 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         epochs.clear();
         rawEnd.reset();
         flacMd5Verifier.markNotComplete(flacMd5Generation);
+        observedStreamMimeTracker.clear();
         pendingFlacStreamInfoByOffset.clear();
         pendingFlacAtStartByOffset.clear();
         pendingFlacTrackKeyByOffset.clear();
         pendingFlacNativeProjectedByOffset.clear();
         pendingFlacPeriodKeyByOffset.clear();
+        pendingStreamMimeByOffset.clear();
+        pendingStreamPeriodKeyByOffset.clear();
         activeFlacStreamOffsetUs = Long.MIN_VALUE;
         activeFlacNativeProjected = false;
         flacDecodedAnyBuffer = false;

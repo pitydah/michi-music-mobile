@@ -81,6 +81,8 @@ class SignalTruthFlacMd5Verifier(
     private var lastBoundPeriodUidHash: Int = 0
     private var lastBoundPeriodUidRef: java.lang.ref.WeakReference<Any>? = null
     private var activePeriodUidRef: java.lang.ref.WeakReference<Any>? = null
+    // R4.4: Retains the predecessor's last completed bound result while the next track buffers in lookahead.
+    private var previousBoundResult: Result? = null
     private var digest: MessageDigest? = null
     private var bytesFed = 0L
     private var lastPublishedSamplesFed = 0L
@@ -132,6 +134,10 @@ class SignalTruthFlacMd5Verifier(
         periodUid: Any? = null,
     ): Long {
         val gen = synchronized(lock) {
+            val prev = latestResult.get()
+            if (prev.mediaEpoch > 0L && prev.status != Status.IDLE) {
+                previousBoundResult = prev
+            }
             val g = generation.incrementAndGet()
             resetLocked()
             activeMediaEpoch = mediaEpoch
@@ -620,6 +626,31 @@ class SignalTruthFlacMd5Verifier(
     }
 
     fun currentResult(): Result = latestResult.get()
+
+    /**
+     * R4.4: Resolve the verified result strictly matching the requested producer occurrence,
+     * falling back to [previousBoundResult] while the next gapless track decodes in lookahead.
+     */
+    fun resultForOccurrence(
+        mediaEpoch: Long,
+        sessionId: String?,
+        queueEntryId: String?,
+        trackKey: String?,
+    ): Result? {
+        if (mediaEpoch <= 0L || sessionId.isNullOrBlank() || queueEntryId.isNullOrBlank() || trackKey.isNullOrBlank()) {
+            return null
+        }
+        fun Result.matches(): Boolean =
+            this.mediaEpoch == mediaEpoch &&
+                this.sessionId == sessionId &&
+                this.queueEntryId == queueEntryId &&
+                this.trackKey == trackKey
+        val cur = latestResult.get()
+        if (cur.matches()) return cur
+        return synchronized(lock) {
+            previousBoundResult?.takeIf { it.matches() }
+        }
+    }
 
     /**
      * R42-AUD01 (DeepSeek HIGH-1 / MED-3): Renderer calls this before assigning occ.mediaEpoch

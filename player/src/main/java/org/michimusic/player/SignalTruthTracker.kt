@@ -68,11 +68,13 @@ class SignalTruthTracker(
     @Volatile private var flacBaselineGeneration: Long = 0L
     @Volatile private var previousFlacTrackKey: String? = null
     @Volatile private var flacMd5Verifier: SignalTruthFlacMd5Verifier? = null
+    @Volatile private var observedStreamMimeTracker: org.michimusic.player.metrology.SignalTruthObservedStreamMimeTracker? = null
     @Volatile private var signalTruthPulse: SignalTruthReactivePulse? = null
 
     fun attachSignalTruthPulse(pulse: SignalTruthReactivePulse?) {
         signalTruthPulse = pulse
         flacMd5Verifier?.attachPulse(pulse)
+        observedStreamMimeTracker?.attachPulse(pulse)
     }
 
     fun attachFlacMd5Verifier(verifier: SignalTruthFlacMd5Verifier?) {
@@ -80,6 +82,13 @@ class SignalTruthTracker(
         flacMd5Verifier = verifier
         flacBaselineGeneration = verifier?.currentResult()?.generation ?: 0L
         verifier?.attachPulse(signalTruthPulse)
+        recompute()
+    }
+
+    fun attachObservedStreamMimeTracker(tracker: org.michimusic.player.metrology.SignalTruthObservedStreamMimeTracker?) {
+        observedStreamMimeTracker?.attachPulse(null)
+        observedStreamMimeTracker = tracker
+        tracker?.attachPulse(signalTruthPulse)
         recompute()
     }
     private var sourceObservedAtMs = 0L
@@ -530,6 +539,25 @@ class SignalTruthTracker(
         // unconditionally reject mediaEpoch <= 0 and require exact session, entry, trackKey,
         // and epoch equality. Never accept unowned epoch=0 results via previousFlacTrackKey.
         val hasBoundOccurrence = !playbackEvidenceSessionId.isNullOrBlank() && !playbackOccurrenceId.isNullOrBlank()
+        if (hasBoundOccurrence && instrumentationAvailable && currentMediaEpoch > 0L && expectedFlacTrackKey != null) {
+            observedStreamMimeTracker?.reconcilePendingEpoch(
+                mediaEpoch = currentMediaEpoch,
+                sessionId = playbackEvidenceSessionId!!,
+                queueEntryId = playbackOccurrenceId!!,
+                trackKey = expectedFlacTrackKey,
+            )
+        }
+        val observedMimeSnap = if (hasBoundOccurrence && instrumentationAvailable && currentMediaEpoch > 0L &&
+            expectedFlacTrackKey != null
+        ) {
+            observedStreamMimeTracker?.current()?.takeIf { snap ->
+                snap.mimeType != null &&
+                    snap.trackKey == expectedFlacTrackKey &&
+                    snap.mediaEpoch == currentMediaEpoch &&
+                    snap.sessionId == playbackEvidenceSessionId &&
+                    snap.queueEntryId == playbackOccurrenceId
+            }
+        } else null
         if (hasBoundOccurrence && instrumentationAvailable && currentMediaEpoch > 0L &&
             !sourceIsDeclaredNonFlac && expectedFlacTrackKey != null
         ) {
@@ -543,15 +571,17 @@ class SignalTruthTracker(
         val flacResult = if (instrumentationAvailable && currentMediaEpoch > 0L && !sourceIsDeclaredNonFlac &&
             expectedFlacTrackKey != null
         ) {
-            flacMd5Verifier?.currentResult()?.takeIf { res ->
-                val trackMatches = res.trackKey != null && res.trackKey == expectedFlacTrackKey
-                if (!trackMatches) return@takeIf false
-                if (hasBoundOccurrence) {
-                    res.mediaEpoch == currentMediaEpoch &&
-                        res.sessionId == playbackEvidenceSessionId &&
-                        res.queueEntryId == playbackOccurrenceId
-                } else {
-                    res.mediaEpoch <= 0L &&
+            if (hasBoundOccurrence) {
+                flacMd5Verifier?.resultForOccurrence(
+                    mediaEpoch = currentMediaEpoch,
+                    sessionId = playbackEvidenceSessionId,
+                    queueEntryId = playbackOccurrenceId,
+                    trackKey = expectedFlacTrackKey,
+                )
+            } else {
+                flacMd5Verifier?.currentResult()?.takeIf { res ->
+                    res.trackKey != null && res.trackKey == expectedFlacTrackKey &&
+                        res.mediaEpoch <= 0L &&
                         res.sessionId == null &&
                         res.queueEntryId == null &&
                         res.generation > flacBaselineGeneration
@@ -746,6 +776,8 @@ class SignalTruthTracker(
                 currentSourceFormat != null -> SignalTruthEpistemicClass.E1_DECLARED
                 else -> SignalTruthEpistemicClass.E9_UNKNOWN
             },
+            observedStreamInputMime = observedMimeSnap?.mimeType,
+            observedStreamInputMimeEpoch = if (observedMimeSnap != null) observedMimeSnap.mediaEpoch else 0L,
         )
     }
 }

@@ -78,6 +78,7 @@ class SignalTruthFlacRealPlaybackAndroidTest {
         blocks: Int = 6, // 24,576 frames = 512 ms -> enough for Momentary/Integrated LUFS & True Peak
         corruptMd5: Boolean = false,
         zeroMd5: Boolean = false,
+        freqHz: Double = 1000.0,
     ): File {
         val totalFrames = blockSize * blocks
         val leftSamples = ShortArray(totalFrames)
@@ -87,7 +88,7 @@ class SignalTruthFlacRealPlaybackAndroidTest {
         val mdBuf = ByteArray(totalFrames * 4)
         var mp = 0
         for (n in 0 until totalFrames) {
-            val v = (amp * sin(2.0 * PI * 1000.0 * n / sampleRate) * 32768.0)
+            val v = (amp * sin(2.0 * PI * freqHz * n / sampleRate) * 32768.0)
                 .roundToLong().coerceIn(-32768L, 32767L).toShort()
             leftSamples[n] = v
             rightSamples[n] = v
@@ -339,6 +340,277 @@ class SignalTruthFlacRealPlaybackAndroidTest {
         } finally {
             valid.delete()
             zero.delete()
+        }
+    }
+
+    /**
+     * R4.4 (DeepSeek HIGH-1 follow-up): Real single-ExoPlayer gapless A -> B playlist transition
+     * exercising Wave2PrecisionCodecAudioRenderer, reconcilePendingEpoch(), and observedStreamMimeTracker.
+     */
+    @Test
+    fun realGaplessPlaylistABReconcilesTrackBMd5ThroughWave2Renderer() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val fileA = buildRealFlac16Stereo(File(ctx.cacheDir, "r44_gapless_a.flac"), blocks = 6, freqHz = 1000.0)
+        // Use zero-MD5 on Track B so content proves Track B NEVER inherits Track A's MATCH.
+        val fileB = buildRealFlac16Stereo(File(ctx.cacheDir, "r44_gapless_b.flac"), blocks = 6, zeroMd5 = true, freqHz = 1500.0)
+        val mainHandler = Handler(Looper.getMainLooper())
+        val observer = Wave2PostDspPcmObserver(elapsedClockMs = { SystemClock.elapsedRealtime() })
+        val tracker = SignalTruthTracker(
+            elapsedClockMs = { SystemClock.elapsedRealtime() },
+            postDspPcmObserver = observer,
+        )
+        val endedLatch = CountDownLatch(1)
+        var capturedError: Throwable? = null
+        var playerRef: ExoPlayer? = null
+        var observedStatusA: SignalFlacIntegrityStatus = SignalFlacIntegrityStatus.IDLE
+        var observedMimeB: String? = null
+        val prevOccurrence = PlayerDependencies.playbackEvidenceOccurrence.value
+
+        val trackA = Track(
+            id = fileA.name, title = "Gapless A", artist = "Test", album = "R44",
+            format = "flac", bitrate = 1536, sampleRate = 48_000, channels = 2,
+            filepath = fileA.absolutePath, source = TrackSource.LOCAL, sourceId = "test",
+        )
+        val trackB = Track(
+            id = fileB.name, title = "Gapless B", artist = "Test", album = "R44",
+            format = "flac", bitrate = 1536, sampleRate = 48_000, channels = 2,
+            filepath = fileB.absolutePath, source = TrackSource.LOCAL, sourceId = "test",
+        )
+        fun itemFor(t: Track, entryId: String): MediaItem {
+            val extras = android.os.Bundle().apply {
+                putString(PlaybackMediaMetadata.EXTRA_TRACK_ID, t.id)
+                putString(PlaybackMediaMetadata.EXTRA_SOURCE_ID, t.sourceId)
+                putString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID, entryId)
+            }
+            return MediaItem.Builder()
+                .setUri(Uri.fromFile(File(t.filepath)))
+                .setMediaId(t.id)
+                .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setExtras(extras).build())
+                .build()
+        }
+
+        try {
+            val setupLatch = CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    val sink = DefaultAudioSink.Builder(ctx).setAudioProcessors(arrayOf(observer)).build()
+                    val factory = RenderersFactory { handler, _, audioListener, _, _ ->
+                        arrayOf(
+                            Wave2PrecisionCodecAudioRenderer(
+                                ctx, MediaCodecSelector.DEFAULT, handler, audioListener, sink,
+                            ).also { renderer ->
+                                tracker.attachFlacMd5Verifier(renderer.flacMd5Verifier)
+                                tracker.attachObservedStreamMimeTracker(renderer.observedStreamMimeTracker)
+                            },
+                        )
+                    }
+                    val player = ExoPlayer.Builder(ctx, factory).build()
+                    playerRef = player
+
+                    // Start on Track A (epoch 301)
+                    PlayerDependencies.publishPlaybackEvidenceOccurrence(
+                        SignalTruthPlaybackOccurrence("e2e-gapless", 301L, "q-gapless-a", trackA.id, trackA.sourceId),
+                    )
+                    tracker.onMediaItemTransitionPending(trackA.id, 301L, "e2e-gapless", "q-gapless-a")
+                    tracker.onTrackFileMetadata(trackA, null, 301L)
+                    tracker.setPlaybackActive(true)
+                    observer.beginMediaEpoch(301L)
+                    tracker.onPcmFormatDecoded(PcmFormat(48_000, 2, 16, "pcm_s16le"), 301L, 1L)
+                    tracker.onAudioTrackInitialized(48_000, 2, C.ENCODING_PCM_16BIT, 1L)
+                    tracker.onAudioTrackPlaybackSample(1L)
+
+                    player.addListener(object : Player.Listener {
+                        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                            if (mediaItem?.mediaId == trackB.id) {
+                                tracker.recompute()
+                                observedStatusA = tracker.observation.value.flacMd5Status
+                                PlayerDependencies.publishPlaybackEvidenceOccurrence(
+                                    SignalTruthPlaybackOccurrence("e2e-gapless", 302L, "q-gapless-b", trackB.id, trackB.sourceId),
+                                )
+                                tracker.onMediaItemTransitionPending(trackB.id, 302L, "e2e-gapless", "q-gapless-b")
+                                tracker.onTrackFileMetadata(trackB, null, 302L)
+                                observer.beginMediaEpoch(302L)
+                                tracker.onPcmFormatDecoded(PcmFormat(48_000, 2, 16, "pcm_s16le"), 302L, 2L)
+                                tracker.onAudioTrackInitialized(48_000, 2, C.ENCODING_PCM_16BIT, 2L)
+                                tracker.onAudioTrackPlaybackSample(2L)
+                                tracker.recompute()
+                                observedMimeB = tracker.observation.value.observedStreamInputMime
+                            }
+                        }
+
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (playbackState == Player.STATE_ENDED) {
+                                tracker.recompute()
+                                if (observedMimeB == null) observedMimeB = tracker.observation.value.observedStreamInputMime
+                                endedLatch.countDown()
+                            }
+                        }
+
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            capturedError = error
+                            endedLatch.countDown()
+                        }
+                    })
+                    player.setMediaItems(listOf(itemFor(trackA, "q-gapless-a"), itemFor(trackB, "q-gapless-b")))
+                    player.prepare()
+                    player.play()
+                } catch (t: Throwable) {
+                    capturedError = t
+                    endedLatch.countDown()
+                } finally {
+                    setupLatch.countDown()
+                }
+            }
+            assertTrue("Setup timed out", setupLatch.await(10, TimeUnit.SECONDS))
+            assertTrue("Gapless A->B playback did not finish in 20s", endedLatch.await(20, TimeUnit.SECONDS))
+            capturedError?.let { throw AssertionError("Gapless ExoPlayer failed: ${it.message}", it) }
+            val obs = tracker.observation.value
+            assertEquals("Track A must have reached MATCH before B", SignalFlacIntegrityStatus.MATCH, observedStatusA)
+            assertEquals("Track B (zero MD5) must report NO_REFERENCE and never inherit A's MATCH", SignalFlacIntegrityStatus.NO_REFERENCE, obs.flacMd5Status)
+            assertEquals(302L, obs.flacMd5MediaEpoch)
+            assertEquals("audio/flac", observedMimeB)
+        } finally {
+            val rel = CountDownLatch(1)
+            mainHandler.post {
+                playerRef?.release()
+                PlayerDependencies.publishPlaybackEvidenceOccurrence(prevOccurrence)
+                rel.countDown()
+            }
+            rel.await(5, TimeUnit.SECONDS)
+            fileA.delete()
+            fileB.delete()
+        }
+    }
+
+    /**
+     * R4.4 (DeepSeek HIGH-1 follow-up): Real single-ExoPlayer repeat-one A(1) -> A(2) verifying
+     * isEpochBoundToOtherPeriod() blocks lookahead stealing and reconcilePendingEpoch() promotes A(2).
+     */
+    @Test
+    fun realGaplessRepeatOneIsolatesFirstAndSecondOccurrenceThroughWave2Renderer() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        // Use ~1.53 s (18 blocks) so ExoPlayer does not pre-buffer occurrence 3 before
+        // onMediaItemTransition(REPEAT) switches repeatMode back to REPEAT_MODE_OFF.
+        val fileA = buildRealFlac16Stereo(File(ctx.cacheDir, "r44_rep_a.flac"), blocks = 18, freqHz = 1000.0)
+        val mainHandler = Handler(Looper.getMainLooper())
+        val observer = Wave2PostDspPcmObserver(elapsedClockMs = { SystemClock.elapsedRealtime() })
+        val tracker = SignalTruthTracker(
+            elapsedClockMs = { SystemClock.elapsedRealtime() },
+            postDspPcmObserver = observer,
+        )
+        val endedLatch = CountDownLatch(1)
+        var capturedError: Throwable? = null
+        var playerRef: ExoPlayer? = null
+        var sawRepeat = false
+        val prevOccurrence = PlayerDependencies.playbackEvidenceOccurrence.value
+
+        val trackA = Track(
+            id = fileA.name, title = "Repeat A", artist = "Test", album = "R44",
+            format = "flac", bitrate = 1536, sampleRate = 48_000, channels = 2,
+            filepath = fileA.absolutePath, source = TrackSource.LOCAL, sourceId = "test",
+        )
+        val extras = android.os.Bundle().apply {
+            putString(PlaybackMediaMetadata.EXTRA_TRACK_ID, trackA.id)
+            putString(PlaybackMediaMetadata.EXTRA_SOURCE_ID, trackA.sourceId)
+            putString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID, "q-rep-1")
+        }
+        val itemA = MediaItem.Builder()
+            .setUri(Uri.fromFile(fileA))
+            .setMediaId(trackA.id)
+            .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setExtras(extras).build())
+            .build()
+
+        try {
+            val setupLatch = CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    val sink = DefaultAudioSink.Builder(ctx).setAudioProcessors(arrayOf(observer)).build()
+                    val factory = RenderersFactory { handler, _, audioListener, _, _ ->
+                        arrayOf(
+                            Wave2PrecisionCodecAudioRenderer(
+                                ctx, MediaCodecSelector.DEFAULT, handler, audioListener, sink,
+                            ).also { renderer ->
+                                tracker.attachFlacMd5Verifier(renderer.flacMd5Verifier)
+                                tracker.attachObservedStreamMimeTracker(renderer.observedStreamMimeTracker)
+                            },
+                        )
+                    }
+                    val player = ExoPlayer.Builder(ctx, factory).build()
+                    playerRef = player
+
+                    PlayerDependencies.publishPlaybackEvidenceOccurrence(
+                        SignalTruthPlaybackOccurrence("e2e-rep", 310L, "q-rep-1", trackA.id, trackA.sourceId),
+                    )
+                    tracker.onMediaItemTransitionPending(trackA.id, 310L, "e2e-rep", "q-rep-1")
+                    tracker.onTrackFileMetadata(trackA, null, 310L)
+                    tracker.setPlaybackActive(true)
+                    observer.beginMediaEpoch(310L)
+                    tracker.onPcmFormatDecoded(PcmFormat(48_000, 2, 16, "pcm_s16le"), 310L, 1L)
+                    tracker.onAudioTrackInitialized(48_000, 2, C.ENCODING_PCM_16BIT, 1L)
+                    tracker.onAudioTrackPlaybackSample(1L)
+
+                    player.addListener(object : Player.Listener {
+                        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && !sawRepeat) {
+                                sawRepeat = true
+                                player.repeatMode = Player.REPEAT_MODE_OFF
+                                PlayerDependencies.publishPlaybackEvidenceOccurrence(
+                                    SignalTruthPlaybackOccurrence("e2e-rep", 311L, "q-rep-1", trackA.id, trackA.sourceId),
+                                )
+                                tracker.onMediaItemTransitionPending(trackA.id, 311L, "e2e-rep", "q-rep-1")
+                                tracker.onTrackFileMetadata(trackA, null, 311L)
+                                observer.beginMediaEpoch(311L)
+                                tracker.onPcmFormatDecoded(PcmFormat(48_000, 2, 16, "pcm_s16le"), 311L, 2L)
+                                tracker.onAudioTrackInitialized(48_000, 2, C.ENCODING_PCM_16BIT, 2L)
+                                tracker.onAudioTrackPlaybackSample(2L)
+                                tracker.recompute()
+                            }
+                        }
+
+                        override fun onPlaybackStateChanged(playbackState: Int) {
+                            if (playbackState == Player.STATE_ENDED) {
+                                tracker.recompute()
+                                endedLatch.countDown()
+                            }
+                        }
+
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            capturedError = error
+                            endedLatch.countDown()
+                        }
+                    })
+                    player.repeatMode = Player.REPEAT_MODE_ONE
+                    player.setMediaItem(itemA)
+                    player.prepare()
+                    player.play()
+                } catch (t: Throwable) {
+                    capturedError = t
+                    endedLatch.countDown()
+                } finally {
+                    setupLatch.countDown()
+                }
+            }
+            assertTrue("Setup timed out", setupLatch.await(10, TimeUnit.SECONDS))
+            assertTrue("Repeat-one playback did not finish in 20s", endedLatch.await(20, TimeUnit.SECONDS))
+            capturedError?.let { throw AssertionError("Repeat-one ExoPlayer failed: ${it.message}", it) }
+            assertTrue("Expected MEDIA_ITEM_TRANSITION_REASON_REPEAT", sawRepeat)
+            val obs = tracker.observation.value
+            assertEquals(
+                "Repeat-one occurrence 2 must finish with strict MATCH (samples=${obs.flacMd5SamplesVerified}/${obs.flacMd5ExpectedSamples})",
+                SignalFlacIntegrityStatus.MATCH,
+                obs.flacMd5Status,
+            )
+            assertEquals(311L, obs.flacMd5MediaEpoch)
+            assertEquals("audio/flac", obs.observedStreamInputMime)
+        } finally {
+            val rel = CountDownLatch(1)
+            mainHandler.post {
+                playerRef?.release()
+                PlayerDependencies.publishPlaybackEvidenceOccurrence(prevOccurrence)
+                rel.countDown()
+            }
+            rel.await(5, TimeUnit.SECONDS)
+            fileA.delete()
         }
     }
 }

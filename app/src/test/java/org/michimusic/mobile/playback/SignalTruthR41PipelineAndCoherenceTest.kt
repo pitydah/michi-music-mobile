@@ -663,9 +663,10 @@ class SignalTruthR41PipelineAndCoherenceTest {
         )
         verifier.feedAcceptedPcmContainer(genB, pcm, pcm.size, pcm.size, 2L, C.ENCODING_PCM_16BIT)
         verifier.finishAtEos(genB)
-        // While service is STILL on A(1), A MUST NOT see B's MD5 result
+        // While service is STILL on A(1), A retains its OWN bound MATCH (epoch=1) and NEVER sees B's result
         tracker.recompute()
-        assertEquals(SignalFlacIntegrityStatus.IDLE, tracker.observation.value.flacMd5Status)
+        assertEquals(SignalFlacIntegrityStatus.MATCH, tracker.observation.value.flacMd5Status)
+        assertEquals(1L, tracker.observation.value.flacMd5MediaEpoch)
 
         // Service now transitions to B(2) -> reconcilePendingEpoch promotes B cleanly!
         tracker.onMediaItemTransitionPending("B", 2L, "s1", "q2")
@@ -689,7 +690,8 @@ class SignalTruthR41PipelineAndCoherenceTest {
         // While tracker is STILL at epoch=2, repeat-one lookahead MUST NOT steal epoch=2!
         assertFalse(verifier.reconcilePendingEpoch(2L, "s1", "q2", "local:B"))
         tracker.recompute()
-        assertEquals(SignalFlacIntegrityStatus.IDLE, tracker.observation.value.flacMd5Status)
+        assertEquals(SignalFlacIntegrityStatus.MATCH, tracker.observation.value.flacMd5Status)
+        assertEquals(2L, tracker.observation.value.flacMd5MediaEpoch)
 
         // Once tracker advances to epoch=3, repeat-one lookahead reconciles cleanly to epoch=3
         tracker.onMediaItemTransitionPending("B", 3L, "s1", "q2")
@@ -833,5 +835,76 @@ class SignalTruthR41PipelineAndCoherenceTest {
             remux.deliveryKind,
         )
         assertEquals(true, remux.isLosslessPreservedFromServer)
+    }
+
+    // R4.4 ST-WIRE-01 E2E: Occurrence-bound observed stream input MIME detects silent server
+    // transcode ("audio/mpeg" on catalog FLAC), confirms Direct Play ("audio/flac"), and clears on expiry/A->B.
+    @Test
+    fun r44_observedStreamMimeDetectsSilentTranscodeAndIsolatesTrackTransitions() {
+        clockMs = 30_000L
+        val mimeTracker = org.michimusic.player.metrology.SignalTruthObservedStreamMimeTracker()
+        val tracker = SignalTruthTracker(elapsedClockMs = { clockMs })
+        tracker.attachObservedStreamMimeTracker(mimeTracker)
+
+        val remoteFlac = Track(
+            id = "rem-1", title = "Remote Master", artist = "Art", album = "Alb",
+            format = "flac", bitrate = 1411, sampleRate = 48_000, channels = 2,
+            filepath = "https://server.local/stream/1", source = TrackSource.STREAMING, sourceId = "srv1",
+        )
+        val remoteFlac2 = remoteFlac.copy(id = "rem-2", filepath = "https://server.local/stream/2")
+
+        // Simulate silent server transcode: catalog declares FLAC, Media3 receives audio/mpeg
+        tracker.onMediaItemTransitionPending("rem-1", 10L, "s-rem", "q-r1")
+        tracker.onTrackFileMetadata(remoteFlac, null, 10L)
+        tracker.setPlaybackActive(true)
+        tracker.onPcmFormatDecoded(PcmFormat(48_000, 2, 16, "pcm_s16le"), 10L, 1L)
+        mimeTracker.beginStream("audio/mpeg", 0L, "srv1:rem-1", null, "q-r1", 111)
+        tracker.recompute()
+        val obs1 = tracker.observation.value
+        assertEquals("audio/mpeg", obs1.observedStreamInputMime)
+        assertEquals(10L, obs1.observedStreamInputMimeEpoch)
+
+        val transcodeVerdict = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
+                catalogFormatTag = remoteFlac.format,
+                catalogSampleRateHz = remoteFlac.sampleRate,
+                catalogBitDepth = null,
+                serverDeclaredDirectPlay = null,
+                media3ObservedMime = obs1.observedStreamInputMime,
+                media3ObservedSampleRateHz = obs1.decodedFormat?.sampleRate,
+            ),
+        )
+        assertEquals(
+            org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED,
+            transcodeVerdict.deliveryKind,
+        )
+
+        // Transition to rem-2 -> rem-1's audio/mpeg MUST NOT leak
+        tracker.onMediaItemTransitionPending("rem-2", 11L, "s-rem", "q-r2")
+        tracker.onTrackFileMetadata(remoteFlac2, null, 11L)
+        tracker.recompute()
+        assertNull(tracker.observation.value.observedStreamInputMime)
+        assertEquals(0L, tracker.observation.value.observedStreamInputMimeEpoch)
+
+        // Direct Play FLAC observed on rem-2 -> DIRECT_PLAY_VERIFIED
+        tracker.onPcmFormatDecoded(PcmFormat(48_000, 2, 24, "pcm_s24le"), 11L, 2L)
+        mimeTracker.beginStream("audio/flac", 11L, "srv1:rem-2", "s-rem", "q-r2", 222)
+        tracker.recompute()
+        val obs2 = tracker.observation.value
+        assertEquals("audio/flac", obs2.observedStreamInputMime)
+        val directVerdict = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
+                catalogFormatTag = remoteFlac2.format,
+                catalogSampleRateHz = remoteFlac2.sampleRate,
+                catalogBitDepth = null,
+                serverDeclaredDirectPlay = null,
+                media3ObservedMime = obs2.observedStreamInputMime,
+                media3ObservedSampleRateHz = obs2.decodedFormat?.sampleRate,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.DIRECT_PLAY_VERIFIED, directVerdict.deliveryKind)
+        assertEquals(true, directVerdict.isLosslessPreservedFromServer)
     }
 }

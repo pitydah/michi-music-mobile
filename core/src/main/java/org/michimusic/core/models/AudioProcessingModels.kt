@@ -164,6 +164,9 @@ data class AudioSignalObservation(
     val lastPcmAdvanceElapsedMs: Long = 0L,
     /** R4.1 computable epistemic classification of the current local observation. */
     val epistemicClass: SignalTruthEpistemicClass = SignalTruthEpistemicClass.E9_UNKNOWN,
+    /** R4.4 occurrence-bound Media3 input stream MIME observed by Wave2PrecisionCodecAudioRenderer. */
+    val observedStreamInputMime: String? = null,
+    val observedStreamInputMimeEpoch: Long = 0L,
 )
 
 @Serializable

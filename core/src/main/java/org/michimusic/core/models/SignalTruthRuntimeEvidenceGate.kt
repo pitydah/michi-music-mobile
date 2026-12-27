@@ -152,6 +152,12 @@ object SignalTruthRuntimeEvidenceGate {
         val flacEpochOk = sourceIsFlac && observation.mediaEpoch > 0L &&
             observation.flacMd5MediaEpoch == observation.mediaEpoch
         val safeFlacStatus = if (flacEpochOk) observation.flacMd5Status else SignalFlacIntegrityStatus.IDLE
+        val mimeEpochOk = observation.mediaEpoch > 0L &&
+            observation.observedStreamInputMimeEpoch == observation.mediaEpoch &&
+            (pcm || postDsp)
+        val safeObservedMime = if (mimeEpochOk) {
+            observation.observedStreamInputMime?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        } else null
         val safeLastAdvance = if ((pcm || postDsp) &&
             SignalTruthEvidencePolicy.isActivityFresh(observation.lastPcmAdvanceElapsedMs, nowElapsedMs)
         ) observation.lastPcmAdvanceElapsedMs else 0L
@@ -210,6 +216,8 @@ object SignalTruthRuntimeEvidenceGate {
             flacMd5MediaEpoch = if (flacEpochOk) observation.flacMd5MediaEpoch else 0L,
             lastPcmAdvanceElapsedMs = safeLastAdvance,
             epistemicClass = computedEpistemic,
+            observedStreamInputMime = safeObservedMime,
+            observedStreamInputMimeEpoch = if (safeObservedMime != null) observation.observedStreamInputMimeEpoch else 0L,
         )
     }
 }

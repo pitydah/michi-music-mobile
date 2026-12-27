@@ -91,7 +91,9 @@ class SignalTruthLoudnessMeter(
     // Exact gating-block energy store up to 1 hour (36,000 blocks @ 100 ms steps) for zero
     // relative-gate quantization error at the -10.0 LU boundary; falls back cleanly to the
     // fixed-size O(1) histogram only if a continuous session exceeds 1 hour.
-    private var exactBlockEnergies: DoubleArray? = null
+    // DeepSeek LOW-9: preallocated at construction for confirmed layouts so appendBlockEnergyLocked()
+    // never performs a 288 KB lazy heap allocation on the audio thread.
+    private var exactBlockEnergies: DoubleArray? = if (channelLayoutConfirmed) DoubleArray(EXACT_BLOCK_CAP) else null
     private var exactBlockCount = 0
     private var exactOverflow = false
     private val histCounts = LongArray(HIST_BIN_COUNT)
@@ -135,6 +137,10 @@ class SignalTruthLoudnessMeter(
     }
 
     fun processFrame(samples: DoubleArray, offset: Int = 0) {
+        if (!channelLayoutConfirmed) {
+            totalFrames++
+            return
+        }
         for (ch in 0 until channelCount) {
             val raw = samples[offset + ch]
             val x = if (raw.isFinite()) raw else {
@@ -201,6 +207,7 @@ class SignalTruthLoudnessMeter(
 
     /** Pre-allocate the exact 1-hour gating block store off the audio thread (optional). */
     fun preallocateExactBuffer() {
+        if (!channelLayoutConfirmed) return
         synchronized(stepLock) {
             if (exactBlockEnergies == null) exactBlockEnergies = DoubleArray(EXACT_BLOCK_CAP)
         }
@@ -216,7 +223,11 @@ class SignalTruthLoudnessMeter(
     /** Test-only helper verifying exact vs histogram fallback state. */
     internal fun isUsingExactStore(): Boolean = synchronized(stepLock) { !exactOverflow }
 
+    /** Test-only helper verifying preallocation without lazy audio-thread allocation. */
+    internal fun isExactBufferAllocated(): Boolean = synchronized(stepLock) { exactBlockEnergies != null }
+
     private fun appendBlockEnergyLocked(energy: Double) {
+        if (!channelLayoutConfirmed) return
         gatingBlockCount++
         if (energy <= ABSOLUTE_GATE_ENERGY) return
         val lufs = energyToLufs(energy)
