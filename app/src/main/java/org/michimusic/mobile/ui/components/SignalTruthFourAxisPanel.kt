@@ -189,3 +189,71 @@ internal fun SignalTruthFourAxisPanel(summary: SignalTruthFourAxisSummary) {
         )
     }
 }
+
+/**
+ * R3.1 ST-P04: Two Aero Hi-Fi cards inside Detalles técnicos strictly reflecting
+ * measured post-DSP observations and file-integrity state (never fabricated values).
+ */
+@Composable
+internal fun SignalTruthLevelsAndIntegrityCards(
+    observation: org.michimusic.core.models.AudioSignalObservation,
+) {
+    val highContrast = LocalVisualPreferences.current.highContrast
+    val noteColor = if (highContrast) PureWhite.copy(alpha = 0.85f) else Color(0xFFAAB8C7)
+    val dsp = observation.dspStatus
+    val postActive = dsp.postDspPcmObserved && dsp.postDspFramesProcessed > 0L
+    val samplePeakText = when {
+        !postActive -> "Sin datos"
+        dsp.postDspLevelState == org.michimusic.core.models.SignalLevelState.CERO_MEDIDO ->
+            "Silencio · −∞ dBFS"
+        dsp.postDspLevelState == org.michimusic.core.models.SignalLevelState.INVALIDO ->
+            "Muestra no válida"
+        dsp.postDspPeakDbfsDouble?.isFinite() == true ->
+            String.format(java.util.Locale.ROOT, "%.2f dBFS", dsp.postDspPeakDbfsDouble)
+        dsp.postDspPeakSinceEpochDbfs?.isFinite() == true ->
+            String.format(java.util.Locale.ROOT, "%.2f dBFS", dsp.postDspPeakSinceEpochDbfs)
+        else -> "Sin datos"
+    }
+    val nonFiniteText = when {
+        !postActive -> "Sin datos"
+        dsp.postDspNonFiniteSamples == 0L -> "0"
+        dsp.postDspNonFiniteSamples > 0L -> dsp.postDspNonFiniteSamples.toString()
+        else -> "Sin datos"
+    }
+    SignalTruthSpecCard(
+        title = "Niveles y sonoridad",
+        modifier = Modifier.testTag("signal_truth_levels_card"),
+    ) {
+        SignalTruthSpecPair(label = "Pico post-DSP", value = samplePeakText)
+        SignalTruthSpecPair(label = "Muestras no finitas", value = nonFiniteText)
+        SignalTruthSpecPair(
+            label = "True Peak / LUFS",
+            value = "Sin observación activa",
+        )
+        Text(
+            text = "Pico medido en el bus PCM local; no representa nivel físico ni sonoridad del DAC.",
+            color = noteColor,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
+    val md5Label = when {
+        observation.sourceFormat?.codec?.contains("flac", ignoreCase = true) == true ->
+            "Pendiente de fin de pista"
+        else -> "No aplicable a este formato"
+    }
+    SignalTruthSpecCard(
+        title = "Integridad del archivo",
+        modifier = Modifier.testTag("signal_truth_integrity_card"),
+    ) {
+        SignalTruthSpecPair(label = "Verificación MD5 FLAC", value = md5Label)
+        Text(
+            text = "La suma MD5 se confirma únicamente al decodificar desde el inicio hasta el final sin saltos.",
+            color = noteColor,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
+}

@@ -427,7 +427,7 @@ fun Wave2SignalTruthBackendSection(
     val accent = if (highContrast) PureWhite else MichiAuroraCyan
     val noteColor = if (highContrast) PureWhite.copy(alpha = 0.85f) else Color(0xFFAFBDCC)
     val usbStatusLabel = when (usbSnapshot.status) {
-        Wave2UsbExclusiveUiControls.Status.DISTRIBUTION_BLOCKED -> "NO-GO de distribución"
+        Wave2UsbExclusiveUiControls.Status.DISTRIBUTION_BLOCKED -> "No disponible en esta compilación"
         Wave2UsbExclusiveUiControls.Status.LAB_UNAVAILABLE -> "Servicio no vinculado"
         Wave2UsbExclusiveUiControls.Status.IDLE -> "Inactivo"
         Wave2UsbExclusiveUiControls.Status.PREPARING -> "Preparando"
@@ -726,7 +726,7 @@ fun Wave2SignalTruthBackendSection(
                             "mute maestro ${item.uac1MasterMuteAlternates} alternates (solo descriptores; sin readback)",
                             color = noteColor, fontSize = 12.sp)
                         Text("USB Exclusive: ${item.exclusiveProfiles.size} perfil(es) PCM candidato(s) por descriptor. " +
-                            "Activación de distribución bloqueada (NO-GO); sin negociación de reloj ni prueba física.",
+                            "Activación de distribución no habilitada en esta compilación; sin negociación de reloj ni prueba física.",
                             color = noteColor, fontSize = 12.sp)
                         item.exclusiveProfiles.take(8).forEach { profile ->
                             val rateLabel = if (profile.rateRequiresReadback && profile.discreteRates.isEmpty() && profile.continuousRates == null)

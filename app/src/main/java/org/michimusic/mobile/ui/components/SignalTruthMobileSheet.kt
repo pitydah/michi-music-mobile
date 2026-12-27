@@ -787,6 +787,7 @@ fun SignalTruthMobileSheet(
                     onUiSnapshotChanged = onUiSnapshotChanged,
                     modifier = Modifier.fillMaxWidth(),
                     fourAxis = fourAxis,
+                    observation = safeObservation,
                     localDspRows = localDspRows,
                     localDspStagePanel = if (destination == SignalDestination.LOCAL) {
                         { SignalTruthDspStagePanel(queueEntryId, currentTrack?.id, currentTrack?.sourceId,
@@ -997,6 +998,7 @@ private fun SignalGraphList(
     onUiSnapshotChanged: ((SignalTruthUiSnapshot) -> Unit)? = null,
     modifier: Modifier = Modifier,
     fourAxis: org.michimusic.mobile.playback.SignalTruthFourAxisSummary,
+    observation: AudioSignalObservation = AudioSignalObservation(),
     localDspRows: List<org.michimusic.mobile.playback.SignalTruthDspStageProjection.Row> = emptyList(),
     captureDiagnostic: (() -> String?)?,
     localDspStagePanel: (@Composable () -> Unit)?,
@@ -1339,6 +1341,7 @@ private fun SignalGraphList(
             ) {
                 SignalTruthFourAxisPanel(fourAxis)
                 if (showTechnicalDetails && destination == SignalDestination.LOCAL) {
+                    SignalTruthLevelsAndIntegrityCards(observation)
                     Wave2SignalTruthBackendSection(isLocal = true)
                     localDspStagePanel?.invoke()
                     captureDiagnostic?.let { SignalTruthDiagnosticsExportControls(it) }

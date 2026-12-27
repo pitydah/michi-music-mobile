@@ -166,19 +166,17 @@ class SignalTruthR26VisualMatrixTest {
         compose.onNodeWithTag("signal_truth_settings_toggle").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("signal_action_settings:replaygain").assertExists()
-        compose.onAllNodesWithText("Ecualizador", substring = true).fetchSemanticsNodes().firstOrNull()?.let {
-            compose.onAllNodesWithText("Ecualizador", substring = true)[0].performScrollTo()
-            compose.waitForIdle()
-        }
+        compose.onNodeWithTag("signal_action_settings:replaygain").performScrollTo()
+        compose.waitForIdle()
         capturePopup("settings")
         compose.onNodeWithTag("signal_truth_settings_toggle").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("signal_truth_technical_toggle").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText("Motor de salida").fetchSemanticsNodes().firstOrNull()?.let {
-            compose.onAllNodesWithText("Motor de salida")[0].performScrollTo()
-            compose.waitForIdle()
-        }
+        compose.onNodeWithTag("signal_truth_four_axes").assertExists().performScrollTo()
+        compose.onNodeWithTag("signal_truth_levels_card").assertExists()
+        compose.onNodeWithTag("signal_truth_integrity_card").assertExists()
+        compose.waitForIdle()
         capturePopup("details")
     }
 }
