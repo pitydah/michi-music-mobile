@@ -107,4 +107,17 @@ class SignalTruthDiagnosticsExporterTest {
         val text = report(silentObs)
         assertTrue(text.contains("post_dsp_sample_peak_dbfs=silence"))
     }
+
+    @Test fun invalidFloatLevelExportsExplicitlyAsInvalidNeverMinus120() {
+        val invalidObs = all().copy(
+            dspStatus = all().dspStatus.copy(
+                postDspPeakSinceEpochDbfs = -120f,
+                postDspLevelState = SignalLevelState.INVALIDO,
+                postDspPeakDbfsDouble = null,
+            ),
+        )
+        val text = report(invalidObs)
+        assertTrue(text.contains("post_dsp_sample_peak_dbfs=invalid"))
+        assertFalse(text.contains("-120"))
+    }
 }

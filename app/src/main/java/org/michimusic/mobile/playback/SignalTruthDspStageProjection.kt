@@ -185,6 +185,14 @@ internal object SignalTruthDspStageProjection {
         val resolvedPeakDouble = facts.postDspPeakDbfsDouble?.takeIf { it.isFinite() }
             ?: facts.postDspPeak?.takeIf { it.isFinite() }?.toDouble()
         when {
+            facts.postDspFrames > 0L && facts.postDspLevelState == SignalLevelState.INVALIDO -> add(
+                "post-dsp", "PCM después del DSP",
+                "Muestra float no válida · ${facts.postDspFrames} frames",
+                null,
+                transforms = false,
+                levelState = SignalLevelState.INVALIDO,
+                postDspPeakDbfsDouble = null,
+            )
             facts.postDspFrames > 0L && facts.postDspLevelState == SignalLevelState.CERO_MEDIDO -> add(
                 "post-dsp", "PCM después del DSP",
                 "Silencio · −∞ dBFS · ${facts.postDspFrames} frames",
@@ -195,7 +203,7 @@ internal object SignalTruthDspStageProjection {
             )
             facts.postDspFrames > 0L && resolvedPeakDouble != null -> add(
                 "post-dsp", "PCM después del DSP",
-                "${facts.postDspPeak ?: resolvedPeakDouble} dBFS pico de muestras · ${facts.postDspFrames} frames",
+                "${String.format(java.util.Locale.ROOT, "%.2f", resolvedPeakDouble)} dBFS pico de muestras · ${facts.postDspFrames} frames",
                 null,
                 transforms = false,
                 levelState = SignalLevelState.VALOR_FINITO,

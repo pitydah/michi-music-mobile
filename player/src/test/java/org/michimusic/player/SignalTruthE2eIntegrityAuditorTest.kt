@@ -62,7 +62,7 @@ class SignalTruthE2eIntegrityAuditorTest {
         assertEquals(SystemSpatializerState.DISABLED_BY_APP_TRANSPARENT_POLICY, state)
     }
 
-    @Test fun decodedPcmProbeSupportsFloat32AndMultichannelUpTo8() {
+    @Test fun decodedPcmProbeSupportsFloat32AndMultichannelUpTo8ViaExtendedApi() {
         val epochs = org.michimusic.player.wave2.Wave2RendererStreamEpoch()
         epochs.announced("period-1", 1L, true, true, 0, 0, 48_000, 6, 0L, null, null)
         epochs.processed()
@@ -71,8 +71,11 @@ class SignalTruthE2eIntegrityAuditorTest {
 
         val probe = Wave2DecodedPcmProbe()
         probe.setStreamEpoch(epoch)
+        // Strict integer-PCM contract MUST still reject Float32 and >2 channels.
+        assertFalse(probe.arm(Wave2DecodedPcmProbe.Ticket(), Any(), 48_000, 6, AudioFormat.ENCODING_PCM_FLOAT, 0, 0))
+        // Extended diagnostic API supports Float32 and up to 8 channels.
         val ticket6 = Wave2DecodedPcmProbe.Ticket()
-        val armed6 = probe.arm(ticket6, Any(), 48_000, 6, AudioFormat.ENCODING_PCM_FLOAT, 0, 0)
+        val armed6 = probe.armExtendedFloatOrMultichannel(ticket6, Any(), 48_000, 6, AudioFormat.ENCODING_PCM_FLOAT, 0, 0)
         assertTrue(armed6)
         assertTrue(probe.isArmed())
 
@@ -81,7 +84,7 @@ class SignalTruthE2eIntegrityAuditorTest {
         epochs9.processed()
         probe.setStreamEpoch(epochs9.processedEpoch())
         val ticket9 = Wave2DecodedPcmProbe.Ticket()
-        val armed9 = probe.arm(ticket9, Any(), 48_000, 9, AudioFormat.ENCODING_PCM_FLOAT, 0, 0)
+        val armed9 = probe.armExtendedFloatOrMultichannel(ticket9, Any(), 48_000, 9, AudioFormat.ENCODING_PCM_FLOAT, 0, 0)
         assertFalse(armed9)
         assertFalse(probe.isArmed())
     }

@@ -94,5 +94,6 @@ class HeadphoneProfilePolicyTest {
         assertFalse(crossfeedEligible(cfOnly, AudioRouteStatus.Confirmed(phone, 5L), AudioProcessingMode.DSP))
         assertFalse(crossfeedEligible(cfOnly, confirmedDac, AudioProcessingMode.TRANSPARENT))
         assertFalse(crossfeedEligible(cfOnly.copy(crossfeedAmount = 0f), confirmedDac, AudioProcessingMode.DSP))
+        assertFalse(crossfeedEligible(cfOnly.copy(crossfeedAmount = Float.NaN), confirmedDac, AudioProcessingMode.DSP))
     }
 }

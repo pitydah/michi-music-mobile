@@ -158,6 +158,19 @@ class SignalTruthDspStageProjectionTest {
         assertTrue(silence.detail.contains("Silencio"))
     }
 
+    @Test fun r31_invalidFloatLevelNeverRendersMinus120Dbfs() {
+        val invalid = rows(facts().copy(
+            postDspFrames = 960L,
+            postDspPeak = -120f,
+            postDspLevelState = org.michimusic.core.models.SignalLevelState.INVALIDO,
+            postDspPeakDbfsDouble = null,
+        )).first { it.id == "post-dsp" }
+        assertEquals(SignalTruthDspStageProjection.State.OBSERVED, invalid.state)
+        assertEquals(org.michimusic.core.models.SignalLevelState.INVALIDO, invalid.levelState)
+        assertFalse(invalid.detail.contains("-120"))
+        assertTrue(invalid.detail.contains("no válida"))
+    }
+
     @Test fun r31_crossfeedWorksIndependentlyOfPeqRequest() {
         val reqNoPeq = requests.copy(peq = false, crossfeed = true)
         val cross = rows(facts().copy(peq = null), req = reqNoPeq).first { it.id == "crossfeed" }

@@ -77,8 +77,8 @@ internal object SignalTruthFourAxisProjector {
                 else -> SignalEvidenceType.UNKNOWN
             },
             when {
-                transcodeSilent != null -> "Inferencia E5: ${transcodeSilent.technicalDetail}"
-                transcodeDeclared != null -> "Declarado por servidor (E6): ${transcodeDeclared.technicalDetail}"
+                transcodeSilent != null -> "Inferencia por formato recibido: ${transcodeSilent.technicalDetail}"
+                transcodeDeclared != null -> "Declarado por el servidor: ${transcodeDeclared.technicalDetail}"
                 else -> "El contenedor o los metadatos no demuestran la identidad de los bits decodificados."
             },
         )

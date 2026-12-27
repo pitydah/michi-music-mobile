@@ -73,8 +73,8 @@ class SignalTruthUsbRecoverySequenceTest {
         return mgr to src
     }
 
-    @Test fun seq01_api36RoutedDevicesHelperFailsClosedWithoutManagerOrAttributes() {
-        assertTrue(UsbDacManager.queryRoutedOutputDevicesApi36(null, null).isEmpty())
+    @Test fun seq01_audioDevicesForAttributesHelperFailsClosedWithoutManagerOrAttributes() {
+        assertTrue(UsbDacManager.queryAudioDevicesForAttributes(null, null).isEmpty())
     }
 
     @Test fun seq02_detachSelectedUsbSelectsNoFallbackSpeakerAndClearsSelection() {

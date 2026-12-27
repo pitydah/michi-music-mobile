@@ -80,14 +80,16 @@ class SignalTruthLoudnessMeter(
     private var recentWriteIdx = 0
     private var completedSteps = 0L
 
-    // Stored 400 ms block energies for Integrated LUFS (compact histogram/array with growth cap)
-    private var blockEnergies = DoubleArray(INITIAL_BLOCK_CAPACITY)
-    private var blockCount = 0
+    // Fixed-size O(1) gating histogram (0.01 LU bins from -70.0 to +10.0 LUFS + overflow bin).
+    // Zero allocation on the audio path, never freezes on streams > 10 h, accurate within +-0.005 LU.
+    private val histCounts = LongArray(HIST_BIN_COUNT)
+    private val histEnergySums = DoubleArray(HIST_BIN_COUNT)
     private var lastMomentaryLufs: Double? = null
     private var lastShortTermLufs: Double? = null
     private var anyNonZero = false
     private var totalFrames = 0L
     private var invalidSamples = 0L
+    private var gatingBlockCount = 0
 
     fun reset() {
         for (ch in 0 until channelCount) {
@@ -99,7 +101,9 @@ class SignalTruthLoudnessMeter(
         recentStepEnergies.fill(0.0)
         recentWriteIdx = 0
         completedSteps = 0L
-        blockCount = 0
+        histCounts.fill(0L)
+        histEnergySums.fill(0.0)
+        gatingBlockCount = 0
         lastMomentaryLufs = null
         lastShortTermLufs = null
         anyNonZero = false
@@ -171,16 +175,42 @@ class SignalTruthLoudnessMeter(
     }
 
     private fun appendBlockEnergy(energy: Double) {
-        if (blockCount == blockEnergies.size) {
-            // Bound memory for extremely long continuous streams (~10 hours at 10 Hz = 360k blocks)
-            if (blockEnergies.size >= MAX_STORED_BLOCKS) return
-            blockEnergies = blockEnergies.copyOf((blockEnergies.size * 2).coerceAtMost(MAX_STORED_BLOCKS))
-        }
-        blockEnergies[blockCount++] = energy
+        gatingBlockCount++
+        if (energy <= ABSOLUTE_GATE_ENERGY) return
+        val lufs = energyToLufs(energy)
+        if (lufs <= ABSOLUTE_GATE_LUFS) return
+        val bin = ((lufs - ABSOLUTE_GATE_LUFS) * HIST_BINS_PER_LU).toInt().coerceIn(0, HIST_BIN_COUNT - 1)
+        histCounts[bin]++
+        histEnergySums[bin] += energy
     }
 
-    private fun computeIntegratedLufs(): Double? =
-        integratedLufsFromBlockEnergies(blockEnergies, blockCount)
+    private fun computeIntegratedLufs(): Double? {
+        var absSum = 0.0
+        var absCount = 0L
+        for (i in 0 until HIST_BIN_COUNT) {
+            val c = histCounts[i]
+            if (c > 0L) {
+                absSum += histEnergySums[i]
+                absCount += c
+            }
+        }
+        if (absCount == 0L) return null
+        val relativeThresholdLufs = energyToLufs(absSum / absCount.toDouble()) + RELATIVE_GATE_LU
+        val relThresholdEnergy = 10.0.pow((relativeThresholdLufs + 0.691) / 10.0)
+        var relSum = 0.0
+        var relCount = 0L
+        for (i in 0 until HIST_BIN_COUNT) {
+            val c = histCounts[i]
+            if (c > 0L) {
+                val binMean = histEnergySums[i] / c.toDouble()
+                if (binMean > relThresholdEnergy) {
+                    relSum += histEnergySums[i]
+                    relCount += c
+                }
+            }
+        }
+        return if (relCount > 0L) energyToLufs(relSum / relCount.toDouble()) else null
+    }
 
     fun snapshot(): Snapshot {
         val integrated = computeIntegratedLufs()
@@ -200,7 +230,7 @@ class SignalTruthLoudnessMeter(
             integratedLufs = integrated,
             totalFrames = totalFrames,
             completedSteps = completedSteps,
-            gatingBlockCount = blockCount,
+            gatingBlockCount = gatingBlockCount,
             invalidSamples = invalidSamples,
         )
     }
@@ -209,10 +239,11 @@ class SignalTruthLoudnessMeter(
         const val MAX_CHANNELS = 8
         const val ABSOLUTE_GATE_LUFS = -70.0
         const val RELATIVE_GATE_LU = -10.0
+        private val ABSOLUTE_GATE_ENERGY = 10.0.pow((ABSOLUTE_GATE_LUFS + 0.691) / 10.0)
         private const val MOMENTARY_STEPS = 4
         private const val SHORT_TERM_STEPS = 30
-        private const val INITIAL_BLOCK_CAPACITY = 1024
-        private const val MAX_STORED_BLOCKS = 360_000
+        private const val HIST_BINS_PER_LU = 100
+        private const val HIST_BIN_COUNT = 80 * HIST_BINS_PER_LU + 1 // -70.0 .. +10.0 LUFS
 
         /** Standard ITU-R BS.1770-5 channel weights. */
         fun defaultChannelWeights(channelCount: Int): DoubleArray = when (channelCount) {

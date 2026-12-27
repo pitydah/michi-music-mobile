@@ -360,21 +360,27 @@ internal object SignalTruthGraphProjector {
             inactiveControl("tpdf", "Dither TPDF", tpdfDetail, SignalStageAction.TPDF)
         }
         val postDspIsSilence = dsp.postDspLevelState == org.michimusic.core.models.SignalLevelState.CERO_MEDIDO
-        val postDspPeakDouble = dsp.postDspPeakDbfsDouble?.takeIf { it.isFinite() }
-            ?: dsp.postDspPeakSinceEpochDbfs?.takeIf { it.isFinite() }?.toDouble()
+        val postDspIsInvalid = dsp.postDspLevelState == org.michimusic.core.models.SignalLevelState.INVALIDO
+        val postDspPeakDouble = if (postDspIsSilence || postDspIsInvalid) null else (
+            dsp.postDspPeakDbfsDouble?.takeIf { it.isFinite() }
+                ?: dsp.postDspPeakSinceEpochDbfs?.takeIf { it.isFinite() }?.toDouble()
+            )
         val postDsp = dsp.postDspPcmObserved &&
             org.michimusic.core.models.SignalTruthRuntimeEvidenceGate.isCurrentlyObserved(
                 observation, org.michimusic.core.models.SignalTruthEvidenceStage.POST_DSP_PCM,
                 nowElapsedMs,
             ) && dsp.postDspMediaEpoch == observation.mediaEpoch &&
             dsp.postDspMediaEpoch > 0L && dsp.postDspFramesProcessed > 0L &&
-            (postDspIsSilence || postDspPeakDouble != null)
+            (postDspIsSilence || postDspIsInvalid || postDspPeakDouble != null)
         if (postDsp) {
             // Visible only after the runtime owner + stage TTL gate has admitted it.
             // Never join this LOCAL post-crossfeed measurement to the RTP branch.
             val invalid = dsp.postDspNonFiniteSamples.takeIf { it > 0L }
-            val levelText = if (postDspIsSilence) "Silencio · −∞ dBFS"
-                else String.format(Locale.US, "Pico local %.1f dBFS", postDspPeakDouble!!)
+            val levelText = when {
+                postDspIsInvalid -> "Muestra float no válida"
+                postDspIsSilence -> "Silencio · −∞ dBFS"
+                else -> String.format(Locale.US, "Pico local %.1f dBFS", postDspPeakDouble!!)
+            }
             add("post-dsp-pcm", "main", "PCM después del DSP",
                 levelText +
                     (invalid?.let { " · $it muestras float no finitas" } ?: "") +
@@ -384,7 +390,7 @@ internal object SignalTruthGraphProjector {
                 note = "Medición de PCM dentro de Michi, tras el DSP; no mide recorte ni formato físico del DAC",
                 effective = false,
                 flowAccredited = true,
-                alertAnomaly = invalid != null)
+                alertAnomaly = postDspIsInvalid || invalid != null)
         }
         if (usbfsActive && usbBackend != null) {
             val format = listOfNotNull(

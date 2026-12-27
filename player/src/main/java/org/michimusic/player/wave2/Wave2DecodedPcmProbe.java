@@ -49,12 +49,26 @@ public final class Wave2DecodedPcmProbe {
         if (active != null) active.cancel();
         active = null; configuration = null;
     }
+    /** Strict integer-PCM-only probe contract (16/24/32-bit, mono/stereo). */
     public boolean arm(Ticket ticket, Object config, int rate, int channels, int encoding,
             int delay, int padding) {
+        return armInternal(ticket, config, rate, channels, encoding, delay, padding, false);
+    }
+
+    /** Extended diagnostic probe supporting Float32 (4) and multichannel (1..8) without altering [arm]. */
+    public boolean armExtendedFloatOrMultichannel(Ticket ticket, Object config, int rate, int channels,
+            int encoding, int delay, int padding) {
+        return armInternal(ticket, config, rate, channels, encoding, delay, padding, true);
+    }
+
+    private boolean armInternal(Ticket ticket, Object config, int rate, int channels, int encoding,
+            int delay, int padding, boolean allowFloatAndMultichannel) {
         invalidate();
-        int width = encoding == 2 ? 2 : encoding == 21 ? 3 : (encoding == 22 || encoding == 4) ? 4 : 0;
+        int width = encoding == 2 ? 2 : encoding == 21 ? 3 : encoding == 22 ? 4
+                : (allowFloatAndMultichannel && encoding == 4) ? 4 : 0;
+        int maxChannels = allowFloatAndMultichannel ? 8 : 2;
         if (ticket == null || !ticket.pending() || config == null || rate < 8000 || rate > 384000
-                || channels < 1 || channels > 8 || width == 0 || !Wave2RendererStreamEpoch.validUsbTrim(delay,padding) || streamEpoch == null
+                || channels < 1 || channels > maxChannels || width == 0 || !Wave2RendererStreamEpoch.validUsbTrim(delay,padding) || streamEpoch == null
                 || !streamEpoch.content || (streamEpoch.sourceSignature != null &&
                     (!inputSignatureObserved || !java.util.Objects.equals(streamEpoch.sourceSignature, latestInputSignature)))
                 || (streamEpoch.sampleRate > 0 && streamEpoch.sampleRate != rate)

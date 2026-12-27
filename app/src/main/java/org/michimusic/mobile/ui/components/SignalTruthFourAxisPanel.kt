@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -76,7 +77,7 @@ internal fun SignalTruthSpecCard(
                     lineHeight = 19.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.15).sp,
-                    modifier = Modifier.padding(bottom = 2.dp),
+                    modifier = Modifier.padding(bottom = 2.dp).semantics { heading() },
                 )
                 content()
             }
@@ -99,7 +100,7 @@ internal fun SignalTruthSpecPair(
     val highContrast = LocalVisualPreferences.current.highContrast
     val fontScale = LocalDensity.current.fontScale
     val displayValue = formatSignalDisplayUnits(value)
-    val labelColor = if (highContrast) PureWhite.copy(alpha = 0.85f) else Color(0xFF96A9BB)
+    val labelColor = if (highContrast) PureWhite.copy(alpha = 0.85f) else Color(0xFFA8BACB)
     val valueColor = if (highContrast) PureWhite else Color(0xFFEEF4FA)
     val valueStyle = TextStyle(fontFeatureSettings = "tnum")
     BoxWithConstraints(
@@ -209,9 +210,9 @@ internal fun SignalTruthLevelsAndIntegrityCards(
         dsp.postDspLevelState == org.michimusic.core.models.SignalLevelState.INVALIDO ->
             "Muestra no válida"
         dsp.postDspPeakDbfsDouble?.isFinite() == true ->
-            String.format(java.util.Locale.ROOT, "%.2f dBFS", dsp.postDspPeakDbfsDouble)
+            String.format(java.util.Locale.forLanguageTag("es"), "%.2f dBFS", dsp.postDspPeakDbfsDouble)
         dsp.postDspPeakSinceEpochDbfs?.isFinite() == true ->
-            String.format(java.util.Locale.ROOT, "%.2f dBFS", dsp.postDspPeakSinceEpochDbfs)
+            String.format(java.util.Locale.forLanguageTag("es"), "%.2f dBFS", dsp.postDspPeakSinceEpochDbfs)
         else -> "Sin datos"
     }
     val nonFiniteText = when {
@@ -224,14 +225,20 @@ internal fun SignalTruthLevelsAndIntegrityCards(
         title = "Niveles y sonoridad",
         modifier = Modifier.testTag("signal_truth_levels_card"),
     ) {
-        SignalTruthSpecPair(label = "Pico post-DSP", value = samplePeakText)
-        SignalTruthSpecPair(label = "Muestras no finitas", value = nonFiniteText)
+        SignalTruthSpecPair(
+            label = "Pico post-DSP",
+            value = samplePeakText,
+            contentDescriptionOverride = if (dsp.postDspLevelState == org.michimusic.core.models.SignalLevelState.CERO_MEDIDO) {
+                "Pico post-DSP: silencio, menos infinito decibeles escala completa"
+            } else null,
+        )
+        SignalTruthSpecPair(label = "Muestras inválidas", value = nonFiniteText)
         SignalTruthSpecPair(
             label = "True Peak / LUFS",
             value = "Sin observación activa",
         )
         Text(
-            text = "Pico medido en el bus PCM local; no representa nivel físico ni sonoridad del DAC.",
+            text = "Pico medido en la ruta PCM local; no representa nivel físico ni sonoridad del DAC.",
             color = noteColor,
             fontSize = 12.sp,
             lineHeight = 17.sp,
@@ -240,7 +247,7 @@ internal fun SignalTruthLevelsAndIntegrityCards(
     }
     val md5Label = when {
         observation.sourceFormat?.codec?.contains("flac", ignoreCase = true) == true ->
-            "Pendiente de fin de pista"
+            "Sin verificación activa"
         else -> "No aplicable a este formato"
     }
     SignalTruthSpecCard(

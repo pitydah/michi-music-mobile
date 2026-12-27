@@ -93,6 +93,7 @@ object SignalTruthRuntimeEvidenceGate {
         }
         val original = observation.dspStatus
         val hasValidMeasuredLevel = original.postDspLevelState == SignalLevelState.CERO_MEDIDO ||
+            original.postDspLevelState == SignalLevelState.INVALIDO ||
             (original.postDspPeakDbfsDouble?.isFinite() == true) ||
             (original.postDspPeakSinceEpochDbfs?.isFinite() == true)
         val postDsp = pcm && postDspReceipt != null &&
@@ -103,12 +104,17 @@ object SignalTruthRuntimeEvidenceGate {
             original.postDspFramesProcessed > 0L &&
             hasValidMeasuredLevel
         val isMeasuredSilence = postDsp && original.postDspLevelState == SignalLevelState.CERO_MEDIDO
-        val safePeakFloat = original.postDspPeakSinceEpochDbfs.takeIf { postDsp && !isMeasuredSilence && it?.isFinite() == true }
-        val safePeakDouble = original.postDspPeakDbfsDouble.takeIf { postDsp && !isMeasuredSilence && it?.isFinite() == true }
+        val isInvalidLevel = postDsp && original.postDspLevelState == SignalLevelState.INVALIDO
+        val safePeakFloat = original.postDspPeakSinceEpochDbfs.takeIf {
+            postDsp && !isMeasuredSilence && !isInvalidLevel && it?.isFinite() == true
+        }
+        val safePeakDouble = original.postDspPeakDbfsDouble.takeIf {
+            postDsp && !isMeasuredSilence && !isInvalidLevel && it?.isFinite() == true
+        }
         val safeLevelState = when {
             !postDsp -> SignalLevelState.SIN_DATOS
             isMeasuredSilence -> SignalLevelState.CERO_MEDIDO
-            original.postDspLevelState == SignalLevelState.INVALIDO -> SignalLevelState.INVALIDO
+            isInvalidLevel -> SignalLevelState.INVALIDO
             safePeakDouble != null || safePeakFloat != null -> SignalLevelState.VALOR_FINITO
             else -> SignalLevelState.SIN_DATOS
         }

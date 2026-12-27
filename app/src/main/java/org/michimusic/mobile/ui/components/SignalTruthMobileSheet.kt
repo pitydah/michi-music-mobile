@@ -80,7 +80,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -291,23 +294,30 @@ fun SignalTruthMobileSheet(
     // The queue entry/source/transport session disambiguate the UI expansion.
     // They are NOT independent receipts from the audio decoder or remote DAC.
     val liveRtpEpoch = if (isStream && streamManager != null) {
-        val liveSessionId = streamManager.activeReceiverSessionId
-        val liveGen = streamManager.activeRtpSenderGeneration
-        val liveSsrc = streamManager.activeReceiverRtpSsrc
-        if (!liveSessionId.isNullOrBlank() && liveGen > 0L && liveSsrc != null) {
+        val session = streamManager.sessionState.value
+        val sBefore = streamManager.activeReceiverSessionId
+        val gBefore = streamManager.activeRtpSenderGeneration
+        val ssrcBefore = streamManager.activeReceiverRtpSsrc
+        val sAfter = streamManager.activeReceiverSessionId
+        val gAfter = streamManager.activeRtpSenderGeneration
+        val ssrcAfter = streamManager.activeReceiverRtpSsrc
+        val activeRemote = session.isRemoteActive && session.activeEndpoint.id == activeEndpoint.id &&
+            streamManager.isStreamReceiver
+        if (activeRemote && !sBefore.isNullOrBlank() && sBefore == sAfter &&
+            gBefore > 0L && gBefore == gAfter && ssrcBefore != null && ssrcBefore == ssrcAfter) {
             org.michimusic.core.models.SignalTruthEpoch(
-                playbackSessionId = liveSessionId,
-                trackGeneration = liveGen,
+                playbackSessionId = sBefore,
+                trackGeneration = gBefore,
                 decoderGeneration = 0L,
                 audioTrackGeneration = 0L,
                 routeGeneration = 0L,
                 endpointId = activeEndpoint.id,
-                mediaEpoch = liveGen,
+                mediaEpoch = gBefore,
                 sourceId = "transport:rtp_sender",
-                queueEntryId = "sender-lease:$liveGen",
-                rtpSenderGeneration = liveGen,
-                rtpSsrc = liveSsrc,
-                transportSessionId = liveSessionId,
+                queueEntryId = "sender-lease:$gBefore",
+                rtpSenderGeneration = gBefore,
+                rtpSsrc = ssrcBefore,
+                transportSessionId = sBefore,
             )
         } else null
     } else null
@@ -480,6 +490,7 @@ fun SignalTruthMobileSheet(
                         indication = null,
                         onClick = onDismiss,
                     )
+                    .clearAndSetSemantics {}
                     .testTag("signal_truth_dismiss_scrim"),
             )
             Box(
@@ -501,6 +512,7 @@ fun SignalTruthMobileSheet(
                         .fillMaxWidth()
                         .widthIn(max = 420.dp)
                         .heightIn(max = maxPopupHeight)
+                        .semantics { paneTitle = "Signal Truth" }
                         .testTag("signal_truth_popup"),
                 ) {
         val sheetPrefs = LocalVisualPreferences.current
@@ -802,11 +814,17 @@ fun SignalTruthMobileSheet(
                                 null
                             } else {
                                 val snapshot = tracker.observation.value
-                                val report = org.michimusic.core.diagnostics.SignalTruthDiagnosticsExporter.createLocalReport(
-                                    snapshot, effectiveEvidenceNowMs, queueEntryId,
-                                    currentTrack?.id, currentTrack?.sourceId, live)
-                                report.takeIf { PlayerDependencies.outputAuthority.value == owner &&
-                                    PlayerDependencies.playbackEvidenceOccurrence.value == live &&
+                                val liveNowMs = android.os.SystemClock.elapsedRealtime()
+                                val report = org.michimusic.core.diagnostics.SignalTruthDiagnosticsExporter.createLocalReportIfStable(
+                                    observation = snapshot,
+                                    nowElapsedMs = liveNowMs,
+                                    visibleQueueEntryId = queueEntryId,
+                                    visibleTrackId = currentTrack?.id,
+                                    visibleSourceId = currentTrack?.sourceId,
+                                    occurrenceBefore = live,
+                                    readCurrentOccurrence = { PlayerDependencies.playbackEvidenceOccurrence.value },
+                                )
+                                report?.takeIf { PlayerDependencies.outputAuthority.value == owner &&
                                     PlayerDependencies.signalTruthTracker === tracker }
                             }
                         }
@@ -1507,7 +1525,7 @@ private fun SignalGraphStage(
                     )
                     .semantics(mergeDescendants = true) {
                         contentDescription = semanticsText
-                        if (actionable && stage.action != SignalStageAction.OPEN_EQ) {
+                        if (actionable && !destinationAction && stage.action != SignalStageAction.OPEN_EQ) {
                             stateDescription = if (expanded) "Expandido" else "Contraído"
                         }
                     }
@@ -1958,6 +1976,9 @@ private fun SignalSettingRow(
                     .semantics(mergeDescendants = true) {
                         contentDescription = "$title. $summary. $stateWord" +
                             (SignalTruthChainPresentation.actionLabel(stage.action)?.let { ". $it" } ?: "")
+                        if (actionable && stage.action != SignalStageAction.OPEN_EQ) {
+                            stateDescription = if (expanded) "Expandido" else "Contraído"
+                        }
                     }
                     .testTag("signal_action_${stage.stableId}")
                     .padding(vertical = 6.dp),
@@ -1997,18 +2018,33 @@ private fun SignalSettingRow(
                     checked = checked,
                     onCheckedChange = onCheckedChange,
                     enabled = enabled,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFFE9FAFF),
-                        checkedTrackColor = Color(0xFF4D9CAB),
-                        checkedBorderColor = Color(0xFFA0EEF4),
-                        uncheckedThumbColor = Color(0xFFD2DCE6),
-                        uncheckedTrackColor = Color(0xFF283440),
-                        uncheckedBorderColor = Color(0xFF93A7B9),
-                        disabledCheckedThumbColor = Color(0x88E9FAFF),
-                        disabledCheckedTrackColor = Color(0x554D9CAB),
-                        disabledUncheckedThumbColor = Color(0x77B3BECA),
-                        disabledUncheckedTrackColor = Color(0x44465360),
-                    ),
+                    colors = if (prefs.highContrast) {
+                        SwitchDefaults.colors(
+                            checkedThumbColor = SurfaceObsidian,
+                            checkedTrackColor = PureWhite,
+                            checkedBorderColor = PureWhite,
+                            uncheckedThumbColor = PureWhite,
+                            uncheckedTrackColor = SurfaceObsidian,
+                            uncheckedBorderColor = PureWhite,
+                            disabledCheckedThumbColor = SurfaceObsidian.copy(alpha = 0.6f),
+                            disabledCheckedTrackColor = PureWhite.copy(alpha = 0.6f),
+                            disabledUncheckedThumbColor = PureWhite.copy(alpha = 0.5f),
+                            disabledUncheckedTrackColor = SurfaceObsidian,
+                        )
+                    } else {
+                        SwitchDefaults.colors(
+                            checkedThumbColor = Color(0xFFE9FAFF),
+                            checkedTrackColor = Color(0xFF3E8A98),
+                            checkedBorderColor = Color(0xFFA0EEF4),
+                            uncheckedThumbColor = Color(0xFFD2DCE6),
+                            uncheckedTrackColor = Color(0xFF283440),
+                            uncheckedBorderColor = Color(0xFF93A7B9),
+                            disabledCheckedThumbColor = Color(0x88E9FAFF),
+                            disabledCheckedTrackColor = Color(0x553E8A98),
+                            disabledUncheckedThumbColor = Color(0x77B3BECA),
+                            disabledUncheckedTrackColor = Color(0x44465360),
+                        )
+                    },
                     modifier = Modifier
                         .size(width = 52.dp, height = 48.dp)
                         .semantics { contentDescription = "$title: $summary" }

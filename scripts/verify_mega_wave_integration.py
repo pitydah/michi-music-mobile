@@ -14,7 +14,7 @@ checks={
     'singleMedia3ProcessorChain': 'listOf(localFloatDsp, postDspPcmObserver)' in service and 'upstream = Wave2PlaybackDspUpstream(replayGainProcessor, rtpTap) {' in service and 'Wave2LocalFloatDspAudioProcessor(headphonePeq, crossfeed,' in service,
     'crossfeedAfterRtpTap': service.index('listOf(localFloatDsp, postDspPcmObserver)') > service.index('val crossfeed =') and 'tap.queueInput(adjusted)' in read('player/src/main/java/org/michimusic/player/Wave2PlaybackDspUpstream.kt'),
     'trackerReceivesCrossfeed': 'crossfeed = crossfeed,' in service,
-    'headphoneAuthorizationGatesCrossfeed': 'crossfeed.setEnabled(config.crossfeedEnabled && allowed' in service,
+    'headphoneAuthorizationGatesCrossfeed': 'crossfeedEligible(' in service and 'crossfeed.setEnabled(crossfeedAllowed' in service,
     'runtimeMediaEpochStillWired': 'rtpTap.beginMediaEpoch(generation)' in service,
     'runtimeReceiptsStillWired': 'rtpTap.formatReceipts.collect' in service,
     'upstreamRenderEvidenceGatesCrossfeed': 'upstreamReceipt != null && crossfeed?.isApplied == true' in tracker,

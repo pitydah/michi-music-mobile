@@ -84,7 +84,7 @@ object Wave2UsbExclusiveUiControls {
 
     suspend fun inspect(context: Context? = null): Inspection = withContext(Dispatchers.Main.immediate) {
         if (!Wave2ExclusiveLabAccess.usbEnabled()) return@withContext Inspection(null,
-            "USB Exclusive no disponible para distribución (NO-GO G1–G4).")
+            "La salida USB exclusiva no está disponible en esta versión de la aplicación.")
         val b = liveBinding() ?: return@withContext Inspection(null, "Servicio de reproducción no vinculado.")
         if (permissionRequest != null) return@withContext Inspection(null, "Solicitud de permiso USB pendiente.")
         if (attempt?.offer?.binding === b) return@withContext Inspection(null, "Ya existe una sesión USB exclusiva.")

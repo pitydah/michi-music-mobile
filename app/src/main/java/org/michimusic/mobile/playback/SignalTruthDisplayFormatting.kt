@@ -32,7 +32,7 @@ internal fun formatSignalRateRange(fromHz: Int, toHz: Int): String =
         "${formatSignalRateKhz(fromHz)} → ${formatSignalRateKhz(toHz)}"
     }
 
-private val NUMERIC_UNIT_REGEX = Regex("""(\d)\s+(kb/s|kHz|Hz|bits|bit|dB|ms)\b""")
+private val NUMERIC_UNIT_REGEX = Regex("""(\d)\s+(kb/s|kHz|Hz|dBFS|bits|bit|dB|ms|frames|URBs|URB|ch|bytes|%)\b""")
 private val RAW_HZ_REGEX = Regex("""\b(\d{4,6})\s*Hz\b""")
 private val RAW_HZ_RANGE_REGEX = Regex("""\b(\d{4,6})\s*→\s*(\d{4,6})\s*Hz\b""")
 

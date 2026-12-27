@@ -73,6 +73,7 @@ object SignalTruthDiagnosticsExporter {
             if (valid && count > 0L) count.toString() else "unknown"
         val peakValue = when {
             !post -> "unknown"
+            dsp.postDspLevelState == SignalLevelState.INVALIDO -> "invalid"
             dsp.postDspLevelState == SignalLevelState.CERO_MEDIDO -> "silence"
             dsp.postDspPeakDbfsDouble?.let { it.isFinite() && it in -1000.0..1000.0 } == true ->
                 java.lang.String.format(java.util.Locale.ROOT, "%.2f", dsp.postDspPeakDbfsDouble)

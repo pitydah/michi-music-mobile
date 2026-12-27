@@ -27,7 +27,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
@@ -546,8 +550,18 @@ fun Wave2SignalTruthBackendSection(
                     Text("Preparar USB para la posición actual de Media3. Para otra pista local se inspecciona el perfil PCM raw/FLAC/ALAC y se negocia de nuevo, sin captura ISO IN. " +
                         "El renderer debe confirmar el PCM real; se descarta la época anterior y se comprueba de nuevo el volumen UAC. No inicia Play.",
                         color = OnSurfaceVariant, style = MichiTypography.microLabel)
-                    if (expected.requiresImplicitCapture) Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = consentIsoIn, onCheckedChange = { consentIsoIn = it })
+                    if (expected.requiresImplicitCapture) Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .toggleable(
+                                value = consentIsoIn,
+                                role = Role.Checkbox,
+                                onValueChange = { consentIsoIn = it },
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = consentIsoIn, onCheckedChange = null)
                         Text("Autorizar nuevamente ISO IN solo para cadencia")
                     }
                     TextButton(enabled = !usbAction && (!expected.requiresImplicitCapture || consentIsoIn), onClick = {
@@ -600,7 +614,10 @@ fun Wave2SignalTruthBackendSection(
                 AlertDialog(onDismissRequest = { usbOffer = null },
                     title = { Text(if (offer.production) "Preparar USB Exclusive · experimental" else "Preparar USB Exclusive · laboratorio") },
                     text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             Text(formatSignalDisplayUnits("${formatSignalRateKhz(offer.sampleRateHz)} · ${offer.channels} ch · ${offer.validBits}/${offer.wireBits} bits. " +
                                 "Se detendrá el audio y se permitirá conservar o reducir la ganancia maestra hasta el límite del registro UAC de ${offer.ceilingDb} dB. " +
                                 "No solicita ganancia superior a la leída, no inicia Play ni certifica la salida física."))
@@ -609,8 +626,18 @@ fun Wave2SignalTruthBackendSection(
                             if (offer.offlineCharacterization) Text("Caracterización firmada de banco sin escucha; " +
                                 "requiere limitador físico independiente fijo. No es medición SPL en vivo ni autorización para auriculares.")
                             offer.cadence?.let { Text("Cadencia negociable: $it (declarada, aún no observada).") }
-                            if (!offer.production || offer.requiresImplicitCapture) Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = allowCapture, onCheckedChange = { allowCapture = it })
+                            if (!offer.production || offer.requiresImplicitCapture) Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .toggleable(
+                                        value = allowCapture,
+                                        role = Role.Checkbox,
+                                        onValueChange = { allowCapture = it },
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(checked = allowCapture, onCheckedChange = null)
                                 Text("Permitir ISO IN solo para cadencia, si el DAC requiere feedback implícito. Sin grabar ni exponer PCM.")
                             }
                         }

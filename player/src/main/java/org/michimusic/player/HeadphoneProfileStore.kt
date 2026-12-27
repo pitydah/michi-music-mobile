@@ -92,7 +92,8 @@ fun headphonePeqEligible(config: HeadphoneProfileState, route: AudioRouteStatus?
  * NOT on whether the personal PEQ filter bank is enabled.
  */
 fun crossfeedEligible(config: HeadphoneProfileState, route: AudioRouteStatus?, mode: AudioProcessingMode): Boolean {
-    if (!config.crossfeedEnabled || config.crossfeedAmount <= 0f || mode != AudioProcessingMode.DSP) return false
+    if (!config.crossfeedEnabled || !config.crossfeedAmount.isFinite() ||
+        config.crossfeedAmount <= 0f || mode != AudioProcessingMode.DSP) return false
     val device = (route as? AudioRouteStatus.Confirmed)?.device ?: return false
     if (config.selectedRouteId != device.androidDeviceId ||
         config.selectedObservedAtMs != route.observedAtMs) return false
