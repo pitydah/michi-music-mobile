@@ -46,6 +46,8 @@ data class SignalFormat(
     val bitrateBps: Int = 0,
     /** FILE_AVG / AVERAGE / PEAK / UNKNOWN: avoid reporting peak as average. */
     val bitrateKind: String = "UNKNOWN",
+    /** Typed Android AudioFormat / Media3 C.ENCODING_PCM_* when explicitly known; null otherwise. */
+    val pcmEncoding: Int? = null,
 )
 
 /**

@@ -13,11 +13,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.michimusic.core.models.Track
 
 @OptIn(UnstableApi::class)
-class ReplayGainAudioProcessor : BaseAudioProcessor() {
+class ReplayGainAudioProcessor internal constructor(
+    nowNanos: () -> Long,
+) : BaseAudioProcessor() {
+
+    constructor() : this(android.os.SystemClock::elapsedRealtimeNanos)
 
     /** Render-thread ramp; shared by 16/24/32-bit and floating PCM. */
     private val liveRamp = ReplayGainGainRamp()
-    private val pcmReceipt = ReplayGainRenderEvidence()
+    private val pcmReceipt = ReplayGainRenderEvidence(nowNanos)
     private var modeWriteEpoch = 0L
     private var processingPolicyRevision = 0L
     private val graphFence = org.michimusic.player.wave2.Wave2StageOwnerFence()

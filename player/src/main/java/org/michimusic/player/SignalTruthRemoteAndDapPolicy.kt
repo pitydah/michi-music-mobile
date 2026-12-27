@@ -2,6 +2,7 @@ package org.michimusic.player
 
 enum class RemoteServerProtocol {
     LOCAL_FILE,
+    UNKNOWN_REMOTE,
     SUBSONIC_LEGACY,
     OPENSUBSONIC_WITH_TRANSCODING_EXT,
     JELLYFIN,
@@ -55,9 +56,14 @@ object SignalTruthRemoteSourceTriangulator {
         val media3Mime = input.media3ObservedMime?.lowercase()?.trim().orEmpty()
         val observedLossy = media3Mime in lossyMimes || (media3Mime.isEmpty() && httpMime in lossyMimes)
         val observedLossless = media3Mime in losslessMimes || (media3Mime.isEmpty() && httpMime in losslessMimes)
-        val jellyfinDirectStreamAudioTranscode =
+        val jellyfinDirectStream =
             input.protocol == RemoteServerProtocol.JELLYFIN &&
                 input.jellyfinPlayMethod.equals("DirectStream", ignoreCase = true)
+        val hasAudioTranscodeReason = input.serverTranscodeReasons.any {
+            it.contains("Audio", ignoreCase = true) || it.contains("Codec", ignoreCase = true)
+        }
+        val jellyfinDirectStreamAudioTranscode = jellyfinDirectStream &&
+            (!observedLossless || hasAudioTranscodeReason)
         val reasonsLabel = input.serverTranscodeReasons.filter { it.isNotBlank() }
             .joinToString(", ").ifBlank { "motivo no declarado por el servidor" }
 
@@ -79,7 +85,17 @@ object SignalTruthRemoteSourceTriangulator {
                 "Protocolo ${input.protocol.name} ($reasonsLabel)",
             )
         }
-        if (observedLossless || media3Mime.isNotEmpty()) {
+        // DeepSeek LOW-8: Distinguish Jellyfin DirectStream lossless container remux from transcode.
+        if (jellyfinDirectStream && observedLossless && !hasAudioTranscodeReason) {
+            return RemoteSourceTruthVerdict(
+                RemotePlayDeliveryKind.REMUX_LOSSLESS_CONTAINER_CHANGE,
+                catalogIsLossless,
+                "Remux sin pérdida en contenedor",
+                "Stream recibido: ${media3Mime.ifEmpty { httpMime }}",
+            )
+        }
+        // DeepSeek MED-4: Only accept explicitly classified lossless/lossy MIMEs as verified delivery.
+        if (observedLossless || (observedLossy && !catalogIsLossless)) {
             val downsampled = input.catalogSampleRateHz != null &&
                 input.media3ObservedSampleRateHz != null &&
                 input.media3ObservedSampleRateHz < input.catalogSampleRateHz

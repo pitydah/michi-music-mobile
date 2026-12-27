@@ -454,13 +454,10 @@ fun SignalTruthMobileSheet(
                 val audioFmt = activeFormatForSpatializer?.takeIf {
                     it.sampleRate > 0 && it.channels in 1..2
                 }?.let { fmt ->
+                    val enc = org.michimusic.player.SignalTruthE2eIntegrityAuditor.resolveAndroidSpatializerEncoding(fmt.pcmEncoding)
+                        ?: return@let null
                     val mask = if (fmt.channels == 1) android.media.AudioFormat.CHANNEL_OUT_MONO
                         else android.media.AudioFormat.CHANNEL_OUT_STEREO
-                    val enc = when (fmt.bitDepth) {
-                        32 -> android.media.AudioFormat.ENCODING_PCM_FLOAT
-                        24 -> android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED
-                        else -> android.media.AudioFormat.ENCODING_PCM_16BIT
-                    }
                     runCatching {
                         android.media.AudioFormat.Builder()
                             .setSampleRate(fmt.sampleRate)
@@ -485,17 +482,20 @@ fun SignalTruthMobileSheet(
         sheetLifecycle.addObserver(observer)
         onDispose { sheetLifecycle.removeObserver(observer) }
     }
-    val remoteSourceVerdict = remember(destination, safeObservation.sourceFormat, safeObservation.decodedFormat, currentTrack) {
+    val remoteSourceVerdict = remember(destination, safeObservation.decodedFormat, safeObservation.decodedObservedAtMs, currentTrack) {
         if (destination != SignalDestination.REMOTE_HOST && currentTrack?.source == org.michimusic.core.models.TrackSource.STREAMING) {
             org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
                 org.michimusic.player.RemoteSourceTriangulationInput(
-                    protocol = org.michimusic.player.RemoteServerProtocol.SUBSONIC_LEGACY,
+                    protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
                     catalogFormatTag = currentTrack.format.takeIf { it.isNotBlank() },
                     catalogSampleRateHz = currentTrack.sampleRate.takeIf { it > 0 },
                     catalogBitDepth = null,
                     serverDeclaredDirectPlay = null,
-                    media3ObservedMime = safeObservation.sourceFormat?.codec?.takeIf { it.isNotBlank() },
-                    media3ObservedSampleRateHz = safeObservation.decodedFormat?.sampleRate?.takeIf { it > 0 },
+                    // ST-WIRE-01: Do not pass declared catalog/source codec as observed stream MIME.
+                    media3ObservedMime = null,
+                    media3ObservedSampleRateHz = safeObservation.decodedFormat
+                        ?.takeIf { safeObservation.decodedObservedAtMs > 0L }
+                        ?.sampleRate?.takeIf { it > 0 },
                 ),
             )
         } else null

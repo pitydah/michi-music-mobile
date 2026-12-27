@@ -891,4 +891,213 @@ class SignalTruthMetrologyTest {
         assertTrue("60min p99 (${p99_60m} us) and 120min p99 (${p99_120m} us) must stay bounded (< 250 us)", p99_60m < 250.0 && p99_120m < 250.0)
         assertTrue("1min p95=${p95_1m}us 60min p95=${p95_60m}us 120min max=${max_120m}us finite", p95_1m.isFinite() && p95_60m.isFinite() && max_120m.isFinite())
     }
+
+    // R42-AUD05: Exact gating-block energy store holds for the full 1 hour (36,000 blocks)
+    // and histogram fallback beyond 1 hour stays within <= 0.05 LU at the -10.0 LU relative gate.
+    @Test fun r43_loudnessExactStoreCoversFullHourAndMeasuresHistogramErrorBeyondOneHour() {
+        val exactMeter = SignalTruthLoudnessMeter(48_000, 2).apply { preallocateExactBuffer() }
+        val loud = 10.0.pow((-18.0 + 0.691) / 10.0)
+        val borderBelow = 10.0.pow((-28.05 + 0.691) / 10.0)
+        val borderAbove = 10.0.pow((-27.95 + 0.691) / 10.0)
+        val blocks = DoubleArray(36_000)
+        for (i in 0 until 36_000) {
+            val e = when {
+                i % 3 == 0 -> loud
+                i % 3 == 1 -> borderBelow
+                else -> borderAbove
+            }
+            blocks[i] = e
+            exactMeter.appendBlockEnergyForBenchmark(e)
+        }
+        assertTrue("36,000 blocks (1 hour) must still use exact energy store", exactMeter.isUsingExactStore())
+        val expected1h = SignalTruthLoudnessMeter.integratedLufsFromBlockEnergies(blocks, blocks.size)!!
+        val actual1h = exactMeter.snapshot().integratedLufs!!
+        assertEquals("1-hour exact store must match direct BS.1770-5 with 0.0001 LU tolerance", expected1h, actual1h, 0.0001)
+
+        // Push to 72,000 blocks (2 hours) repeating the same pattern -> triggers histogram fallback
+        val blocks2h = DoubleArray(72_000)
+        for (i in 0 until 72_000) {
+            val e = when {
+                i % 3 == 0 -> loud
+                i % 3 == 1 -> borderBelow
+                else -> borderAbove
+            }
+            blocks2h[i] = e
+            if (i >= 36_000) exactMeter.appendBlockEnergyForBenchmark(e)
+        }
+        assertFalse("72,000 blocks (2 hours) must transition cleanly to bounded histogram", exactMeter.isUsingExactStore())
+        val expected2h = SignalTruthLoudnessMeter.integratedLufsFromBlockEnergies(blocks2h, blocks2h.size)!!
+        val actual2h = exactMeter.snapshot().integratedLufs!!
+        val errorLu = kotlin.math.abs(actual2h - expected2h)
+        println("R43_HIST_QUANT_ERROR expected2h=${"%.5f".format(expected2h)} actual2h=${"%.5f".format(actual2h)} err_lu=${"%.5f".format(errorLu)}")
+        assertTrue("Histogram fallback error ($errorLu LU) must remain <= 0.05 LU", errorLu <= 0.05)
+    }
+
+    // R42-AUD05: Cross-check against oraculo.py / ITU-R BS.1770-5 independent analytical vectors
+    @Test fun r43_independentOracleVectorsMatchTruePeakAndLoudness() {
+        val fs = 48_000
+        // Analytical loudness vectors from oraculo.py (48 kHz 5.0 s tones: stereo, mono, 5.1)
+        val cases = listOf(
+            Triple(-23.0, 2, -23.0),
+            Triple(-33.0, 2, -33.0),
+            Triple(-20.0, 2, -20.0),
+            Triple(-20.0, 1, -23.01),
+            Triple(-23.0, 6, -18.35),
+        )
+        for ((db, ch, expectedLufs) in cases) {
+            val amp = 10.0.pow(db / 20.0)
+            val meter = SignalTruthLoudnessMeter(fs, ch, channelLayoutConfirmed = true)
+            val frame = DoubleArray(ch)
+            repeat(fs * 5) { n ->
+                val s = amp * sin(2.0 * PI * 1000.0 * n / fs)
+                if (ch == 6) {
+                    frame[0] = s; frame[1] = s; frame[2] = s; frame[3] = 0.0; frame[4] = s; frame[5] = s
+                } else {
+                    for (c in 0 until ch) frame[c] = s
+                }
+                meter.processFrame(frame)
+            }
+            val snap = meter.snapshot()
+            assertEquals("M ($db dBFS ch=$ch)", expectedLufs, snap.momentaryLufs!!, 0.1)
+            assertEquals("S ($db dBFS ch=$ch)", expectedLufs, snap.shortTermLufs!!, 0.1)
+            assertEquals("I ($db dBFS ch=$ch)", expectedLufs, snap.integratedLufs!!, 0.1)
+        }
+
+        // Inter-sample True Peak vectors from oraculo.py (48 kHz).
+        // Use a smooth 32-frame raised-cosine fade-in/out so the test burst is band-limited
+        // (hard step onset produces expected Gibbs overshoot in both our FIR and ffmpeg ebur128: +0.3..+0.8 dBTP).
+        val ispVectors = listOf(
+            Triple(12_000.0, PI / 4.0, -3.0103),
+            Triple(6_000.0, PI / 8.0, -0.6877),
+            Triple(8_000.0, 0.0, -1.2494),
+            Triple(8_000.0, PI / 6.0, 0.0),
+        )
+        val totalIsp = 480
+        val fade = 48
+        for ((hz, phase, expectedSamplePeakDb) in ispVectors) {
+            val tp = SignalTruthTruePeakMeter(fs, 1)
+            val f = DoubleArray(1)
+            for (n in 0 until totalIsp) {
+                val win = when {
+                    n < fade -> 0.5 * (1.0 - kotlin.math.cos(PI * n / fade))
+                    n >= totalIsp - fade -> 0.5 * (1.0 - kotlin.math.cos(PI * (totalIsp - 1 - n) / fade))
+                    else -> 1.0
+                }
+                f[0] = win * sin(2.0 * PI * hz * n / fs + phase)
+                tp.processFrame(f)
+            }
+            tp.flush()
+            val snap = tp.snapshot()
+            assertEquals("Sample peak $hz Hz (phase=$phase)", expectedSamplePeakDb, snap.samplePeakSegmentDbfs!!, 0.05)
+            assertEquals("True peak $hz Hz (phase=$phase)", 0.0, snap.truePeakSegmentDbtp!!, 0.15)
+        }
+    }
+
+    // R42-AUD04: ReplayGain steady-state buffers (where Receipt object stops reallocating)
+    // must keep lastPcmAdvanceElapsedMs advancing even with postDspPcmObserver == null.
+    @Test fun r43_replayGainSteadyStateKeepsNeonFlowFreshWithoutPostDspObserver() {
+        var nowMs = 20_000L
+        val rg = org.michimusic.player.ReplayGainAudioProcessor(nowNanos = { nowMs * 1_000_000L })
+        val track = org.michimusic.core.models.Track(
+            id = "rg-1", title = "RG", artist = "Art", album = "Alb", format = "flac",
+            bitrate = 1411, sampleRate = 48_000, channels = 2, filepath = "/rg.flac",
+            sourceId = "local", replayGainTrack = -6.0f,
+        )
+        rg.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+        rg.flush()
+        rg.configure(org.michimusic.player.ReplayGainMode.TRACK, org.michimusic.player.ReplayGainPreAmp())
+        rg.onSongChanged(track)
+
+        val tracker = org.michimusic.player.SignalTruthTracker(
+            elapsedClockMs = { nowMs },
+            replayGainProcessor = rg,
+            postDspPcmObserver = null,
+        )
+        tracker.onMediaItemTransitionPending("rg-1", 1L, "s1", "q1")
+        tracker.onTrackFileMetadata(track, null, 1L)
+        tracker.setPlaybackActive(true)
+        tracker.onPcmFormatDecoded(org.michimusic.core.models.PcmFormat(48_000, 2, 16, "pcm_s16le"), 1L, 1L)
+        tracker.onAudioTrackInitialized(48_000, 2, C.ENCODING_PCM_16BIT, 1L)
+
+        val frames = 4800
+        val bb = ByteBuffer.allocate(frames * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (n in 0 until frames) {
+            val s = (0.5 * sin(2.0 * PI * 1000.0 * n / 48_000.0) * 32767.0).toInt().toShort()
+            bb.putShort(s); bb.putShort(s)
+        }
+        val pcm = bb.array()
+
+        // First buffer completes ramp
+        rg.queueInput(ByteBuffer.wrap(pcm))
+        rg.getOutput()
+        tracker.recompute()
+        val adv1 = tracker.observation.value.lastPcmAdvanceElapsedMs
+        assertEquals(nowMs, adv1)
+
+        // Two steady-state buffers separated by 300 ms each (600 ms > 500 ms Neon Flow timeout)
+        nowMs += 300L
+        rg.queueInput(ByteBuffer.wrap(pcm))
+        rg.getOutput()
+        tracker.recompute()
+        val adv2 = tracker.observation.value.lastPcmAdvanceElapsedMs
+        assertTrue("Expected steady-state RG advance > $adv1, got $adv2", adv2 > adv1)
+
+        nowMs += 300L
+        rg.queueInput(ByteBuffer.wrap(pcm))
+        rg.getOutput()
+        tracker.recompute()
+        val adv3 = tracker.observation.value.lastPcmAdvanceElapsedMs
+        assertEquals("Steady-state RG must keep Neon Flow fresh at $nowMs", nowMs, adv3)
+        assertTrue(org.michimusic.core.models.SignalTruthEvidencePolicy.isActivityFresh(adv3, nowMs))
+        assertTrue(tracker.observation.value.dspStatus.upstreamPcmFramesProcessed >= 14_400L)
+    }
+
+    // DeepSeek HIGH-2: Multichannel >2ch (loudnessMeter == null) must keep refreshing True Peak & coverage.
+    @Test fun r43_multichannelObserverRefreshesTruePeakAndCoveragePastFirstSnapshot() {
+        var t = 10_000L
+        val fs = 48_000
+        val observer = Wave2PostDspPcmObserver(elapsedClockMs = { t }).apply {
+            configure(AudioProcessor.AudioFormat(fs, 6, C.ENCODING_PCM_16BIT))
+            flush()
+            beginMediaEpoch(1L)
+        }
+        // First 100 ms (< 400 ms) -> WARMING_UP
+        val short6 = ByteArray((fs / 10) * 6 * 2)
+        observer.queueInput(ByteBuffer.wrap(short6))
+        val r1 = observer.currentStageReceipt()
+        assertEquals(org.michimusic.core.models.SignalMeasurementCoverage.WARMING_UP, r1.measurementCoverage)
+
+        // Advance past 200 ms snapshot interval and feed another 500 ms -> MUST refresh to PARTIAL (not stay frozen!)
+        t += 300L
+        val more6 = ByteArray((fs / 2) * 6 * 2)
+        observer.queueInput(ByteBuffer.wrap(more6))
+        val r2 = observer.currentStageReceipt()
+        assertEquals(org.michimusic.core.models.SignalMeasurementCoverage.PARTIAL, r2.measurementCoverage)
+    }
+
+    // DeepSeek HIGH-1 / MED-3: isEpochBoundToOtherPeriod catches promoted epochs using WeakReference identity.
+    @Test fun r43_flacVerifierDetectsPromotedEpochBoundToOtherPeriodObject() {
+        val verifier = SignalTruthFlacMd5Verifier()
+        val periodA = Any()
+        val periodB = Any()
+        val pcm = ByteArray(480 * 4)
+        val md5 = MessageDigest.getInstance("MD5").digest(pcm).joinToString("") { "%02x".format(it) }
+        val gen = verifier.beginTrack(
+            buildStreamInfo(48_000, 2, 16, 480L, md5),
+            fromFrameZero = true,
+            mediaEpoch = 0L,
+            trackKey = "local:A",
+            sessionId = null,
+            queueEntryId = "q1",
+            periodUidHash = System.identityHashCode(periodA),
+            decoderGeneration = 1L,
+            periodUid = periodA,
+        )
+        verifier.feedAcceptedPcmContainer(gen, pcm, pcm.size, pcm.size, 1L, SignalTruthFlacMd5Verifier.PCM_ENCODING_16BIT)
+        verifier.finishAtEos(gen)
+        assertTrue(verifier.reconcilePendingEpoch(2L, "s1", "q1", "local:A"))
+        assertTrue(verifier.isEpochBoundToOtherPeriod(2L, System.identityHashCode(periodB), periodB))
+        assertFalse(verifier.isEpochBoundToOtherPeriod(2L, System.identityHashCode(periodA), periodA))
+        assertFalse(verifier.isEpochBoundToOtherPeriod(3L, System.identityHashCode(periodB), periodB))
+    }
 }

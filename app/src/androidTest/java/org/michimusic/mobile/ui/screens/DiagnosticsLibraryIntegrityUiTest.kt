@@ -383,7 +383,9 @@ class DiagnosticsLibraryIntegrityUiTest {
         val prefs = MusicRootPreferences(ctx)
         prefs.saveRoot(MusicRoot.Default)
         val diagReads = AtomicInteger(0)
-        val ttlMs = 400L
+        // R4.3: Keep foreground expiry deterministic on slower CI runners (400 ms could expire
+        // before the initial "Vigente" assertion executes under load).
+        val ttlMs = 2_000L
 
         val fakeLocalRepo = object : LocalMediaRepository(context = ctx, rootPreferences = prefs) {
             override suspend fun readDiagnosticSnapshot(): LibraryDiagnosticSnapshot {
@@ -440,7 +442,7 @@ class DiagnosticsLibraryIntegrityUiTest {
         composeRule.onNodeWithTag("diagnostics_library_copy_button").assertIsEnabled()
 
         // WITHOUT dispatching ON_RESUME, the foreground LaunchedEffect timer MUST transition to Historical — informe vencido!
-        composeRule.waitUntil(timeoutMillis = 3_000) {
+        composeRule.waitUntil(timeoutMillis = 8_000) {
             runCatching {
                 composeRule.onNodeWithText("Histórico — informe vencido", substring = true).assertIsDisplayed()
                 true

@@ -76,6 +76,11 @@ class SignalTruthFlacMd5Verifier(
     private var activeQueueEntryId: String? = null
     private var activePeriodUidHash: Int = 0
     private var activeDecoderGeneration: Long = 0L
+    // Survives resetLocked() so repeat-one lookahead cannot adopt the predecessor's mediaEpoch.
+    private var lastBoundEpoch: Long = 0L
+    private var lastBoundPeriodUidHash: Int = 0
+    private var lastBoundPeriodUidRef: java.lang.ref.WeakReference<Any>? = null
+    private var activePeriodUidRef: java.lang.ref.WeakReference<Any>? = null
     private var digest: MessageDigest? = null
     private var bytesFed = 0L
     private var lastPublishedSamplesFed = 0L
@@ -124,6 +129,7 @@ class SignalTruthFlacMd5Verifier(
         queueEntryId: String?,
         periodUidHash: Int,
         decoderGeneration: Long,
+        periodUid: Any? = null,
     ): Long {
         val gen = synchronized(lock) {
             val g = generation.incrementAndGet()
@@ -133,7 +139,13 @@ class SignalTruthFlacMd5Verifier(
             activeSessionId = sessionId
             activeQueueEntryId = queueEntryId
             activePeriodUidHash = periodUidHash
+            activePeriodUidRef = periodUid?.let { java.lang.ref.WeakReference(it) }
             activeDecoderGeneration = decoderGeneration
+            if (mediaEpoch > 0L) {
+                lastBoundEpoch = maxOf(lastBoundEpoch, mediaEpoch)
+                lastBoundPeriodUidHash = periodUidHash
+                lastBoundPeriodUidRef = periodUid?.let { java.lang.ref.WeakReference(it) }
+            }
             val info = streamInfoData?.let(::parseStreamInfo)
             if (info == null) {
                 activeStatus = Status.IDLE
@@ -609,6 +621,76 @@ class SignalTruthFlacMd5Verifier(
 
     fun currentResult(): Result = latestResult.get()
 
+    /**
+     * R42-AUD01 (DeepSeek HIGH-1 / MED-3): Renderer calls this before assigning occ.mediaEpoch
+     * directly so a repeat-one lookahead cannot steal an epoch already bound (either directly
+     * or via reconcilePendingEpoch()) to a different period UID.
+     */
+    fun isEpochBoundToOtherPeriod(mediaEpoch: Long, periodUidHash: Int, periodUid: Any? = null): Boolean =
+        synchronized(lock) {
+            if (mediaEpoch <= 0L || mediaEpoch != lastBoundEpoch) return@synchronized false
+            val boundObj = lastBoundPeriodUidRef?.get()
+            if (periodUid != null && boundObj != null) {
+                boundObj !== periodUid
+            } else {
+                periodUidHash != 0 && lastBoundPeriodUidHash != 0 && periodUidHash != lastBoundPeriodUidHash
+            }
+        }
+
+    /**
+     * R42-AUD01: Promote a pending unbound gapless lookahead stream (mediaEpoch == 0,
+     * sessionId == null) once the service publishes the matching playback occurrence.
+     * Never overwrites an already-bound stream and never lets repeat-one lookahead
+     * adopt its predecessor's mediaEpoch.
+     */
+    fun reconcilePendingEpoch(
+        mediaEpoch: Long,
+        sessionId: String,
+        queueEntryId: String,
+        trackKey: String,
+    ): Boolean {
+        if (mediaEpoch <= 0L || sessionId.isBlank() || queueEntryId.isBlank() || trackKey.isBlank()) {
+            return false
+        }
+        val promoted = synchronized(lock) {
+            if (activeStatus == Status.IDLE || activeMediaEpoch != 0L || activeSessionId != null) {
+                return@synchronized false
+            }
+            if (activeQueueEntryId != queueEntryId || activeTrackKey != trackKey) {
+                return@synchronized false
+            }
+            val boundObj = lastBoundPeriodUidRef?.get()
+            val activeObj = activePeriodUidRef?.get()
+            val samePeriod = if (boundObj != null && activeObj != null) {
+                boundObj === activeObj
+            } else {
+                activePeriodUidHash != 0 && activePeriodUidHash == lastBoundPeriodUidHash
+            }
+            val epochAllowed = mediaEpoch > lastBoundEpoch || (mediaEpoch == lastBoundEpoch && samePeriod)
+            if (!epochAllowed) return@synchronized false
+
+            activeMediaEpoch = mediaEpoch
+            activeSessionId = sessionId
+            lastBoundEpoch = maxOf(lastBoundEpoch, mediaEpoch)
+            lastBoundPeriodUidHash = activePeriodUidHash
+            lastBoundPeriodUidRef = activePeriodUidRef
+            val cur = latestResult.get()
+            latestResult.set(
+                makeResultLocked(
+                    gen = cur.generation,
+                    status = cur.status,
+                    referenceMd5Hex = cur.referenceMd5Hex,
+                    computedMd5Hex = cur.computedMd5Hex,
+                    samplesFed = cur.samplesFed,
+                    expectedSamples = cur.expectedSamples,
+                ),
+            )
+            true
+        }
+        if (promoted) pulse?.notifyStateTransition()
+        return promoted
+    }
+
     private fun resetLocked() {
         activeInfo = null
         activeMediaEpoch = 0L
@@ -616,6 +698,7 @@ class SignalTruthFlacMd5Verifier(
         activeSessionId = null
         activeQueueEntryId = null
         activePeriodUidHash = 0
+        activePeriodUidRef = null
         activeDecoderGeneration = 0L
         digest = null
         bytesFed = 0L

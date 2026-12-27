@@ -83,6 +83,11 @@ class SignalTruthLoudnessMeter(
     private var recentWriteIdx = 0
     private var completedSteps = 0L
 
+    // Guarded by stepLock (taken only 10x/sec in commitStep() and on reader-thread snapshot()).
+    // Per-sample K-weighting biquad loops remain 100% lock-free.
+    private val stepLock = Any()
+    private var resetGeneration = 0L
+
     // Exact gating-block energy store up to 1 hour (36,000 blocks @ 100 ms steps) for zero
     // relative-gate quantization error at the -10.0 LU boundary; falls back cleanly to the
     // fixed-size O(1) histogram only if a continuous session exceeds 1 hour.
@@ -96,9 +101,9 @@ class SignalTruthLoudnessMeter(
     private var lastIntegratedLufs: Double? = null
     private var histVersion: Long = 0L
     private var cachedIntegratedVersion: Long = -1L
-    private var anyNonZero = false
-    private var totalFrames = 0L
-    private var invalidSamples = 0L
+    @Volatile private var anyNonZero = false
+    @Volatile private var totalFrames = 0L
+    @Volatile private var invalidSamples = 0L
     private var gatingBlockCount = 0
 
     fun reset() {
@@ -110,20 +115,23 @@ class SignalTruthLoudnessMeter(
         stepEnergyPerChannel.fill(0.0)
         recentStepEnergies.fill(0.0)
         recentWriteIdx = 0
-        completedSteps = 0L
-        exactBlockCount = 0
-        exactOverflow = false
-        histCounts.fill(0L)
-        histEnergySums.fill(0.0)
-        gatingBlockCount = 0
-        lastMomentaryLufs = null
-        lastShortTermLufs = null
-        lastIntegratedLufs = null
-        histVersion = 0L
-        cachedIntegratedVersion = -1L
-        anyNonZero = false
-        totalFrames = 0L
-        invalidSamples = 0L
+        synchronized(stepLock) {
+            resetGeneration++
+            completedSteps = 0L
+            exactBlockCount = 0
+            exactOverflow = false
+            histCounts.fill(0L)
+            histEnergySums.fill(0.0)
+            gatingBlockCount = 0
+            lastMomentaryLufs = null
+            lastShortTermLufs = null
+            lastIntegratedLufs = null
+            histVersion = 0L
+            cachedIntegratedVersion = -1L
+            anyNonZero = false
+            totalFrames = 0L
+            invalidSamples = 0L
+        }
     }
 
     fun processFrame(samples: DoubleArray, offset: Int = 0) {
@@ -164,16 +172,18 @@ class SignalTruthLoudnessMeter(
 
         recentStepEnergies[recentWriteIdx] = weightedMeanSquare
         recentWriteIdx = if (recentWriteIdx + 1 == SHORT_TERM_STEPS) 0 else recentWriteIdx + 1
-        completedSteps++
-
-        if (completedSteps >= MOMENTARY_STEPS) {
-            val mEnergy = averageLastSteps(MOMENTARY_STEPS)
-            lastMomentaryLufs = if (mEnergy > 0.0) energyToLufs(mEnergy) else null
-            appendBlockEnergy(mEnergy)
-        }
-        if (completedSteps >= SHORT_TERM_STEPS) {
-            val sEnergy = averageLastSteps(SHORT_TERM_STEPS)
-            lastShortTermLufs = if (sEnergy > 0.0) energyToLufs(sEnergy) else null
+        val nextSteps = completedSteps + 1L
+        val mEnergy = if (nextSteps >= MOMENTARY_STEPS) averageLastSteps(MOMENTARY_STEPS) else null
+        val sEnergy = if (nextSteps >= SHORT_TERM_STEPS) averageLastSteps(SHORT_TERM_STEPS) else null
+        synchronized(stepLock) {
+            completedSteps = nextSteps
+            if (mEnergy != null) {
+                lastMomentaryLufs = if (mEnergy > 0.0) energyToLufs(mEnergy) else null
+                appendBlockEnergyLocked(mEnergy)
+            }
+            if (sEnergy != null) {
+                lastShortTermLufs = if (sEnergy > 0.0) energyToLufs(sEnergy) else null
+            }
         }
     }
 
@@ -191,15 +201,22 @@ class SignalTruthLoudnessMeter(
 
     /** Pre-allocate the exact 1-hour gating block store off the audio thread (optional). */
     fun preallocateExactBuffer() {
-        if (exactBlockEnergies == null) exactBlockEnergies = DoubleArray(EXACT_BLOCK_CAP)
+        synchronized(stepLock) {
+            if (exactBlockEnergies == null) exactBlockEnergies = DoubleArray(EXACT_BLOCK_CAP)
+        }
     }
 
     /** Test-only entry point exercising the exact production appendBlockEnergy() path. */
     internal fun appendBlockEnergyForBenchmark(energy: Double) {
-        appendBlockEnergy(energy)
+        synchronized(stepLock) {
+            appendBlockEnergyLocked(energy)
+        }
     }
 
-    private fun appendBlockEnergy(energy: Double) {
+    /** Test-only helper verifying exact vs histogram fallback state. */
+    internal fun isUsingExactStore(): Boolean = synchronized(stepLock) { !exactOverflow }
+
+    private fun appendBlockEnergyLocked(energy: Double) {
         gatingBlockCount++
         if (energy <= ABSOLUTE_GATE_ENERGY) return
         val lufs = energyToLufs(energy)
@@ -215,22 +232,17 @@ class SignalTruthLoudnessMeter(
         val bin = ((lufs - ABSOLUTE_GATE_LUFS) * HIST_BINS_PER_LU).toInt().coerceIn(0, HIST_BIN_COUNT - 1)
         histCounts[bin]++
         histEnergySums[bin] += energy
-        // ST-AUD06: strictly O(1) on audio thread; integrated LUFS recomputes lazily in snapshot().
+        // ST-AUD06 / R42-AUD03: strictly O(1) on audio thread; integrated LUFS computes in snapshot().
         histVersion++
     }
 
-    private fun computeIntegratedLufs(): Double? {
-        if (!exactOverflow && exactBlockCount <= EXACT_DIRECT_SNAPSHOT_LIMIT) {
-            val buf = exactBlockEnergies ?: return null
-            if (exactBlockCount == 0) return null
-            return integratedLufsFromBlockEnergies(buf, exactBlockCount)
-        }
+    private fun computeIntegratedFromHistogram(counts: LongArray, sums: DoubleArray): Double? {
         var absSum = 0.0
         var absCount = 0L
         for (i in 0 until HIST_BIN_COUNT) {
-            val c = histCounts[i]
+            val c = counts[i]
             if (c > 0L) {
-                absSum += histEnergySums[i]
+                absSum += sums[i]
                 absCount += c
             }
         }
@@ -240,11 +252,11 @@ class SignalTruthLoudnessMeter(
         var relSum = 0.0
         var relCount = 0L
         for (i in 0 until HIST_BIN_COUNT) {
-            val c = histCounts[i]
+            val c = counts[i]
             if (c > 0L) {
-                val binMean = histEnergySums[i] / c.toDouble()
+                val binMean = sums[i] / c.toDouble()
                 if (binMean > relThresholdEnergy) {
-                    relSum += histEnergySums[i]
+                    relSum += sums[i]
                     relCount += c
                 }
             }
@@ -254,41 +266,97 @@ class SignalTruthLoudnessMeter(
 
     fun snapshot(): Snapshot {
         if (!channelLayoutConfirmed) {
-            return Snapshot(
-                levelState = SignalLevelState.SIN_DATOS,
-                momentaryLufs = null,
-                shortTermLufs = null,
-                integratedLufs = null,
-                totalFrames = totalFrames,
-                completedSteps = completedSteps,
-                gatingBlockCount = 0,
-                invalidSamples = invalidSamples,
-                channelLayoutConfirmed = false,
-            )
+            return synchronized(stepLock) {
+                Snapshot(
+                    levelState = SignalLevelState.SIN_DATOS,
+                    momentaryLufs = null,
+                    shortTermLufs = null,
+                    integratedLufs = null,
+                    totalFrames = totalFrames,
+                    completedSteps = completedSteps,
+                    gatingBlockCount = 0,
+                    invalidSamples = invalidSamples,
+                    channelLayoutConfirmed = false,
+                )
+            }
         }
-        if (cachedIntegratedVersion != histVersion) {
-            lastIntegratedLufs = computeIntegratedLufs()
-            cachedIntegratedVersion = histVersion
+        val frames: Long
+        val steps: Long
+        val blocks: Int
+        val invalid: Long
+        val nonZero: Boolean
+        val momentary: Double?
+        val shortTerm: Double?
+        val resetGenSnap: Long
+        val versionSnap: Long
+        var cachedIntegrated: Double?
+        val needsCompute: Boolean
+        var exactSlice: DoubleArray? = null
+        var histCountsCopy: LongArray? = null
+        var histSumsCopy: DoubleArray? = null
+
+        synchronized(stepLock) {
+            frames = totalFrames
+            steps = completedSteps
+            blocks = gatingBlockCount
+            invalid = invalidSamples
+            nonZero = anyNonZero
+            momentary = lastMomentaryLufs
+            shortTerm = lastShortTermLufs
+            resetGenSnap = resetGeneration
+            versionSnap = histVersion
+            cachedIntegrated = lastIntegratedLufs
+            needsCompute = cachedIntegratedVersion != versionSnap
+            if (needsCompute) {
+                if (!exactOverflow && exactBlockCount <= EXACT_DIRECT_SNAPSHOT_LIMIT) {
+                    val buf = exactBlockEnergies
+                    if (buf != null && exactBlockCount > 0) {
+                        exactSlice = buf.copyOf(exactBlockCount)
+                    }
+                } else {
+                    histCountsCopy = histCounts.clone()
+                    histSumsCopy = histEnergySums.clone()
+                }
+            }
         }
-        val integrated = lastIntegratedLufs
+
+        // Compute integrated LUFS completely lock-free on the reader thread (or EOS).
+        val integrated: Double? = if (!needsCompute) {
+            cachedIntegrated
+        } else {
+            val computed = when {
+                exactSlice != null -> integratedLufsFromBlockEnergies(exactSlice!!, exactSlice!!.size)
+                histCountsCopy != null && histSumsCopy != null ->
+                    computeIntegratedFromHistogram(histCountsCopy!!, histSumsCopy!!)
+                else -> null
+            }
+            synchronized(stepLock) {
+                if (resetGeneration == resetGenSnap && versionSnap >= cachedIntegratedVersion) {
+                    lastIntegratedLufs = computed
+                    cachedIntegratedVersion = versionSnap
+                }
+            }
+            computed
+        }
+
         val state = when {
-            totalFrames <= 0L -> SignalLevelState.SIN_DATOS
-            !anyNonZero && invalidSamples > 0L -> SignalLevelState.INVALIDO
-            !anyNonZero -> SignalLevelState.CERO_MEDIDO
-            completedSteps < MOMENTARY_STEPS -> SignalLevelState.CALENTANDO
-            integrated == null && (lastMomentaryLufs == null || lastMomentaryLufs!! <= ABSOLUTE_GATE_LUFS) ->
+            frames <= 0L -> SignalLevelState.SIN_DATOS
+            !nonZero && invalid > 0L -> SignalLevelState.INVALIDO
+            !nonZero -> SignalLevelState.CERO_MEDIDO
+            steps < MOMENTARY_STEPS -> SignalLevelState.CALENTANDO
+            integrated == null && (momentary == null || momentary <= ABSOLUTE_GATE_LUFS) ->
                 SignalLevelState.BAJO_UMBRAL
             else -> SignalLevelState.VALOR_FINITO
         }
         return Snapshot(
             levelState = state,
-            momentaryLufs = lastMomentaryLufs,
-            shortTermLufs = lastShortTermLufs,
+            momentaryLufs = momentary,
+            shortTermLufs = shortTerm,
             integratedLufs = integrated,
-            totalFrames = totalFrames,
-            completedSteps = completedSteps,
-            gatingBlockCount = gatingBlockCount,
-            invalidSamples = invalidSamples,
+            totalFrames = frames,
+            completedSteps = steps,
+            gatingBlockCount = blocks,
+            invalidSamples = invalid,
             channelLayoutConfirmed = true,
         )
     }
@@ -298,7 +366,9 @@ class SignalTruthLoudnessMeter(
         const val ABSOLUTE_GATE_LUFS = -70.0
         const val RELATIVE_GATE_LU = -10.0
         private const val EXACT_BLOCK_CAP = 36_000
-        private const val EXACT_DIRECT_SNAPSHOT_LIMIT = 1_000
+        // R42-AUD03/05: Keep exact BS.1770-5 energy calculation for the full 1-hour buffer
+        // now that snapshot() never runs on the audio thread.
+        private const val EXACT_DIRECT_SNAPSHOT_LIMIT = EXACT_BLOCK_CAP
         private val ABSOLUTE_GATE_ENERGY = 10.0.pow((ABSOLUTE_GATE_LUFS + 0.691) / 10.0)
         private const val MOMENTARY_STEPS = 4
         private const val SHORT_TERM_STEPS = 30

@@ -356,7 +356,20 @@ class SignalTruthTracker(
         val next = pcmFormat?.takeIf {
             it.sampleRate > 0 && it.bitDepth > 0 && it.channels > 0
         }?.let {
-            SignalFormat(codec = it.codec, bitDepth = it.bitDepth, sampleRate = it.sampleRate, channels = it.channels)
+            val enc = when (it.codec.trim().lowercase(java.util.Locale.ROOT)) {
+                "pcm_s16le", "pcm_16", "pcm16" -> androidx.media3.common.C.ENCODING_PCM_16BIT
+                "pcm_s24le", "pcm_24", "pcm24" -> androidx.media3.common.C.ENCODING_PCM_24BIT
+                "pcm_s32le", "pcm_32", "pcm32" -> androidx.media3.common.C.ENCODING_PCM_32BIT
+                "pcm_f32le", "pcm_float", "float32" -> androidx.media3.common.C.ENCODING_PCM_FLOAT
+                else -> null
+            }
+            SignalFormat(
+                codec = it.codec,
+                bitDepth = it.bitDepth,
+                sampleRate = it.sampleRate,
+                channels = it.channels,
+                pcmEncoding = enc,
+            )
         }
         if (currentDecodedFormat != next) decodedObservedAtMs = if (next != null) System.currentTimeMillis() else 0L
         pcmReceiptElapsedMs = if (next != null && currentMediaEpoch > 0L && receiptSequence != null)
@@ -382,7 +395,13 @@ class SignalTruthTracker(
             else -> 0 // unsupported/unknown encoding must not be reported as 16-bit
         }
         val next = if (bits > 0 && sampleRate > 0 && channelCount > 0) {
-            SignalFormat(codec = "AudioTrack_PCM", bitDepth = bits, sampleRate = sampleRate, channels = channelCount)
+            SignalFormat(
+                codec = "AudioTrack_PCM",
+                bitDepth = bits,
+                sampleRate = sampleRate,
+                channels = channelCount,
+                pcmEncoding = encoding,
+            )
         } else null
         if (newAudioTrack || currentOutputConfig != next) outputObservedAtMs =
             if (next != null) System.currentTimeMillis() else 0L
@@ -456,19 +475,26 @@ class SignalTruthTracker(
             it in 1L..nowForDsp && nowForDsp - it < 15_000L
         } ?: 0L
         val latestProducerDspTs = maxOf(rgProducerTs, peqProducerTs)
+        // R42-AUD04: Use live monotonic ReplayGain render counter so steady-state
+        // buffers keep Neon Flow fresh even when upstreamReceipt.processedFrames freezes.
+        val rgFramesNow = if (upstreamReceipt != null) {
+            maxOf(
+                upstreamReceipt.processedFrames,
+                replayGainProcessor?.currentRenderProcessedFrames() ?: 0L,
+            )
+        } else 0L
         if (!playbackActive || !instrumentationAvailable ||
-            ((upstreamReceipt?.processedFrames ?: 0L) <= 0L &&
-                (peqReceipt?.processedFrames ?: 0L) <= 0L)
+            (rgFramesNow <= 0L && (peqReceipt?.processedFrames ?: 0L) <= 0L)
         ) {
             dspReceiptElapsedMs = null
             dspFrameFingerprint = null
         } else {
-            val dspFingerprint = "${upstreamReceipt?.processedFrames}:${peqReceipt?.revision}:${peqReceipt?.processedFrames}"
+            val dspFingerprint = "$rgFramesNow:${peqReceipt?.revision}:${peqReceipt?.processedFrames}"
             dspFrameFingerprint = dspFingerprint
             dspReceiptElapsedMs = if (latestProducerDspTs > 0L) latestProducerDspTs else null
         }
         val postFramesNow = postDspReceipt?.processedFrames ?: 0L
-        val upFramesNow = upstreamReceipt?.processedFrames ?: 0L
+        val upFramesNow = rgFramesNow
         val peqFramesNow = peqReceipt?.processedFrames ?: 0L
         if (!playbackActive || !instrumentationAvailable || currentMediaEpoch <= 0L) {
             lastPostDspFrames = 0L
@@ -504,6 +530,16 @@ class SignalTruthTracker(
         // unconditionally reject mediaEpoch <= 0 and require exact session, entry, trackKey,
         // and epoch equality. Never accept unowned epoch=0 results via previousFlacTrackKey.
         val hasBoundOccurrence = !playbackEvidenceSessionId.isNullOrBlank() && !playbackOccurrenceId.isNullOrBlank()
+        if (hasBoundOccurrence && instrumentationAvailable && currentMediaEpoch > 0L &&
+            !sourceIsDeclaredNonFlac && expectedFlacTrackKey != null
+        ) {
+            flacMd5Verifier?.reconcilePendingEpoch(
+                mediaEpoch = currentMediaEpoch,
+                sessionId = playbackEvidenceSessionId!!,
+                queueEntryId = playbackOccurrenceId!!,
+                trackKey = expectedFlacTrackKey,
+            )
+        }
         val flacResult = if (instrumentationAvailable && currentMediaEpoch > 0L && !sourceIsDeclaredNonFlac &&
             expectedFlacTrackKey != null
         ) {
@@ -573,7 +609,7 @@ class SignalTruthTracker(
             upstreamPcmClipSamples = if (upstreamReceipt != null)
                 replayGainProcessor?.pcmClipSamples ?: 0L else 0L,
             upstreamPcmObserved = upstreamReceipt != null,
-            upstreamPcmFramesProcessed = upstreamReceipt?.processedFrames ?: 0L,
+            upstreamPcmFramesProcessed = rgFramesNow,
             upstreamSafetyReductionDb = if (playbackActive) replayGainProcessor?.safetyReductionDb ?: 0f else 0f,
             postDspPcmObserved = postDspReceipt != null,
             postDspMediaEpoch = postDspReceipt?.mediaEpoch ?: 0L,

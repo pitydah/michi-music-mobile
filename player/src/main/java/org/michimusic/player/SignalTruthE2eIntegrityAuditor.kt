@@ -118,6 +118,20 @@ object SignalTruthE2eIntegrityAuditor {
         return detected
     }
 
+    /**
+     * R42-AUD07: Resolve Android AudioFormat PCM encoding strictly from an explicit typed
+     * encoding integer (C.ENCODING_PCM_* / AudioFormat.ENCODING_PCM_*). Never guesses
+     * ENCODING_PCM_FLOAT for 32-bit integer PCM; returns null when unknown so callers
+     * report UNKNOWN_FORMAT_ELIGIBILITY.
+     */
+    fun resolveAndroidSpatializerEncoding(pcmEncoding: Int?): Int? = when (pcmEncoding) {
+        AudioFormat.ENCODING_PCM_16BIT -> AudioFormat.ENCODING_PCM_16BIT
+        AudioFormat.ENCODING_PCM_24BIT_PACKED -> AudioFormat.ENCODING_PCM_24BIT_PACKED
+        AudioFormat.ENCODING_PCM_32BIT -> AudioFormat.ENCODING_PCM_32BIT
+        AudioFormat.ENCODING_PCM_FLOAT -> AudioFormat.ENCODING_PCM_FLOAT
+        else -> null
+    }
+
     fun inspectSpatializer(
         audioManager: AudioManager?,
         audioAttributes: AudioAttributes?,

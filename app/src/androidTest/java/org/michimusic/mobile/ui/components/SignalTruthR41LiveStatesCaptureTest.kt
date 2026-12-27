@@ -56,6 +56,12 @@ class SignalTruthR41LiveStatesCaptureTest {
 
     private val prevOccurrence = PlayerDependencies.playbackEvidenceOccurrence.value
 
+    @org.junit.Before
+    fun isolateGlobalState() {
+        // R4.3: Prevent shared MichiApplication state leakage across tests (e.g. captureFlacMd5VerifyingState flake).
+        PlayerDependencies.publishPlaybackEvidenceOccurrence(SignalTruthPlaybackOccurrence())
+    }
+
     @After
     fun restore() {
         PlayerDependencies.publishPlaybackEvidenceOccurrence(prevOccurrence)
@@ -179,7 +185,14 @@ class SignalTruthR41LiveStatesCaptureTest {
             }
         }
         if (openDetails && !isRemote) {
+            compose.waitForIdle()
             compose.onNodeWithTag("signal_truth_technical_toggle").performScrollTo().performClick()
+            compose.waitUntil(timeoutMillis = 5_000) {
+                runCatching {
+                    compose.onNodeWithTag("signal_truth_integrity_card").fetchSemanticsNode()
+                    true
+                }.getOrDefault(false)
+            }
             compose.waitForIdle()
         }
     }
@@ -258,17 +271,34 @@ class SignalTruthR41LiveStatesCaptureTest {
         save("state_07_high_contrast_rtl")
     }
 
+    private fun bitmapDiffPixels(a: Bitmap, b: Bitmap): Int {
+        if (a.width != b.width || a.height != b.height) return Int.MAX_VALUE
+        val w = a.width
+        val h = a.height
+        val rowA = IntArray(w)
+        val rowB = IntArray(w)
+        var diff = 0
+        for (y in 0 until h) {
+            a.getPixels(rowA, 0, w, 0, y, w, 1)
+            b.getPixels(rowB, 0, w, 0, y, w, 1)
+            for (x in 0 until w) {
+                if (rowA[x] != rowB[x]) diff++
+            }
+        }
+        return diff
+    }
+
     /**
-     * R4.2: Drives SignalTruthMobileSheet from a REAL ExoPlayer + Wave2PostDspPcmObserver +
-     * SignalTruthTracker with reducedMotion = false to prove live Neon Flow rendering and
-     * active True Peak/LUFS readout (plus paused static state).
+     * R4.2 / R4.3: Drives SignalTruthMobileSheet from a REAL ExoPlayer + Wave2PostDspPcmObserver +
+     * SignalTruthTracker with reducedMotion = false to prove live Neon Flow pixel animation while
+     * playing, clean halt when paused, and static output under reducedMotion = true.
      */
     @Test fun captureLiveExoPlayerSignalTruthAndNeonFlowMotion() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val wavFile = File(ctx.cacheDir, "r42_live_neon.wav")
-        // Build 2.0 s 48 kHz 16-bit stereo WAV (-12 dBFS 1 kHz sine)
+        // Build 3.0 s 48 kHz 16-bit stereo WAV (-12 dBFS 1 kHz sine)
         val fs = 48_000
-        val frames = fs * 2
+        val frames = fs * 3
         val dataBytes = frames * 4
         val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
             put("RIFF".toByteArray()); putInt(36 + dataBytes); put("WAVE".toByteArray())
@@ -292,6 +322,7 @@ class SignalTruthR41LiveStatesCaptureTest {
         var exo: androidx.media3.exoplayer.ExoPlayer? = null
         val liveObsState = androidx.compose.runtime.mutableStateOf(AudioSignalObservation())
         val isPlayingState = androidx.compose.runtime.mutableStateOf(true)
+        val reducedMotionState = androidx.compose.runtime.mutableStateOf(false)
         val liveTrack = flacTrack.copy(id = "r42-live-wav", format = "wav", filepath = wavFile.absolutePath)
         val liveOcc = SignalTruthPlaybackOccurrence("r42-live-sess", 42L, "r42-live-q", liveTrack.id, "local")
         PlayerDependencies.publishPlaybackEvidenceOccurrence(liveOcc)
@@ -321,7 +352,7 @@ class SignalTruthR41LiveStatesCaptureTest {
                 }
             }
             compose.setContent {
-                val prefs = VisualPreferences(highContrast = false, reducedMotion = false)
+                val prefs = VisualPreferences(highContrast = false, reducedMotion = reducedMotionState.value)
                 MichiTheme {
                     CompositionLocalProvider(LocalVisualPreferences provides prefs) {
                         Box(Modifier.fillMaxSize()) {
@@ -353,11 +384,34 @@ class SignalTruthR41LiveStatesCaptureTest {
             }
             assertTrue("Expected live ExoPlayer frames >= 24000, got ${liveObsState.value.dspStatus.postDspFramesProcessed}",
                 liveObsState.value.dspStatus.postDspFramesProcessed >= fs / 2L)
-            compose.waitForIdle()
+            // Capture two live frames while Neon Flow animates with reducedMotion = false
+            val bmpT0 = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
+            Thread.sleep(280L)
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                tracker.recompute()
+                liveObsState.value = tracker.observation.value
+            }
+            val bmpT1 = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
+            val playingDiff = bitmapDiffPixels(bmpT0, bmpT1)
+            android.util.Log.i("R43_NEON_FLOW", "playingDiff=$playingDiff")
+            assertTrue("Expected Neon Flow to animate (diff > 0) while playing live PCM, got $playingDiff", playingDiff > 0)
             save("state_10_live_exoplayer_neon_flow_playing")
 
-            // Pause playback and capture static state
+            // Verify reducedMotion = true keeps output static even while playing live PCM
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                reducedMotionState.value = true
+            }
+            compose.waitForIdle()
+            val bmpRm0 = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
+            Thread.sleep(280L)
+            val bmpRm1 = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
+            val rmDiff = bitmapDiffPixels(bmpRm0, bmpRm1)
+            android.util.Log.i("R43_NEON_FLOW", "reducedMotionDiff=$rmDiff")
+            assertTrue("Expected static Neon Flow under reducedMotion=true (diff == 0), got $rmDiff", rmDiff == 0)
+
+            // Pause playback with reducedMotion=false and verify Neon Flow stops cleanly
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                reducedMotionState.value = false
                 exo?.pause()
                 tracker.setPlaybackActive(false)
                 tracker.recompute()
@@ -365,6 +419,12 @@ class SignalTruthR41LiveStatesCaptureTest {
                 isPlayingState.value = false
             }
             compose.waitForIdle()
+            val bmpP0 = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
+            Thread.sleep(280L)
+            val bmpP1 = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
+            val pausedDiff = bitmapDiffPixels(bmpP0, bmpP1)
+            android.util.Log.i("R43_NEON_FLOW", "pausedDiff=$pausedDiff")
+            assertTrue("Expected paused Neon Flow to stop (diff == 0), got $pausedDiff", pausedDiff == 0)
             save("state_11_live_exoplayer_paused")
         } finally {
             InstrumentationRegistry.getInstrumentation().runOnMainSync { exo?.release() }
