@@ -250,3 +250,20 @@ Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original
 ### Veredictos honestos separados
 - `OMEGA_R2_5_TERMINAL_SOFTWARE_CLOSURE`: sujeto a CI 9/9 exacta del SHA final en `master` (`CI_STATUS=PENDING` pre-push).
 - `AOR_PHYSICAL_GO=BLOCKED_HARDWARE`, `MPX_PHYSICAL_GO=PENDING_PHYSICAL_RETEST`, `GHOST_PHONE_DIAG_GO=BLOCKED_HARDWARE`, `ST_VISUAL_GO=VISUAL_REVIEW_PENDING`, `ARTFIX3_R4_LIVE_GO=BLOCKED_EXTERNAL`, `ATLAS_R4_EDITORIAL_GO=BLOCKED_AUTHORITY`, `QA06_POLICY_GO=BLOCKED_AUTHORITY`, `MEGA_WAVE_13=FROZEN`, `RELEASE_GO=NO_GO`.
+
+## 2026-12-26 — Signal Truth R3.1 (Clean-Room) & Mega Wave Consolidated (Fases 1–4)
+
+### Base y alcance
+- Base: `78bbc9583b495f45e8043f9c6512b916078c0d1a` en `master` (OMEGA R2.5, CI `52020387590` **9/9 `success`**; Modo Búnker absoluto; Room `data/schemas` con **0 líneas de diff**; *clean-room* estricto con 0 referencias no autorizadas a Roon/RAAT/MUSE).
+- Commits: `0099f415` (Tramo 1 epistémico/proyectores), `1977cae6` (Tramo 2 metrología PCM *clean-room* BS.1770-5 / RFC 9639 / Long PCM32), `1f95f664` (Tramo 3 rutas/RFC 3550/export guard/20-sec USB), `4c4a1d27` (Tramo 4 tarjetas Aero Hi-Fi `Niveles y sonoridad` + `Integridad del archivo`, copy sin `"NO-GO"`, Neon Flow 128 dp), `3dbed001` (remediación integral de 4 auditorías), `f0fc239d` (cierre de fixtures/lint/stub nativo).
+- Ledger consolidado: `docs/development/signal-truth-r3/R3_1_CONSOLIDATED_CLOSURE.md`.
+
+### Auditorías y validación
+- **Auditorías readonly:** DeepSeek #1 (`20261226-213855-436e56`), DeepSeek #2 (`20261226-220026-b13c3f`), `security-reviewer` (`d658d24c`), `kotlin-reviewer` (`4469fe75`), `a11y-architect` (`64eac88c`), y **DeepSeek Audit #3** (`20261226-221534-c1cfc3`: **11/11 PASS**, **0 regresiones CRITICAL/HIGH**).
+- **Local / Gradle (`318c0d68bbdec06d3c234e18f0f331c1`):** `:core`, `:data`, `:michi-link-client`, `:player`, `:app` Normal y F-Droid, `lintNormalDebug` (**0 errores**), `assembleNormalDebug`/`FdroidDebug`/`PlaystoreDebug` y `compileNormalDebugAndroidTestKotlin` **PASS**.
+- **Emulador API 31 (`SciR3Api31`, `emulator-5554`):** `:app` **16/16 PASS** (`MiniPlayerHostNowPlayingIntegrationTest`, `AeroWavyMotionInstrumentedTest`, `DiagnosticsLibraryIntegrityUiTest`, `TramoCIntegrationVerificationTest`), `SignalTruthR26VisualMatrixTest` **15/15 configs / 45 PNGs**, `:player` Mega Wave `I2/I3` **2/2 PASS**.
+- **Checks estáticos y Mega Wave Fases 1–2:** `verify_mega_wave_integration.py` **100 % PASS**, `run_host.sh` (`4194/4194`, `1185/1185`, `32/32`), `mega-wave-gapless-jvm/native/run.sh` (`2620/2620`, `625 checks`), `test_wave2_*.py` **174/174 OK**, `tools/atlas` **25/25 OK**, `check_settings_architecture.py` **PASS**, `actionlint` **OK**, `QA05_FDROID_PROPRIETARY_DEPS=0`, **`QA06_BIT_IDENTICAL=TRUE`** (`271,830,398` bytes, SHA-256 `68eac28ff63f4022d8d2d76f3536f751a7c491db140b3b8193768f790f81c163`, `MEGA_WAVE_16K_ELF=PASS` 8/8 `.so`, `zipalign -P 16` OK, `apksigner` OK, `aapt2` OK).
+
+### Veredictos honestos separados
+- `ST_SOFTWARE_GO`: sujeto a CI 9/9 exacta del SHA final en `master`.
+- `ST_PHYSICAL_GO=BLOCKED_HARDWARE`, `ST_VISUAL_GO=PENDING_OWNER`, `ST_MOBILE_100=NO`, `MEGA_WAVE_13=PARTIAL_BLOCKED_EXTERNAL` (Fase 3 sin `arm-none-eabi-gcc`/`kotlinc`/`pico-sdk`), `RELEASE_GO=NO_GO`.
