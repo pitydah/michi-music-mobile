@@ -296,9 +296,10 @@ class SignalTruthR41LiveStatesCaptureTest {
     @Test fun captureLiveExoPlayerSignalTruthAndNeonFlowMotion() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
         val wavFile = File(ctx.cacheDir, "r42_live_neon.wav")
-        // Build 3.0 s 48 kHz 16-bit stereo WAV (-12 dBFS 1 kHz sine)
+        // Build 6.0 s 48 kHz 16-bit stereo WAV (-12 dBFS 1 kHz sine) so playback stays active
+        // through both the playing and reducedMotion checks even on slower CI API 36 runners.
         val fs = 48_000
-        val frames = fs * 3
+        val frames = fs * 6
         val dataBytes = frames * 4
         val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
             put("RIFF".toByteArray()); putInt(36 + dataBytes); put("WAVE".toByteArray())
@@ -395,19 +396,29 @@ class SignalTruthR41LiveStatesCaptureTest {
             val playingDiff = bitmapDiffPixels(bmpT0, bmpT1)
             android.util.Log.i("R43_NEON_FLOW", "playingDiff=$playingDiff")
             assertTrue("Expected Neon Flow to animate (diff > 0) while playing live PCM, got $playingDiff", playingDiff > 0)
-            save("state_10_live_exoplayer_neon_flow_playing")
 
-            // Verify reducedMotion = true keeps output static even while playing live PCM
+            // Verify reducedMotion = true keeps output static even while playing live PCM.
+            // Save PNG after all live assertions to avoid disk I/O jitter; refresh observation right
+            // before bmpRm0 and sample within 120 ms so the 500 ms causal gate cannot expire mid-check.
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 reducedMotionState.value = true
+                tracker.recompute()
+                liveObsState.value = tracker.observation.value
             }
             compose.waitForIdle()
             val bmpRm0 = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
-            Thread.sleep(280L)
+            Thread.sleep(120L)
             val bmpRm1 = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
             val rmDiff = bitmapDiffPixels(bmpRm0, bmpRm1)
             android.util.Log.i("R43_NEON_FLOW", "reducedMotionDiff=$rmDiff")
             assertTrue("Expected static Neon Flow under reducedMotion=true (diff == 0), got $rmDiff", rmDiff == 0)
+            // Persist playing capture now that live timing checks have completed.
+            run {
+                val dir = File(ctx.getExternalFilesDir("signal_truth_r41_states"), "latest").apply { mkdirs() }
+                File(dir, "state_10_live_exoplayer_neon_flow_playing.png").outputStream().use {
+                    check(bmpT1.compress(Bitmap.CompressFormat.PNG, 100, it))
+                }
+            }
 
             // Pause playback with reducedMotion=false and verify Neon Flow stops cleanly
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
