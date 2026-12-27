@@ -80,7 +80,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
@@ -293,15 +292,17 @@ fun SignalTruthMobileSheet(
     }
     // The queue entry/source/transport session disambiguate the UI expansion.
     // They are NOT independent receipts from the audio decoder or remote DAC.
-    val liveRtpEpoch = if (isStream && streamManager != null) {
-        val session = streamManager.sessionState.value
+    val liveStreamSession = if (isStream && streamManager != null) {
+        streamManager.sessionState.collectAsStateWithLifecycle().value
+    } else null
+    val liveRtpEpoch = if (isStream && streamManager != null && liveStreamSession != null) {
         val sBefore = streamManager.activeReceiverSessionId
         val gBefore = streamManager.activeRtpSenderGeneration
         val ssrcBefore = streamManager.activeReceiverRtpSsrc
         val sAfter = streamManager.activeReceiverSessionId
         val gAfter = streamManager.activeRtpSenderGeneration
         val ssrcAfter = streamManager.activeReceiverRtpSsrc
-        val activeRemote = session.isRemoteActive && session.activeEndpoint.id == activeEndpoint.id &&
+        val activeRemote = liveStreamSession.isRemoteActive && liveStreamSession.activeEndpoint.id == activeEndpoint.id &&
             streamManager.isStreamReceiver
         if (activeRemote && !sBefore.isNullOrBlank() && sBefore == sAfter &&
             gBefore > 0L && gBefore == gAfter && ssrcBefore != null && ssrcBefore == ssrcAfter) {
@@ -488,9 +489,11 @@ fun SignalTruthMobileSheet(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
+                        role = Role.Button,
+                        onClickLabel = "Cerrar",
                         onClick = onDismiss,
                     )
-                    .clearAndSetSemantics {}
+                    .semantics { contentDescription = "Tocar fuera para cerrar Signal Truth" }
                     .testTag("signal_truth_dismiss_scrim"),
             )
             Box(

@@ -86,7 +86,7 @@ class SignalTruthGraphRenderEvidenceTest {
             SignalTruthDspStageProjection.Row(
                 "replaygain", "ReplayGain / preamp",
                 SignalTruthDspStageProjection.State.OBSERVED,
-                "Bypass PCM observado", transforms = false,
+                "Bypass PCM observado", transforms = false, isBypassed = true,
             ),
         )
         val bypassGraph = SignalTruthGraphProjector.project(
