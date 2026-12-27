@@ -85,4 +85,14 @@ class HeadphoneProfilePolicyTest {
         assertFalse(headphoneSwitchEnabled(off, AudioProcessingMode.TRANSPARENT, legacyBandsTruncated = false, hasHeadphone = true))
         assertFalse(headphoneSwitchEnabled(off, AudioProcessingMode.DSP, legacyBandsTruncated = true, hasHeadphone = true))
     }
+
+    @Test fun crossfeedIsEligibleIndependentlyWhenPeqBankIsDisabled() {
+        val cfOnly = profile.copy(enabled = false, crossfeedEnabled = true, crossfeedAmount = 0.15f)
+        val confirmedDac = AudioRouteStatus.Confirmed(dac, 5L)
+        assertFalse(headphonePeqEligible(cfOnly, confirmedDac, AudioProcessingMode.DSP))
+        assertTrue(crossfeedEligible(cfOnly, confirmedDac, AudioProcessingMode.DSP))
+        assertFalse(crossfeedEligible(cfOnly, AudioRouteStatus.Confirmed(phone, 5L), AudioProcessingMode.DSP))
+        assertFalse(crossfeedEligible(cfOnly, confirmedDac, AudioProcessingMode.TRANSPARENT))
+        assertFalse(crossfeedEligible(cfOnly.copy(crossfeedAmount = 0f), confirmedDac, AudioProcessingMode.DSP))
+    }
 }

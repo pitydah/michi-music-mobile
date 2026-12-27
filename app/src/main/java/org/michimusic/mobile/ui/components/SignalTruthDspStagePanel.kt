@@ -228,6 +228,7 @@ private fun captureLocalStages(
     val mode = modeManager.currentMode.value
     val route = manager.routeStatus.value
     val eligible = headphonePeqEligible(profile, route, mode)
+    val crossfeedAllowed = org.michimusic.player.crossfeedEligible(profile, route, mode)
     val observation = SignalTruthRuntimeEvidenceGate.filterForVisibleQueue(tracker.observation.value,
         nowElapsedMs, queueId, trackId, sourceId, PlayerDependencies.playbackEvidenceOccurrence.value)
     fun matches(a: org.michimusic.player.wave2.Wave2LocalFloatDspAudioProcessor.Authority) =
@@ -247,7 +248,7 @@ private fun captureLocalStages(
         observation.evidenceEpoch?.playbackSessionId == before.sessionId &&
         observation.audioTrackGeneration == before.audioTrackGeneration }
     val requests = Projection.Requests(mode.name, rg.currentMode.name, eligible,
-        eligible && profile.crossfeedEnabled && profile.crossfeedAmount > 0f, profile.srcTargetHz,
+        crossfeedAllowed, profile.srcTargetHz,
         profile.tpdfEnabled, dsp.isEqActive.takeIf { observation.evidenceEpoch != null })
     val facts = Projection.Facts(gain?.let(::gainValue), modeReceipt?.let { Projection.Mode(it.mode.name, it.bypassed, gainValue(it.pcm)) },
         peqReceipt?.let { Projection.Peq(it.frames,it.headroomDb,it.transientProtection) },
@@ -256,7 +257,9 @@ private fun captureLocalStages(
             C.ENCODING_PCM_16BIT -> "PCM16"; C.ENCODING_PCM_24BIT -> "PCM24"; C.ENCODING_PCM_32BIT -> "PCM32";
             C.ENCODING_PCM_FLOAT -> "Float32"; else -> "Unknown"
         },it.pcm32SaturatedSamples) }, quant?.let { Projection.Quantization(it.frames,it.targetBits,it.ditherApplied,it.overRangeSamples) },
-        post?.postDspFramesProcessed ?: 0L, post?.postDspPeakSinceEpochDbfs)
+        post?.postDspFramesProcessed ?: 0L, post?.postDspPeakSinceEpochDbfs,
+        post?.postDspLevelState ?: org.michimusic.core.models.SignalLevelState.SIN_DATOS,
+        post?.postDspPeakDbfsDouble)
     // Same live control/route and processor instances; do not join two owners or generations.
     val after = context()
     return Projection.project(before, after, requests, facts)

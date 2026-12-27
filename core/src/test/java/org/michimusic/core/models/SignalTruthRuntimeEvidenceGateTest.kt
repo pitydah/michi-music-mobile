@@ -299,4 +299,39 @@ class SignalTruthRuntimeEvidenceGateTest {
         assertEquals(0L, filtered.dspStatus.crossfeedFramesProcessed)
     }
 
+    @Test fun r31_measuredDigitalSilencePassesGateWithoutInfiniteFloat() {
+        val silent = observation(
+            receipt(SignalTruthEvidenceStage.POST_DSP_PCM),
+            receipt(SignalTruthEvidenceStage.PCM_PROCESSOR),
+        ).copy(
+            dspStatus = DspPipelineStatus(
+                postDspPcmObserved = true,
+                postDspMediaEpoch = 8L,
+                postDspFramesProcessed = 2048L,
+                postDspPeakSinceEpochDbfs = null,
+                postDspPeakDbfsDouble = null,
+                postDspLevelState = SignalLevelState.CERO_MEDIDO,
+                postDspObservedAtElapsedMs = 1000L,
+            ),
+        )
+        val filtered = filter(silent, now = 1100L)
+        assertTrue(filtered.dspStatus.postDspPcmObserved)
+        assertEquals(SignalLevelState.CERO_MEDIDO, filtered.dspStatus.postDspLevelState)
+        assertEquals(null, filtered.dspStatus.postDspPeakSinceEpochDbfs)
+        assertEquals(null, filtered.dspStatus.postDspPeakDbfsDouble)
+        assertEquals(2048L, filtered.dspStatus.postDspFramesProcessed)
+    }
+
+    @Test fun r31_activityFreshnessEnforces500msBoundary() {
+        assertTrue(SignalTruthEvidencePolicy.isActivityFresh(1000L, 1499L))
+        assertFalse(SignalTruthEvidencePolicy.isActivityFresh(1000L, 1500L))
+        assertFalse(SignalTruthEvidencePolicy.isActivityFresh(1000L, 999L))
+        assertFalse(SignalTruthEvidencePolicy.isActivityFresh(0L, 100L))
+    }
+
+    @Test fun r31_structuredOwnerKeyDistinguishesEmbeddedSlashes() {
+        val a = SignalTruthOwnerKey("ep", "LOCAL", "lib/1", "t", "q", "r", 1L, 1L, 1L)
+        val b = SignalTruthOwnerKey("ep", "LOCAL", "lib", "1/t", "q", "r", 1L, 1L, 1L)
+        assertTrue(a.toStableKey() != b.toStableKey())
+    }
 }

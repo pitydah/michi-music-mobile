@@ -290,13 +290,35 @@ fun SignalTruthMobileSheet(
     }
     // The queue entry/source/transport session disambiguate the UI expansion.
     // They are NOT independent receipts from the audio decoder or remote DAC.
+    val liveRtpEpoch = if (isStream && streamManager != null) {
+        val liveSessionId = streamManager.activeReceiverSessionId
+        val liveGen = streamManager.activeRtpSenderGeneration
+        val liveSsrc = streamManager.activeReceiverRtpSsrc
+        if (!liveSessionId.isNullOrBlank() && liveGen > 0L && liveSsrc != null) {
+            org.michimusic.core.models.SignalTruthEpoch(
+                playbackSessionId = liveSessionId,
+                trackGeneration = liveGen,
+                decoderGeneration = 0L,
+                audioTrackGeneration = 0L,
+                routeGeneration = 0L,
+                endpointId = activeEndpoint.id,
+                mediaEpoch = liveGen,
+                sourceId = "transport:rtp_sender",
+                queueEntryId = "sender-lease:$liveGen",
+                rtpSenderGeneration = liveGen,
+                rtpSsrc = liveSsrc,
+                transportSessionId = liveSessionId,
+            )
+        } else null
+    } else null
     val currentSenderSample = senderSample.takeIf { sample ->
-        sample.active && sample.senderReceipt != null &&
+        liveRtpEpoch != null &&
+            sample.active && sample.senderReceipt != null &&
             org.michimusic.core.models.SignalTruthEvidencePolicy.isObserved(
-                sample.senderReceipt, sample.senderReceipt.epoch, effectiveEvidenceNowMs,
-            ) && sample.sessionId == streamManager?.activeReceiverSessionId &&
-            sample.generation > 0L && sample.generation == streamManager?.activeRtpSenderGeneration &&
-            sample.ssrc != null && sample.ssrc == streamManager?.activeReceiverRtpSsrc
+                sample.senderReceipt, liveRtpEpoch, effectiveEvidenceNowMs,
+            ) && sample.sessionId == liveRtpEpoch.playbackSessionId &&
+            sample.generation > 0L && sample.generation == liveRtpEpoch.rtpSenderGeneration &&
+            sample.ssrc != null && sample.ssrc == liveRtpEpoch.rtpSsrc
     } ?: SenderSample()
     val ownerKey = listOf(activeEndpoint.id, currentTrack?.source?.name ?: "unknown-source",
         currentTrack?.sourceId ?: "unknown-owner", currentTrack?.id ?: "none", queueEntryId ?: "unknown-entry",
@@ -344,7 +366,7 @@ fun SignalTruthMobileSheet(
         else -> null
     }
     val graph = remember(provenanceItems, safeObservation, destination, ownerKey, routeEvidence, usbConfirmed,
-        currentSenderSample, routeIsObserved, localDspRows, usbBackendFact, routeAndroidType) {
+        currentSenderSample, routeIsObserved, localDspRows, usbBackendFact, routeAndroidType, liveRtpEpoch) {
         SignalTruthGraphProjector.project(
             provenance = provenanceItems,
             observation = safeObservation,
@@ -365,10 +387,33 @@ fun SignalTruthMobileSheet(
             dspStageRows = localDspRows,
             usbBackend = usbBackendFact,
             routeAndroidType = routeAndroidType,
+            liveRtpEpoch = liveRtpEpoch,
         )
     }
-    val fourAxis = remember(safeObservation, graph) {
-        SignalTruthFourAxisProjector.project(safeObservation, graph)
+    val modeManager = PlayerDependencies.audioModeManager
+    val currentMode: org.michimusic.core.models.AudioProcessingMode? =
+        if (modeManager != null) modeManager.currentMode.collectAsStateWithLifecycle().value else null
+    val contextForSpatializer = LocalContext.current
+    val spatializerDetail = remember(destination, currentMode, contextForSpatializer) {
+        if (destination != SignalDestination.LOCAL) null
+        else {
+            val am = contextForSpatializer.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+            val (_, detail) = org.michimusic.player.SignalTruthE2eIntegrityAuditor.inspectSpatializer(
+                audioManager = am,
+                audioAttributes = null,
+                audioFormat = null,
+                appRequestedNeverSpatialize = currentMode == org.michimusic.core.models.AudioProcessingMode.TRANSPARENT,
+            )
+            detail
+        }
+    }
+    val fourAxis = remember(safeObservation, graph, spatializerDetail) {
+        SignalTruthFourAxisProjector.project(
+            observation = safeObservation,
+            graph = graph,
+            remoteSourceVerdict = null,
+            spatializerDetail = spatializerDetail,
+        )
     }
     // Optional source summary or compatible accredited PCM endpoints only (AG-AUD-05).
     val sourceSummary = SignalSourcePresentation.describe(
@@ -379,9 +424,6 @@ fun SignalTruthMobileSheet(
         signalTruthHeaderSummary(sourceSummary, safeObservation, localDspRows, destination)
     }
     val outputAuthority by PlayerDependencies.outputAuthority.collectAsStateWithLifecycle()
-    val modeManager = PlayerDependencies.audioModeManager
-    val currentMode: org.michimusic.core.models.AudioProcessingMode? =
-        if (modeManager != null) modeManager.currentMode.collectAsStateWithLifecycle().value else null
     val modeAuthorityAvailable = destination == SignalDestination.LOCAL &&
         modeManager != null &&
         outputAuthority.isLocal &&

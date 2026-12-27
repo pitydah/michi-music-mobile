@@ -118,12 +118,20 @@ class MichiPlaybackService : MediaLibraryService() {
                         state, usbDacManager?.routeStatus?.value, modeManager.currentMode.value,
                     )
             }
-            val crossfeedGate = Wave2CrossfeedAudioProcessor.RouteGate { routeGate.isAllowed() }
+            val crossfeedGate = Wave2CrossfeedAudioProcessor.RouteGate {
+                val authority = PlayerDependencies.outputAuthority.value
+                val state = headphoneStore.state.value
+                authority.isLocal && authority.endpointId == "local_phone" &&
+                    !rtpTap.isEnabled && crossfeedEligible(
+                        state, usbDacManager?.routeStatus?.value, modeManager.currentMode.value,
+                    )
+            }
             val localDspProfileRevision = java.util.concurrent.atomic.AtomicLong(-1L)
             fun reconcileHeadphones() {
                 localDspProfileRevision.set(-1L)
                 val config = headphoneStore.state.value
                 val allowed = routeGate.isAllowed()
+                val crossfeedAllowed = crossfeedGate.isAllowed()
                 // Never stack the Android session EQ/BassBoost with the personal PCM PEQ.
                 // The user preference survives; only the effective Android session is bypassed.
                 audioEffects?.isBypassedByHeadphoneProfile = allowed
@@ -131,9 +139,10 @@ class MichiPlaybackService : MediaLibraryService() {
                     requestedPreampDb = if (allowed) config.requestedPreampDb else 0f,
                     profileWriteRevision = config.processingWriteRevision,
                     protectTransientPeaks = allowed && config.transientProtectionEnabled)
-                // Enabled preference does not override a revoked route, remote owner, or AUTO/TRANSPARENT.
-                crossfeed.setEnabled(config.crossfeedEnabled && allowed, config.crossfeedAmount.toDouble().coerceIn(0.0, 0.30), crossfeedGate)
-                if (allowed) localDspProfileRevision.set(config.localDspWriteRevision)
+                // ST-R04: Crossfeed depends on DSP mode, confirmed personal route, and its own opt-in,
+                // independent of whether the personal PEQ bank is enabled.
+                crossfeed.setEnabled(crossfeedAllowed, config.crossfeedAmount.toDouble().coerceIn(0.0, 0.30), crossfeedGate)
+                if (allowed || crossfeedAllowed) localDspProfileRevision.set(config.localDspWriteRevision)
                 truthTracker.recompute()
             }
             reconcileHeadphones()
@@ -190,6 +199,7 @@ class MichiPlaybackService : MediaLibraryService() {
                     val local = topology != null && occurrence.isBound && owner.isLocal &&
                         owner.endpointId == "local_phone" && occurrence.sessionId == evidenceServiceSessionId && !rtpTap.isEnabled
                     val personalRoute = routeGate.isAllowed()
+                    val crossfeedRoute = crossfeedGate.isAllowed()
                     // SRC is an explicit software preference for local DSP, independent of headphone binding.
                     // The topology generation survives an AudioTrack format rebuild, not a hot-unplug/selection.
                     val intent = org.michimusic.core.intelligence.MichiPlaybackIntentFence.snapshot()
@@ -198,10 +208,13 @@ class MichiPlaybackService : MediaLibraryService() {
                         usbDacManager?.isRecoveryRequired == false && !intent.pending && intent.localAllowed &&
                         !org.michimusic.player.wave2.ProcessUsbReclamationRegistry.shared.hasExclusiveClaim()
                     val profileReady = localDspProfileRevision.get() == profile.localDspWriteRevision
-                    if (local && topology != null && ((personalRoute && route != null && profileReady &&
-                            headphonePeqEligible(profile, route, modeManager.currentMode.value)) || (srcAllowed && !personalRoute))) {
+                    val personalBusAllowed = route != null && profileReady && (
+                        (personalRoute && headphonePeqEligible(profile, route, modeManager.currentMode.value)) ||
+                            (crossfeedRoute && crossfeedEligible(profile, route, modeManager.currentMode.value))
+                        )
+                    if (local && (personalBusAllowed || srcAllowed)) {
                         Wave2LocalFloatDspAudioProcessor.Authority(owner.revision, occurrence.sessionId,
-                            occurrence.mediaEpoch, topology, route?.device?.androidDeviceId ?: -1,
+                            occurrence.mediaEpoch, topology!!, route?.device?.androidDeviceId ?: -1,
                             route?.observedAtMs ?: 0L, profile.localDspWriteRevision, profile.tpdfEnabled,
                             if (srcAllowed) profile.srcTargetHz else 0)
                     } else null

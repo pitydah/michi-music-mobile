@@ -94,6 +94,10 @@ data class DspPipelineStatus(
     val postDspNonFiniteSamples: Long = 0L,
     /** Elapsed realtime clock; only useful when accompanied by owner-bound receipt. */
     val postDspObservedAtElapsedMs: Long = 0L,
+    /** Explicit level state separating measured digital silence from missing/invalid data. */
+    val postDspLevelState: SignalLevelState = SignalLevelState.SIN_DATOS,
+    /** Double-precision peak dBFS for finite measured levels; null for silence/no-data (never NaN/Inf). */
+    val postDspPeakDbfsDouble: Double? = null,
 )
 
 /**

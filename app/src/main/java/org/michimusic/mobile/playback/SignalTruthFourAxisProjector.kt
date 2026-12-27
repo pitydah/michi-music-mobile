@@ -59,20 +59,28 @@ internal object SignalTruthFourAxisProjector {
             sourceDeclaredFromGraph -> sourceNode!!.summary
             else -> "Formato de origen no disponible"
         }
-        val transcodeOverride = remoteSourceVerdict?.takeIf {
-            it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_DECLARED ||
-                it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED
+        val transcodeDeclared = remoteSourceVerdict?.takeIf {
+            it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_DECLARED
+        }
+        val transcodeSilent = remoteSourceVerdict?.takeIf {
+            it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED
         }
         val sourceAxis = SignalTruthAxis(
             "Origen",
-            transcodeOverride?.headline ?: sourceText,
             when {
-                transcodeOverride != null -> SignalEvidenceType.OBSERVED
+                transcodeSilent != null -> "$sourceText · entrega distinta"
+                transcodeDeclared != null -> "$sourceText · transcodificado declarado"
+                else -> sourceText
+            },
+            when {
                 sourceReady || sourceDeclaredFromGraph -> sourceNode!!.evidenceType
                 else -> SignalEvidenceType.UNKNOWN
             },
-            transcodeOverride?.technicalDetail
-                ?: "El contenedor o los metadatos no demuestran la identidad de los bits decodificados.",
+            when {
+                transcodeSilent != null -> "Inferencia E5: ${transcodeSilent.technicalDetail}"
+                transcodeDeclared != null -> "Declarado por servidor (E6): ${transcodeDeclared.technicalDetail}"
+                else -> "El contenedor o los metadatos no demuestran la identidad de los bits decodificados."
+            },
         )
 
         // Android session effects are not receipts of PCM in the app. The RTP
@@ -100,7 +108,7 @@ internal object SignalTruthFourAxisProjector {
         } + graph.controls.filter {
             it.stableId in setOf("settings:eq", "settings:bass", "settings:virtualizer") &&
                 it.evidenceType == SignalEvidenceType.CONFIGURED &&
-                !it.summary.contains("desactivado", ignoreCase = true)
+                it.isActiveEffect
         }
         val processingAxis = when {
             graph.destination == SignalDestination.REMOTE_HOST -> SignalTruthAxis(

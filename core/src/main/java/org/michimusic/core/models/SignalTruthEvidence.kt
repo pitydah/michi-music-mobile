@@ -67,9 +67,78 @@ enum class SignalTruthEvidenceVerdict {
     WRONG_AUTHORITY, INVALID_TIME, INVALID_CONTRACT, UNTRUSTED_RECEIVER,
 }
 
+/** Epistemic classification explaining HOW a claim was obtained (not a quality score). */
+@Serializable
+enum class SignalTruthEpistemicClass {
+    E1_DECLARED,
+    E2_REQUESTED,
+    E3_CONFIGURED,
+    E4_OBSERVED,
+    E5_INFERRED,
+    E6_REPORTED,
+    E7_INDEPENDENT,
+    E8_EXPIRED,
+    E9_UNKNOWN,
+}
+
+/** Measurement coverage across window, segment, or whole track. */
+@Serializable
+enum class SignalMeasurementCoverage {
+    NONE,
+    WARMING_UP,
+    PARTIAL,
+    COMPLETE,
+    DISCONTINUOUS,
+}
+
+/** Explicit signal-level state so measured digital silence is distinct from missing data. */
+@Serializable
+enum class SignalLevelState {
+    SIN_DATOS,
+    CALENTANDO,
+    CERO_MEDIDO,
+    VALOR_FINITO,
+    BAJO_UMBRAL,
+    INTERRUMPIDO,
+    INVALIDO,
+}
+
+/** Structured owner key replacing fragile '/'-joined strings. */
+@Serializable
+data class SignalTruthOwnerKey(
+    val endpointId: String,
+    val sourceKind: String,
+    val sourceOwnerId: String,
+    val trackId: String,
+    val queueEntryId: String,
+    val rtpSessionId: String,
+    val trackGeneration: Long,
+    val audioTrackGeneration: Long,
+    val routeGeneration: Long,
+) {
+    fun toStableKey(): String = listOf(
+        endpointId,
+        sourceKind,
+        sourceOwnerId,
+        trackId,
+        queueEntryId,
+        rtpSessionId,
+        trackGeneration.toString(),
+        audioTrackGeneration.toString(),
+        routeGeneration.toString(),
+    ).joinToString("|") { part -> "${part.length}:$part" }
+}
+
 /** Pure, allocation-light v1 gate. Callers must supply *live* ownership and a monotonic clock. */
 object SignalTruthEvidencePolicy {
     const val SCHEMA_VERSION = 1
+    /** Maximum elapsed idle time since last real sample/frame advance for live motion. */
+    const val ACTIVITY_MAX_IDLE_MS = 500L
+
+    fun isActivityFresh(lastAdvanceElapsedMs: Long, nowElapsedMs: Long): Boolean {
+        if (lastAdvanceElapsedMs <= 0L || nowElapsedMs < lastAdvanceElapsedMs) return false
+        return nowElapsedMs - lastAdvanceElapsedMs < ACTIVITY_MAX_IDLE_MS
+    }
 
     fun evaluate(
         receipt: SignalTruthReceipt,

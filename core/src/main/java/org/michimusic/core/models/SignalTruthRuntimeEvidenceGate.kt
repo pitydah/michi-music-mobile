@@ -91,14 +91,27 @@ object SignalTruthRuntimeEvidenceGate {
                     SignalTruthEvidencePolicy.isObserved(receipt, owner, nowElapsedMs)
             }
         }
+        val original = observation.dspStatus
+        val hasValidMeasuredLevel = original.postDspLevelState == SignalLevelState.CERO_MEDIDO ||
+            (original.postDspPeakDbfsDouble?.isFinite() == true) ||
+            (original.postDspPeakSinceEpochDbfs?.isFinite() == true)
         val postDsp = pcm && postDspReceipt != null &&
             isCurrentlyObserved(observation, SignalTruthEvidenceStage.POST_DSP_PCM, nowElapsedMs) &&
-            observation.dspStatus.postDspPcmObserved &&
-            observation.dspStatus.postDspMediaEpoch == observation.mediaEpoch &&
-            observation.dspStatus.postDspObservedAtElapsedMs == postDspReceipt.observedAtElapsedMs &&
-            observation.dspStatus.postDspFramesProcessed > 0L &&
-            observation.dspStatus.postDspPeakSinceEpochDbfs?.isFinite() == true
-        val original = observation.dspStatus
+            original.postDspPcmObserved &&
+            original.postDspMediaEpoch == observation.mediaEpoch &&
+            original.postDspObservedAtElapsedMs == postDspReceipt.observedAtElapsedMs &&
+            original.postDspFramesProcessed > 0L &&
+            hasValidMeasuredLevel
+        val isMeasuredSilence = postDsp && original.postDspLevelState == SignalLevelState.CERO_MEDIDO
+        val safePeakFloat = original.postDspPeakSinceEpochDbfs.takeIf { postDsp && !isMeasuredSilence && it?.isFinite() == true }
+        val safePeakDouble = original.postDspPeakDbfsDouble.takeIf { postDsp && !isMeasuredSilence && it?.isFinite() == true }
+        val safeLevelState = when {
+            !postDsp -> SignalLevelState.SIN_DATOS
+            isMeasuredSilence -> SignalLevelState.CERO_MEDIDO
+            original.postDspLevelState == SignalLevelState.INVALIDO -> SignalLevelState.INVALIDO
+            safePeakDouble != null || safePeakFloat != null -> SignalLevelState.VALOR_FINITO
+            else -> SignalLevelState.SIN_DATOS
+        }
         return observation.copy(
             decodedFormat = observation.decodedFormat.takeIf { pcm },
             decodedObservedAtMs = if (pcm) observation.decodedObservedAtMs else 0L,
@@ -122,9 +135,11 @@ object SignalTruthRuntimeEvidenceGate {
                 postDspPcmObserved = postDsp && original.postDspPcmObserved,
                 postDspMediaEpoch = if (postDsp) original.postDspMediaEpoch else 0L,
                 postDspFramesProcessed = if (postDsp) original.postDspFramesProcessed else 0L,
-                postDspPeakSinceEpochDbfs = original.postDspPeakSinceEpochDbfs.takeIf { postDsp },
+                postDspPeakSinceEpochDbfs = safePeakFloat,
                 postDspNonFiniteSamples = if (postDsp) original.postDspNonFiniteSamples else 0L,
                 postDspObservedAtElapsedMs = if (postDsp) original.postDspObservedAtElapsedMs else 0L,
+                postDspLevelState = safeLevelState,
+                postDspPeakDbfsDouble = safePeakDouble,
             ),
         )
     }

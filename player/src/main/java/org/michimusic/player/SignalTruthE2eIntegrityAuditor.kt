@@ -22,31 +22,55 @@ enum class PipelineBitDepthIntegrity {
 
 enum class SystemSpatializerState {
     NOT_SUPPORTED_BELOW_API_33,
+    NOT_SUPPORTED_BELOW_API_32,
     DISABLED_BY_APP_TRANSPARENT_POLICY,
     INACTIVE_OR_UNAVAILABLE,
+    UNKNOWN_FORMAT_ELIGIBILITY,
+    ENABLED_FORMAT_COMPATIBLE,
     ACTIVE_PROCESSING_BY_OS,
 }
 
 enum class UsbAudioClassVersion { UNKNOWN, UAC_1_0, UAC_2_0, UAC_3_0 }
 
 object SignalTruthE2eIntegrityAuditor {
-    private val losslessCatalogTags = setOf("flac", "alac", "wav", "wave", "aiff", "aif", "wv", "wavpack", "ape", "pcm")
+    private val losslessCatalogTags = setOf("flac", "alac", "wav", "wave", "aiff", "aif", "wv", "wavpack", "ape", "pcm", "l16", "l24")
     private val lossyMimes = setOf(
-        "audio/mpeg", "audio/mp3", "audio/mp4a-latm", "audio/aac",
-        "audio/opus", "audio/vorbis", "audio/ogg", "audio/ac3", "audio/eac3",
+        "audio/mpeg", "audio/mp3", "audio/mp4a-latm", "audio/aac", "audio/x-aac",
+        "audio/opus", "audio/vorbis", "audio/ac3", "audio/eac3", "audio/ac4",
+        "audio/vnd.dts", "audio/x-ms-wma", "audio/adpcm", "audio/x-adpcm",
     )
+    private val ambiguousContainerMimes = setOf("audio/ogg", "audio/mp4", "audio/m4a", "audio/x-m4a", "audio/webm", "audio/wav", "audio/x-wav", "audio/wave")
+    private val lossyCodecTokens = setOf("opus", "vorbis", "mp4a", "aac", "mp3", "ac-3", "ec-3", "ac-4", "dtsc", "dtse", "dtsh", "dtsl", "adpcm")
+    private val losslessCodecTokens = setOf("flac", "alac", "pcm", "lpcm", "s16", "s24", "s32", "f32", "f64", "twos", "sowt")
+
+    private fun normalizeMimeAndCodec(raw: String?): Pair<String, String?> {
+        val trimmed = raw?.lowercase(java.util.Locale.ROOT)?.trim().orEmpty()
+        if (trimmed.isEmpty()) return "" to null
+        val base = trimmed.substringBefore(';').trim()
+        val codecMatch = Regex("""codecs\s*=\s*"?([^";]+)"?""").find(trimmed)
+        val codec = codecMatch?.groupValues?.getOrNull(1)?.trim()
+        return base to codec
+    }
 
     fun evaluateServerTranscode(
         catalogFormatTag: String?,
         observedMedia3Mime: String?,
         isRemoteCatalogTrack: Boolean,
     ): Pair<SourceStreamIntegrity, String?> {
-        val mime = observedMedia3Mime?.lowercase()?.trim().orEmpty()
+        val (mime, codecParam) = normalizeMimeAndCodec(observedMedia3Mime)
         if (mime.isEmpty()) return SourceStreamIntegrity.UNKNOWN_STREAM_MIME to null
-        val tag = catalogFormatTag?.lowercase()?.trim().orEmpty()
-        if (isRemoteCatalogTrack && tag in losslessCatalogTags && mime in lossyMimes) {
+        val tag = catalogFormatTag?.lowercase(java.util.Locale.ROOT)?.trim().orEmpty()
+        val codecKnownLossy = codecParam != null && lossyCodecTokens.any { codecParam.startsWith(it) || codecParam.contains(".$it") }
+        val codecKnownLossless = codecParam != null && losslessCodecTokens.any { codecParam.startsWith(it) || codecParam.contains(".$it") }
+        if (mime in ambiguousContainerMimes && !codecKnownLossy && !codecKnownLossless) {
+            return SourceStreamIntegrity.UNKNOWN_STREAM_MIME to
+                "Contenedor $mime sin códec específico: no permite confirmar ni descartar transcodificación"
+        }
+        val effectiveLossy = mime in lossyMimes || codecKnownLossy
+        if (isRemoteCatalogTrack && tag in losslessCatalogTags && effectiveLossy) {
+            val detail = codecParam?.let { "$mime (codecs=$it)" } ?: mime
             return SourceStreamIntegrity.SERVER_SILENT_TRANSCODE_TO_LOSSY to
-                "Transcodificado por servidor: catálogo declara ${tag.uppercase()}, pero llegó $mime"
+                "Transcodificado por servidor: catálogo declara ${tag.uppercase(java.util.Locale.ROOT)}, pero llegó $detail"
         }
         return SourceStreamIntegrity.MATCHES_CATALOG_OR_LOCAL to null
     }
@@ -100,20 +124,26 @@ object SignalTruthE2eIntegrityAuditor {
         audioFormat: AudioFormat?,
         appRequestedNeverSpatialize: Boolean,
     ): Pair<SystemSpatializerState, String?> {
-        if (Build.VERSION.SDK_INT < 33) return SystemSpatializerState.NOT_SUPPORTED_BELOW_API_33 to null
+        if (Build.VERSION.SDK_INT < 32) return SystemSpatializerState.NOT_SUPPORTED_BELOW_API_32 to null
         if (appRequestedNeverSpatialize) {
             return SystemSpatializerState.DISABLED_BY_APP_TRANSPARENT_POLICY to
-                "Spatializer deshabilitado por política Sin efectos (SPATIALIZATION_BEHAVIOR_NEVER)"
+                "Michi solicita omitir la espacialización"
         }
         val sp = runCatching { audioManager?.spatializer }.getOrNull()
             ?: return SystemSpatializerState.INACTIVE_OR_UNAVAILABLE to null
-        val active = runCatching {
-            sp.isAvailable && sp.isEnabled &&
-                (audioAttributes == null || audioFormat == null || sp.canBeSpatialized(audioAttributes, audioFormat))
-        }.getOrDefault(false)
-        return if (active) {
-            SystemSpatializerState.ACTIVE_PROCESSING_BY_OS to
-                "Audio Espacial de Android activo sobre esta ruta (AudioFlinger modifica la señal)"
+        val available = runCatching { sp.isAvailable }.getOrDefault(false)
+        val enabled = runCatching { sp.isEnabled }.getOrDefault(false)
+        if (!available || !enabled) {
+            return SystemSpatializerState.INACTIVE_OR_UNAVAILABLE to null
+        }
+        if (audioAttributes == null || audioFormat == null) {
+            return SystemSpatializerState.UNKNOWN_FORMAT_ELIGIBILITY to
+                "Espacialización habilitada · elegibilidad de formato desconocida"
+        }
+        val compatible = runCatching { sp.canBeSpatialized(audioAttributes, audioFormat) }.getOrDefault(false)
+        return if (compatible) {
+            SystemSpatializerState.ENABLED_FORMAT_COMPATIBLE to
+                "Espacialización habilitada · formato compatible"
         } else {
             SystemSpatializerState.INACTIVE_OR_UNAVAILABLE to null
         }

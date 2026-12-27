@@ -166,7 +166,7 @@ private fun SignalTruthCrossfeedStatus(state: HeadphoneProfileState, route: Audi
         val confirmed = route as? AudioRouteStatus.Confirmed ?: return@LaunchedEffect
         val topology = PlayerDependencies.usbDacManager?.manualStallRouteGeneration ?: return@LaunchedEffect
         if (!owner.isLocal || owner.endpointId != "local_phone" || !occurrence.isBound ||
-            !state.crossfeedEnabled || state.crossfeedAmount <= 0f || !headphonePeqEligible(state, route, mode)) return@LaunchedEffect
+            !org.michimusic.player.crossfeedEligible(state, route, mode)) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             try {
                 while (true) {

@@ -253,11 +253,12 @@ class SignalTruthGraphProjectorTest {
     }
 
     @Test fun rtpSenderReceiptIsLocalOnlyAndDoesNotConfirmReceiver() {
+        val receipt = senderReceipt()
         val g = SignalTruthGraphProjector.project(
             legacy, AudioSignalObservation(), SignalDestination.MICHI_STREAM,
             "receiver/track/epoch", rtpSenderSessionId = "session-1", rtpPacketsSent = 42,
-            rtpSenderActive = true, rtpSenderReceipt = senderReceipt(),
-            nowElapsedMs = 1500L)
+            rtpSenderActive = true, rtpSenderReceipt = receipt,
+            nowElapsedMs = 1500L, liveRtpEpoch = receipt.epoch)
         val sender = g.nodes.single { it.stableId == "rtp:rtp" }
         val receiver = g.nodes.single { it.stableId == "rtp:remote-receiver" }
         assertEquals(SignalEvidenceType.OBSERVED, sender.evidenceType)
@@ -275,21 +276,49 @@ class SignalTruthGraphProjectorTest {
             rtpSenderActive = true, nowElapsedMs = 1500L)
         assertEquals(SignalEvidenceType.CONFIGURED,
             bare.nodes.single { it.stableId == "rtp:rtp" }.evidenceType)
+        val expiredReceipt = senderReceipt()
         val expired = SignalTruthGraphProjector.project(
             legacy, AudioSignalObservation(), SignalDestination.MICHI_STREAM,
             "receiver/track/epoch", rtpSenderSessionId = "session-1", rtpPacketsSent = 42,
-            rtpSenderActive = true, rtpSenderReceipt = senderReceipt(),
-            nowElapsedMs = 4_001L)
+            rtpSenderActive = true, rtpSenderReceipt = expiredReceipt,
+            nowElapsedMs = 4_001L, liveRtpEpoch = expiredReceipt.epoch)
         assertEquals(SignalEvidenceType.CONFIGURED,
             expired.nodes.single { it.stableId == "rtp:rtp" }.evidenceType)
     }
 
-    @Test fun newerSenderPacketCountChangesProjectedSummary() {
-        fun project(packets: Long) = SignalTruthGraphProjector.project(
+    @Test fun mismatchedRtpGenerationWithSameSessionIsRejected() {
+        val receipt = senderReceipt("session-1")
+        val differentEpoch = receipt.epoch.copy(
+            trackGeneration = 5L,
+            queueEntryId = "sender-lease:5",
+            rtpSenderGeneration = 5L,
+        )
+        val g = SignalTruthGraphProjector.project(
             legacy, AudioSignalObservation(), SignalDestination.MICHI_STREAM,
-            "receiver/epoch", rtpSenderSessionId = "session-live", rtpPacketsSent = packets,
-            rtpSenderActive = true, rtpSenderReceipt = senderReceipt("session-live"),
-            nowElapsedMs = 1500L).nodes.single { it.stableId == "rtp:rtp" }.summary
+            "receiver/track/epoch", rtpSenderSessionId = "session-1", rtpPacketsSent = 42,
+            rtpSenderActive = true, rtpSenderReceipt = receipt,
+            nowElapsedMs = 1500L, liveRtpEpoch = differentEpoch)
+        assertEquals(SignalEvidenceType.CONFIGURED,
+            g.nodes.single { it.stableId == "rtp:rtp" }.evidenceType)
+        val noLiveEpoch = SignalTruthGraphProjector.project(
+            legacy, AudioSignalObservation(), SignalDestination.MICHI_STREAM,
+            "receiver/track/epoch", rtpSenderSessionId = "session-1", rtpPacketsSent = 42,
+            rtpSenderActive = true, rtpSenderReceipt = receipt,
+            nowElapsedMs = 1500L, liveRtpEpoch = null)
+        assertEquals(SignalEvidenceType.CONFIGURED,
+            noLiveEpoch.nodes.single { it.stableId == "rtp:rtp" }.evidenceType)
+    }
+
+    @Test fun newerSenderPacketCountChangesProjectedSummary() {
+        fun project(packets: Long): String {
+            val receipt = senderReceipt("session-live")
+            return SignalTruthGraphProjector.project(
+                legacy, AudioSignalObservation(), SignalDestination.MICHI_STREAM,
+                "receiver/epoch", rtpSenderSessionId = "session-live", rtpPacketsSent = packets,
+                rtpSenderActive = true, rtpSenderReceipt = receipt,
+                nowElapsedMs = 1500L, liveRtpEpoch = receipt.epoch,
+            ).nodes.single { it.stableId == "rtp:rtp" }.summary
+        }
         assertTrue(project(12L) != project(18L))
     }
 

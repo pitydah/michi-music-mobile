@@ -52,9 +52,9 @@ public final class Wave2DecodedPcmProbe {
     public boolean arm(Ticket ticket, Object config, int rate, int channels, int encoding,
             int delay, int padding) {
         invalidate();
-        int width = encoding == 2 ? 2 : encoding == 21 ? 3 : encoding == 22 ? 4 : 0;
+        int width = encoding == 2 ? 2 : encoding == 21 ? 3 : (encoding == 22 || encoding == 4) ? 4 : 0;
         if (ticket == null || !ticket.pending() || config == null || rate < 8000 || rate > 384000
-                || channels < 1 || channels > 2 || width == 0 || !Wave2RendererStreamEpoch.validUsbTrim(delay,padding) || streamEpoch == null
+                || channels < 1 || channels > 8 || width == 0 || !Wave2RendererStreamEpoch.validUsbTrim(delay,padding) || streamEpoch == null
                 || !streamEpoch.content || (streamEpoch.sourceSignature != null &&
                     (!inputSignatureObserved || !java.util.Objects.equals(streamEpoch.sourceSignature, latestInputSignature)))
                 || (streamEpoch.sampleRate > 0 && streamEpoch.sampleRate != rate)

@@ -88,6 +88,22 @@ fun headphonePeqEligible(config: HeadphoneProfileState, route: AudioRouteStatus?
 }
 
 /**
+ * ST-R04: Crossfeed depends on DSP mode, confirmed personal route, and its own opt-in,
+ * NOT on whether the personal PEQ filter bank is enabled.
+ */
+fun crossfeedEligible(config: HeadphoneProfileState, route: AudioRouteStatus?, mode: AudioProcessingMode): Boolean {
+    if (!config.crossfeedEnabled || config.crossfeedAmount <= 0f || mode != AudioProcessingMode.DSP) return false
+    val device = (route as? AudioRouteStatus.Confirmed)?.device ?: return false
+    if (config.selectedRouteId != device.androidDeviceId ||
+        config.selectedObservedAtMs != route.observedAtMs) return false
+    return device.androidType in setOf(
+        AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY,
+        AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+    )
+}
+
+/**
  * Whether the Headphone Studio switch may be operated right now.
  *
  * Turning the profile off must always be possible: an enabled profile has to be

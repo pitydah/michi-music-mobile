@@ -90,8 +90,11 @@ class SignalTruthDspStageProjectionTest {
         val rows = rows(invalid)
         assertEquals(SignalTruthDspStageProjection.State.CONFIGURED,
             rows.first { it.id == "src" }.state)
-        assertEquals(SignalTruthDspStageProjection.State.CONFIGURED,
-            rows.first { it.id == "quantization" }.state)
+        val quant = rows.first { it.id == "quantization" }
+        assertEquals(SignalTruthDspStageProjection.State.OBSERVED, quant.state)
+        assertTrue(quant.mismatch)
+        assertFalse(quant.tpdfApplied)
+        assertTrue(quant.detail.contains("TPDF no aplicable en PCM32"))
     }
 
     @Test fun graphIncludesCausalCrossfeedSrcAndQuantizationStagesInOrder() {
@@ -122,5 +125,62 @@ class SignalTruthDspStageProjectionTest {
         )
         assertFalse(stream.nodes.any { it.stableId in setOf(
             "main:peq", "main:crossfeed", "main:src", "main:quantization") })
+    }
+
+    @Test fun r31_bypassedNonUnityGainNeverClaimsTransformation() {
+        val bypassed = rows(facts().copy(
+            gain = SignalTruthDspStageProjection.Gain(240L, 0.5f, 0, true, "TRACK", true),
+            mode = null,
+        )).first { it.id == "replaygain" }
+        assertEquals(SignalTruthDspStageProjection.State.OBSERVED, bypassed.state)
+        assertTrue(bypassed.isBypassed)
+        assertFalse(bypassed.transforms)
+    }
+
+    @Test fun r31_divergentObservedSrcIsSurfacedAsMismatchInsteadOfHidden() {
+        val divergent = rows(facts().copy(
+            src = SignalTruthDspStageProjection.Src(480L, 44_100, 96_000, "PCM24", 0L),
+        )).first { it.id == "src" }
+        assertEquals(SignalTruthDspStageProjection.State.OBSERVED, divergent.state)
+        assertTrue(divergent.mismatch)
+        assertTrue(divergent.detail.contains("difiere de lo solicitado"))
+    }
+
+    @Test fun r31_measuredDigitalSilenceIsObservedWithCeroMedidoState() {
+        val silence = rows(facts().copy(
+            postDspFrames = 960L,
+            postDspPeak = null,
+            postDspLevelState = org.michimusic.core.models.SignalLevelState.CERO_MEDIDO,
+            postDspPeakDbfsDouble = null,
+        )).first { it.id == "post-dsp" }
+        assertEquals(SignalTruthDspStageProjection.State.OBSERVED, silence.state)
+        assertEquals(org.michimusic.core.models.SignalLevelState.CERO_MEDIDO, silence.levelState)
+        assertTrue(silence.detail.contains("Silencio"))
+    }
+
+    @Test fun r31_crossfeedWorksIndependentlyOfPeqRequest() {
+        val reqNoPeq = requests.copy(peq = false, crossfeed = true)
+        val cross = rows(facts().copy(peq = null), req = reqNoPeq).first { it.id == "crossfeed" }
+        assertEquals(SignalTruthDspStageProjection.State.OBSERVED, cross.state)
+        assertTrue(cross.transforms)
+        assertFalse(cross.mismatch)
+    }
+
+    @Test fun r31_usbfsActivePreservesPreUsbfsStagesAndOmitsAudioTrack() {
+        val g = SignalTruthGraphProjector.project(
+            provenance = emptyList(),
+            observation = AudioSignalObservation(),
+            destination = SignalDestination.LOCAL,
+            ownerKey = "owner",
+            dspStageRows = rows(),
+            usbBackend = SignalTruthUsbBackend(
+                active = true, status = "PREPARED", sampleRateHz = 96_000,
+                validBits = 24, wireBits = 32, completedFrames = 1024L,
+            ),
+        )
+        val ids = g.nodes.map { it.stableId }
+        assertTrue("Expected decode stage before USBFS", "main:decode" in ids)
+        assertTrue("Expected usbfs-transport stage", "main:usbfs-transport" in ids)
+        assertFalse("Must not emit AudioTrack when USBFS active", "main:audio-track" in ids)
     }
 }

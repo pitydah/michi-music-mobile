@@ -59,6 +59,8 @@ internal data class SignalStageUi(
     val alertAnomaly: Boolean = false,
     /** Semantic vector glyph chosen strictly by stage type / Android device type. */
     val iconKind: SignalStageIconKind = defaultIconForStageId(stableId),
+    /** Typed active-setting indicator so downstream projectors never parse localized strings. */
+    val isActiveEffect: Boolean = false,
 )
 
 private fun defaultIconForStageId(stableId: String): SignalStageIconKind = when (stableId.substringAfterLast(':')) {
@@ -115,6 +117,7 @@ internal object SignalTruthGraphProjector {
         dspStageRows: List<SignalTruthDspStageProjection.Row> = emptyList(),
         usbBackend: SignalTruthUsbBackend? = null,
         routeAndroidType: Int? = null,
+        liveRtpEpoch: org.michimusic.core.models.SignalTruthEpoch? = null,
     ): SignalGraphUi {
         val nodes = mutableListOf<SignalStageUi>()
         val edges = mutableListOf<SignalEdgeUi>()
@@ -140,6 +143,7 @@ internal object SignalTruthGraphProjector {
                 origin = "local_phone", freshnessMs = 0L,
                 note = "Efecto de sesión Android configurado; su aplicación PCM no está medida",
                 action = action,
+                isActiveEffect = true,
             )
         }
         fun legacy(layer: SignalLayer): SignalProvenanceItem? = provenance.firstOrNull { it.layer == layer }
@@ -187,32 +191,7 @@ internal object SignalTruthGraphProjector {
         }
 
         val origin = "local_phone"
-        if (destination == SignalDestination.LOCAL && usbBackend?.active == true) {
-            val format = listOfNotNull(
-                usbBackend.sampleRateHz?.let { "$it Hz" },
-                usbBackend.validBits?.let { "$it bit válidos" },
-                usbBackend.wireBits?.let { "$it bit/subslot" },
-            ).joinToString(" · ").ifBlank { "Formato USBFS pendiente de confirmar" }
-            val contract = add("usb-native-contract", "main", "Contrato PCM nativo USBFS",
-                format, SignalEvidenceType.CONFIGURED, origin,
-                note = "Admisión y lease USBFS; no es AudioTrack ni certifica el DAC físico")
-            val completed = usbBackend.completedFrames ?: 0L
-            val transport = add("usbfs-transport", "main", "Salida USBFS Exclusive",
-                if (usbBackend.status == "PREPARING" && completed <= 0L)
-                    "USBFS preparando salida; sin frames completados"
-                else if (completed > 0L) "USBFS activo · $completed frames completados en el host"
-                else "USBFS preparado; esperando frames del host",
-                if (completed > 0L) SignalEvidenceType.OBSERVED else SignalEvidenceType.CONFIGURED,
-                origin, after = contract,
-                note = "Progreso del host USBFS; no es formato físico del DAC ni reproducción audible verificada",
-                effective = false,
-                flowAccredited = completed > 0L)
-            add("usbfs-host", "main", "Host / DAC USB",
-                "Completado del host USB; recepción y DAC no verificados",
-                SignalEvidenceType.UNKNOWN, "usb_host", after = transport,
-                note = "No se dibuja AudioTrack en una sesión USBFS Exclusive")
-            return SignalGraphUi(ownerKey, destination, nodes, edges)
-        }
+        val usbfsActive = destination == SignalDestination.LOCAL && usbBackend?.active == true
         addLegacy(SignalLayer.DECODING, "main", "decode", "PCM decodificado", after = source, flowAccredited = true)
         val dsp = observation.dspStatus
         val processor = legacy(SignalLayer.PROCESSING)
@@ -235,7 +214,7 @@ internal object SignalTruthGraphProjector {
                 String.format(Locale.US, "%+.1f dB", gain)
             val summary = when {
                 rowObserved && !transforms ->
-                    if (replayGainRow!!.detail.startsWith("Bypass", ignoreCase = true)) "Bypass PCM observado"
+                    if (replayGainRow!!.isBypassed) "Bypass PCM observado"
                     else "Paso PCM · ganancia 1× (sin cambio)"
                 rowObserved -> replayGainRow!!.detail
                 rowConfigured -> "${replayGainRow!!.detail} · solicitado; sin recibo PCM"
@@ -290,9 +269,10 @@ internal object SignalTruthGraphProjector {
             val hasSenderReceipt = rtpSenderActive && rtpPacketsSent > 0L &&
                 !rtpSenderSessionId.isNullOrBlank() &&
                 senderReceipt != null &&
+                liveRtpEpoch != null &&
                 senderReceipt.epoch.playbackSessionId == rtpSenderSessionId &&
                 org.michimusic.core.models.SignalTruthEvidencePolicy.isObserved(
-                    senderReceipt, senderReceipt.epoch, nowElapsedMs,
+                    senderReceipt, liveRtpEpoch, nowElapsedMs,
                 )
             val rtp = add("rtp", "rtp", "Transporte Michi Stream",
                 if (hasSenderReceipt) "UDP enviado desde teléfono · $rtpPacketsSent paquetes" else
@@ -361,17 +341,15 @@ internal object SignalTruthGraphProjector {
         }
         addDspRow("crossfeed", "crossfeed", "Crossfeed", SignalStageAction.CROSSFEED) {
             it.state == SignalTruthDspStageProjection.State.OBSERVED ||
-                (it.state == SignalTruthDspStageProjection.State.CONFIGURED && it.detail != "Desactivado")
+                (it.state == SignalTruthDspStageProjection.State.CONFIGURED && it.configuredActive)
         }
         addDspRow("src", "src", "SRC", SignalStageAction.SRC) {
             it.state == SignalTruthDspStageProjection.State.OBSERVED ||
-                (it.state == SignalTruthDspStageProjection.State.CONFIGURED &&
-                    it.detail != "Frecuencia nativa solicitada")
+                (it.state == SignalTruthDspStageProjection.State.CONFIGURED && it.configuredActive)
         }
         addDspRow("quantization", "quantization", "Cuantización final", SignalStageAction.TPDF) {
             it.state == SignalTruthDspStageProjection.State.OBSERVED ||
-                (it.state == SignalTruthDspStageProjection.State.CONFIGURED &&
-                    it.detail.startsWith("TPDF solicitado"))
+                (it.state == SignalTruthDspStageProjection.State.CONFIGURED && it.configuredActive)
         }
         if (destination == SignalDestination.LOCAL) {
             val cfDetail = dspRows["crossfeed"]?.detail?.takeIf { it.isNotBlank() } ?: "Desactivado"
@@ -381,20 +359,24 @@ internal object SignalTruthGraphProjector {
             val tpdfDetail = dspRows["quantization"]?.detail?.takeIf { it.isNotBlank() } ?: "Desactivado"
             inactiveControl("tpdf", "Dither TPDF", tpdfDetail, SignalStageAction.TPDF)
         }
+        val postDspIsSilence = dsp.postDspLevelState == org.michimusic.core.models.SignalLevelState.CERO_MEDIDO
+        val postDspPeakDouble = dsp.postDspPeakDbfsDouble?.takeIf { it.isFinite() }
+            ?: dsp.postDspPeakSinceEpochDbfs?.takeIf { it.isFinite() }?.toDouble()
         val postDsp = dsp.postDspPcmObserved &&
             org.michimusic.core.models.SignalTruthRuntimeEvidenceGate.isCurrentlyObserved(
                 observation, org.michimusic.core.models.SignalTruthEvidenceStage.POST_DSP_PCM,
                 nowElapsedMs,
             ) && dsp.postDspMediaEpoch == observation.mediaEpoch &&
             dsp.postDspMediaEpoch > 0L && dsp.postDspFramesProcessed > 0L &&
-            dsp.postDspPeakSinceEpochDbfs?.isFinite() == true
+            (postDspIsSilence || postDspPeakDouble != null)
         if (postDsp) {
             // Visible only after the runtime owner + stage TTL gate has admitted it.
             // Never join this LOCAL post-crossfeed measurement to the RTP branch.
-            val peak = dsp.postDspPeakSinceEpochDbfs!!
             val invalid = dsp.postDspNonFiniteSamples.takeIf { it > 0L }
+            val levelText = if (postDspIsSilence) "Silencio · −∞ dBFS"
+                else String.format(Locale.US, "Pico local %.1f dBFS", postDspPeakDouble!!)
             add("post-dsp-pcm", "main", "PCM después del DSP",
-                String.format(Locale.US, "Pico local %.1f dBFS", peak) +
+                levelText +
                     (invalid?.let { " · $it muestras float no finitas" } ?: "") +
                     " · ${dsp.postDspFramesProcessed} frames",
                 SignalEvidenceType.OBSERVED, origin,
@@ -403,6 +385,32 @@ internal object SignalTruthGraphProjector {
                 effective = false,
                 flowAccredited = true,
                 alertAnomaly = invalid != null)
+        }
+        if (usbfsActive && usbBackend != null) {
+            val format = listOfNotNull(
+                usbBackend.sampleRateHz?.let { "$it Hz" },
+                usbBackend.validBits?.let { "$it bit válidos" },
+                usbBackend.wireBits?.let { "$it bit/subslot" },
+            ).joinToString(" · ").ifBlank { "Formato USBFS pendiente de confirmar" }
+            val contract = add("usb-native-contract", "main", "Contrato PCM nativo USBFS",
+                format, SignalEvidenceType.CONFIGURED, origin,
+                note = "Admisión y lease USBFS; no es AudioTrack ni certifica el DAC físico")
+            val completed = usbBackend.completedFrames ?: 0L
+            val transport = add("usbfs-transport", "main", "Salida USBFS Exclusive",
+                if (usbBackend.status == "PREPARING" && completed <= 0L)
+                    "USBFS preparando salida; sin frames completados"
+                else if (completed > 0L) "USBFS activo · $completed frames completados en el host"
+                else "USBFS preparado; esperando frames del host",
+                if (completed > 0L) SignalEvidenceType.OBSERVED else SignalEvidenceType.CONFIGURED,
+                origin, after = contract,
+                note = "Progreso del host USBFS; no es formato físico del DAC ni reproducción audible verificada",
+                effective = false,
+                flowAccredited = completed > 0L)
+            add("usbfs-host", "main", "Host / DAC USB",
+                "Completado del host USB; recepción y DAC no verificados",
+                SignalEvidenceType.UNKNOWN, "usb_host", after = transport,
+                note = "No se dibuja AudioTrack en una sesión USBFS Exclusive")
+            return SignalGraphUi(ownerKey, destination, nodes, edges, controls)
         }
         addLegacy(SignalLayer.ANDROID_OUTPUT, "main", "audio-track", "AudioTrack Android",
             extraNote = SignalTruthDiagnosticPolicy.conversionSummary(observation),
