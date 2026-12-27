@@ -1,0 +1,293 @@
+package org.michimusic.player.metrology
+
+import org.michimusic.core.models.SignalLevelState
+import kotlin.math.PI
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.tan
+
+/**
+ * Clean-room ITU-R BS.1770-5 / EBU Tech 3341 K-weighted loudness meter (M, S, I).
+ *
+ * - Exact Double-precision K-weighting cascade:
+ *   Stage 1: High-shelf pre-filter (f0 = 1681.97445 Hz, G = +4.0 dB, Q = 0.707175).
+ *   Stage 2: Revised Low-Frequency B-weighting high-pass (f0 = 38.13547 Hz, Q = 0.500327).
+ *   Computed via bilinear transform so 44.1, 48, 88.2, 96, and 192 kHz are all accurate.
+ * - Channel weights: L/R/C = 1.0, LFE = 0.0, Ls/Rs (channels 4, 5 in 5.1) = 1.41.
+ * - 100 ms step size, 400 ms gating blocks (75% overlap), 3.0 s short-term window.
+ * - Strict `>` absolute gate (-70.0 LUFS) and relative gate (-10.0 LU).
+ */
+class SignalTruthLoudnessMeter(
+    val sampleRateHz: Int,
+    val channelCount: Int,
+    val channelWeights: DoubleArray = defaultChannelWeights(channelCount),
+) {
+    init {
+        require(sampleRateHz >= 8_000) { "sampleRateHz must be >= 8000" }
+        require(channelCount in 1..MAX_CHANNELS) { "channelCount must be in 1..$MAX_CHANNELS" }
+        require(channelWeights.size == channelCount) { "channelWeights size must match channelCount" }
+    }
+
+    data class Snapshot(
+        val levelState: SignalLevelState,
+        val momentaryLufs: Double?,
+        val shortTermLufs: Double?,
+        val integratedLufs: Double?,
+        val totalFrames: Long,
+        val completedSteps: Long,
+        val gatingBlockCount: Int,
+        val invalidSamples: Long,
+    )
+
+    private data class BiquadCoeffs(
+        val b0: Double,
+        val b1: Double,
+        val b2: Double,
+        val a1: Double,
+        val a2: Double,
+    )
+
+    private class BiquadState {
+        var x1 = 0.0
+        var x2 = 0.0
+        var y1 = 0.0
+        var y2 = 0.0
+
+        fun reset() {
+            x1 = 0.0; x2 = 0.0; y1 = 0.0; y2 = 0.0
+        }
+
+        fun process(x: Double, c: BiquadCoeffs): Double {
+            val y = c.b0 * x + c.b1 * x1 + c.b2 * x2 - c.a1 * y1 - c.a2 * y2
+            x2 = x1; x1 = x
+            y2 = y1; y1 = y
+            return y
+        }
+    }
+
+    private val shelfCoeffs: BiquadCoeffs = designPreFilterShelf(sampleRateHz.toDouble())
+    private val rlbCoeffs: BiquadCoeffs = designRlbHighPass(sampleRateHz.toDouble())
+    private val shelfStates = Array(channelCount) { BiquadState() }
+    private val rlbStates = Array(channelCount) { BiquadState() }
+
+    // 100 ms step accumulation
+    private val stepFrames = (sampleRateHz / 10).coerceAtLeast(1)
+    private var framesInStep = 0
+    private val stepEnergyPerChannel = DoubleArray(channelCount)
+
+    // Sliding history of 100 ms weighted energies: 4 steps = 400 ms (M), 30 steps = 3 s (S)
+    private val recentStepEnergies = DoubleArray(SHORT_TERM_STEPS)
+    private var recentWriteIdx = 0
+    private var completedSteps = 0L
+
+    // Stored 400 ms block energies for Integrated LUFS (compact histogram/array with growth cap)
+    private var blockEnergies = DoubleArray(INITIAL_BLOCK_CAPACITY)
+    private var blockCount = 0
+    private var lastMomentaryLufs: Double? = null
+    private var lastShortTermLufs: Double? = null
+    private var anyNonZero = false
+    private var totalFrames = 0L
+    private var invalidSamples = 0L
+
+    fun reset() {
+        for (ch in 0 until channelCount) {
+            shelfStates[ch].reset()
+            rlbStates[ch].reset()
+        }
+        framesInStep = 0
+        stepEnergyPerChannel.fill(0.0)
+        recentStepEnergies.fill(0.0)
+        recentWriteIdx = 0
+        completedSteps = 0L
+        blockCount = 0
+        lastMomentaryLufs = null
+        lastShortTermLufs = null
+        anyNonZero = false
+        totalFrames = 0L
+        invalidSamples = 0L
+    }
+
+    fun processFrame(samples: DoubleArray, offset: Int = 0) {
+        for (ch in 0 until channelCount) {
+            val raw = samples[offset + ch]
+            val x = if (raw.isFinite()) raw else {
+                invalidSamples++
+                0.0
+            }
+            if (x != 0.0) anyNonZero = true
+            val s = shelfStates[ch].process(x, shelfCoeffs)
+            val y = rlbStates[ch].process(s, rlbCoeffs)
+            stepEnergyPerChannel[ch] += y * y
+        }
+        totalFrames++
+        framesInStep++
+        if (framesInStep >= stepFrames) {
+            commitStep()
+        }
+    }
+
+    fun processInterleaved(samples: DoubleArray, frameCount: Int, offset: Int = 0) {
+        var idx = offset
+        repeat(frameCount) {
+            processFrame(samples, idx)
+            idx += channelCount
+        }
+    }
+
+    private fun commitStep() {
+        var weightedMeanSquare = 0.0
+        val invFrames = 1.0 / framesInStep.toDouble()
+        for (ch in 0 until channelCount) {
+            weightedMeanSquare += channelWeights[ch] * (stepEnergyPerChannel[ch] * invFrames)
+            stepEnergyPerChannel[ch] = 0.0
+        }
+        framesInStep = 0
+
+        recentStepEnergies[recentWriteIdx] = weightedMeanSquare
+        recentWriteIdx = if (recentWriteIdx + 1 == SHORT_TERM_STEPS) 0 else recentWriteIdx + 1
+        completedSteps++
+
+        if (completedSteps >= MOMENTARY_STEPS) {
+            val mEnergy = averageLastSteps(MOMENTARY_STEPS)
+            lastMomentaryLufs = if (mEnergy > 0.0) energyToLufs(mEnergy) else null
+            appendBlockEnergy(mEnergy)
+        }
+        if (completedSteps >= SHORT_TERM_STEPS) {
+            val sEnergy = averageLastSteps(SHORT_TERM_STEPS)
+            lastShortTermLufs = if (sEnergy > 0.0) energyToLufs(sEnergy) else null
+        }
+    }
+
+    private fun averageLastSteps(count: Int): Double {
+        var sum = 0.0
+        var idx = recentWriteIdx - 1
+        if (idx < 0) idx = SHORT_TERM_STEPS - 1
+        repeat(count) {
+            sum += recentStepEnergies[idx]
+            idx--
+            if (idx < 0) idx = SHORT_TERM_STEPS - 1
+        }
+        return sum / count.toDouble()
+    }
+
+    private fun appendBlockEnergy(energy: Double) {
+        if (blockCount == blockEnergies.size) {
+            // Bound memory for extremely long continuous streams (~10 hours at 10 Hz = 360k blocks)
+            if (blockEnergies.size >= MAX_STORED_BLOCKS) return
+            blockEnergies = blockEnergies.copyOf((blockEnergies.size * 2).coerceAtMost(MAX_STORED_BLOCKS))
+        }
+        blockEnergies[blockCount++] = energy
+    }
+
+    private fun computeIntegratedLufs(): Double? =
+        integratedLufsFromBlockEnergies(blockEnergies, blockCount)
+
+    fun snapshot(): Snapshot {
+        val integrated = computeIntegratedLufs()
+        val state = when {
+            totalFrames <= 0L -> SignalLevelState.SIN_DATOS
+            !anyNonZero && invalidSamples > 0L -> SignalLevelState.INVALIDO
+            !anyNonZero -> SignalLevelState.CERO_MEDIDO
+            completedSteps < MOMENTARY_STEPS -> SignalLevelState.CALENTANDO
+            integrated == null && (lastMomentaryLufs == null || lastMomentaryLufs!! <= ABSOLUTE_GATE_LUFS) ->
+                SignalLevelState.BAJO_UMBRAL
+            else -> SignalLevelState.VALOR_FINITO
+        }
+        return Snapshot(
+            levelState = state,
+            momentaryLufs = lastMomentaryLufs,
+            shortTermLufs = lastShortTermLufs,
+            integratedLufs = integrated,
+            totalFrames = totalFrames,
+            completedSteps = completedSteps,
+            gatingBlockCount = blockCount,
+            invalidSamples = invalidSamples,
+        )
+    }
+
+    companion object {
+        const val MAX_CHANNELS = 8
+        const val ABSOLUTE_GATE_LUFS = -70.0
+        const val RELATIVE_GATE_LU = -10.0
+        private const val MOMENTARY_STEPS = 4
+        private const val SHORT_TERM_STEPS = 30
+        private const val INITIAL_BLOCK_CAPACITY = 1024
+        private const val MAX_STORED_BLOCKS = 360_000
+
+        /** Standard ITU-R BS.1770-5 channel weights. */
+        fun defaultChannelWeights(channelCount: Int): DoubleArray = when (channelCount) {
+            1 -> doubleArrayOf(1.0)
+            2 -> doubleArrayOf(1.0, 1.0)
+            3 -> doubleArrayOf(1.0, 1.0, 1.0)
+            4 -> doubleArrayOf(1.0, 1.0, 1.41, 1.41)
+            5 -> doubleArrayOf(1.0, 1.0, 1.0, 1.41, 1.41)
+            // 5.1: L, R, C, LFE (0.0), Ls (1.41), Rs (1.41)
+            6 -> doubleArrayOf(1.0, 1.0, 1.0, 0.0, 1.41, 1.41)
+            else -> DoubleArray(channelCount) { idx ->
+                when (idx) {
+                    3 -> 0.0 // LFE
+                    4, 5, 6, 7 -> 1.41 // surrounds
+                    else -> 1.0
+                }
+            }
+        }
+
+        internal fun integratedLufsFromBlockEnergies(blocks: DoubleArray, count: Int = blocks.size): Double? {
+            if (count <= 0) return null
+            var absSum = 0.0
+            var absCount = 0
+            for (i in 0 until count) {
+                val e = blocks[i]
+                if (e > 0.0 && energyToLufs(e) > ABSOLUTE_GATE_LUFS) {
+                    absSum += e
+                    absCount++
+                }
+            }
+            if (absCount == 0) return null
+            val relativeThresholdLufs = energyToLufs(absSum / absCount.toDouble()) + RELATIVE_GATE_LU
+            var relSum = 0.0
+            var relCount = 0
+            for (i in 0 until count) {
+                val e = blocks[i]
+                if (e > 0.0 && energyToLufs(e) > ABSOLUTE_GATE_LUFS && energyToLufs(e) > relativeThresholdLufs) {
+                    relSum += e
+                    relCount++
+                }
+            }
+            return if (relCount > 0) energyToLufs(relSum / relCount.toDouble()) else null
+        }
+
+        private fun energyToLufs(energy: Double): Double = -0.691 + 10.0 * log10(energy)
+
+        private fun designPreFilterShelf(fs: Double): BiquadCoeffs {
+            val f0 = 1681.974450955533
+            val gainDb = 3.999843853973347
+            val q = 0.7071752369554196
+            val k = tan(PI * f0 / fs)
+            val vh = 10.0.pow(gainDb / 20.0)
+            val vb = vh.pow(0.4996667741545416)
+            val a0 = 1.0 + k / q + k * k
+            return BiquadCoeffs(
+                b0 = (vh + vb * k / q + k * k) / a0,
+                b1 = 2.0 * (k * k - vh) / a0,
+                b2 = (vh - vb * k / q + k * k) / a0,
+                a1 = 2.0 * (k * k - 1.0) / a0,
+                a2 = (1.0 - k / q + k * k) / a0,
+            )
+        }
+
+        private fun designRlbHighPass(fs: Double): BiquadCoeffs {
+            val f0 = 38.13547087602444
+            val q = 0.5003270373238773
+            val k = tan(PI * f0 / fs)
+            val a0 = 1.0 + k / q + k * k
+            return BiquadCoeffs(
+                b0 = 1.0,
+                b1 = -2.0,
+                b2 = 1.0,
+                a1 = 2.0 * (k * k - 1.0) / a0,
+                a2 = (1.0 - k / q + k * k) / a0,
+            )
+        }
+    }
+}

@@ -31,8 +31,19 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         void drainExhaustedRawSource(Wave2RendererStreamEpoch.Epoch epoch) throws AudioSink.WriteException;
     }
     @Nullable private final Wave2RendererStreamEpoch.SinkPort epochSink;
+    private final org.michimusic.player.metrology.SignalTruthFlacMd5Verifier flacMd5Verifier =
+            new org.michimusic.player.metrology.SignalTruthFlacMd5Verifier();
+    private long flacMd5Generation = 0L;
+    private long flacBufferToken = 0L;
+    private int flacExpectedBytesPerSample = 0;
+    private int flacBufferStartPos = -1;
+    private int flacBufferLastLimit = -1;
     @Nullable private Format lastOutputSourceFormat;
     @Nullable private String lastOutputSourceSignature;
+
+    public org.michimusic.player.metrology.SignalTruthFlacMd5Verifier getFlacMd5Verifier() {
+        return flacMd5Verifier;
+    }
 
     public Wave2PrecisionCodecAudioRenderer(Context context, MediaCodecSelector selector,
             @Nullable Handler handler, @Nullable AudioRendererEventListener listener, AudioSink sink) {
@@ -46,8 +57,22 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
     @Override protected void onStreamChanged(Format[] formats, long startPositionUs, long offsetUs,
             MediaSource.MediaPeriodId periodId) throws ExoPlaybackException {
         rawEnd.reset();
+        flacBufferToken++;
+        flacBufferStartPos = -1;
+        flacBufferLastLimit = -1;
+        Format declared = formats.length == 1 ? formats[0] : null;
+        if (declared != null && MimeTypes.AUDIO_FLAC.equals(declared.sampleMimeType)
+                && declared.initializationData != null && declared.initializationData.size() == 1) {
+            byte[] streamInfo = declared.initializationData.get(0);
+            org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.StreamInfo parsed =
+                    org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.Companion.parseStreamInfo(streamInfo);
+            flacExpectedBytesPerSample = parsed != null ? (parsed.getBitsPerSample() + 7) / 8 : 0;
+            flacMd5Generation = flacMd5Verifier.beginTrack(streamInfo, startPositionUs == offsetUs);
+        } else {
+            flacExpectedBytesPerSample = 0;
+            flacMd5Generation = flacMd5Verifier.beginTrack(null, false);
+        }
         if (epochSink != null) {
-            Format declared = formats.length == 1 ? formats[0] : null;
             epochs.announced(periodId, periodId.windowSequenceNumber, !periodId.isAd(),
                     startPositionUs == offsetUs, declared == null ? -1 : declared.encoderDelay,
                     declared == null ? -1 : declared.encoderPadding,
@@ -113,8 +138,39 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
                 MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && format.encoderDelay == 0 &&
                 format.encoderPadding == 0 && format.drmInitData == null && format.cryptoType == C.CRYPTO_TYPE_NONE &&
                 before != null && before.streamOffsetUs == getOutputStreamOffsetUs();
+        int beforePos = (buffer != null) ? buffer.position() : 0;
+        int beforeLimit = (buffer != null) ? buffer.limit() : 0;
+        boolean flacCandidate = flacMd5Generation > 0L && flacExpectedBytesPerSample > 0
+                && !isDecodeOnlyBuffer && buffer != null && buffer.hasRemaining()
+                && MimeTypes.AUDIO_FLAC.equals(format.sampleMimeType);
+        boolean widthMatches = flacCandidate && (
+                (format.pcmEncoding == C.ENCODING_PCM_16BIT && flacExpectedBytesPerSample == 2)
+                || (format.pcmEncoding == C.ENCODING_PCM_24BIT && flacExpectedBytesPerSample == 3)
+                || (format.pcmEncoding == C.ENCODING_PCM_32BIT && flacExpectedBytesPerSample == 4));
+        if (flacCandidate && !widthMatches) {
+            flacMd5Verifier.markNotComplete(flacMd5Generation);
+        }
+        if (widthMatches && flacBufferStartPos < 0) {
+            flacBufferStartPos = beforePos;
+            flacBufferLastLimit = beforeLimit;
+        }
         boolean consumed = super.processOutputBuffer(positionUs, elapsedRealtimeUs, codec, buffer, bufferIndex,
                 bufferFlags, sampleCount, bufferPresentationTimeUs, isDecodeOnlyBuffer, isLastBuffer, format);
+        if (widthMatches) {
+            int accepted = consumed ? (beforeLimit - flacBufferStartPos) : (buffer.position() - flacBufferStartPos);
+            if (flacBufferLastLimit == beforeLimit && accepted > 0) {
+                flacMd5Verifier.feedAcceptedPcmBytes(
+                        flacMd5Generation, buffer, flacBufferStartPos, accepted, flacBufferToken);
+            }
+            if (consumed) {
+                flacBufferToken++;
+                flacBufferStartPos = -1;
+                flacBufferLastLimit = -1;
+                if (isLastBuffer) {
+                    flacMd5Verifier.finishAtEos(flacMd5Generation);
+                }
+            }
+        }
         if (rawEndSink != null) rawEnd.observe(before, epochs.observable(), raw, bufferPresentationTimeUs, consumed);
         return consumed;
     }
@@ -149,6 +205,9 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
     @Override protected void onPositionReset(long positionUs, boolean joining,
             boolean sampleStreamIsResetToKeyFrame) throws ExoPlaybackException {
         rawEnd.reset();
+        flacMd5Verifier.markNotComplete(flacMd5Generation);
+        flacBufferStartPos = -1;
+        flacBufferLastLimit = -1;
         lastOutputSourceFormat = null; lastOutputSourceSignature = null;
         if (epochSink != null) { epochSink.onRendererPcmEpoch(null); epochSink.onRendererProcessingPeriod(null); }
         super.onPositionReset(positionUs, joining, sampleStreamIsResetToKeyFrame);
@@ -163,6 +222,9 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
     @Override protected void onDisabled() {
         epochs.clear();
         rawEnd.reset();
+        flacMd5Verifier.markNotComplete(flacMd5Generation);
+        flacBufferStartPos = -1;
+        flacBufferLastLimit = -1;
         lastOutputSourceFormat = null; lastOutputSourceSignature = null;
         if (epochSink != null) { epochSink.onRendererPcmEpoch(null); epochSink.onRendererProcessingPeriod(null); }
         super.onDisabled();

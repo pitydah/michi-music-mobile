@@ -118,45 +118,62 @@ class Wave2PostDspPcmObserver(
         if (begin == end) return
         val epochBefore = mediaEpoch.get()
         val rendererConfirmed = rendererEvidenceFence?.invoke() != false
-        var peak = 0f
+        var peakIntAbs = 0L
+        var peakFloatLinear = 0.0
         var invalidFloatSamples = 0L
         var pos = begin
-        while (pos < end) {
-            val normalized = when (encoding) {
-                C.ENCODING_PCM_16BIT -> {
-                    val bits = (inputBuffer.get(pos + 1).toInt() shl 8) or
-                        (inputBuffer.get(pos).toInt() and 0xff)
-                    bits.toShort().toFloat() / 32768f
-                }
-                C.ENCODING_PCM_24BIT -> {
-                    val bits = (inputBuffer.get(pos + 2).toInt() shl 16) or
-                        ((inputBuffer.get(pos + 1).toInt() and 0xff) shl 8) or
-                        (inputBuffer.get(pos).toInt() and 0xff)
-                    bits.toFloat() / 8388608f
-                }
-                C.ENCODING_PCM_32BIT -> {
-                    val bits = (inputBuffer.get(pos + 3).toInt() shl 24) or
-                        ((inputBuffer.get(pos + 2).toInt() and 0xff) shl 16) or
-                        ((inputBuffer.get(pos + 1).toInt() and 0xff) shl 8) or
-                        (inputBuffer.get(pos).toInt() and 0xff)
-                    (bits.toDouble() / 2147483648.0).toFloat()
-                }
-                else -> {
-                    val bits = (inputBuffer.get(pos + 3).toInt() shl 24) or
-                        ((inputBuffer.get(pos + 2).toInt() and 0xff) shl 16) or
-                        ((inputBuffer.get(pos + 1).toInt() and 0xff) shl 8) or
-                        (inputBuffer.get(pos).toInt() and 0xff)
-                    java.lang.Float.intBitsToFloat(bits)
-                }
+        when (encoding) {
+            C.ENCODING_PCM_16BIT -> while (pos < end) {
+                val bits = (inputBuffer.get(pos + 1).toInt() shl 8) or (inputBuffer.get(pos).toInt() and 0xff)
+                val absVal = abs(bits.toShort().toLong())
+                if (absVal > peakIntAbs) peakIntAbs = absVal
+                pos += 2
             }
-            if (normalized.isFinite()) peak = max(peak, abs(normalized))
-            else invalidFloatSamples++
-            pos += sampleBytes
+            C.ENCODING_PCM_24BIT -> while (pos < end) {
+                // Sign-extend 24-bit signed little-endian integer into 32-bit Int, then Long (no Int.MIN_VALUE overflow).
+                val raw = (inputBuffer.get(pos + 2).toInt() shl 16) or
+                    ((inputBuffer.get(pos + 1).toInt() and 0xff) shl 8) or
+                    (inputBuffer.get(pos).toInt() and 0xff)
+                val signed = (raw shl 8) shr 8
+                val absVal = abs(signed.toLong())
+                if (absVal > peakIntAbs) peakIntAbs = absVal
+                pos += 3
+            }
+            C.ENCODING_PCM_32BIT -> while (pos < end) {
+                // Exact 32-bit signed integer magnitude in Long (0 LSB quantization loss).
+                val bits = (inputBuffer.get(pos + 3).toInt() shl 24) or
+                    ((inputBuffer.get(pos + 2).toInt() and 0xff) shl 16) or
+                    ((inputBuffer.get(pos + 1).toInt() and 0xff) shl 8) or
+                    (inputBuffer.get(pos).toInt() and 0xff)
+                val absVal = abs(bits.toLong())
+                if (absVal > peakIntAbs) peakIntAbs = absVal
+                pos += 4
+            }
+            else -> while (pos < end) {
+                val bits = (inputBuffer.get(pos + 3).toInt() shl 24) or
+                    ((inputBuffer.get(pos + 2).toInt() and 0xff) shl 16) or
+                    ((inputBuffer.get(pos + 1).toInt() and 0xff) shl 8) or
+                    (inputBuffer.get(pos).toInt() and 0xff)
+                val sample = java.lang.Float.intBitsToFloat(bits)
+                if (sample.isFinite()) {
+                    val absVal = abs(sample.toDouble())
+                    if (absVal > peakFloatLinear) peakFloatLinear = absVal
+                } else {
+                    invalidFloatSamples++
+                }
+                pos += 4
+            }
         }
-        // Real PCM pass-through; no quantization or reordering is introduced.
+        val peakLinearDouble = when (encoding) {
+            C.ENCODING_PCM_16BIT -> peakIntAbs.toDouble() / 32768.0
+            C.ENCODING_PCM_24BIT -> peakIntAbs.toDouble() / 8388608.0
+            C.ENCODING_PCM_32BIT -> peakIntAbs.toDouble() / 2147483648.0
+            else -> peakFloatLinear
+        }
+        // Real PCM pass-through with zero ByteBuffer slice allocation; bit-identical bytes.
         val output = replaceOutputBuffer(end - begin)
-        output.put(inputBuffer.slice())
-        inputBuffer.position(end)
+        inputBuffer.position(begin)
+        output.put(inputBuffer)
         output.flip()
         val frames = (end - begin) / frameBytes
         // Time source may be injected or scheduled across the main/playback loopers.
@@ -165,16 +182,21 @@ class Wave2PostDspPcmObserver(
         val observedAt = elapsedClockMs()
         val rendererConfirmedAtCommit = rendererEvidenceFence?.invoke() != false
         val shouldPulse = synchronized(evidenceLock) {
-            // The buffer may straddle the last old-history frame. Suppress
-            // the entire measurement, but deliver every byte in order.
-            val mixed = mixedHistoryFrames > 0L
-            if (mixed) mixedHistoryFrames = (mixedHistoryFrames - frames).coerceAtLeast(0L)
-            if (rendererBoundarySuppressed || mixed || !rendererConfirmed || !rendererConfirmedAtCommit || epochBefore != mediaEpoch.get()) false else {
-                peakMeter.recordBufferMetrics(
-                    peak, invalidFloatSamples, frames.toLong() * inputAudioFormat.channelCount)
-                observedFrames.addAndGet(frames.toLong())
-                observedAtElapsedMs.set(observedAt)
-                firstPulseEpoch.getAndSet(epochBefore) != epochBefore || invalidFloatSamples > 0L
+            // Check suppression, fence, and epoch BEFORE advancing mixedHistoryFrames carry.
+            if (rendererBoundarySuppressed || !rendererConfirmed || !rendererConfirmedAtCommit || epochBefore != mediaEpoch.get()) {
+                false
+            } else {
+                val mixed = mixedHistoryFrames > 0L
+                if (mixed) {
+                    mixedHistoryFrames = (mixedHistoryFrames - frames).coerceAtLeast(0L)
+                    false
+                } else {
+                    peakMeter.recordBufferMetricsDouble(
+                        peakLinearDouble, invalidFloatSamples, frames.toLong() * inputAudioFormat.channelCount)
+                    observedFrames.addAndGet(frames.toLong())
+                    observedAtElapsedMs.set(observedAt)
+                    firstPulseEpoch.getAndSet(epochBefore) != epochBefore || invalidFloatSamples > 0L
+                }
             }
         }
         if (shouldPulse) pulse?.notifyStateTransition()
@@ -203,6 +225,8 @@ class Wave2PostDspPcmObserver(
             peakSinceEpochDbfs = snapshot.peakSinceEpochDbfs,
             observedAtElapsedMs = if (valid) observedAtElapsedMs.get() else 0L,
             mediaEpoch = if (valid) ownerEpoch else 0L,
+            levelState = if (valid) snapshot.levelState else org.michimusic.core.models.SignalLevelState.SIN_DATOS,
+            peakSinceEpochDbfsDouble = if (valid) snapshot.peakSinceEpochDbfsDouble else null,
         )
         }
     }

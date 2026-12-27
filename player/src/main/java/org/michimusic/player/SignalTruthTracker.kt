@@ -447,6 +447,8 @@ class SignalTruthTracker(
             postDspPeakSinceEpochDbfs = postDspReceipt?.peakSinceEpochDbfs,
             postDspNonFiniteSamples = postDspReceipt?.clippedSamples ?: 0L,
             postDspObservedAtElapsedMs = postDspReceipt?.observedAtElapsedMs ?: 0L,
+            postDspLevelState = postDspReceipt?.levelState ?: org.michimusic.core.models.SignalLevelState.SIN_DATOS,
+            postDspPeakDbfsDouble = postDspReceipt?.peakSinceEpochDbfsDouble,
         )
 
         val routeStatusStr = when (val s = usbDacManager?.routeStatus?.value as? AudioRouteStatus) {
