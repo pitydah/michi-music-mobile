@@ -68,4 +68,43 @@ class SignalTruthDiagnosticsExporterTest {
     @Test fun remoteEpochCannotExportLocalFormats() { val text=report(all().copy(evidenceEpoch=epoch.copy(endpointId="remote_host"))); assertTrue(text.contains("source_declared=unknown\n")); assertTrue(text.contains("decoded_observed=unknown\n")) }
     @Test fun invalidatedReceiptWithinTtlIsExcluded() { val text=report(obs(receipt(SignalTruthEvidenceStage.PCM_PROCESSOR).copy(invalidationReason="seek"))); assertTrue(text.contains("decoded_observed=unknown\n")) }
     @Test fun noRawUnknownCodecEvenWhenItIsShort() { val text=report(all().copy(sourceFormat=fmt.copy(codec="user-song-123"))); assertFalse(text.contains("user-song-123")); assertTrue(text.contains("source_declared=unknown;")) }
+
+    @Test fun midExportOccurrenceChangeDiscardsSnapshot() {
+        var reads = 0
+        val discarded = SignalTruthDiagnosticsExporter.createLocalReportIfStable(
+            observation = all(),
+            nowElapsedMs = 1100L,
+            visibleQueueEntryId = epoch.queueEntryId,
+            visibleTrackId = secret,
+            visibleSourceId = source,
+            occurrenceBefore = occurrence,
+            readCurrentOccurrence = {
+                reads++
+                if (reads == 1) occurrence else occurrence.copy(mediaEpoch = occurrence.mediaEpoch + 1L)
+            },
+        )
+        assertEquals(null, discarded)
+        val stable = SignalTruthDiagnosticsExporter.createLocalReportIfStable(
+            observation = all(),
+            nowElapsedMs = 1100L,
+            visibleQueueEntryId = epoch.queueEntryId,
+            visibleTrackId = secret,
+            visibleSourceId = source,
+            occurrenceBefore = occurrence,
+            readCurrentOccurrence = { occurrence },
+        )
+        assertTrue(stable != null && stable.contains("decoded_observed=FLAC;"))
+    }
+
+    @Test fun measuredDigitalSilenceExportsExplicitlyDistinctFromUnknown() {
+        val silentObs = all().copy(
+            dspStatus = all().dspStatus.copy(
+                postDspPeakSinceEpochDbfs = -120f,
+                postDspLevelState = SignalLevelState.CERO_MEDIDO,
+                postDspPeakDbfsDouble = null,
+            ),
+        )
+        val text = report(silentObs)
+        assertTrue(text.contains("post_dsp_sample_peak_dbfs=silence"))
+    }
 }

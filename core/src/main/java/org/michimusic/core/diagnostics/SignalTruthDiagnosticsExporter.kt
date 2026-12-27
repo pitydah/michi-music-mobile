@@ -2,6 +2,7 @@ package org.michimusic.core.diagnostics
 
 import org.michimusic.core.models.AudioSignalObservation
 import org.michimusic.core.models.SignalFormat
+import org.michimusic.core.models.SignalLevelState
 import org.michimusic.core.models.SignalTruthEvidenceStage
 import org.michimusic.core.models.SignalTruthPlaybackOccurrence
 import org.michimusic.core.models.SignalTruthRuntimeEvidenceGate
@@ -9,6 +10,31 @@ import org.michimusic.core.models.SignalTruthRuntimeEvidenceGate
 /** Manual local snapshot. No free-form metadata, identifiers, paths, epochs, raw claims,
  * device names or addresses are serialized. Redaction is defense in depth, not the allowlist. */
 object SignalTruthDiagnosticsExporter {
+    /**
+     * Generates a sanitized local diagnostic snapshot only if the playback occurrence
+     * remains strictly identical before and after report generation (discards mid-export changes).
+     */
+    fun createLocalReportIfStable(
+        observation: AudioSignalObservation,
+        nowElapsedMs: Long,
+        visibleQueueEntryId: String?,
+        visibleTrackId: String?,
+        visibleSourceId: String?,
+        occurrenceBefore: SignalTruthPlaybackOccurrence,
+        readCurrentOccurrence: () -> SignalTruthPlaybackOccurrence,
+    ): String? {
+        if (!occurrenceBefore.isBound || readCurrentOccurrence() != occurrenceBefore) return null
+        val report = createLocalReport(
+            observation = observation,
+            nowElapsedMs = nowElapsedMs,
+            visibleQueueEntryId = visibleQueueEntryId,
+            visibleTrackId = visibleTrackId,
+            visibleSourceId = visibleSourceId,
+            occurrence = occurrenceBefore,
+        )
+        return report.takeIf { readCurrentOccurrence() == occurrenceBefore }
+    }
+
     fun createLocalReport(observation: AudioSignalObservation, nowElapsedMs: Long,
         visibleQueueEntryId: String?, visibleTrackId: String?, visibleSourceId: String?,
         occurrence: SignalTruthPlaybackOccurrence): String {
@@ -45,7 +71,15 @@ object SignalTruthDiagnosticsExporter {
             dsp.postDspFramesProcessed > 0L
         fun frames(valid: Boolean, count: Long): String =
             if (valid && count > 0L) count.toString() else "unknown"
-        val peak = dsp.postDspPeakSinceEpochDbfs?.takeIf { post && it.isFinite() && it in -1000f..1000f }
+        val peakValue = when {
+            !post -> "unknown"
+            dsp.postDspLevelState == SignalLevelState.CERO_MEDIDO -> "silence"
+            dsp.postDspPeakDbfsDouble?.let { it.isFinite() && it in -1000.0..1000.0 } == true ->
+                java.lang.String.format(java.util.Locale.ROOT, "%.2f", dsp.postDspPeakDbfsDouble)
+            dsp.postDspPeakSinceEpochDbfs?.let { it.isFinite() && it in -1000f..1000f } == true ->
+                java.lang.String.format(java.util.Locale.ROOT, "%.2f", dsp.postDspPeakSinceEpochDbfs)
+            else -> "unknown"
+        }
         val lines = listOf(
             "Michi Signal Truth diagnostic v1",
             "scope=local snapshot; no physical DAC measurement",
@@ -57,7 +91,7 @@ object SignalTruthDiagnosticsExporter {
             "peq_frames=${frames(effect && dsp.headphonePeqActive, dsp.headphoneFramesProcessed)}",
             "crossfeed_frames=${frames(effect && dsp.crossfeedActive, dsp.crossfeedFramesProcessed)}",
             "post_dsp_frames=${frames(post, dsp.postDspFramesProcessed)}",
-            "post_dsp_sample_peak_dbfs=${peak?.let { java.lang.String.format(java.util.Locale.ROOT, "%.2f", it) } ?: "unknown"}",
+            "post_dsp_sample_peak_dbfs=$peakValue",
             "post_dsp_nonfinite_samples=${if (post && dsp.postDspNonFiniteSamples >= 0L) dsp.postDspNonFiniteSamples.toString() else "unknown"}",
             "physical_output=unverified",
         )

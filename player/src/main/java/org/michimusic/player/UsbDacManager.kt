@@ -1290,4 +1290,30 @@ class UsbDacManager(
         }
         routeObserver.release()
     }
+
+    companion object {
+        /**
+         * R3.1 ST-P03: Queries `AudioManager.getRoutedDevices(AudioAttributes)` safely via
+         * reflection on Android 16 (API 36+) without breaking compilation on lower SDK targets.
+         * Returns empty list on API < 36 or if the method is unavailable/fails.
+         */
+        @Suppress("UNCHECKED_CAST")
+        fun queryRoutedOutputDevicesApi36(
+            audioManager: AudioManager?,
+            attributes: AudioAttributes?,
+        ): List<AudioDeviceInfo> {
+            if (android.os.Build.VERSION.SDK_INT < 36 || audioManager == null || attributes == null) {
+                return emptyList()
+            }
+            return runCatching {
+                val method = audioManager.javaClass.getMethod("getRoutedDevices", AudioAttributes::class.java)
+                val result = method.invoke(audioManager, attributes)
+                when (result) {
+                    is List<*> -> result.filterIsInstance<AudioDeviceInfo>()
+                    is Array<*> -> result.filterIsInstance<AudioDeviceInfo>()
+                    else -> emptyList()
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
 }
