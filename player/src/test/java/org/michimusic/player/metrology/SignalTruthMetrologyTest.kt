@@ -218,8 +218,8 @@ class SignalTruthMetrologyTest {
 
     // ST-12, ST-13, ST-14: ITU-R BS.1770-5 K-weighted M/S/I LUFS matching oraculo.py (48 kHz + 44.1/96 kHz)
     @Test fun st12_13_14_kWeightedLoudnessStereoMono51AndRates() {
-        fun measureTone(fs: Int, ch: Int, dbFs: Double, seconds: Int = 5): SignalTruthLoudnessMeter.Snapshot {
-            val meter = SignalTruthLoudnessMeter(fs, ch)
+        fun measureTone(fs: Int, ch: Int, dbFs: Double, seconds: Int = 5, layoutConfirmed: Boolean = ch <= 2): SignalTruthLoudnessMeter.Snapshot {
+            val meter = SignalTruthLoudnessMeter(fs, ch, channelLayoutConfirmed = layoutConfirmed)
             val amp = 10.0.pow(dbFs / 20.0)
             val frame = DoubleArray(ch)
             for (n in 0 until fs * seconds) {
@@ -241,7 +241,7 @@ class SignalTruthMetrologyTest {
         val mono20 = measureTone(48_000, 1, -20.0)
         assertEquals(-23.01, mono20.integratedLufs!!, 0.1)
 
-        val surr23 = measureTone(48_000, 6, -23.0)
+        val surr23 = measureTone(48_000, 6, -23.0, layoutConfirmed = true)
         assertEquals(-18.35, surr23.integratedLufs!!, 0.1)
 
         val r44 = measureTone(44_100, 2, -23.0, seconds = 4)
@@ -441,5 +441,230 @@ class SignalTruthMetrologyTest {
         assertTrue(stage.currentStageReceipt().hasMeasuredWindow)
         assertEquals(1L, stage.currentStageReceipt().processedFrames)
         assertTrue(abs(stage.currentStageReceipt().peakSinceEpochDbfsDouble!! - (20.0 * log10(16384.0 / 32768.0))) < 1e-9)
+    }
+
+    // §16 ST-02: Unit impulse crossing buffer boundary + flush tail without inflating framesObserved
+    @Test fun r41_st02_unitImpulseAcrossBoundaryAndFlushDoesNotInflateFrames() {
+        val fs = 48_000
+        val tp = SignalTruthTruePeakMeter(fs, 1)
+        val bufA = DoubleArray(16) { 0.0 }
+        bufA[15] = 1.0 // impulse at very last sample of buffer A
+        val bufB = DoubleArray(32) { 0.0 }
+        tp.processInterleaved(bufA, bufA.size)
+        tp.processInterleaved(bufB, bufB.size)
+        val beforeFlush = tp.snapshot()
+        assertEquals(48L, beforeFlush.framesObserved)
+        assertEquals(0.0, beforeFlush.samplePeakSegmentDbfs!!, 1e-9)
+        assertTrue("Expected true peak >= 0 dBTP", beforeFlush.truePeakSegmentDbtp!! >= -0.05)
+
+        tp.flush()
+        val afterFlush = tp.snapshot()
+        assertEquals("flush() MUST NOT inflate framesObserved", 48L, afterFlush.framesObserved)
+        assertEquals(beforeFlush.samplePeakSegmentDbfs!!, afterFlush.samplePeakSegmentDbfs!!, 1e-12)
+        assertTrue(afterFlush.truePeakSegmentDbtp!! >= beforeFlush.truePeakSegmentDbtp!! - 1e-12)
+    }
+
+    // §16 ST-04: Log sweep 20 Hz..20 kHz at -6 dBFS across 44.1, 48, 88.2, 96, 192 kHz
+    @Test fun r41_st04_logSweepAcrossRatesAnd192kSamplePeakOnlyNullTruePeak() {
+        val amp = 10.0.pow(-6.0 / 20.0)
+        val f0 = 20.0
+        val f1 = 20_000.0
+        val durationSec = 10.0
+        val lnRatio = kotlin.math.ln(f1 / f0)
+        val k = durationSec / lnRatio
+        val rates = listOf(44_100, 48_000, 88_200, 96_000, 192_000)
+        for (fs in rates) {
+            val tp = SignalTruthTruePeakMeter(fs, 1)
+            val totalFrames = (fs * durationSec).toInt()
+            val chunk = DoubleArray(4096)
+            var idx = 0
+            while (idx < totalFrames) {
+                val n = chunk.size.coerceAtMost(totalFrames - idx)
+                for (i in 0 until n) {
+                    val t = (idx + i).toDouble() / fs.toDouble()
+                    val phase = 2.0 * PI * f0 * k * (kotlin.math.exp(t / k) - 1.0)
+                    chunk[i] = amp * sin(phase)
+                }
+                tp.processInterleaved(chunk, n)
+                idx += n
+            }
+            val snap = tp.snapshot()
+            assertEquals("SP @$fs", -6.0, snap.samplePeakSegmentDbfs!!, 0.05)
+            if (fs == 192_000) {
+                assertEquals(SignalTruthTruePeakMeter.OversamplingMode.SAMPLE_PEAK_ONLY, snap.oversamplingMode)
+                assertNull("SAMPLE_PEAK_ONLY must never expose truePeakWindowDbtp", snap.truePeakWindowDbtp)
+                assertNull("SAMPLE_PEAK_ONLY must never expose truePeakSegmentDbtp", snap.truePeakSegmentDbtp)
+            } else {
+                assertNotNull("TP @$fs", snap.truePeakSegmentDbtp)
+                assertEquals("TP @$fs", -6.0, snap.truePeakSegmentDbtp!!, 0.25)
+            }
+        }
+    }
+
+    // §16 ST-05: Deterministic white noise seed 910 + SHA-256 PCM hash + RMS +-0.05 dB
+    @Test fun r41_st05_deterministicWhiteNoiseSeed910HashAndRms() {
+        val fs = 48_000
+        val frames = fs * 2
+        val rng = java.util.Random(910L)
+        val md = MessageDigest.getInstance("SHA-256")
+        val amp = 10.0.pow(-12.0 / 20.0)
+        var sumSq = 0.0
+        val buf = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
+        for (n in 0 until frames) {
+            val s = (rng.nextDouble() * 2.0 - 1.0) * amp
+            val q = (s * 32768.0).roundToLong().coerceIn(-32768L, 32767L).toShort()
+            val qNorm = q.toDouble() / 32768.0
+            sumSq += qNorm * qNorm
+            buf.clear()
+            buf.putShort(q)
+            md.update(buf.array(), 0, 2)
+        }
+        val hashA = md.digest().joinToString("") { "%02x".format(it) }
+        val rmsDb = 10.0 * log10(sumSq / frames.toDouble())
+        // Uniform white noise on [-amp, +amp] has RMS = amp / sqrt(3) -> -12 - 4.771 = -16.771 dBFS
+        assertEquals(-16.771, rmsDb, 0.05)
+
+        // Repeat with same seed -> identical hash
+        val rng2 = java.util.Random(910L)
+        val md2 = MessageDigest.getInstance("SHA-256")
+        for (n in 0 until frames) {
+            val s = (rng2.nextDouble() * 2.0 - 1.0) * amp
+            val q = (s * 32768.0).roundToLong().coerceIn(-32768L, 32767L).toShort()
+            buf.clear()
+            buf.putShort(q)
+            md2.update(buf.array(), 0, 2)
+        }
+        val hashB = md2.digest().joinToString("") { "%02x".format(it) }
+        assertEquals(hashA, hashB)
+    }
+
+    // §16 ST-06: LFE isolated (weight 0.0 when confirmed) & unconfirmed 5.1 strictly rejected
+    @Test fun r41_st06_lfeIsolatedAndUnconfirmedMultichannelRejected() {
+        val fs = 48_000
+        val confirmed = SignalTruthLoudnessMeter(fs, 6, channelLayoutConfirmed = true)
+        val lfeFrame = DoubleArray(6)
+        for (n in 0 until fs * 2) {
+            lfeFrame.fill(0.0)
+            lfeFrame[3] = 0.5 * sin(2.0 * PI * 80.0 * n / fs) // LFE channel only
+            confirmed.processFrame(lfeFrame)
+        }
+        val lfeSnap = confirmed.snapshot()
+        assertTrue(lfeSnap.channelLayoutConfirmed)
+        assertNull("LFE-only confirmed 5.1 must produce no integrated LUFS", lfeSnap.integratedLufs)
+
+        val unconfirmed = SignalTruthLoudnessMeter(fs, 6, channelLayoutConfirmed = false)
+        val fullFrame = DoubleArray(6)
+        for (n in 0 until fs * 2) {
+            fullFrame.fill(0.25 * sin(2.0 * PI * 1000.0 * n / fs))
+            unconfirmed.processFrame(fullFrame)
+        }
+        val rejSnap = unconfirmed.snapshot()
+        assertFalse(rejSnap.channelLayoutConfirmed)
+        assertEquals(SignalLevelState.SIN_DATOS, rejSnap.levelState)
+        assertNull(rejSnap.momentaryLufs)
+        assertNull(rejSnap.shortTermLufs)
+        assertNull(rejSnap.integratedLufs)
+    }
+
+    // §16 ST-07: Periodic +-1 pairs (+1, +1, -1, -1) MUST show intersample true peak > +3.0 dBTP
+    @Test fun r41_st07_periodicPairIntersampleOversExceed3DbTp() {
+        val tp = SignalTruthTruePeakMeter(48_000, 1)
+        val pattern = doubleArrayOf(1.0, 1.0, -1.0, -1.0)
+        val signal = DoubleArray(256) { i -> pattern[i % 4] }
+        tp.processInterleaved(signal, signal.size)
+        tp.flush()
+        val snap = tp.snapshot()
+        assertEquals(0.0, snap.samplePeakSegmentDbfs!!, 1e-9)
+        assertTrue("Expected > +3.0 dBTP intersample peak, got ${snap.truePeakSegmentDbtp}", snap.truePeakSegmentDbtp!! > 3.0)
+    }
+
+    // Exact relative-gate boundary test (-9.99 / -10.01 LU) with zero quantization error
+    @Test fun r41_loudnessExactRelativeGateBoundaryAtMinus10Lu() {
+        fun energy(lufs: Double) = 10.0.pow((lufs + 0.691) / 10.0)
+        // Construct exact blocks where relative threshold sits strictly between -30.01 and -29.99 LUFS.
+        // Start with a dominant energy level chosen so mean_abs - 10 == -30.00 LUFS.
+        val quietLo = energy(-30.01)
+        val quietHi = energy(-29.99)
+        val targetMean = energy(-20.0)
+        // Solve: (hi * 20 + quietLo + quietHi) / 22 == targetMean
+        val hi = (targetMean * 22.0 - quietLo - quietHi) / 20.0
+        val blocks = DoubleArray(22) { i ->
+            when (i) {
+                20 -> quietLo
+                21 -> quietHi
+                else -> hi
+            }
+        }
+        val ref = SignalTruthLoudnessMeter.integratedLufsFromBlockEnergies(blocks)!!
+        val expectedSum = hi * 20.0 + quietHi // quietLo (-30.01) MUST be excluded; quietHi (-29.99) MUST be included
+        val expectedLufs = -0.691 + 10.0 * log10(expectedSum / 21.0)
+        assertEquals(expectedLufs, ref, 1e-12)
+
+        // Direct streaming verification: 2s at -14 dBFS + 2s at -28 dBFS
+        // Mean abs ~ -16.84 LUFS -> rel threshold ~ -26.84 LUFS -> -28 dBFS tail MUST be gated out.
+        val fs = 48_000
+        val meter = SignalTruthLoudnessMeter(fs, 2)
+        val ampHi = 10.0.pow(-14.0 / 20.0)
+        val ampLo = 10.0.pow(-28.0 / 20.0)
+        val frame = DoubleArray(2)
+        for (n in 0 until fs * 2) {
+            val v = ampHi * sin(2.0 * PI * 1000.0 * n / fs)
+            frame[0] = v; frame[1] = v
+            meter.processFrame(frame)
+        }
+        for (n in 0 until fs * 2) {
+            val v = ampLo * sin(2.0 * PI * 1000.0 * n / fs)
+            frame[0] = v; frame[1] = v
+            meter.processFrame(frame)
+        }
+        val snap = meter.snapshot()
+        assertNotNull(snap.integratedLufs)
+        // Only the -14 dBFS section (plus tiny overlap transition) passes the -10 LU relative gate.
+        assertEquals(-14.0, snap.integratedLufs!!, 0.45)
+    }
+
+    // ST-AUD02: FLAC MD5 24-bit in 32-bit left-aligned container, incomplete byte count -> NOT_COMPLETE, UNSUPPORTED_FORMAT
+    @Test fun r41_flacMd5Canonical24In32AndIncompleteVsMismatchVsUnsupported() {
+        val verifier = SignalTruthFlacMd5Verifier()
+        val hex24 = "d1b07b5b0c4b443ef2f4fc0d0529b8c3"
+        val packed24 = packOraculoVector(24) // 8 samples * 3 bytes = 24 bytes
+        val container32 = ByteArray(8 * 4)
+        for (i in 0 until 8) {
+            container32[i * 4] = 0x00 // Android left-aligned 24-in-32 LSB pad
+            container32[i * 4 + 1] = packed24[i * 3]
+            container32[i * 4 + 2] = packed24[i * 3 + 1]
+            container32[i * 4 + 3] = packed24[i * 3 + 2]
+        }
+        val gen24In32 = verifier.beginTrack(buildStreamInfo(48_000, 2, 24, 4L, hex24), fromFrameZero = true)
+        verifier.feedAcceptedPcmContainer(
+            gen24In32, container32, container32.size, container32.size,
+            bufferToken = 1L, outputPcmEncoding = SignalTruthFlacMd5Verifier.PCM_ENCODING_32BIT,
+        )
+        assertEquals(SignalTruthFlacMd5Verifier.Status.MATCH, verifier.finishAtEos(gen24In32).status)
+
+        // Incomplete byte count at EOS MUST be NOT_COMPLETE, NOT MISMATCH
+        val genPartial = verifier.beginTrack(buildStreamInfo(48_000, 2, 24, 4L, hex24), fromFrameZero = true)
+        verifier.feedAcceptedPcmContainer(
+            genPartial, packed24, packed24.size, packed24.size - 6,
+            bufferToken = 2L, outputPcmEncoding = SignalTruthFlacMd5Verifier.PCM_ENCODING_24BIT,
+        )
+        assertEquals(SignalTruthFlacMd5Verifier.Status.NOT_COMPLETE, verifier.finishAtEos(genPartial).status)
+
+        // Float32 output for FLAC -> UNSUPPORTED_FORMAT
+        val genFloat = verifier.beginTrack(buildStreamInfo(48_000, 2, 24, 4L, hex24), fromFrameZero = true)
+        verifier.feedAcceptedPcmContainer(
+            genFloat, container32, container32.size, container32.size,
+            bufferToken = 3L, outputPcmEncoding = C.ENCODING_PCM_FLOAT,
+        )
+        assertEquals(SignalTruthFlacMd5Verifier.Status.UNSUPPORTED_FORMAT, verifier.currentResult().status)
+
+        // Non-zero LSB in claimed 24-in-32 container -> UNSUPPORTED_FORMAT
+        val dirty32 = container32.copyOf().also { it[0] = 0x01 }
+        val genDirty = verifier.beginTrack(buildStreamInfo(48_000, 2, 24, 4L, hex24), fromFrameZero = true)
+        verifier.feedAcceptedPcmContainer(
+            genDirty, dirty32, dirty32.size, dirty32.size,
+            bufferToken = 4L, outputPcmEncoding = SignalTruthFlacMd5Verifier.PCM_ENCODING_32BIT,
+        )
+        assertEquals(SignalTruthFlacMd5Verifier.Status.UNSUPPORTED_FORMAT, verifier.currentResult().status)
     }
 }

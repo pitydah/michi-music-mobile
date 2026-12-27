@@ -5,10 +5,14 @@ import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import org.michimusic.core.models.SignalLevelState
+import org.michimusic.core.models.SignalMeasurementCoverage
+import org.michimusic.player.metrology.SignalTruthLoudnessMeter
+import org.michimusic.player.metrology.SignalTruthTruePeakMeter
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
-import kotlin.math.max
 
 /** Observes PCM AFTER local effects, without changing a single output byte.
  * This stage observes samples in Michi's pipeline, not AudioFlinger/HAL/DAC output.
@@ -21,7 +25,7 @@ class Wave2PostDspPcmObserver(
 ) : BaseAudioProcessor(), SignalTruthStageEmitter {
     override val stageId: String = "local:post-dsp-pcm"
     val peakMeter = SignalTruthPeakWindowMeter()
-    /** Serializes epoch resets and evidence commits; PCM scanning remains lock-free. */
+    /** Serializes epoch/carry/fence transitions and snapshot commits; PCM scanning & DSP metrology run lock-free. */
     private val evidenceLock = Any()
     private val mediaEpoch = AtomicLong(1L)
     private val playbackMediaEpoch = AtomicLong(0L)
@@ -31,6 +35,24 @@ class Wave2PostDspPcmObserver(
     private var rendererBoundarySuppressed = false
     private var pendingCarryFrames = 0L
     private var mixedHistoryFrames = 0L
+    private var truePeakMeter: SignalTruthTruePeakMeter? = null
+    private var loudnessMeter: SignalTruthLoudnessMeter? = null
+    private var frameScratch = DoubleArray(0)
+    private var lastPulseElapsedMs = 0L
+    private val metrologyResetSeq = AtomicLong(0L)
+    private var localMetrologyResetSeq = -1L
+    private data class MetrologySnapshot(
+        val truePeakWindowDbtp: Double? = null,
+        val truePeakSegmentDbtp: Double? = null,
+        val truePeakMode: String? = null,
+        val truePeakLevelState: SignalLevelState = SignalLevelState.SIN_DATOS,
+        val momentaryLufs: Double? = null,
+        val shortTermLufs: Double? = null,
+        val integratedLufs: Double? = null,
+        val loudnessLevelState: SignalLevelState = SignalLevelState.SIN_DATOS,
+        val coverage: SignalMeasurementCoverage = SignalMeasurementCoverage.NONE,
+    )
+    private var latestMetrology: MetrologySnapshot = MetrologySnapshot()
     @Volatile private var pulse: SignalTruthReactivePulse? = null
     @Volatile private var rendererEvidenceFence: (() -> Boolean)? = null
     fun attachRendererEvidenceFence(fence: (() -> Boolean)?) {
@@ -55,9 +77,12 @@ class Wave2PostDspPcmObserver(
     /** Caller owns evidenceLock; no external callback while holding the lock. */
     private fun resetObservationsLocked() {
         peakMeter.resetEpoch()
+        metrologyResetSeq.incrementAndGet()
+        latestMetrology = MetrologySnapshot()
         observedFrames.set(0L)
         observedAtElapsedMs.set(0L)
         firstPulseEpoch.set(0L)
+        lastPulseElapsedMs = 0L
     }
     override fun invalidateStageEvidence() {
         synchronized(evidenceLock) {
@@ -99,104 +124,213 @@ class Wave2PostDspPcmObserver(
     override fun onConfigure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
         when (inputAudioFormat.encoding) {
             C.ENCODING_PCM_16BIT, C.ENCODING_PCM_24BIT,
-            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> inputAudioFormat
+            C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> {
+                synchronized(evidenceLock) {
+                    val sr = inputAudioFormat.sampleRate
+                    val ch = inputAudioFormat.channelCount
+                    if (sr >= 8_000 && ch in 1..SignalTruthTruePeakMeter.MAX_CHANNELS) {
+                        truePeakMeter = SignalTruthTruePeakMeter(sr, ch)
+                        // Skip allocating 288 KB + running biquads for unconfirmed multichannel (>2 ch).
+                        loudnessMeter = if (ch <= 2) {
+                            SignalTruthLoudnessMeter(
+                                sampleRateHz = sr,
+                                channelCount = ch,
+                                channelLayoutConfirmed = true,
+                            ).also { it.preallocateExactBuffer() }
+                        } else null
+                        frameScratch = DoubleArray(ch)
+                    } else {
+                        truePeakMeter = null
+                        loudnessMeter = null
+                        frameScratch = DoubleArray(0)
+                    }
+                    localMetrologyResetSeq = -1L
+                    mediaEpoch.incrementAndGet()
+                    resetObservationsLocked()
+                }
+                inputAudioFormat
+            }
             else -> throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
         }
+
+    override fun onQueueEndOfStream() {
+        val fenceOk = rendererEvidenceFence?.invoke() != false
+        if (!fenceOk) return
+        val (tp, lu, epochBefore, resetSeq) = synchronized(evidenceLock) {
+            if (rendererBoundarySuppressed || observedFrames.get() <= 0L) return
+            Quad(truePeakMeter, loudnessMeter, mediaEpoch.get(), metrologyResetSeq.get())
+        }
+        if (tp == null) return
+        if (localMetrologyResetSeq != resetSeq) return
+        tp.flush()
+        val snap = buildMetrologySnapshot(tp, lu)
+        val shouldPulse = synchronized(evidenceLock) {
+            if (!rendererBoundarySuppressed && epochBefore == mediaEpoch.get() && resetSeq == metrologyResetSeq.get()) {
+                latestMetrology = snap
+                true
+            } else false
+        }
+        if (shouldPulse) pulse?.notifyStateTransition()
+    }
+
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+    private fun buildMetrologySnapshot(tp: SignalTruthTruePeakMeter?, lu: SignalTruthLoudnessMeter?): MetrologySnapshot {
+        val tpSnap = tp?.snapshot()
+        val luSnap = lu?.snapshot()
+        val coverage = when {
+            tpSnap == null || tpSnap.framesObserved <= 0L -> SignalMeasurementCoverage.NONE
+            luSnap != null && luSnap.levelState == SignalLevelState.CALENTANDO -> SignalMeasurementCoverage.WARMING_UP
+            else -> SignalMeasurementCoverage.PARTIAL
+        }
+        return MetrologySnapshot(
+            truePeakWindowDbtp = tpSnap?.truePeakWindowDbtp,
+            truePeakSegmentDbtp = tpSnap?.truePeakSegmentDbtp,
+            truePeakMode = tpSnap?.oversamplingMode?.name,
+            truePeakLevelState = tpSnap?.levelState ?: SignalLevelState.SIN_DATOS,
+            momentaryLufs = luSnap?.momentaryLufs,
+            shortTermLufs = luSnap?.shortTermLufs,
+            integratedLufs = luSnap?.integratedLufs,
+            loudnessLevelState = luSnap?.levelState ?: SignalLevelState.SIN_DATOS,
+            coverage = coverage,
+        )
+    }
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val begin = inputBuffer.position()
         val end = inputBuffer.limit()
         val encoding = inputAudioFormat.encoding
+        val channels = inputAudioFormat.channelCount
         val sampleBytes = when (encoding) {
             C.ENCODING_PCM_16BIT -> 2
             C.ENCODING_PCM_24BIT -> 3
             C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> 4
             else -> throw IllegalStateException("Unsupported PCM encoding $encoding")
         }
-        val frameBytes = sampleBytes * inputAudioFormat.channelCount
+        val frameBytes = sampleBytes * channels
         require(frameBytes > 0 && (end - begin) % frameBytes == 0) { "Incomplete PCM frame" }
         if (begin == end) return
-        val epochBefore = mediaEpoch.get()
+        val frames = (end - begin) / frameBytes
+        // Real PCM pass-through with zero ByteBuffer slice allocation; bit-identical bytes.
+        val output = replaceOutputBuffer(end - begin)
+        inputBuffer.position(begin)
+        output.put(inputBuffer)
+        output.flip()
         val rendererConfirmed = rendererEvidenceFence?.invoke() != false
+        // Capture epoch/carry/meter references under brief lock, then scan PCM & DSP metrology LOCK-FREE.
+        val (epochBefore, skipFrames, resetSeq) = synchronized(evidenceLock) {
+            if (rendererBoundarySuppressed || !rendererConfirmed) return
+            val skip = if (mixedHistoryFrames > 0L) {
+                val s = minOf(mixedHistoryFrames, frames.toLong()).toInt()
+                mixedHistoryFrames -= s.toLong()
+                s
+            } else 0
+            Triple(mediaEpoch.get(), skip, metrologyResetSeq.get())
+        }
+        val validFrames = frames - skipFrames
+        if (validFrames <= 0) return
+        val tp = truePeakMeter
+        val lu = loudnessMeter
+        val scratch = frameScratch
+        val runMetrology = (tp != null || lu != null) && scratch.size == channels
+        if (runMetrology && localMetrologyResetSeq != resetSeq) {
+            tp?.reset()
+            lu?.reset()
+            localMetrologyResetSeq = resetSeq
+        }
+        // output starts at index 0 after flip(), independent of inputBuffer.position()
+        val validBegin = skipFrames * frameBytes
         var peakIntAbs = 0L
         var peakFloatLinear = 0.0
         var invalidFloatSamples = 0L
-        var pos = begin
-        when (encoding) {
-            C.ENCODING_PCM_16BIT -> while (pos < end) {
-                val bits = (inputBuffer.get(pos + 1).toInt() shl 8) or (inputBuffer.get(pos).toInt() and 0xff)
-                val absVal = abs(bits.toShort().toLong())
-                if (absVal > peakIntAbs) peakIntAbs = absVal
-                pos += 2
-            }
-            C.ENCODING_PCM_24BIT -> while (pos < end) {
-                // Sign-extend 24-bit signed little-endian integer into 32-bit Int, then Long (no Int.MIN_VALUE overflow).
-                val raw = (inputBuffer.get(pos + 2).toInt() shl 16) or
-                    ((inputBuffer.get(pos + 1).toInt() and 0xff) shl 8) or
-                    (inputBuffer.get(pos).toInt() and 0xff)
-                val signed = (raw shl 8) shr 8
-                val absVal = abs(signed.toLong())
-                if (absVal > peakIntAbs) peakIntAbs = absVal
-                pos += 3
-            }
-            C.ENCODING_PCM_32BIT -> while (pos < end) {
-                // Exact 32-bit signed integer magnitude in Long (0 LSB quantization loss).
-                val bits = (inputBuffer.get(pos + 3).toInt() shl 24) or
-                    ((inputBuffer.get(pos + 2).toInt() and 0xff) shl 16) or
-                    ((inputBuffer.get(pos + 1).toInt() and 0xff) shl 8) or
-                    (inputBuffer.get(pos).toInt() and 0xff)
-                val absVal = abs(bits.toLong())
-                if (absVal > peakIntAbs) peakIntAbs = absVal
-                pos += 4
-            }
-            else -> while (pos < end) {
-                val bits = (inputBuffer.get(pos + 3).toInt() shl 24) or
-                    ((inputBuffer.get(pos + 2).toInt() and 0xff) shl 16) or
-                    ((inputBuffer.get(pos + 1).toInt() and 0xff) shl 8) or
-                    (inputBuffer.get(pos).toInt() and 0xff)
-                val sample = java.lang.Float.intBitsToFloat(bits)
-                if (sample.isFinite()) {
-                    val absVal = abs(sample.toDouble())
-                    if (absVal > peakFloatLinear) peakFloatLinear = absVal
-                } else {
-                    invalidFloatSamples++
+        var pos = validBegin
+        repeat(validFrames) {
+            for (ch in 0 until channels) {
+                val norm: Double
+                when (encoding) {
+                    C.ENCODING_PCM_16BIT -> {
+                        val bits = (output.get(pos + 1).toInt() shl 8) or (output.get(pos).toInt() and 0xff)
+                        val signed = bits.toShort().toLong()
+                        val absVal = abs(signed)
+                        if (absVal > peakIntAbs) peakIntAbs = absVal
+                        norm = signed.toDouble() / 32768.0
+                        pos += 2
+                    }
+                    C.ENCODING_PCM_24BIT -> {
+                        val raw = (output.get(pos + 2).toInt() shl 16) or
+                            ((output.get(pos + 1).toInt() and 0xff) shl 8) or
+                            (output.get(pos).toInt() and 0xff)
+                        val signed = ((raw shl 8) shr 8).toLong()
+                        val absVal = abs(signed)
+                        if (absVal > peakIntAbs) peakIntAbs = absVal
+                        norm = signed.toDouble() / 8388608.0
+                        pos += 3
+                    }
+                    C.ENCODING_PCM_32BIT -> {
+                        val bits = (output.get(pos + 3).toInt() shl 24) or
+                            ((output.get(pos + 2).toInt() and 0xff) shl 16) or
+                            ((output.get(pos + 1).toInt() and 0xff) shl 8) or
+                            (output.get(pos).toInt() and 0xff)
+                        val signed = bits.toLong()
+                        val absVal = abs(signed)
+                        if (absVal > peakIntAbs) peakIntAbs = absVal
+                        norm = signed.toDouble() / 2147483648.0
+                        pos += 4
+                    }
+                    else -> {
+                        val bits = (output.get(pos + 3).toInt() shl 24) or
+                            ((output.get(pos + 2).toInt() and 0xff) shl 16) or
+                            ((output.get(pos + 1).toInt() and 0xff) shl 8) or
+                            (output.get(pos).toInt() and 0xff)
+                        val sample = java.lang.Float.intBitsToFloat(bits)
+                        if (sample.isFinite()) {
+                            val d = sample.toDouble()
+                            val absVal = abs(d)
+                            if (absVal > peakFloatLinear) peakFloatLinear = absVal
+                            norm = d
+                        } else {
+                            invalidFloatSamples++
+                            norm = Double.NaN
+                        }
+                        pos += 4
+                    }
                 }
-                pos += 4
+                if (runMetrology) scratch[ch] = norm
+            }
+            if (runMetrology) {
+                tp?.processFrame(scratch, 0)
+                lu?.processFrame(scratch, 0)
             }
         }
+        // Restore output buffer position (0) so Media3 reads every byte bit-identically.
+        output.position(0)
         val peakLinearDouble = when (encoding) {
             C.ENCODING_PCM_16BIT -> peakIntAbs.toDouble() / 32768.0
             C.ENCODING_PCM_24BIT -> peakIntAbs.toDouble() / 8388608.0
             C.ENCODING_PCM_32BIT -> peakIntAbs.toDouble() / 2147483648.0
             else -> peakFloatLinear
         }
-        // Real PCM pass-through with zero ByteBuffer slice allocation; bit-identical bytes.
-        val output = replaceOutputBuffer(end - begin)
-        inputBuffer.position(begin)
-        output.put(inputBuffer)
-        output.flip()
-        val frames = (end - begin) / frameBytes
-        // Time source may be injected or scheduled across the main/playback loopers.
-        // Acquire the epoch fence AFTER reading it, then publish metrics atomically
-        // with respect to beginMediaEpoch/onFlush/onReset and receipt consumption.
+        val metroSnap = if (runMetrology) buildMetrologySnapshot(tp, lu) else null
         val observedAt = elapsedClockMs()
         val rendererConfirmedAtCommit = rendererEvidenceFence?.invoke() != false
         val shouldPulse = synchronized(evidenceLock) {
-            // Check suppression, fence, and epoch BEFORE advancing mixedHistoryFrames carry.
-            if (rendererBoundarySuppressed || !rendererConfirmed || !rendererConfirmedAtCommit || epochBefore != mediaEpoch.get()) {
+            if (rendererBoundarySuppressed || !rendererConfirmedAtCommit ||
+                epochBefore != mediaEpoch.get() || resetSeq != metrologyResetSeq.get()
+            ) {
                 false
             } else {
-                val mixed = mixedHistoryFrames > 0L
-                if (mixed) {
-                    mixedHistoryFrames = (mixedHistoryFrames - frames).coerceAtLeast(0L)
-                    false
-                } else {
-                    peakMeter.recordBufferMetricsDouble(
-                        peakLinearDouble, invalidFloatSamples, frames.toLong() * inputAudioFormat.channelCount)
-                    observedFrames.addAndGet(frames.toLong())
-                    observedAtElapsedMs.set(observedAt)
-                    firstPulseEpoch.getAndSet(epochBefore) != epochBefore || invalidFloatSamples > 0L
-                }
+                peakMeter.recordBufferMetricsDouble(
+                    peakLinearDouble, invalidFloatSamples, validFrames.toLong() * channels,
+                )
+                if (metroSnap != null) latestMetrology = metroSnap
+                observedFrames.addAndGet(validFrames.toLong())
+                observedAtElapsedMs.set(observedAt)
+                val first = firstPulseEpoch.getAndSet(epochBefore) != epochBefore
+                val periodic = observedAt - lastPulseElapsedMs >= PULSE_INTERVAL_MS
+                if (first || periodic || invalidFloatSamples > 0L) {
+                    lastPulseElapsedMs = observedAt
+                    true
+                } else false
             }
         }
         if (shouldPulse) pulse?.notifyStateTransition()
@@ -205,29 +339,43 @@ class Wave2PostDspPcmObserver(
     override fun currentStageReceipt(): PcmStageReceipt {
         val confirmed = rendererEvidenceFence?.invoke() != false
         return synchronized(evidenceLock) {
-        if (!confirmed) { mediaEpoch.incrementAndGet(); resetObservationsLocked() }
-        val epoch = mediaEpoch.get()
-        val ownerEpoch = playbackMediaEpoch.get()
-        val measuredFrames = observedFrames.get()
-        val snapshot = peakMeter.consumeWindowSnapshot()
-        // A concurrent flush/transition invalidates the snapshot, even when counters
-        // were read before its reset reached the audio callback.
-        val valid = !rendererBoundarySuppressed && mixedHistoryFrames == 0L && measuredFrames > 0L && ownerEpoch > 0L && observedAtElapsedMs.get() > 0L
-        PcmStageReceipt(
-            stageId = stageId,
-            state = if (valid) PcmStageState.APPLIED_PCM_OBSERVED else PcmStageState.CONFIGURED_AWAITING_PCM,
-            requestedRevision = epoch,
-            appliedRevision = if (valid) epoch else -1L,
-            processedFrames = if (valid) measuredFrames else 0L,
-            // Only non-finite float samples are counted here; integer full scale is not called clipping.
-            clippedSamples = snapshot.clippedSamplesInEpoch,
-            peakSinceLastReadDbfs = snapshot.peakSinceLastReadDbfs,
-            peakSinceEpochDbfs = snapshot.peakSinceEpochDbfs,
-            observedAtElapsedMs = if (valid) observedAtElapsedMs.get() else 0L,
-            mediaEpoch = if (valid) ownerEpoch else 0L,
-            levelState = if (valid) snapshot.levelState else org.michimusic.core.models.SignalLevelState.SIN_DATOS,
-            peakSinceEpochDbfsDouble = if (valid) snapshot.peakSinceEpochDbfsDouble else null,
-        )
+            if (!confirmed) { mediaEpoch.incrementAndGet(); resetObservationsLocked() }
+            val epoch = mediaEpoch.get()
+            val ownerEpoch = playbackMediaEpoch.get()
+            val measuredFrames = observedFrames.get()
+            val snapshot = peakMeter.consumeWindowSnapshot()
+            val metro = latestMetrology
+            // A concurrent flush/transition invalidates the snapshot, even when counters
+            // were read before its reset reached the audio callback.
+            val valid = !rendererBoundarySuppressed && mixedHistoryFrames == 0L && measuredFrames > 0L && ownerEpoch > 0L && observedAtElapsedMs.get() > 0L
+            PcmStageReceipt(
+                stageId = stageId,
+                state = if (valid) PcmStageState.APPLIED_PCM_OBSERVED else PcmStageState.CONFIGURED_AWAITING_PCM,
+                requestedRevision = epoch,
+                appliedRevision = if (valid) epoch else -1L,
+                processedFrames = if (valid) measuredFrames else 0L,
+                // Only non-finite float samples are counted here; integer full scale is not called clipping.
+                clippedSamples = snapshot.clippedSamplesInEpoch,
+                peakSinceLastReadDbfs = snapshot.peakSinceLastReadDbfs,
+                peakSinceEpochDbfs = snapshot.peakSinceEpochDbfs,
+                observedAtElapsedMs = if (valid) observedAtElapsedMs.get() else 0L,
+                mediaEpoch = if (valid) ownerEpoch else 0L,
+                levelState = if (valid) snapshot.levelState else SignalLevelState.SIN_DATOS,
+                peakSinceEpochDbfsDouble = if (valid) snapshot.peakSinceEpochDbfsDouble else null,
+                truePeakWindowDbtp = if (valid) metro.truePeakWindowDbtp else null,
+                truePeakSegmentDbtp = if (valid) metro.truePeakSegmentDbtp else null,
+                truePeakOversamplingMode = if (valid) metro.truePeakMode else null,
+                truePeakLevelState = if (valid) metro.truePeakLevelState else SignalLevelState.SIN_DATOS,
+                momentaryLufs = if (valid) metro.momentaryLufs else null,
+                shortTermLufs = if (valid) metro.shortTermLufs else null,
+                integratedLufs = if (valid) metro.integratedLufs else null,
+                loudnessLevelState = if (valid) metro.loudnessLevelState else SignalLevelState.SIN_DATOS,
+                measurementCoverage = if (valid) metro.coverage else SignalMeasurementCoverage.NONE,
+            )
         }
+    }
+
+    companion object {
+        private const val PULSE_INTERVAL_MS = 250L
     }
 }

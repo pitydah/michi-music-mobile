@@ -24,8 +24,16 @@ import org.michimusic.player.wave2.Wave2WirelessDiagnosticsCoordinator
 import org.michimusic.player.wave2.WirelessTransportKind
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -36,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -72,7 +81,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
@@ -496,10 +504,10 @@ fun Wave2SignalTruthBackendSection(
             usbSnapshot.transport?.let { receipt ->
                 Text(formatSignalDisplayUnits("${formatSignalRateKhz(receipt.sampleRateHz)} · ${receipt.channels} ch · ${receipt.validBits}/${receipt.wireBits} bits · ${receipt.cadence}"),
                     color = OnSurfaceVariant, style = MichiTypography.microLabel)
-                Text("Frames host: ${receipt.acceptedFrames} admitidos / ${receipt.submittedFrames} enviados / ${receipt.completedFrames} completados · ${receipt.pendingOutUrbs} URBs pendientes",
-                    color = OnSurfaceVariant, style = MichiTypography.microLabel)
-                Text("Posición estimada USBFS: ${receipt.positionUs / 1000} ms · no mide conversión física del DAC",
-                    color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                Text("Paquetes de transporte: ${receipt.acceptedFrames} admitidos / ${receipt.submittedFrames} enviados / ${receipt.completedFrames} completados · ${receipt.pendingOutUrbs} envíos pendientes",
+                    color = OnSurfaceVariant, style = MichiTypography.microLabel.merge(TextStyle(fontFeatureSettings = "tnum")))
+                Text("Posición estimada del controlador USB: ${receipt.positionUs / 1000} ms · no mide conversión física del DAC",
+                    color = OnSurfaceVariant, style = MichiTypography.microLabel.merge(TextStyle(fontFeatureSettings = "tnum")))
                 receipt.registerRawQ88?.takeIf { usbSnapshot.volume == null }?.let { raw ->
                     Text(if (raw == -32768) "Registro UAC: silencio · SPL no verificado"
                         else "Registro UAC: ${raw / 256.0} dB · SPL no verificado",
@@ -530,25 +538,53 @@ fun Wave2SignalTruthBackendSection(
                         usbSnapshot = Wave2UsbExclusiveUiControls.snapshot()
                     }
                 }
-                Row {
-                    TextButton(enabled = !volume.pending && volume.rawQ88 != -32768,
-                        onClick = { request(Wave2UsbExclusiveUiControls.VolumeAction.LOWER) }) { Text("−3 dB") }
-                    TextButton(enabled = !volume.pending && volume.rawQ88 != -32768 && volume.rawQ88 / 256.0 < volumeOffer.ceilingDb,
-                        onClick = { request(Wave2UsbExclusiveUiControls.VolumeAction.RAISE) }) { Text("+3 dB") }
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val stack = maxWidth < 280.dp || LocalDensity.current.fontScale >= 1.3f
+                    if (stack) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TextButton(enabled = !volume.pending && volume.rawQ88 != -32768,
+                                onClick = { request(Wave2UsbExclusiveUiControls.VolumeAction.LOWER) }) { Text("−3 dB") }
+                            TextButton(enabled = !volume.pending && volume.rawQ88 != -32768 && volume.rawQ88 / 256.0 < volumeOffer.ceilingDb,
+                                onClick = { request(Wave2UsbExclusiveUiControls.VolumeAction.RAISE) }) { Text("+3 dB") }
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(enabled = !volume.pending && volume.rawQ88 != -32768,
+                                onClick = { request(Wave2UsbExclusiveUiControls.VolumeAction.LOWER) }) { Text("−3 dB") }
+                            TextButton(enabled = !volume.pending && volume.rawQ88 != -32768 && volume.rawQ88 / 256.0 < volumeOffer.ceilingDb,
+                                onClick = { request(Wave2UsbExclusiveUiControls.VolumeAction.RAISE) }) { Text("+3 dB") }
+                        }
+                    }
                 }
-                if (volume.muteSupported) Row {
-                    TextButton(enabled = !volume.pending, onClick = { request(Wave2UsbExclusiveUiControls.VolumeAction.MUTE) }) { Text("Silenciar UAC") }
-                    TextButton(enabled = !volume.pending && volume.rawQ88 != -32768,
-                        onClick = { request(Wave2UsbExclusiveUiControls.VolumeAction.UNMUTE) }) { Text("Quitar mute UAC") }
+                if (volume.muteSupported) BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val stack = maxWidth < 280.dp || LocalDensity.current.fontScale >= 1.3f
+                    if (stack) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            TextButton(enabled = !volume.pending, onClick = { request(Wave2UsbExclusiveUiControls.VolumeAction.MUTE) }) { Text("Silenciar UAC") }
+                            TextButton(enabled = !volume.pending && volume.rawQ88 != -32768,
+                                onClick = { request(Wave2UsbExclusiveUiControls.VolumeAction.UNMUTE) }) { Text("Quitar silencio UAC") }
+                        }
+                    } else {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(enabled = !volume.pending, onClick = { request(Wave2UsbExclusiveUiControls.VolumeAction.MUTE) }) { Text("Silenciar UAC") }
+                            TextButton(enabled = !volume.pending && volume.rawQ88 != -32768,
+                                onClick = { request(Wave2UsbExclusiveUiControls.VolumeAction.UNMUTE) }) { Text("Quitar silencio UAC") }
+                        }
+                    }
                 }
-                if (volume.pending) Text("Esperando confirmación UAC…", color = OnSurfaceVariant, style = MichiTypography.microLabel)
-                else volume.message?.let { Text(it, color = OnSurfaceVariant, style = MichiTypography.microLabel) }
+                if (volume.pending) Text("Esperando confirmación UAC…",
+                    color = OnSurfaceVariant, style = MichiTypography.microLabel,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                else volume.message?.let {
+                    Text(it, color = OnSurfaceVariant, style = MichiTypography.microLabel,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
             }
             usbSnapshot.offer?.takeIf { ownerCurrent && usbSnapshot.status == Wave2UsbExclusiveUiControls.Status.REVOKED }?.let { expected ->
                 if (expected.production && usbSnapshot.interruption != null) {
                     var consentIsoIn by remember(expected) { mutableStateOf(false) }
-                    Text("Preparar USB para la posición actual de Media3. Para otra pista local se inspecciona el perfil PCM raw/FLAC/ALAC y se negocia de nuevo, sin captura ISO IN. " +
-                        "El renderer debe confirmar el PCM real; se descarta la época anterior y se comprueba de nuevo el volumen UAC. No inicia Play.",
+                    Text("Preparar USB para la posición actual de Media3. Para otra pista local se inspecciona el perfil PCM raw/FLAC/ALAC y se negocia de nuevo, sin retorno de sincronización por entrada USB. " +
+                        "El motor debe confirmar el PCM real; se descarta la época anterior y se comprueba de nuevo el volumen UAC. No inicia Play.",
                         color = OnSurfaceVariant, style = MichiTypography.microLabel)
                     if (expected.requiresImplicitCapture) Row(
                         modifier = Modifier
@@ -562,7 +598,7 @@ fun Wave2SignalTruthBackendSection(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Checkbox(checked = consentIsoIn, onCheckedChange = null)
-                        Text("Autorizar nuevamente ISO IN solo para cadencia")
+                        Text("Autorizar retorno de sincronización USB solo para cadencia")
                     }
                     TextButton(enabled = !usbAction && (!expected.requiresImplicitCapture || consentIsoIn), onClick = {
                         usbAction = true
@@ -586,7 +622,8 @@ fun Wave2SignalTruthBackendSection(
             }
             usbSnapshot.interruption?.let { reason ->
                 Text("USB interrumpido: $reason. Los recibos anteriores quedan invalidados. Puedes solicitar una reconstrucción USB compatible o recuperar Android; no hay reanudación automática.",
-                    color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                    color = noteColor, style = MichiTypography.microLabel,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
             usbSnapshot.terminalPcm?.let { pcm ->
                 Text("Época cerrada · frames aceptados: ${pcm.acceptedFrames}; enviados (mínimo): ${pcm.submittedFramesLowerBound}; " +
@@ -608,7 +645,12 @@ fun Wave2SignalTruthBackendSection(
                     "desconocidos ${ledger.packetUnknownBytes}. No son muestras reproducidas por el DAC.",
                     color = OnSurfaceVariant, style = MichiTypography.microLabel)
             }
-            if (usbMessage.isNotBlank()) Text(usbMessage, color = OnSurfaceVariant, style = MichiTypography.microLabel)
+            if (usbMessage.isNotBlank()) Text(
+                usbMessage,
+                color = OnSurfaceVariant,
+                style = MichiTypography.microLabel,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
             usbOffer?.let { offer ->
                 var allowCapture by remember(offer) { mutableStateOf(false) }
                 AlertDialog(onDismissRequest = { usbOffer = null },
@@ -692,12 +734,16 @@ fun Wave2SignalTruthBackendSection(
                     modifier = Modifier.testTag("wave2_wireless_diagnostics"))
             }
             if (ownerCurrent) {
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f), modifier = Modifier.padding(top = 4.dp))
+                val dividerColor = if (highContrast) PureWhite.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f)
+                HorizontalDivider(color = dividerColor, modifier = Modifier.padding(top = 4.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clickable(role = Role.Button) { surveyRevision++ }
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "Actualizar inventario USB"
+                        }
                         .testTag("wave2_usb_probe_refresh")
                         .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -714,14 +760,18 @@ fun Wave2SignalTruthBackendSection(
                         color = accent.copy(alpha = 0.72f),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
+                HorizontalDivider(color = dividerColor)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .clickable(role = Role.Button) { exclusiveProbeRevision++ }
+                        .semantics(mergeDescendants = true) {
+                            contentDescription = "Inspeccionar perfiles UAC1 y UAC2"
+                        }
                         .testTag("wave2_uac2_authorized_diagnostic")
                         .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -738,12 +788,14 @@ fun Wave2SignalTruthBackendSection(
                         color = accent.copy(alpha = 0.72f),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
                 if (exclusiveProbeRevision > 0) {
-                    Text("Esta inspección abre temporalmente solo los dispositivos USB ya autorizados, " +
-                        "lee descriptores. No ejecuta GET_CUR, no escribe, no cambia reloj ni reclama interfaces.",
-                        color = noteColor, fontSize = 12.sp, lineHeight = 16.sp)
+                    Text("Esta inspección abre temporalmente solo los dispositivos USB ya autorizados y lee sus descriptores. " +
+                        "No consulta ni modifica el volumen actual, no cambia reloj ni reclama interfaces.",
+                        color = noteColor, fontSize = 12.sp, lineHeight = 16.sp,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     authorizedUac2?.take(8)?.forEach { item ->
                         Text("VID ${item.vendorId.toString(16).padStart(4, '0')} · " +
                             "PID ${item.productId.toString(16).padStart(4, '0')}: " +
@@ -767,9 +819,9 @@ fun Wave2SignalTruthBackendSection(
                         }
                         val readback = item.masterVolumeReadback
                         Text(if (readback == null) "Volumen maestro: registro no observable sin reclamar AudioControl" else
-                            "${readback.spec}: lectura puntual del Feature Unit " +
+                            "${readback.spec}: lectura puntual del control de volumen " +
                                 (if (readback.rawQ88 == -32768) "silencio (sentinel)" else "${readback.db} dB") +
-                                " · no mide SPL ni autoriza Tier 2",
+                                " · no mide SPL ni habilita acceso directo USB",
                             color = noteColor, fontSize = 12.sp)
                     }
                 }
@@ -788,7 +840,7 @@ fun Wave2SignalTruthBackendSection(
                             else -> "desconectado"
                         }
                         Text("Perfil consultado: $connection", color = noteColor, fontSize = 12.sp,
-                            modifier = Modifier.testTag("wave2_bluetooth_profile_query"))
+                            modifier = Modifier.testTag("wave2_bluetooth_profile_query").semantics { liveRegion = LiveRegionMode.Polite })
                         reading.a2dpStreaming?.let { streaming ->
                             Text(if (streaming) "A2DP reporta streaming (no playout de Michi)" else "A2DP no reporta streaming",
                                 color = noteColor, fontSize = 12.sp)
@@ -812,55 +864,58 @@ fun Wave2SignalTruthBackendSection(
             Text(wireless.confidenceNote, color = noteColor, fontSize = 12.sp, lineHeight = 16.sp)
             if (routeCurrent && routeId != null && (wireless.isBluetoothRoute ||
                 effectiveType == AudioDeviceInfo.TYPE_USB_DEVICE || effectiveType == AudioDeviceInfo.TYPE_USB_HEADSET)) {
-                HorizontalDivider(color = GlassBorderLow)
+                HorizontalDivider(color = if (highContrast) PureWhite.copy(alpha = 0.25f) else GlassBorderLow)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("Capacidades de la ruta Android", color = PureWhite, style = MichiTypography.metadata)
-                    TextButton(onClick = { capabilityRefresh++ }) { Text("Actualizar") }
+                    TextButton(
+                        onClick = { capabilityRefresh++ },
+                        modifier = Modifier.semantics { contentDescription = "Actualizar capacidades de la ruta Android" },
+                    ) { Text("Actualizar") }
                 }
                 val cap = capabilities
+                fun encLabel(value: Int) = when (value) {
+                    2 -> "PCM16"; 3 -> "PCM8"; 4 -> "Float32"; 21 -> "PCM24"; 22 -> "PCM32"
+                    else -> "formato Android $value"
+                }
                 val sw = softwarePcm?.takeIf { manager?.getAudioRouteObserver()?.isCurrentRouteObservation(routeStatus, it.trackGeneration) == true }
                 if (sw != null) {
-                    Text(formatSignalDisplayUnits("AudioTrack configurado: ${formatSignalRateKhz(sw.rate)} · encoding ${sw.encoding} · ${sw.channels} canales"),
-                        color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                    Text(formatSignalDisplayUnits("AudioTrack configurado: ${formatSignalRateKhz(sw.rate)} · ${encLabel(sw.encoding)} · ${sw.channels} canales"),
+                        color = noteColor, style = MichiTypography.microLabel.merge(TextStyle(fontFeatureSettings = "tnum")))
                     Text("Buffer: ${sw.bufferFrames}/${sw.capacityFrames} frames · underruns acumulados de esta instancia: ${sw.underruns}",
-                        color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                        color = noteColor, style = MichiTypography.microLabel.merge(TextStyle(fontFeatureSettings = "tnum")))
                     val interval = softwareInterval
                     Text(if (interval == null) "Sin intervalo comparable de underruns." else
                         "Ventana observada: ${interval.elapsedMs} ms · ${interval.additionalUnderruns} underruns adicionales",
-                        color = OnSurfaceVariant, style = MichiTypography.microLabel)
-                    Text("Capacidad nominal del buffer, no latencia medida ni tasa del DAC.", color = OnSurfaceVariant, style = MichiTypography.microLabel)
-                } else Text("Sin lectura vigente del AudioTrack de Michi.", color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                        color = noteColor, style = MichiTypography.microLabel.merge(TextStyle(fontFeatureSettings = "tnum")))
+                    Text("Capacidad nominal del buffer, no latencia medida ni tasa del DAC.", color = noteColor, style = MichiTypography.microLabel)
+                } else Text("Sin lectura vigente del AudioTrack de Michi.", color = noteColor, style = MichiTypography.microLabel)
                 if (cap == null) Text("Sin lectura vigente. Actualizar para consultar el dispositivo enrutado.",
-                    color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                    color = noteColor, style = MichiTypography.microLabel)
                 else {
                     fun listed(values: List<Int>, suffix: String = "") = if (values.isEmpty()) "No especificado"
                         else values.take(12).joinToString(" / ") { "$it$suffix" } + if (values.size>12) " …" else ""
-                    fun encLabel(value: Int) = when (value) {
-                        2 -> "PCM16"; 3 -> "PCM8"; 4 -> "Float32"; 21 -> "PCM24"; 22 -> "PCM32"
-                        else -> "encoding Android $value"
-                    }
                     fun mixerLabel(p: Wave2PlatformRouteCapabilities.MixerProfile) =
                         formatSignalDisplayUnits("${formatSignalRateKhz(p.rateHz)} · ${encLabel(p.encoding)} · máscara 0x${p.channelMask.toString(16)}" +
                         (if (p.indexMask != 0) " · índice 0x${p.indexMask.toString(16)}" else "") +
                         " · " + when (p.behavior) { android.media.AudioMixerAttributes.MIXER_BEHAVIOR_DEFAULT -> "DEFAULT"; android.media.AudioMixerAttributes.MIXER_BEHAVIOR_BIT_PERFECT -> "BIT_PERFECT anunciado"; else -> "comportamiento ${p.behavior}" })
                     val listedRates = if (cap.sampleRates.isEmpty()) "No especificado"
                         else cap.sampleRates.take(12).joinToString(" / ") { formatSignalRateKhz(it) } + if (cap.sampleRates.size > 12) " …" else ""
-                    Text(formatSignalDisplayUnits("Frecuencias anunciadas: $listedRates"), color = OnSurfaceVariant, style = MichiTypography.microLabel)
-                    Text("Canales anunciados: ${listed(cap.channelCounts)}", color = OnSurfaceVariant, style = MichiTypography.microLabel)
-                    Text("Encodings anunciados: " + (if (cap.encodings.isEmpty()) "No especificado" else
+                    Text(formatSignalDisplayUnits("Frecuencias anunciadas: $listedRates"), color = noteColor, style = MichiTypography.microLabel.merge(TextStyle(fontFeatureSettings = "tnum")))
+                    Text("Canales anunciados: ${listed(cap.channelCounts)}", color = noteColor, style = MichiTypography.microLabel.merge(TextStyle(fontFeatureSettings = "tnum")))
+                    Text("Formatos anunciados: " + (if (cap.encodings.isEmpty()) "No especificado" else
                         cap.encodings.take(12).joinToString(" / ",transform=::encLabel) + (if (cap.encodings.size>12) " …" else "")),
-                        color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                        color = noteColor, style = MichiTypography.microLabel)
                     when (cap.profileState) {
                         Wave2PlatformRouteCapabilities.ProfileState.OBSERVED -> {
-                            Text("Perfiles Android por encoding: ${cap.deviceProfiles.size}", color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                            Text("Perfiles Android por formato: ${cap.deviceProfiles.size}", color = noteColor, style = MichiTypography.microLabel)
                             cap.deviceProfiles.take(8).forEach { p ->
                                 fun masks(values: List<Int>) = if (values.isEmpty()) "No especificado"
                                     else values.take(8).joinToString(" / ") { "0x${it.toUInt().toString(16)}" } + if (values.size > 8) " …" else ""
                                 val profileRates = if (p.rates.isEmpty()) "No especificado"
                                     else p.rates.take(12).joinToString(" / ") { formatSignalRateKhz(it) } + if (p.rates.size > 12) " …" else ""
-                                Text(formatSignalDisplayUnits("${encLabel(p.encoding)} · $profileRates · máscaras ${masks(p.masks)} · índices ${masks(p.indexMasks)} · encapsulación ${p.encapsulation}"),
-                                    color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                                Text(formatSignalDisplayUnits("${encLabel(p.encoding)} · $profileRates · máscaras ${masks(p.masks)} · índices ${masks(p.indexMasks)} · tipo ${p.encapsulation}"),
+                                    color = noteColor, style = MichiTypography.microLabel.merge(TextStyle(fontFeatureSettings = "tnum")))
                             }
                             if (cap.deviceProfiles.size > 8) Text("Se muestran los primeros 8 perfiles Android.", color = OnSurfaceVariant, style = MichiTypography.microLabel)
                             if (cap.deviceProfiles.isEmpty()) Text("Sin perfiles detallados anunciados.", color = OnSurfaceVariant, style = MichiTypography.microLabel)
@@ -885,10 +940,39 @@ fun Wave2SignalTruthBackendSection(
                     val encodings = listOf(android.media.AudioFormat.ENCODING_PCM_16BIT,
                         android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED,android.media.AudioFormat.ENCODING_PCM_32BIT,
                         android.media.AudioFormat.ENCODING_PCM_FLOAT)
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(onClick = { matrixRate = rates[(rates.indexOf(matrixRate)+1)%rates.size] }) { Text(formatSignalDisplayUnits(formatSignalRateKhz(matrixRate))) }
-                        TextButton(onClick = { matrixEncoding = encodings[(encodings.indexOf(matrixEncoding)+1)%encodings.size] }) { Text(encLabel(matrixEncoding)) }
-                        TextButton(onClick = { matrixMono = !matrixMono }) { Text(if (matrixMono) "Mono" else "Estéreo") }
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val stack = maxWidth < 290.dp || LocalDensity.current.fontScale >= 1.3f
+                        if (stack) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                TextButton(
+                                    onClick = { matrixRate = rates[(rates.indexOf(matrixRate)+1)%rates.size] },
+                                    modifier = Modifier.semantics { contentDescription = "Cambiar frecuencia de muestreo a comparar, actual ${formatSignalRateKhz(matrixRate)}" },
+                                ) { Text(formatSignalDisplayUnits(formatSignalRateKhz(matrixRate)), style = LocalTextStyle.current.merge(TextStyle(fontFeatureSettings = "tnum"))) }
+                                TextButton(
+                                    onClick = { matrixEncoding = encodings[(encodings.indexOf(matrixEncoding)+1)%encodings.size] },
+                                    modifier = Modifier.semantics { contentDescription = "Cambiar formato PCM a comparar, actual ${encLabel(matrixEncoding)}" },
+                                ) { Text(encLabel(matrixEncoding)) }
+                                TextButton(
+                                    onClick = { matrixMono = !matrixMono },
+                                    modifier = Modifier.semantics { contentDescription = "Cambiar canales a comparar, actual ${if (matrixMono) "Mono" else "Estéreo"}" },
+                                ) { Text(if (matrixMono) "Mono" else "Estéreo") }
+                            }
+                        } else {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                TextButton(
+                                    onClick = { matrixRate = rates[(rates.indexOf(matrixRate)+1)%rates.size] },
+                                    modifier = Modifier.semantics { contentDescription = "Cambiar frecuencia de muestreo a comparar, actual ${formatSignalRateKhz(matrixRate)}" },
+                                ) { Text(formatSignalDisplayUnits(formatSignalRateKhz(matrixRate)), style = LocalTextStyle.current.merge(TextStyle(fontFeatureSettings = "tnum"))) }
+                                TextButton(
+                                    onClick = { matrixEncoding = encodings[(encodings.indexOf(matrixEncoding)+1)%encodings.size] },
+                                    modifier = Modifier.semantics { contentDescription = "Cambiar formato PCM a comparar, actual ${encLabel(matrixEncoding)}" },
+                                ) { Text(encLabel(matrixEncoding)) }
+                                TextButton(
+                                    onClick = { matrixMono = !matrixMono },
+                                    modifier = Modifier.semantics { contentDescription = "Cambiar canales a comparar, actual ${if (matrixMono) "Mono" else "Estéreo"}" },
+                                ) { Text(if (matrixMono) "Mono" else "Estéreo") }
+                            }
+                        }
                     }
                     val candidate = org.michimusic.player.wave2.Wave2PcmCapabilityMatrix.Request(matrixRate,matrixEncoding,
                         if (matrixMono) android.media.AudioFormat.CHANNEL_OUT_MONO else android.media.AudioFormat.CHANNEL_OUT_STEREO)
@@ -908,14 +992,15 @@ fun Wave2SignalTruthBackendSection(
                         if (!wireless.isBluetoothRoute) Text("AudioTrack vs preferencia HAL: ${actual?.preferred?.let(::matchLabel) ?: "Sin evidencia suficiente"}",
                             color = OnSurfaceVariant, style = MichiTypography.microLabel)
                     }
-                    Text("Perfil PCM Android: ${matchLabel(comparison.device)}", color = OnSurfaceVariant, style = MichiTypography.microLabel)
+                    Text("Perfil PCM Android: ${matchLabel(comparison.device)}", color = noteColor, style = MichiTypography.microLabel,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
                     if (!wireless.isBluetoothRoute) {
                         Text("HAL DEFAULT: ${matchLabel(comparison.defaultMixer)}", color = OnSurfaceVariant, style = MichiTypography.microLabel)
                         Text("HAL BIT_PERFECT: ${matchLabel(comparison.bitPerfectMixer)}", color = OnSurfaceVariant, style = MichiTypography.microLabel)
                         Text("Preferencia HAL: ${matchLabel(comparison.preferred)}", color = OnSurfaceVariant, style = MichiTypography.microLabel)
                     } else Text("El PCM anunciado no identifica el códec inalámbrico.", color = OnSurfaceVariant, style = MichiTypography.microLabel)
                     if (cap.truncated) Text("Inventario parcial por límites de diagnóstico.", color = OnSurfaceVariant, style = MichiTypography.microLabel)
-                    Text("Capacidades y preferencias, no formato negociado ni medición física. No autoriza Tier 2 o USB Exclusive.",
+                    Text("Capacidades y preferencias, no formato negociado ni medición física. No habilita acceso directo ni USB Exclusive.",
                         color = OnSurfaceVariant, style = MichiTypography.microLabel)
                 }
             }

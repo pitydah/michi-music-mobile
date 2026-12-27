@@ -2,6 +2,7 @@ package org.michimusic.mobile.playback
 
 import org.michimusic.core.models.AudioSignalObservation
 import org.michimusic.core.models.SignalEvidenceType
+import org.michimusic.core.models.SignalTruthEpistemicClass
 
 /** The four independent questions answered by the Signal Truth header.
  * This is a projection of receipts already admitted by the live graph. It never
@@ -12,6 +13,12 @@ internal data class SignalTruthAxis(
     val value: String,
     val evidence: SignalEvidenceType,
     val caveat: String,
+    val epistemicClass: SignalTruthEpistemicClass = when (evidence) {
+        SignalEvidenceType.OBSERVED -> SignalTruthEpistemicClass.E4_OBSERVED
+        SignalEvidenceType.CONFIGURED -> SignalTruthEpistemicClass.E3_CONFIGURED
+        SignalEvidenceType.DECLARED -> SignalTruthEpistemicClass.E1_DECLARED
+        SignalEvidenceType.UNKNOWN -> SignalTruthEpistemicClass.E9_UNKNOWN
+    },
 )
 
 internal data class SignalTruthFourAxisSummary(
@@ -157,7 +164,10 @@ internal object SignalTruthFourAxisProjector {
             decoded!!.sampleRate != output!!.sampleRate -> SignalTruthAxis(
                 "Conversión", "${formatSignalRateRange(decoded.sampleRate, output.sampleRate)} · causa no atribuida",
                 SignalEvidenceType.OBSERVED,
-                "Diferencia entre formatos observados; no identifica qué etapa remuestreó ni el DAC físico.",
+                run {
+                    val base = "Diferencia entre formatos observados; no identifica qué etapa remuestreó ni el DAC físico"
+                    if (spatializerDetail != null) "$base · $spatializerDetail" else "$base."
+                },
             )
             else -> SignalTruthAxis(
                 "Conversión", "${formatSignalRateKhz(decoded.sampleRate)} hasta entrada de AudioTrack",

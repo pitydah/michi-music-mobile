@@ -21,7 +21,7 @@ import org.michimusic.data.cache.ReplayGainDao
 import org.michimusic.data.cache.toTrack
 import org.michimusic.player.wave2.Wave2CrossfeedAudioProcessor
 import org.michimusic.player.wave2.Wave2LocalFloatDspAudioProcessor
-import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.sample
 import org.michimusic.player.wave2.Wave2CuePersistencePolicy
 import org.michimusic.player.wave2.Wave2SafAndroidRestorePreflight
 
@@ -101,10 +101,11 @@ class MichiPlaybackService : MediaLibraryService() {
                 crossfeed = crossfeed,
                 postDspPcmObserver = postDspPcmObserver,
             ).also { PlayerDependencies.signalTruthTracker = it }
+            truthTracker.attachSignalTruthPulse(signalTruthPcmPulse)
 
-            // New post-DSP PCM observations wake the existing Signal Truth tracker.
+            // New post-DSP PCM observations wake the existing Signal Truth tracker without starving bursts.
             serviceScope.launch {
-                signalTruthPcmPulse.pulses.debounce(150L).collect { truthTracker.recompute() }
+                signalTruthPcmPulse.pulses.sample(150L).collect { truthTracker.recompute() }
             }
             truthTracker.clearPlayback(resetInstrumentation = true)
             modeManager.applyMode(modeManager.currentMode.value)

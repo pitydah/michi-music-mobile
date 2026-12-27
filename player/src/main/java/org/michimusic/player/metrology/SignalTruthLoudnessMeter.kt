@@ -21,11 +21,13 @@ class SignalTruthLoudnessMeter(
     val sampleRateHz: Int,
     val channelCount: Int,
     val channelWeights: DoubleArray = defaultChannelWeights(channelCount),
+    val channelLayoutConfirmed: Boolean = channelCount <= 2,
 ) {
     init {
         require(sampleRateHz >= 8_000) { "sampleRateHz must be >= 8000" }
         require(channelCount in 1..MAX_CHANNELS) { "channelCount must be in 1..$MAX_CHANNELS" }
         require(channelWeights.size == channelCount) { "channelWeights size must match channelCount" }
+        require(channelWeights.all { it.isFinite() && it >= 0.0 }) { "channelWeights must be finite and >= 0" }
     }
 
     data class Snapshot(
@@ -37,6 +39,7 @@ class SignalTruthLoudnessMeter(
         val completedSteps: Long,
         val gatingBlockCount: Int,
         val invalidSamples: Long,
+        val channelLayoutConfirmed: Boolean = true,
     )
 
     private data class BiquadCoeffs(
@@ -80,12 +83,17 @@ class SignalTruthLoudnessMeter(
     private var recentWriteIdx = 0
     private var completedSteps = 0L
 
-    // Fixed-size O(1) gating histogram (0.01 LU bins from -70.0 to +10.0 LUFS + overflow bin).
-    // Zero allocation on the audio path, never freezes on streams > 10 h, accurate within +-0.005 LU.
+    // Exact gating-block energy store up to 1 hour (36,000 blocks @ 100 ms steps) for zero
+    // relative-gate quantization error at the -10.0 LU boundary; falls back cleanly to the
+    // fixed-size O(1) histogram only if a continuous session exceeds 1 hour.
+    private var exactBlockEnergies: DoubleArray? = null
+    private var exactBlockCount = 0
+    private var exactOverflow = false
     private val histCounts = LongArray(HIST_BIN_COUNT)
     private val histEnergySums = DoubleArray(HIST_BIN_COUNT)
     private var lastMomentaryLufs: Double? = null
     private var lastShortTermLufs: Double? = null
+    private var lastIntegratedLufs: Double? = null
     private var anyNonZero = false
     private var totalFrames = 0L
     private var invalidSamples = 0L
@@ -101,11 +109,14 @@ class SignalTruthLoudnessMeter(
         recentStepEnergies.fill(0.0)
         recentWriteIdx = 0
         completedSteps = 0L
+        exactBlockCount = 0
+        exactOverflow = false
         histCounts.fill(0L)
         histEnergySums.fill(0.0)
         gatingBlockCount = 0
         lastMomentaryLufs = null
         lastShortTermLufs = null
+        lastIntegratedLufs = null
         anyNonZero = false
         totalFrames = 0L
         invalidSamples = 0L
@@ -174,17 +185,37 @@ class SignalTruthLoudnessMeter(
         return sum / count.toDouble()
     }
 
+    /** Pre-allocate the exact 1-hour gating block store off the audio thread (optional). */
+    fun preallocateExactBuffer() {
+        if (exactBlockEnergies == null) exactBlockEnergies = DoubleArray(EXACT_BLOCK_CAP)
+    }
+
     private fun appendBlockEnergy(energy: Double) {
         gatingBlockCount++
         if (energy <= ABSOLUTE_GATE_ENERGY) return
         val lufs = energyToLufs(energy)
         if (lufs <= ABSOLUTE_GATE_LUFS) return
+        if (!exactOverflow) {
+            val buf = exactBlockEnergies ?: DoubleArray(EXACT_BLOCK_CAP).also { exactBlockEnergies = it }
+            if (exactBlockCount < buf.size) {
+                buf[exactBlockCount++] = energy
+            } else {
+                exactOverflow = true
+            }
+        }
         val bin = ((lufs - ABSOLUTE_GATE_LUFS) * HIST_BINS_PER_LU).toInt().coerceIn(0, HIST_BIN_COUNT - 1)
         histCounts[bin]++
         histEnergySums[bin] += energy
+        // Recompute cached integrated LUFS only when a new 100 ms gating block is added (O(1) snapshot reads).
+        lastIntegratedLufs = computeIntegratedLufs()
     }
 
     private fun computeIntegratedLufs(): Double? {
+        if (!exactOverflow) {
+            val buf = exactBlockEnergies ?: return null
+            if (exactBlockCount == 0) return null
+            return integratedLufsFromBlockEnergies(buf, exactBlockCount)
+        }
         var absSum = 0.0
         var absCount = 0L
         for (i in 0 until HIST_BIN_COUNT) {
@@ -213,7 +244,20 @@ class SignalTruthLoudnessMeter(
     }
 
     fun snapshot(): Snapshot {
-        val integrated = computeIntegratedLufs()
+        if (!channelLayoutConfirmed) {
+            return Snapshot(
+                levelState = SignalLevelState.SIN_DATOS,
+                momentaryLufs = null,
+                shortTermLufs = null,
+                integratedLufs = null,
+                totalFrames = totalFrames,
+                completedSteps = completedSteps,
+                gatingBlockCount = 0,
+                invalidSamples = invalidSamples,
+                channelLayoutConfirmed = false,
+            )
+        }
+        val integrated = lastIntegratedLufs
         val state = when {
             totalFrames <= 0L -> SignalLevelState.SIN_DATOS
             !anyNonZero && invalidSamples > 0L -> SignalLevelState.INVALIDO
@@ -232,6 +276,7 @@ class SignalTruthLoudnessMeter(
             completedSteps = completedSteps,
             gatingBlockCount = gatingBlockCount,
             invalidSamples = invalidSamples,
+            channelLayoutConfirmed = true,
         )
     }
 
@@ -239,6 +284,7 @@ class SignalTruthLoudnessMeter(
         const val MAX_CHANNELS = 8
         const val ABSOLUTE_GATE_LUFS = -70.0
         const val RELATIVE_GATE_LU = -10.0
+        private const val EXACT_BLOCK_CAP = 36_000
         private val ABSOLUTE_GATE_ENERGY = 10.0.pow((ABSOLUTE_GATE_LUFS + 0.691) / 10.0)
         private const val MOMENTARY_STEPS = 4
         private const val SHORT_TERM_STEPS = 30
@@ -269,24 +315,26 @@ class SignalTruthLoudnessMeter(
             var absCount = 0
             for (i in 0 until count) {
                 val e = blocks[i]
-                if (e > 0.0 && energyToLufs(e) > ABSOLUTE_GATE_LUFS) {
+                if (e > ABSOLUTE_GATE_ENERGY) {
                     absSum += e
                     absCount++
                 }
             }
             if (absCount == 0) return null
-            val relativeThresholdLufs = energyToLufs(absSum / absCount.toDouble()) + RELATIVE_GATE_LU
+            val relThresholdEnergy = (absSum / absCount.toDouble()) * RELATIVE_GATE_LINEAR
             var relSum = 0.0
             var relCount = 0
             for (i in 0 until count) {
                 val e = blocks[i]
-                if (e > 0.0 && energyToLufs(e) > ABSOLUTE_GATE_LUFS && energyToLufs(e) > relativeThresholdLufs) {
+                if (e > ABSOLUTE_GATE_ENERGY && e > relThresholdEnergy) {
                     relSum += e
                     relCount++
                 }
             }
             return if (relCount > 0) energyToLufs(relSum / relCount.toDouble()) else null
         }
+
+        private val RELATIVE_GATE_LINEAR = 10.0.pow(RELATIVE_GATE_LU / 10.0)
 
         private fun energyToLufs(energy: Double): Double = -0.691 + 10.0 * log10(energy)
 

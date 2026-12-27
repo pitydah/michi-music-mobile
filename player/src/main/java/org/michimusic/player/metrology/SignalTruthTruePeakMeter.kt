@@ -80,6 +80,7 @@ class SignalTruthTruePeakMeter(
     private var segmentTruePeak = 0.0
     private var framesObserved = 0L
     private var invalidSamples = 0L
+    private var flushed = false
 
     fun reset() {
         for (ch in 0 until channelCount) history[ch].fill(0.0)
@@ -93,10 +94,12 @@ class SignalTruthTruePeakMeter(
         segmentTruePeak = 0.0
         framesObserved = 0L
         invalidSamples = 0L
+        flushed = false
     }
 
     /** Process a single interleaved frame (offset into [samples] array, length >= channelCount). */
     fun processFrame(samples: DoubleArray, offset: Int = 0) {
+        flushed = false
         var frameSp = 0.0
         var frameTp = 0.0
         val wIdx = historyWriteIdx
@@ -172,12 +175,13 @@ class SignalTruthTruePeakMeter(
             else -> SignalLevelState.VALOR_FINITO
         }
         val hasFinite = state == SignalLevelState.VALOR_FINITO
+        val hasTruePeak = hasFinite && oversamplingMode != OversamplingMode.SAMPLE_PEAK_ONLY
         return Snapshot(
             levelState = state,
             samplePeakWindowDbfs = if (hasFinite && winSp > 0.0) linearToDb(winSp) else null,
             samplePeakSegmentDbfs = if (hasFinite && segmentSamplePeak > 0.0) linearToDb(segmentSamplePeak) else null,
-            truePeakWindowDbtp = if (hasFinite && winTp > 0.0) linearToDb(winTp) else null,
-            truePeakSegmentDbtp = if (hasFinite && segmentTruePeak > 0.0) linearToDb(segmentTruePeak) else null,
+            truePeakWindowDbtp = if (hasTruePeak && winTp > 0.0) linearToDb(winTp) else null,
+            truePeakSegmentDbtp = if (hasTruePeak && segmentTruePeak > 0.0) linearToDb(segmentTruePeak) else null,
             oversamplingMode = oversamplingMode,
             oversamplingFactor = oversamplingFactor,
             framesObserved = framesObserved,
@@ -185,11 +189,36 @@ class SignalTruthTruePeakMeter(
         )
     }
 
-    /** Flush trailing samples at end-of-stream with zero-padding across half the FIR length. */
+    /** Flush trailing FIR filter state at end-of-stream without inflating framesObserved or sample peaks. Idempotent. */
     fun flush() {
-        if (activePhases.isEmpty() || filledSamples == 0) return
-        val zero = DoubleArray(channelCount)
-        repeat(TAP_COUNT / 2) { processFrame(zero, 0) }
+        if (flushed || activePhases.isEmpty() || filledSamples == 0) return
+        flushed = true
+        repeat(TAP_COUNT / 2) {
+            var frameTp = 0.0
+            val wIdx = historyWriteIdx
+            for (ch in 0 until channelCount) {
+                val chHist = history[ch]
+                chHist[wIdx] = 0.0
+                if (filledSamples >= TAP_COUNT - 1) {
+                    for (p in activePhases.indices) {
+                        val taps = activePhases[p]
+                        var acc = 0.0
+                        var readIdx = wIdx
+                        for (k in 0 until TAP_COUNT) {
+                            acc += taps[k] * chHist[readIdx]
+                            readIdx--
+                            if (readIdx < 0) readIdx = TAP_COUNT - 1
+                        }
+                        val absY = abs(acc)
+                        if (absY > frameTp) frameTp = absY
+                    }
+                }
+            }
+            historyWriteIdx = if (wIdx + 1 == TAP_COUNT) 0 else wIdx + 1
+            if (filledSamples < TAP_COUNT) filledSamples++
+            if (frameTp > segmentTruePeak) segmentTruePeak = frameTp
+            if (frameTp > tpBins[currentBinIdx]) tpBins[currentBinIdx] = frameTp
+        }
     }
 
     companion object {

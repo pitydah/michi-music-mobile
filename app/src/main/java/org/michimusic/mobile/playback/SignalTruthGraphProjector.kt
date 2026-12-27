@@ -3,7 +3,10 @@ package org.michimusic.mobile.playback
 import org.michimusic.core.models.AudioSignalObservation
 import org.michimusic.core.models.SignalEvidenceType
 import org.michimusic.core.models.SignalLayer
+import org.michimusic.core.models.SignalMeasurementCoverage
 import org.michimusic.core.models.SignalProvenanceItem
+import org.michimusic.core.models.SignalTruthEpistemicClass
+import org.michimusic.core.models.SignalTruthOwnerKey
 import java.util.Locale
 import kotlin.math.abs
 
@@ -61,6 +64,14 @@ internal data class SignalStageUi(
     val iconKind: SignalStageIconKind = defaultIconForStageId(stableId),
     /** Typed active-setting indicator so downstream projectors never parse localized strings. */
     val isActiveEffect: Boolean = false,
+    /** R4.1 computable epistemic classification and measurement coverage. */
+    val epistemicClass: SignalTruthEpistemicClass = when (evidenceType) {
+        SignalEvidenceType.OBSERVED -> SignalTruthEpistemicClass.E4_OBSERVED
+        SignalEvidenceType.CONFIGURED -> SignalTruthEpistemicClass.E3_CONFIGURED
+        SignalEvidenceType.DECLARED -> SignalTruthEpistemicClass.E1_DECLARED
+        SignalEvidenceType.UNKNOWN -> SignalTruthEpistemicClass.E9_UNKNOWN
+    },
+    val coverage: SignalMeasurementCoverage = SignalMeasurementCoverage.NONE,
 )
 
 private fun defaultIconForStageId(stableId: String): SignalStageIconKind = when (stableId.substringAfterLast(':')) {
@@ -94,6 +105,7 @@ internal data class SignalGraphUi(
     val edges: List<SignalEdgeUi>,
     /** Available settings are NEVER edges or stages of the active signal path. */
     val controls: List<SignalStageUi> = emptyList(),
+    val structuredOwnerKey: SignalTruthOwnerKey? = null,
 )
 
 /** R3-A: turns the legacy 5-layer read model into variable-length paths and explicit RTP branches.
@@ -118,6 +130,7 @@ internal object SignalTruthGraphProjector {
         usbBackend: SignalTruthUsbBackend? = null,
         routeAndroidType: Int? = null,
         liveRtpEpoch: org.michimusic.core.models.SignalTruthEpoch? = null,
+        structuredOwnerKey: SignalTruthOwnerKey? = null,
     ): SignalGraphUi {
         val nodes = mutableListOf<SignalStageUi>()
         val edges = mutableListOf<SignalEdgeUi>()
@@ -156,11 +169,19 @@ internal object SignalTruthGraphProjector {
             flowAccredited: Boolean = false,
             alertAnomaly: Boolean = false,
             iconKind: SignalStageIconKind? = null,
+            coverage: SignalMeasurementCoverage = SignalMeasurementCoverage.NONE,
         ): String {
             val key = "$branch:$id"
             require(nodes.none { it.stableId == key }) { "Duplicate Signal Truth stage: $key" }
+            val epClass = when (evidence) {
+                SignalEvidenceType.OBSERVED -> SignalTruthEpistemicClass.E4_OBSERVED
+                SignalEvidenceType.CONFIGURED -> SignalTruthEpistemicClass.E3_CONFIGURED
+                SignalEvidenceType.DECLARED -> SignalTruthEpistemicClass.E1_DECLARED
+                SignalEvidenceType.UNKNOWN -> SignalTruthEpistemicClass.E9_UNKNOWN
+            }
             nodes += SignalStageUi(key, branch, label, summary, evidence, origin, freshness, note, action,
-                effective, flowAccredited, alertAnomaly, iconKind ?: defaultIconForStageId(key))
+                effective, flowAccredited, alertAnomaly, iconKind ?: defaultIconForStageId(key),
+                epistemicClass = epClass, coverage = coverage)
             if (after != null) edges += SignalEdgeUi(after, key, branch)
             return key
         }
@@ -187,7 +208,7 @@ internal object SignalTruthGraphProjector {
                 remote?.value ?: "Sin telemetría", SignalEvidenceType.UNKNOWN,
                 "remote_host", note = "Los efectos y el AudioTrack del teléfono no describen este host")
             addLegacy(SignalLayer.PHYSICAL_DEVICE, "main", "remote-device", "Salida del host", after = host)
-            return SignalGraphUi(ownerKey, destination, nodes, edges)
+            return SignalGraphUi(ownerKey, destination, nodes, edges, structuredOwnerKey = structuredOwnerKey)
         }
 
         val origin = "local_phone"
@@ -237,7 +258,8 @@ internal object SignalTruthGraphProjector {
                 action = if (destination == SignalDestination.LOCAL)
                     SignalStageAction.REPLAY_GAIN else SignalStageAction.NONE,
                 effective = observed && transforms,
-                flowAccredited = observed)
+                flowAccredited = observed,
+                alertAnomaly = replayGainRow?.mismatch == true)
         }
         if (destination == SignalDestination.LOCAL) {
             val rgSummary = when {
@@ -291,7 +313,7 @@ internal object SignalTruthGraphProjector {
             add("local-monitor", "local", "Rama local de AudioTrack",
                 "Silenciamiento solicitado; no es la señal RTP", SignalEvidenceType.CONFIGURED,
                 origin, note = "PEQ/EQ de sesión Android no modifica los bytes RTP", after = split)
-            return SignalGraphUi(ownerKey, destination, nodes, edges)
+            return SignalGraphUi(ownerKey, destination, nodes, edges, structuredOwnerKey = structuredOwnerKey)
         }
 
         // The phone's PCM PEQ runs upstream of AudioTrack; Android session EQ,
@@ -313,7 +335,8 @@ internal object SignalTruthGraphProjector {
                     " " + SignalTruthDiagnosticPolicy.peqClipSummary(dsp),
                 action = SignalStageAction.HEADPHONE_PROFILE,
                 effective = peqObserved,
-                flowAccredited = peqObserved)
+                flowAccredited = peqObserved,
+                alertAnomaly = peqRow?.mismatch == true)
         }
         if (destination == SignalDestination.LOCAL) {
             val hpSummary = when {
@@ -337,7 +360,8 @@ internal object SignalTruthGraphProjector {
                 else "Preferencia o etapa solicitada; pendiente de recibo PCM de esta revisión",
                 action = if (destination == SignalDestination.LOCAL) action else SignalStageAction.NONE,
                 effective = observed && row.transforms,
-                flowAccredited = observed)
+                flowAccredited = observed,
+                alertAnomaly = row.mismatch)
         }
         addDspRow("crossfeed", "crossfeed", "Crossfeed", SignalStageAction.CROSSFEED) {
             it.state == SignalTruthDspStageProjection.State.OBSERVED ||
@@ -390,7 +414,8 @@ internal object SignalTruthGraphProjector {
                 note = "Medición de PCM dentro de Michi, tras el DSP; no mide recorte ni formato físico del DAC",
                 effective = false,
                 flowAccredited = true,
-                alertAnomaly = postDspIsInvalid || invalid != null)
+                alertAnomaly = postDspIsInvalid || invalid != null,
+                coverage = dsp.postDspMeasurementCoverage)
         }
         if (usbfsActive && usbBackend != null) {
             val format = listOfNotNull(
@@ -416,7 +441,7 @@ internal object SignalTruthGraphProjector {
                 "Completado del host USB; recepción y DAC no verificados",
                 SignalEvidenceType.UNKNOWN, "usb_host", after = transport,
                 note = "No se dibuja AudioTrack en una sesión USBFS Exclusive")
-            return SignalGraphUi(ownerKey, destination, nodes, edges, controls)
+            return SignalGraphUi(ownerKey, destination, nodes, edges, controls, structuredOwnerKey)
         }
         addLegacy(SignalLayer.ANDROID_OUTPUT, "main", "audio-track", "AudioTrack Android",
             extraNote = SignalTruthDiagnosticPolicy.conversionSummary(observation),
@@ -453,6 +478,6 @@ internal object SignalTruthGraphProjector {
             flowAccredited = false,
             iconKind = iconForAndroidRouteType(routeAndroidType))
         addLegacy(SignalLayer.PHYSICAL_DEVICE, "main", "physical", "Dispositivo físico")
-        return SignalGraphUi(ownerKey, destination, nodes, edges, controls)
+        return SignalGraphUi(ownerKey, destination, nodes, edges, controls, structuredOwnerKey)
     }
 }

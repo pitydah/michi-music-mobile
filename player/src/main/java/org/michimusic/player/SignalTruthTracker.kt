@@ -9,7 +9,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.michimusic.core.models.AudioSignalObservation
 import org.michimusic.core.models.EvidenceAuthority
 import org.michimusic.core.models.EvidenceState
+import org.michimusic.core.models.SignalFlacIntegrityStatus
+import org.michimusic.core.models.SignalMeasurementCoverage
 import org.michimusic.core.models.SignalTruthEpoch
+import org.michimusic.core.models.SignalTruthEpistemicClass
 import org.michimusic.core.models.SignalTruthReceipt
 import org.michimusic.core.models.SignalTruthEvidencePolicy
 import org.michimusic.core.models.SignalTruthEvidenceStage
@@ -19,6 +22,7 @@ import org.michimusic.core.models.DspPipelineStatus
 import org.michimusic.core.models.PcmFormat
 import org.michimusic.core.models.SignalFormat
 import org.michimusic.core.models.Track
+import org.michimusic.player.metrology.SignalTruthFlacMd5Verifier
 
 /**
  * Rastreador centralizado de la señal de audio que construye [AudioSignalObservation]
@@ -56,7 +60,28 @@ class SignalTruthTracker(
     private var outputReceiptEpoch: Long = 0L
     private var dspReceiptElapsedMs: Long? = null
     private var dspFrameFingerprint: String? = null
+    private var lastPostDspFrames: Long = 0L
+    private var lastUpstreamFrames: Long = 0L
+    private var lastPeqFrames: Long = 0L
+    private var lastPcmAdvanceElapsedMs: Long = 0L
     private var lastPcmReceiptSequence: Long = 0L
+    @Volatile private var flacBaselineGeneration: Long = 0L
+    @Volatile private var previousFlacTrackKey: String? = null
+    @Volatile private var flacMd5Verifier: SignalTruthFlacMd5Verifier? = null
+    @Volatile private var signalTruthPulse: SignalTruthReactivePulse? = null
+
+    fun attachSignalTruthPulse(pulse: SignalTruthReactivePulse?) {
+        signalTruthPulse = pulse
+        flacMd5Verifier?.attachPulse(pulse)
+    }
+
+    fun attachFlacMd5Verifier(verifier: SignalTruthFlacMd5Verifier?) {
+        flacMd5Verifier?.attachPulse(null)
+        flacMd5Verifier = verifier
+        flacBaselineGeneration = verifier?.currentResult()?.generation ?: 0L
+        verifier?.attachPulse(signalTruthPulse)
+        recompute()
+    }
     private var sourceObservedAtMs = 0L
     private var decodedObservedAtMs = 0L
     private var outputObservedAtMs = 0L
@@ -90,6 +115,10 @@ class SignalTruthTracker(
                 outputReceiptElapsedMs = null
                 dspReceiptElapsedMs = null
                 dspFrameFingerprint = null
+                lastPostDspFrames = 0L
+                lastUpstreamFrames = 0L
+                lastPeqFrames = 0L
+                lastPcmAdvanceElapsedMs = 0L
             }
             // Resuming needs new PEQ frames; a buffer from the previous play epoch is stale.
             headphonePeq?.invalidateRenderEvidence()
@@ -109,6 +138,9 @@ class SignalTruthTracker(
         currentOutputConfig = null
         currentFileFacts = null
         currentMetadataTrack = null
+        previousFlacTrackKey = if (currentTrackIdentity != null && currentTrackSourceId != null) {
+            "$currentTrackSourceId:$currentTrackIdentity"
+        } else null
         currentTrackIdentity = null
         currentTrackSourceId = null
         currentMediaEpoch = 0L
@@ -120,6 +152,11 @@ class SignalTruthTracker(
         outputReceiptEpoch = 0L
         dspReceiptElapsedMs = null
         dspFrameFingerprint = null
+        lastPostDspFrames = 0L
+        lastUpstreamFrames = 0L
+        lastPeqFrames = 0L
+        lastPcmAdvanceElapsedMs = 0L
+        flacBaselineGeneration = flacMd5Verifier?.currentResult()?.generation ?: 0L
         sourceObservedAtMs = 0L
         decodedObservedAtMs = 0L
         outputObservedAtMs = 0L
@@ -172,6 +209,9 @@ class SignalTruthTracker(
         currentSourceFormat = null
         currentFileFacts = null
         currentMetadataTrack = null
+        previousFlacTrackKey = if (currentTrackIdentity != null && currentTrackSourceId != null) {
+            "$currentTrackSourceId:$currentTrackIdentity"
+        } else null
         currentTrackIdentity = trackIdentity
         currentTrackSourceId = null // identity becomes known from guarded service metadata
         currentMediaEpoch = mediaEpoch
@@ -184,6 +224,11 @@ class SignalTruthTracker(
         outputReceiptEpoch = 0L
         dspReceiptElapsedMs = null
         dspFrameFingerprint = null
+        lastPostDspFrames = 0L
+        lastUpstreamFrames = 0L
+        lastPeqFrames = 0L
+        lastPcmAdvanceElapsedMs = 0L
+        flacBaselineGeneration = flacMd5Verifier?.currentResult()?.generation ?: 0L
         postDspPcmObserver?.invalidateStageEvidence()
         allowFreshInstrumentationForNextTrack()
         replayGainProcessor?.invalidateOccurrenceEvidence()
@@ -211,6 +256,9 @@ class SignalTruthTracker(
         currentDecodedFormat = null
         currentFileFacts = null
         currentMetadataTrack = null
+        previousFlacTrackKey = if (currentTrackIdentity != null && currentTrackSourceId != null) {
+            "$currentTrackSourceId:$currentTrackIdentity"
+        } else null
         currentTrackIdentity = track.id.toString()
         currentTrackSourceId = track.sourceId
         currentMediaEpoch = 0L
@@ -220,6 +268,11 @@ class SignalTruthTracker(
         outputReceiptElapsedMs = null
         dspReceiptElapsedMs = null
         dspFrameFingerprint = null
+        lastPostDspFrames = 0L
+        lastUpstreamFrames = 0L
+        lastPeqFrames = 0L
+        lastPcmAdvanceElapsedMs = 0L
+        flacBaselineGeneration = flacMd5Verifier?.currentResult()?.generation ?: 0L
         allowFreshInstrumentationForNextTrack()
         sourceObservedAtMs = 0L
         decodedObservedAtMs = 0L
@@ -401,6 +454,61 @@ class SignalTruthTracker(
             dspFrameFingerprint = dspFingerprint
             dspReceiptElapsedMs = elapsedClockMs()
         }
+        val postFramesNow = postDspReceipt?.processedFrames ?: 0L
+        val upFramesNow = upstreamReceipt?.processedFrames ?: 0L
+        val peqFramesNow = peqReceipt?.processedFrames ?: 0L
+        if (!playbackActive || !instrumentationAvailable || currentMediaEpoch <= 0L) {
+            lastPostDspFrames = 0L
+            lastUpstreamFrames = 0L
+            lastPeqFrames = 0L
+            lastPcmAdvanceElapsedMs = 0L
+        } else {
+            val advancedPost = postFramesNow > lastPostDspFrames
+            val advancedUp = upFramesNow > lastUpstreamFrames
+            val advancedPeq = peqFramesNow > lastPeqFrames
+            val dropped = postFramesNow < lastPostDspFrames || upFramesNow < lastUpstreamFrames || peqFramesNow < lastPeqFrames
+            lastPostDspFrames = postFramesNow
+            lastUpstreamFrames = upFramesNow
+            lastPeqFrames = peqFramesNow
+            when {
+                advancedPost -> lastPcmAdvanceElapsedMs = maxOf(lastPcmAdvanceElapsedMs, postDspReceipt!!.observedAtElapsedMs)
+                advancedUp || advancedPeq -> {
+                    val producerTs = maxOf(pcmReceiptElapsedMs ?: 0L, dspReceiptElapsedMs ?: 0L)
+                    if (producerTs > lastPcmAdvanceElapsedMs) lastPcmAdvanceElapsedMs = producerTs
+                }
+                dropped -> lastPcmAdvanceElapsedMs = 0L
+            }
+        }
+        val sourceIsDeclaredNonFlac = currentSourceFormat?.codec?.let { codec ->
+            val lc = codec.trim().lowercase(java.util.Locale.ROOT)
+            lc.isNotBlank() && lc != "desconocido" && !lc.contains("flac")
+        } == true
+        val expectedFlacTrackKey = if (currentTrackIdentity != null && currentTrackSourceId != null) {
+            "$currentTrackSourceId:$currentTrackIdentity"
+        } else null
+        val flacResult = if (instrumentationAvailable && currentMediaEpoch > 0L && !sourceIsDeclaredNonFlac) {
+            flacMd5Verifier?.currentResult()?.takeIf { res ->
+                when {
+                    res.mediaEpoch > 0L -> res.mediaEpoch == currentMediaEpoch
+                    res.generation > flacBaselineGeneration ->
+                        res.trackKey == null || expectedFlacTrackKey == null || res.trackKey == expectedFlacTrackKey
+                    // Gapless A -> B: renderer may activate B before main thread calls onMediaItemTransitionPending.
+                    res.trackKey != null && expectedFlacTrackKey != null &&
+                        res.trackKey == expectedFlacTrackKey && res.trackKey != previousFlacTrackKey -> true
+                    else -> false
+                }
+            }
+        } else null
+        val mappedFlacStatus = when (flacResult?.status) {
+            SignalTruthFlacMd5Verifier.Status.VERIFYING -> SignalFlacIntegrityStatus.VERIFYING
+            SignalTruthFlacMd5Verifier.Status.MATCH -> SignalFlacIntegrityStatus.MATCH
+            SignalTruthFlacMd5Verifier.Status.MISMATCH -> SignalFlacIntegrityStatus.MISMATCH
+            SignalTruthFlacMd5Verifier.Status.NO_REFERENCE -> SignalFlacIntegrityStatus.NO_REFERENCE
+            SignalTruthFlacMd5Verifier.Status.NOT_COMPLETE -> SignalFlacIntegrityStatus.NOT_COMPLETE
+            SignalTruthFlacMd5Verifier.Status.DECODE_ERROR -> SignalFlacIntegrityStatus.DECODE_ERROR
+            SignalTruthFlacMd5Verifier.Status.UNSUPPORTED_FORMAT -> SignalFlacIntegrityStatus.UNSUPPORTED_FORMAT
+            else -> SignalFlacIntegrityStatus.IDLE
+        }
         val rgVol = replayGainProcessor?.currentReplayGainVolume ?: 1f
         val rgDb = if (rgVol > 0f) (20f * kotlin.math.log10(rgVol)) else 0f
         val preampDb = if (playbackActive && instrumentationAvailable) {
@@ -449,6 +557,15 @@ class SignalTruthTracker(
             postDspObservedAtElapsedMs = postDspReceipt?.observedAtElapsedMs ?: 0L,
             postDspLevelState = postDspReceipt?.levelState ?: org.michimusic.core.models.SignalLevelState.SIN_DATOS,
             postDspPeakDbfsDouble = postDspReceipt?.peakSinceEpochDbfsDouble,
+            postDspTruePeakWindowDbtp = postDspReceipt?.truePeakWindowDbtp,
+            postDspTruePeakSegmentDbtp = postDspReceipt?.truePeakSegmentDbtp,
+            postDspTruePeakMode = postDspReceipt?.truePeakOversamplingMode,
+            postDspTruePeakLevelState = postDspReceipt?.truePeakLevelState ?: org.michimusic.core.models.SignalLevelState.SIN_DATOS,
+            postDspMomentaryLufs = postDspReceipt?.momentaryLufs,
+            postDspShortTermLufs = postDspReceipt?.shortTermLufs,
+            postDspIntegratedLufs = postDspReceipt?.integratedLufs,
+            postDspLoudnessLevelState = postDspReceipt?.loudnessLevelState ?: org.michimusic.core.models.SignalLevelState.SIN_DATOS,
+            postDspMeasurementCoverage = postDspReceipt?.measurementCoverage ?: SignalMeasurementCoverage.NONE,
         )
 
         val routeStatusStr = when (val s = usbDacManager?.routeStatus?.value as? AudioRouteStatus) {
@@ -553,6 +670,18 @@ class SignalTruthTracker(
             mediaEpoch = currentMediaEpoch,
             evidenceEpoch = evidenceEpoch,
             evidenceReceipts = receipts,
+            flacMd5Status = mappedFlacStatus,
+            flacMd5SamplesVerified = if (mappedFlacStatus != SignalFlacIntegrityStatus.IDLE) flacResult?.samplesFed ?: 0L else 0L,
+            flacMd5ExpectedSamples = if (mappedFlacStatus != SignalFlacIntegrityStatus.IDLE) flacResult?.expectedSamples ?: 0L else 0L,
+            flacMd5MediaEpoch = if (mappedFlacStatus != SignalFlacIntegrityStatus.IDLE) currentMediaEpoch else 0L,
+            lastPcmAdvanceElapsedMs = lastPcmAdvanceElapsedMs,
+            epistemicClass = when {
+                postDspReceipt != null || (playbackActive && currentDecodedFormat != null && pcmReceiptEpoch == currentMediaEpoch) ->
+                    SignalTruthEpistemicClass.E4_OBSERVED
+                receipts.any { it.state == EvidenceState.CONFIGURED } -> SignalTruthEpistemicClass.E3_CONFIGURED
+                currentSourceFormat != null -> SignalTruthEpistemicClass.E1_DECLARED
+                else -> SignalTruthEpistemicClass.E9_UNKNOWN
+            },
         )
     }
 }

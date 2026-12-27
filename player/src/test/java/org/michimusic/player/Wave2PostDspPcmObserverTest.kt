@@ -176,8 +176,16 @@ class Wave2PostDspPcmObserverTest {
             stage.queueInput(ByteBuffer.wrap(pcm))
             val out = stage.getOutput()
             assertArrayEquals(pcm, ByteArray(out.remaining()).also(out::get))
-            if (i < 2) assertFalse(stage.currentStageReceipt().hasMeasuredWindow)
-            else assertEquals(2L, stage.currentStageReceipt().processedFrames)
+            val receipt = stage.currentStageReceipt()
+            when (i) {
+                0 -> assertFalse(receipt.hasMeasuredWindow) // carry 3 -> 1 (whole 2-frame buffer skipped)
+                1 -> {
+                    // R4.1 prefix-only trim: carry 1 -> 0, remaining 1 valid frame MUST be measured.
+                    assertTrue(receipt.hasMeasuredWindow)
+                    assertEquals(1L, receipt.processedFrames)
+                }
+                else -> assertEquals(3L, receipt.processedFrames) // 1 + 2 = 3 valid frames
+            }
         }
     }
     @Test fun destructiveFlushDoesNotKeepCarrySuppression() {

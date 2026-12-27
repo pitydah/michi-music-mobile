@@ -296,14 +296,19 @@ class PlayerController(
                 if (org.michimusic.player.wave2.Wave2PrecisionSinkFactory.isPrecisionEnabled())
                     org.michimusic.player.wave2.Wave2PrecisionCodecAudioRenderer(
                         context, MediaCodecSelector.DEFAULT, handler, audioRendererEventListener, audioSink,
+                    ).also { renderer ->
+                        signalTruthTracker?.attachFlacMd5Verifier(renderer.flacMd5Verifier)
+                    }
+                else {
+                    signalTruthTracker?.attachFlacMd5Verifier(null)
+                    MediaCodecAudioRenderer(
+                        context,
+                        MediaCodecSelector.DEFAULT,
+                        handler,
+                        audioRendererEventListener,
+                        audioSink,
                     )
-                else MediaCodecAudioRenderer(
-                    context,
-                    MediaCodecSelector.DEFAULT,
-                    handler,
-                    audioRendererEventListener,
-                    audioSink,
-                ),
+                },
             )
         } catch (e: Exception) {
             if (Wave2ExclusiveLabAccess.enabled() ||
@@ -313,6 +318,7 @@ class PlayerController(
             // renderer. The process monitor arbitrates against qualification.
             if (!org.michimusic.player.wave2.Wave2ProcessHalQualificationFence.shared.registerUntrackedRenderer()) throw e
             canonicalRendererInstalled = false
+            signalTruthTracker?.attachFlacMd5Verifier(null)
             signalTruthTracker?.markInstrumentationDegraded(permanent = true)
             DefaultRenderersFactory(context).createRenderers(
                 handler, videoListener, audioListener, textOutput, metadataOutput,

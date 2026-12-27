@@ -81,9 +81,26 @@ object SignalTruthDiagnosticsExporter {
                 java.lang.String.format(java.util.Locale.ROOT, "%.2f", dsp.postDspPeakSinceEpochDbfs)
             else -> "unknown"
         }
+        fun fmtDb(valid: Boolean, v: Double?): String =
+            if (valid && v != null && v.isFinite() && v in -1000.0..1000.0)
+                java.lang.String.format(java.util.Locale.ROOT, "%.2f", v)
+            else "unknown"
+        val truePeakMode = if (post) dsp.postDspTruePeakMode?.takeIf {
+            it in setOf("X4_POLYPHASE", "X2_POLYPHASE", "SAMPLE_PEAK_ONLY")
+        } ?: "unknown" else "unknown"
+        val truePeakValue = when {
+            !post -> "unknown"
+            dsp.postDspTruePeakMode == "SAMPLE_PEAK_ONLY" -> "not_measured_sample_peak_only"
+            dsp.postDspTruePeakLevelState == SignalLevelState.INVALIDO -> "invalid"
+            dsp.postDspTruePeakLevelState == SignalLevelState.CERO_MEDIDO -> "silence"
+            else -> fmtDb(true, dsp.postDspTruePeakSegmentDbtp ?: dsp.postDspTruePeakWindowDbtp)
+        }
+        val loudnessStateToken = if (!post) "SIN_DATOS" else dsp.postDspLoudnessLevelState.name
+        val loudnessFinite = post && dsp.postDspLoudnessLevelState == SignalLevelState.VALOR_FINITO
         val lines = listOf(
             "Michi Signal Truth diagnostic v1",
             "scope=local snapshot; no physical DAC measurement",
+            "epistemic_class=${safe.epistemicClass.name}",
             "source_declared=${format(safe.sourceFormat.takeIf { local })}",
             "decoded_observed=${format(safe.decodedFormat.takeIf { pcm })}",
             "audiotrack_input_observed=${format(safe.outputConfig.takeIf { sink })}",
@@ -93,8 +110,17 @@ object SignalTruthDiagnosticsExporter {
             "crossfeed_frames=${frames(effect && dsp.crossfeedActive, dsp.crossfeedFramesProcessed)}",
             "post_dsp_frames=${frames(post, dsp.postDspFramesProcessed)}",
             "post_dsp_sample_peak_dbfs=$peakValue",
+            "post_dsp_true_peak_dbtp=$truePeakValue",
+            "post_dsp_true_peak_mode=$truePeakMode",
+            "post_dsp_loudness_state=$loudnessStateToken",
+            "post_dsp_lufs_momentary=${fmtDb(loudnessFinite, dsp.postDspMomentaryLufs)}",
+            "post_dsp_lufs_short_term=${fmtDb(loudnessFinite, dsp.postDspShortTermLufs)}",
+            "post_dsp_lufs_integrated=${fmtDb(loudnessFinite, dsp.postDspIntegratedLufs)}",
+            "post_dsp_measurement_coverage=${if (post) dsp.postDspMeasurementCoverage.name else "NONE"}",
             "post_dsp_nonfinite_samples=${if (post && dsp.postDspNonFiniteSamples >= 0L) dsp.postDspNonFiniteSamples.toString() else "unknown"}",
+            "flac_md5_status=${if (local) safe.flacMd5Status.name else "IDLE"}",
             "physical_output=unverified",
+            "rtp_receiver_jitter=not_observed_from_mobile",
         )
         return lines.joinToString("\n", postfix = "\n") { SignalTruthDiagnosticsRedactor.redactLine(it) }
     }

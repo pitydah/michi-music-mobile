@@ -68,6 +68,12 @@ object SignalTruthRuntimeEvidenceGate {
                     decodedObservedAtMs = 0L, outputObservedAtMs = 0L,
                     evidenceEpoch = null, evidenceReceipts = emptyList(),
                     dspStatus = DspPipelineStatus(),
+                    flacMd5Status = SignalFlacIntegrityStatus.IDLE,
+                    flacMd5SamplesVerified = 0L,
+                    flacMd5ExpectedSamples = 0L,
+                    flacMd5MediaEpoch = 0L,
+                    lastPcmAdvanceElapsedMs = 0L,
+                    epistemicClass = if (ownedSource) SignalTruthEpistemicClass.E1_DECLARED else SignalTruthEpistemicClass.E9_UNKNOWN,
                 ), nowElapsedMs,
             )
         }
@@ -118,6 +124,48 @@ object SignalTruthRuntimeEvidenceGate {
             safePeakDouble != null || safePeakFloat != null -> SignalLevelState.VALOR_FINITO
             else -> SignalLevelState.SIN_DATOS
         }
+        val isSamplePeakOnly = original.postDspTruePeakMode == "SAMPLE_PEAK_ONLY"
+        val safeTpWindow = original.postDspTruePeakWindowDbtp.takeIf {
+            postDsp && !isSamplePeakOnly && !isMeasuredSilence && !isInvalidLevel && it?.isFinite() == true
+        }
+        val safeTpSegment = original.postDspTruePeakSegmentDbtp.takeIf {
+            postDsp && !isSamplePeakOnly && !isMeasuredSilence && !isInvalidLevel && it?.isFinite() == true
+        }
+        val safeTpLevelState = when {
+            !postDsp -> SignalLevelState.SIN_DATOS
+            isMeasuredSilence -> SignalLevelState.CERO_MEDIDO
+            isInvalidLevel -> SignalLevelState.INVALIDO
+            isSamplePeakOnly -> SignalLevelState.SIN_DATOS
+            safeTpWindow != null || safeTpSegment != null -> SignalLevelState.VALOR_FINITO
+            else -> SignalLevelState.SIN_DATOS
+        }
+        val safeLoudnessState = if (postDsp) original.postDspLoudnessLevelState else SignalLevelState.SIN_DATOS
+        val hasFiniteLoudness = postDsp && safeLoudnessState == SignalLevelState.VALOR_FINITO
+        val safeMomentary = original.postDspMomentaryLufs.takeIf { hasFiniteLoudness && it?.isFinite() == true }
+        val safeShortTerm = original.postDspShortTermLufs.takeIf { hasFiniteLoudness && it?.isFinite() == true }
+        val safeIntegrated = original.postDspIntegratedLufs.takeIf { hasFiniteLoudness && it?.isFinite() == true }
+        val safeTpMode = if (postDsp) original.postDspTruePeakMode?.takeIf {
+            it in setOf("X4_POLYPHASE", "X2_POLYPHASE", "SAMPLE_PEAK_ONLY")
+        } else null
+        val safeCoverage = if (postDsp) original.postDspMeasurementCoverage else SignalMeasurementCoverage.NONE
+        val sourceIsFlac = observation.sourceFormat?.codec?.contains("flac", ignoreCase = true) == true
+        val flacEpochOk = sourceIsFlac && observation.mediaEpoch > 0L &&
+            observation.flacMd5MediaEpoch == observation.mediaEpoch
+        val safeFlacStatus = if (flacEpochOk) observation.flacMd5Status else SignalFlacIntegrityStatus.IDLE
+        val safeLastAdvance = if ((pcm || postDsp) &&
+            SignalTruthEvidencePolicy.isActivityFresh(observation.lastPcmAdvanceElapsedMs, nowElapsedMs)
+        ) observation.lastPcmAdvanceElapsedMs else 0L
+        val activeEpoch = observation.evidenceEpoch
+        val computedEpistemic = when {
+            postDsp || pcm || sink || dsp -> SignalTruthEpistemicClass.E4_OBSERVED
+            activeEpoch != null && observation.evidenceReceipts.any {
+                it.state == EvidenceState.CONFIGURED &&
+                    SignalTruthEvidencePolicy.evaluate(it, activeEpoch, nowElapsedMs) ==
+                    SignalTruthEvidenceVerdict.ACCEPTED
+            } -> SignalTruthEpistemicClass.E3_CONFIGURED
+            observation.sourceFormat != null -> SignalTruthEpistemicClass.E1_DECLARED
+            else -> SignalTruthEpistemicClass.E9_UNKNOWN
+        }
         return observation.copy(
             decodedFormat = observation.decodedFormat.takeIf { pcm },
             decodedObservedAtMs = if (pcm) observation.decodedObservedAtMs else 0L,
@@ -146,7 +194,22 @@ object SignalTruthRuntimeEvidenceGate {
                 postDspObservedAtElapsedMs = if (postDsp) original.postDspObservedAtElapsedMs else 0L,
                 postDspLevelState = safeLevelState,
                 postDspPeakDbfsDouble = safePeakDouble,
+                postDspTruePeakWindowDbtp = safeTpWindow,
+                postDspTruePeakSegmentDbtp = safeTpSegment,
+                postDspTruePeakMode = safeTpMode,
+                postDspTruePeakLevelState = safeTpLevelState,
+                postDspMomentaryLufs = safeMomentary,
+                postDspShortTermLufs = safeShortTerm,
+                postDspIntegratedLufs = safeIntegrated,
+                postDspLoudnessLevelState = safeLoudnessState,
+                postDspMeasurementCoverage = safeCoverage,
             ),
+            flacMd5Status = safeFlacStatus,
+            flacMd5SamplesVerified = if (flacEpochOk) observation.flacMd5SamplesVerified else 0L,
+            flacMd5ExpectedSamples = if (flacEpochOk) observation.flacMd5ExpectedSamples else 0L,
+            flacMd5MediaEpoch = if (flacEpochOk) observation.flacMd5MediaEpoch else 0L,
+            lastPcmAdvanceElapsedMs = safeLastAdvance,
+            epistemicClass = computedEpistemic,
         )
     }
 }

@@ -1,5 +1,6 @@
 package org.michimusic.player.metrology
 
+import org.michimusic.player.SignalTruthReactivePulse
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
@@ -28,6 +29,7 @@ class SignalTruthFlacMd5Verifier {
         NO_REFERENCE,
         NOT_COMPLETE,
         DECODE_ERROR,
+        UNSUPPORTED_FORMAT,
     }
 
     data class StreamInfo(
@@ -50,6 +52,8 @@ class SignalTruthFlacMd5Verifier {
         val computedMd5Hex: String?,
         val samplesFed: Long,
         val expectedSamples: Long,
+        val mediaEpoch: Long = 0L,
+        val trackKey: String? = null,
     )
 
     private val lock = Any()
@@ -59,6 +63,8 @@ class SignalTruthFlacMd5Verifier {
     )
 
     private var activeInfo: StreamInfo? = null
+    private var activeMediaEpoch: Long = 0L
+    private var activeTrackKey: String? = null
     private var digest: MessageDigest? = null
     private var bytesFed = 0L
     private var bytesPerSample = 0
@@ -66,33 +72,173 @@ class SignalTruthFlacMd5Verifier {
     private var lastAcceptedEndPos = 0
     private var lastAcceptedBufferToken: Long = -1L
     private val scratch = ByteArray(CHUNK_BYTES)
+    private val packed24Scratch = ByteArray(CHUNK_BYTES)
+    @Volatile private var pulse: SignalTruthReactivePulse? = null
+
+    fun attachPulse(pulse: SignalTruthReactivePulse?) {
+        this.pulse = pulse
+    }
 
     /** Begin verification for a new track occurrence. Always invalidates prior state atomically. */
-    fun beginTrack(streamInfoData: ByteArray?, fromFrameZero: Boolean): Long = synchronized(lock) {
-        val gen = generation.incrementAndGet()
-        resetLocked()
-        val info = streamInfoData?.let(::parseStreamInfo)
-        if (info == null) {
-            activeStatus = Status.IDLE
-            latestResult.set(Result(gen, Status.IDLE, null, null, 0L, 0L))
-            return gen
+    fun beginTrack(streamInfoData: ByteArray?, fromFrameZero: Boolean): Long =
+        beginTrack(streamInfoData, fromFrameZero, mediaEpoch = 0L, trackKey = null)
+
+    fun beginTrack(streamInfoData: ByteArray?, fromFrameZero: Boolean, mediaEpoch: Long): Long =
+        beginTrack(streamInfoData, fromFrameZero, mediaEpoch = mediaEpoch, trackKey = null)
+
+    fun beginTrack(
+        streamInfoData: ByteArray?,
+        fromFrameZero: Boolean,
+        mediaEpoch: Long,
+        trackKey: String?,
+    ): Long {
+        val gen = synchronized(lock) {
+            val g = generation.incrementAndGet()
+            resetLocked()
+            activeMediaEpoch = mediaEpoch
+            activeTrackKey = trackKey
+            val info = streamInfoData?.let(::parseStreamInfo)
+            if (info == null) {
+                activeStatus = Status.IDLE
+                latestResult.set(Result(g, Status.IDLE, null, null, 0L, 0L, mediaEpoch, trackKey))
+                return@synchronized g
+            }
+            activeInfo = info
+            bytesPerSample = (info.bitsPerSample + 7) / 8
+            val expectedTotalSamples = info.totalSamples * info.channels.toLong()
+            if (!info.hasReferenceMd5) {
+                activeStatus = Status.NO_REFERENCE
+                latestResult.set(Result(g, Status.NO_REFERENCE, info.md5Hex, null, 0L, expectedTotalSamples, mediaEpoch, trackKey))
+                return@synchronized g
+            }
+            if (info.bitsPerSample !in setOf(16, 24, 32) || bytesPerSample !in 1..4) {
+                activeStatus = Status.UNSUPPORTED_FORMAT
+                latestResult.set(Result(g, Status.UNSUPPORTED_FORMAT, info.md5Hex, null, 0L, expectedTotalSamples, mediaEpoch, trackKey))
+                return@synchronized g
+            }
+            if (!fromFrameZero) {
+                activeStatus = Status.NOT_COMPLETE
+                latestResult.set(Result(g, Status.NOT_COMPLETE, info.md5Hex, null, 0L, expectedTotalSamples, mediaEpoch, trackKey))
+                return@synchronized g
+            }
+            digest = MessageDigest.getInstance("MD5")
+            activeStatus = Status.VERIFYING
+            latestResult.set(Result(g, Status.VERIFYING, info.md5Hex, null, 0L, expectedTotalSamples, mediaEpoch, trackKey))
+            g
         }
-        activeInfo = info
-        bytesPerSample = (info.bitsPerSample + 7) / 8
-        if (!info.hasReferenceMd5) {
-            activeStatus = Status.NO_REFERENCE
-            latestResult.set(Result(gen, Status.NO_REFERENCE, info.md5Hex, null, 0L, info.totalSamples))
-            return gen
-        }
-        if (!fromFrameZero || info.bitsPerSample !in setOf(16, 24, 32) || bytesPerSample !in 1..4) {
-            activeStatus = Status.NOT_COMPLETE
-            latestResult.set(Result(gen, Status.NOT_COMPLETE, info.md5Hex, null, 0L, info.totalSamples))
-            return gen
-        }
-        digest = MessageDigest.getInstance("MD5")
-        activeStatus = Status.VERIFYING
-        latestResult.set(Result(gen, Status.VERIFYING, info.md5Hex, null, 0L, info.totalSamples))
+        pulse?.notifyStateTransition()
         return gen
+    }
+
+    /**
+     * Feed a pre-snapshotted PCM buffer obeying the decoder's actual output encoding.
+     * Supports canonical RFC 9639 packing:
+     * - 16-bit FLAC + ENCODING_PCM_16BIT (2): 2 bytes LE direct.
+     * - 24-bit FLAC + ENCODING_PCM_24BIT (21): 3 bytes LE direct.
+     * - 24-bit FLAC + ENCODING_PCM_32BIT (22): validates left-aligned Android container
+     *   (LSB byte == 0x00) and hashes canonical 3 bytes LE `(b1, b2, b3)`.
+     * - 32-bit FLAC + ENCODING_PCM_32BIT (22): 4 bytes LE direct.
+     * Any other encoding/alignment transitions cleanly to [Status.UNSUPPORTED_FORMAT].
+     */
+    fun feedAcceptedPcmContainer(
+        expectedGeneration: Long,
+        stagedBytes: ByteArray,
+        stagedLength: Int,
+        acceptedBytes: Int,
+        bufferToken: Long,
+        outputPcmEncoding: Int,
+    ) {
+        if (acceptedBytes <= 0 || stagedLength <= 0) return
+        var transitioned = false
+        synchronized(lock) {
+            if (expectedGeneration != generation.get() || activeStatus != Status.VERIFYING) return
+            val info = activeInfo ?: return
+            val md = digest ?: return
+            val isDirectMatch = (info.bitsPerSample == 16 && outputPcmEncoding == PCM_ENCODING_16BIT) ||
+                (info.bitsPerSample == 24 && outputPcmEncoding == PCM_ENCODING_24BIT) ||
+                (info.bitsPerSample == 32 && outputPcmEncoding == PCM_ENCODING_32BIT)
+            val is24In32Container = info.bitsPerSample == 24 && outputPcmEncoding == PCM_ENCODING_32BIT
+            if (!isDirectMatch && !is24In32Container) {
+                activeStatus = Status.UNSUPPORTED_FORMAT
+                digest = null
+                val samplesComputed = if (bytesPerSample > 0) bytesFed / bytesPerSample.toLong() else 0L
+                latestResult.set(
+                    Result(
+                        generation = expectedGeneration,
+                        status = Status.UNSUPPORTED_FORMAT,
+                        referenceMd5Hex = info.md5Hex,
+                        computedMd5Hex = null,
+                        samplesFed = samplesComputed,
+                        expectedSamples = info.totalSamples * info.channels.toLong(),
+                        mediaEpoch = activeMediaEpoch,
+                        trackKey = activeTrackKey,
+                    ),
+                )
+                transitioned = true
+                return@synchronized
+            }
+            val safeLen = stagedLength.coerceAtMost(stagedBytes.size)
+            val newEnd = acceptedBytes.coerceIn(0, safeLen)
+            val consumedFrom = if (bufferToken >= 0L && bufferToken == lastAcceptedBufferToken) {
+                lastAcceptedEndPos
+            } else {
+                lastAcceptedBufferToken = bufferToken
+                lastAcceptedEndPos = 0
+                0
+            }
+            if (newEnd <= consumedFrom) return
+            val delta = newEnd - consumedFrom
+            if (isDirectMatch) {
+                md.update(stagedBytes, consumedFrom, delta)
+                lastAcceptedEndPos = newEnd
+                bytesFed += delta.toLong()
+            } else {
+                // Must be aligned to 4-byte PCM32 samples; incomplete trailing sample stops verification.
+                if (delta % 4 != 0) {
+                    activeStatus = Status.NOT_COMPLETE
+                    digest = null
+                    val samplesComputed = if (bytesPerSample > 0) bytesFed / bytesPerSample.toLong() else 0L
+                    latestResult.set(
+                        Result(expectedGeneration, Status.NOT_COMPLETE, info.md5Hex, null, samplesComputed,
+                            info.totalSamples * info.channels.toLong(), activeMediaEpoch, activeTrackKey),
+                    )
+                    transitioned = true
+                    return@synchronized
+                }
+                var src = consumedFrom
+                val endPos = newEnd
+                var packedLen = 0
+                while (src < endPos) {
+                    if (stagedBytes[src] != 0.toByte()) {
+                        // Non-zero LSB inside a claimed 24-bit stream: cannot certify canonical packing.
+                        activeStatus = Status.UNSUPPORTED_FORMAT
+                        digest = null
+                        val samplesComputed = if (bytesPerSample > 0) bytesFed / bytesPerSample.toLong() else 0L
+                        latestResult.set(
+                            Result(expectedGeneration, Status.UNSUPPORTED_FORMAT, info.md5Hex, null, samplesComputed,
+                                info.totalSamples * info.channels.toLong(), activeMediaEpoch, activeTrackKey),
+                        )
+                        transitioned = true
+                        return@synchronized
+                    }
+                    packed24Scratch[packedLen++] = stagedBytes[src + 1]
+                    packed24Scratch[packedLen++] = stagedBytes[src + 2]
+                    packed24Scratch[packedLen++] = stagedBytes[src + 3]
+                    src += 4
+                    if (packedLen + 3 > packed24Scratch.size) {
+                        md.update(packed24Scratch, 0, packedLen)
+                        bytesFed += packedLen.toLong()
+                        packedLen = 0
+                    }
+                }
+                if (packedLen > 0) {
+                    md.update(packed24Scratch, 0, packedLen)
+                    bytesFed += packedLen.toLong()
+                }
+                lastAcceptedEndPos = newEnd
+            }
+        }
+        if (transitioned) pulse?.notifyStateTransition()
     }
 
     /**
@@ -209,38 +355,85 @@ class SignalTruthFlacMd5Verifier {
     }
 
     /** Finalize verification ONLY on exact end-of-stream. */
-    fun finishAtEos(expectedGeneration: Long): Result = synchronized(lock) {
-        if (expectedGeneration != generation.get()) return latestResult.get()
-        if (activeStatus != Status.VERIFYING) return latestResult.get()
-        val info = activeInfo ?: return latestResult.get()
-        val md = digest ?: return latestResult.get()
-        val computedHex = toHex(md.digest())
-        val expectedSamplesTotal = info.totalSamples * info.channels.toLong()
-        val expectedBytesTotal = expectedSamplesTotal * bytesPerSample.toLong()
-        val samplesComputed = if (bytesPerSample > 0) bytesFed / bytesPerSample.toLong() else 0L
-        val status = when {
-            info.totalSamples > 0L && bytesFed != expectedBytesTotal -> Status.MISMATCH
-            computedHex == info.md5Hex -> Status.MATCH
-            else -> Status.MISMATCH
+    fun finishAtEos(expectedGeneration: Long): Result {
+        val (res, transitioned) = synchronized(lock) {
+            if (expectedGeneration != generation.get()) return@synchronized latestResult.get() to false
+            if (activeStatus != Status.VERIFYING) return@synchronized latestResult.get() to false
+            val info = activeInfo ?: return@synchronized latestResult.get() to false
+            val md = digest ?: return@synchronized latestResult.get() to false
+            val expectedSamplesTotal = info.totalSamples * info.channels.toLong()
+            val expectedBytesTotal = expectedSamplesTotal * bytesPerSample.toLong()
+            val samplesComputed = if (bytesPerSample > 0) bytesFed / bytesPerSample.toLong() else 0L
+            // A sample/byte count mismatch means observation was incomplete or truncated,
+            // never proof that the file's canonical PCM MD5 differs.
+            if (info.totalSamples > 0L && bytesFed != expectedBytesTotal) {
+                activeStatus = Status.NOT_COMPLETE
+                digest = null
+                val incomplete = Result(
+                    generation = expectedGeneration,
+                    status = Status.NOT_COMPLETE,
+                    referenceMd5Hex = info.md5Hex,
+                    computedMd5Hex = null,
+                    samplesFed = samplesComputed,
+                    expectedSamples = expectedSamplesTotal,
+                    mediaEpoch = activeMediaEpoch,
+                    trackKey = activeTrackKey,
+                )
+                latestResult.set(incomplete)
+                return@synchronized incomplete to true
+            }
+            val computedHex = toHex(md.digest())
+            val status = if (computedHex == info.md5Hex) Status.MATCH else Status.MISMATCH
+            activeStatus = status
+            digest = null
+            val done = Result(
+                generation = expectedGeneration,
+                status = status,
+                referenceMd5Hex = info.md5Hex,
+                computedMd5Hex = computedHex,
+                samplesFed = samplesComputed,
+                expectedSamples = expectedSamplesTotal,
+                mediaEpoch = activeMediaEpoch,
+                trackKey = activeTrackKey,
+            )
+            latestResult.set(done)
+            done to true
         }
-        activeStatus = status
-        digest = null
-        val res = Result(
-            generation = expectedGeneration,
-            status = status,
-            referenceMd5Hex = info.md5Hex,
-            computedMd5Hex = computedHex,
-            samplesFed = samplesComputed,
-            expectedSamples = expectedSamplesTotal,
-        )
-        latestResult.set(res)
+        if (transitioned) pulse?.notifyStateTransition()
         return res
+    }
+
+    /** Mark format incompatible with canonical FLAC MD5 verification (e.g., Float32 or unknown packing). */
+    fun markUnsupportedFormat(expectedGeneration: Long = generation.get()) {
+        val transitioned = synchronized(lock) {
+            if (expectedGeneration != generation.get()) return@synchronized false
+            if (activeStatus == Status.VERIFYING && activeInfo != null) {
+                activeStatus = Status.UNSUPPORTED_FORMAT
+                digest = null
+                val info = activeInfo!!
+                val samplesComputed = if (bytesPerSample > 0) bytesFed / bytesPerSample.toLong() else 0L
+                latestResult.set(
+                    Result(
+                        generation = expectedGeneration,
+                        status = Status.UNSUPPORTED_FORMAT,
+                        referenceMd5Hex = info.md5Hex,
+                        computedMd5Hex = null,
+                        samplesFed = samplesComputed,
+                        expectedSamples = info.totalSamples * info.channels.toLong(),
+                        mediaEpoch = activeMediaEpoch,
+                        trackKey = activeTrackKey,
+                    ),
+                )
+                true
+            } else false
+        }
+        if (transitioned) pulse?.notifyStateTransition()
     }
 
     /** Mark verification incomplete (seek, stop, discontinuity, or background skip). */
     fun markNotComplete(expectedGeneration: Long = generation.get()) {
-        synchronized(lock) {
-            if (expectedGeneration != generation.get()) return
+        val transitioned = synchronized(lock) {
+            if (expectedGeneration != generation.get()) return@synchronized false
             if (activeStatus == Status.VERIFYING) {
                 activeStatus = Status.NOT_COMPLETE
                 digest = null
@@ -254,16 +447,21 @@ class SignalTruthFlacMd5Verifier {
                         computedMd5Hex = null,
                         samplesFed = samplesComputed,
                         expectedSamples = (info?.totalSamples ?: 0L) * (info?.channels ?: 0).toLong(),
+                        mediaEpoch = activeMediaEpoch,
+                        trackKey = activeTrackKey,
                     ),
                 )
-            }
+                true
+            } else false
         }
+        if (transitioned) pulse?.notifyStateTransition()
     }
 
-    /** Mark verification failed due to decode error. */
+    /** Mark verification failed due to decode error (never overwrites terminal MATCH/MISMATCH). */
     fun markDecodeError(expectedGeneration: Long = generation.get()) {
-        synchronized(lock) {
-            if (expectedGeneration != generation.get()) return
+        val transitioned = synchronized(lock) {
+            if (expectedGeneration != generation.get()) return@synchronized false
+            if (activeStatus == Status.MATCH || activeStatus == Status.MISMATCH) return@synchronized false
             activeStatus = Status.DECODE_ERROR
             digest = null
             val info = activeInfo
@@ -276,15 +474,21 @@ class SignalTruthFlacMd5Verifier {
                     computedMd5Hex = null,
                     samplesFed = samplesComputed,
                     expectedSamples = (info?.totalSamples ?: 0L) * (info?.channels ?: 0).toLong(),
+                    mediaEpoch = activeMediaEpoch,
+                    trackKey = activeTrackKey,
                 ),
             )
+            true
         }
+        if (transitioned) pulse?.notifyStateTransition()
     }
 
     fun currentResult(): Result = latestResult.get()
 
     private fun resetLocked() {
         activeInfo = null
+        activeMediaEpoch = 0L
+        activeTrackKey = null
         digest = null
         bytesFed = 0L
         bytesPerSample = 0
@@ -295,6 +499,9 @@ class SignalTruthFlacMd5Verifier {
 
     companion object {
         const val ZERO_MD5_HEX = "00000000000000000000000000000000"
+        const val PCM_ENCODING_16BIT = 2 // AudioFormat.ENCODING_PCM_16BIT / C.ENCODING_PCM_16BIT
+        const val PCM_ENCODING_24BIT = 21 // AudioFormat.ENCODING_PCM_24BIT_PACKED / C.ENCODING_PCM_24BIT
+        const val PCM_ENCODING_32BIT = 22 // AudioFormat.ENCODING_PCM_32BIT / C.ENCODING_PCM_32BIT
         private const val CHUNK_BYTES = 4096
 
         /**
@@ -320,6 +527,7 @@ class SignalTruthFlacMd5Verifier {
             }
             val minBlock = ((data[offset].toInt() and 0xFF) shl 8) or (data[offset + 1].toInt() and 0xFF)
             val maxBlock = ((data[offset + 2].toInt() and 0xFF) shl 8) or (data[offset + 3].toInt() and 0xFF)
+            if ((minBlock != 0 || maxBlock != 0) && (minBlock < 16 || maxBlock < minBlock)) return null
             val b10 = data[offset + 10].toInt() and 0xFF
             val b11 = data[offset + 11].toInt() and 0xFF
             val b12 = data[offset + 12].toInt() and 0xFF

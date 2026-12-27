@@ -32,6 +32,8 @@ internal object SignalTruthDspStageProjection {
         val levelState: SignalLevelState = SignalLevelState.SIN_DATOS,
         /** High-precision Double peak dBFS when levelState == VALOR_FINITO (never NaN/Infinity). */
         val postDspPeakDbfsDouble: Double? = null,
+        /** Typed effective mode identifier so UI never parses localized detail strings. */
+        val effectiveMode: String? = null,
     )
     data class Gain(val frames: Long, val gain: Float, val rampFrames: Int, val bypassed: Boolean,
         val mode: String, val selectedTag: Boolean?)
@@ -64,6 +66,7 @@ internal object SignalTruthDspStageProjection {
             mismatch: Boolean = false,
             levelState: SignalLevelState = SignalLevelState.SIN_DATOS,
             postDspPeakDbfsDouble: Double? = null,
+            effectiveMode: String? = null,
         ) {
             rows += when {
                 observed != null -> Row(
@@ -71,14 +74,16 @@ internal object SignalTruthDspStageProjection {
                     transforms = transforms && !isBypassed, configuredActive = configuredActive,
                     isBypassed = isBypassed, mismatch = mismatch,
                     levelState = levelState, postDspPeakDbfsDouble = postDspPeakDbfsDouble,
+                    effectiveMode = effectiveMode,
                 )
                 configured != null -> Row(
                     id = id, label = label, state = State.CONFIGURED, detail = configured,
                     transforms = false, configuredActive = configuredActive,
                     isBypassed = isBypassed, mismatch = mismatch,
                     levelState = levelState, postDspPeakDbfsDouble = postDspPeakDbfsDouble,
+                    effectiveMode = effectiveMode,
                 )
-                else -> Row(id, label, State.UNKNOWN, "Sin evidencia PCM reciente", transforms = false)
+                else -> Row(id, label, State.UNKNOWN, "Sin evidencia PCM reciente", transforms = false, effectiveMode = effectiveMode)
             }
         }
         val gain = facts.gain?.takeIf { it.frames > 0 && it.gain.isFinite() && it.gain >= 0f && it.rampFrames >= 0 }
@@ -91,6 +96,7 @@ internal object SignalTruthDspStageProjection {
             transforms = false,
             configuredActive = requested.mode != "TRANSPARENT",
             isBypassed = mode?.bypassed == true,
+            effectiveMode = mode?.mode,
         )
         val rgTransforms = gain != null && !gain.bypassed && !(gain.gain == 1f && gain.rampFrames == 0)
         add(

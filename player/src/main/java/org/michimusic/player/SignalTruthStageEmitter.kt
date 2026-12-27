@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import org.michimusic.core.models.SignalLevelState
+import org.michimusic.core.models.SignalMeasurementCoverage
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.log10
@@ -33,6 +34,16 @@ data class PcmStageReceipt(
     val levelState: SignalLevelState = SignalLevelState.SIN_DATOS,
     /** R3.1 high-precision Double peak dBFS when levelState == VALOR_FINITO (never NaN/Infinity). */
     val peakSinceEpochDbfsDouble: Double? = null,
+    /** R4.1 live True Peak (ITU-R BS.1770-5) and K-weighted loudness (BS.1770-5 / EBU Tech 3341). */
+    val truePeakWindowDbtp: Double? = null,
+    val truePeakSegmentDbtp: Double? = null,
+    val truePeakOversamplingMode: String? = null,
+    val truePeakLevelState: SignalLevelState = SignalLevelState.SIN_DATOS,
+    val momentaryLufs: Double? = null,
+    val shortTermLufs: Double? = null,
+    val integratedLufs: Double? = null,
+    val loudnessLevelState: SignalLevelState = SignalLevelState.SIN_DATOS,
+    val measurementCoverage: SignalMeasurementCoverage = SignalMeasurementCoverage.NONE,
 ) {
     val hasMeasuredWindow: Boolean
         get() = state == PcmStageState.APPLIED_PCM_OBSERVED &&

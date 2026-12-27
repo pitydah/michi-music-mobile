@@ -98,7 +98,31 @@ data class DspPipelineStatus(
     val postDspLevelState: SignalLevelState = SignalLevelState.SIN_DATOS,
     /** Double-precision peak dBFS for finite measured levels; null for silence/no-data (never NaN/Inf). */
     val postDspPeakDbfsDouble: Double? = null,
+    /** R4.1 live True Peak (ITU-R BS.1770-5 polyphase FIR). Null when SAMPLE_PEAK_ONLY (>96 kHz) or unmeasured. */
+    val postDspTruePeakWindowDbtp: Double? = null,
+    val postDspTruePeakSegmentDbtp: Double? = null,
+    val postDspTruePeakMode: String? = null,
+    val postDspTruePeakLevelState: SignalLevelState = SignalLevelState.SIN_DATOS,
+    /** R4.1 live K-weighted loudness (ITU-R BS.1770-5 / EBU Tech 3341). Null when unmeasured or unconfirmed layout. */
+    val postDspMomentaryLufs: Double? = null,
+    val postDspShortTermLufs: Double? = null,
+    val postDspIntegratedLufs: Double? = null,
+    val postDspLoudnessLevelState: SignalLevelState = SignalLevelState.SIN_DATOS,
+    /** R4.1 measurement coverage across the current track occurrence. */
+    val postDspMeasurementCoverage: SignalMeasurementCoverage = SignalMeasurementCoverage.NONE,
 )
+
+@Serializable
+enum class SignalFlacIntegrityStatus {
+    IDLE,
+    VERIFYING,
+    MATCH,
+    MISMATCH,
+    NOT_COMPLETE,
+    NO_REFERENCE,
+    DECODE_ERROR,
+    UNSUPPORTED_FORMAT,
+}
 
 /**
  * Observación integral y veraz de la señal de audio en sus diferentes etapas.
@@ -129,6 +153,15 @@ data class AudioSignalObservation(
     /** Runtime v1 receipts are optional for legacy snapshots, but legacy snapshots never prove OBSERVED. */
     val evidenceEpoch: SignalTruthEpoch? = null,
     val evidenceReceipts: List<SignalTruthReceipt> = emptyList(),
+    /** R4.1 FLAC STREAMINFO MD5 verification state bound to [flacMd5MediaEpoch]. */
+    val flacMd5Status: SignalFlacIntegrityStatus = SignalFlacIntegrityStatus.IDLE,
+    val flacMd5SamplesVerified: Long = 0L,
+    val flacMd5ExpectedSamples: Long = 0L,
+    val flacMd5MediaEpoch: Long = 0L,
+    /** R4.1 monotonic elapsedRealtime of last real PCM frame advance (for 500 ms Neon Flow causal gate). */
+    val lastPcmAdvanceElapsedMs: Long = 0L,
+    /** R4.1 computable epistemic classification of the current local observation. */
+    val epistemicClass: SignalTruthEpistemicClass = SignalTruthEpistemicClass.E9_UNKNOWN,
 )
 
 @Serializable

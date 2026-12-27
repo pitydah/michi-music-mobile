@@ -286,6 +286,23 @@ fun SignalTruthMobileSheet(
         liveOccurrence = liveOccurrence,
         nowElapsedMs = effectiveEvidenceNowMs,
     )
+    // Wake Compose when the 500 ms local PCM Neon Flow causal activity window expires
+    // even if no other Flow/state update arrives. MICHI_STREAM uses the RTP sender receipt
+    // TTL directly (polled at 1000 ms), avoiding a 1 Hz strobe against the 500 ms PCM cutoff.
+    val rawLastAdvanceMs = if (destination == SignalDestination.LOCAL) {
+        safeObservation.lastPcmAdvanceElapsedMs
+    } else 0L
+    LaunchedEffect(rawLastAdvanceMs, playbackActive, evidenceNowMsOverride, sheetLifecycle) {
+        if (evidenceNowMsOverride != null || !playbackActive || rawLastAdvanceMs <= 0L) return@LaunchedEffect
+        sheetLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val deadline = rawLastAdvanceMs + org.michimusic.core.models.SignalTruthEvidencePolicy.ACTIVITY_MAX_IDLE_MS
+            val remaining = deadline - android.os.SystemClock.elapsedRealtime()
+            if (remaining > 0L) {
+                delay(remaining + 5L)
+                evidenceNowMs = android.os.SystemClock.elapsedRealtime()
+            }
+        }
+    }
     val provenanceItems = remember(safeObservation, activeEndpoint, currentTrack, isRemote, streamSelectedBySession) {
         SignalTruthResolver.resolveProvenance(safeObservation, activeEndpoint, currentTrack, isRemote,
             streamSelectedBySession)
@@ -331,11 +348,24 @@ fun SignalTruthMobileSheet(
             sample.generation > 0L && sample.generation == liveRtpEpoch.rtpSenderGeneration &&
             sample.ssrc != null && sample.ssrc == liveRtpEpoch.rtpSsrc
     } ?: SenderSample()
-    val ownerKey = listOf(activeEndpoint.id, currentTrack?.source?.name ?: "unknown-source",
-        currentTrack?.sourceId ?: "unknown-owner", currentTrack?.id ?: "none", queueEntryId ?: "unknown-entry",
-        currentSenderSample.sessionId ?: "no-rtp-session", observation.trackGeneration.toString(),
-        observation.audioTrackGeneration.toString(), observation.routeGeneration.toString())
-        .joinToString("/")
+    val structuredOwnerKey = remember(
+        activeEndpoint.id, currentTrack?.source, currentTrack?.sourceId, currentTrack?.id,
+        queueEntryId, currentSenderSample.sessionId, observation.trackGeneration,
+        observation.audioTrackGeneration, observation.routeGeneration,
+    ) {
+        org.michimusic.core.models.SignalTruthOwnerKey(
+            endpointId = activeEndpoint.id,
+            sourceKind = currentTrack?.source?.name ?: "unknown-source",
+            sourceOwnerId = currentTrack?.sourceId ?: "unknown-owner",
+            trackId = currentTrack?.id ?: "none",
+            queueEntryId = queueEntryId ?: "unknown-entry",
+            rtpSessionId = currentSenderSample.sessionId ?: "no-rtp-session",
+            trackGeneration = observation.trackGeneration,
+            audioTrackGeneration = observation.audioTrackGeneration,
+            routeGeneration = observation.routeGeneration,
+        )
+    }
+    val ownerKey = structuredOwnerKey.toStableKey()
     // Route evidence has its own instance/generation contract and must not depend
     // on a sink format timestamp; unknown DAC format remains a separate caveat.
     val routeIsObserved = routeEvidence?.hasCurrentEvidence == true
@@ -399,30 +429,49 @@ fun SignalTruthMobileSheet(
             usbBackend = usbBackendFact,
             routeAndroidType = routeAndroidType,
             liveRtpEpoch = liveRtpEpoch,
+            structuredOwnerKey = structuredOwnerKey,
         )
     }
     val modeManager = PlayerDependencies.audioModeManager
     val currentMode: org.michimusic.core.models.AudioProcessingMode? =
         if (modeManager != null) modeManager.currentMode.collectAsStateWithLifecycle().value else null
     val contextForSpatializer = LocalContext.current
-    val spatializerDetail = remember(destination, currentMode, contextForSpatializer) {
-        if (destination != SignalDestination.LOCAL) null
-        else {
-            val am = contextForSpatializer.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
-            val (_, detail) = org.michimusic.player.SignalTruthE2eIntegrityAuditor.inspectSpatializer(
-                audioManager = am,
-                audioAttributes = null,
-                audioFormat = null,
-                appRequestedNeverSpatialize = currentMode == org.michimusic.core.models.AudioProcessingMode.TRANSPARENT,
-            )
-            detail
-        }
+    var spatializerDetail by remember(destination, currentMode, contextForSpatializer) {
+        mutableStateOf<String?>(null)
     }
-    val fourAxis = remember(safeObservation, graph, spatializerDetail) {
+    DisposableEffect(sheetLifecycle, destination, currentMode, contextForSpatializer) {
+        fun refreshSpatializer() {
+            spatializerDetail = if (destination != SignalDestination.LOCAL) null
+            else {
+                val am = contextForSpatializer.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+                val (_, detail) = org.michimusic.player.SignalTruthE2eIntegrityAuditor.inspectSpatializer(
+                    audioManager = am,
+                    audioAttributes = null,
+                    audioFormat = null,
+                    appRequestedNeverSpatialize = currentMode == org.michimusic.core.models.AudioProcessingMode.TRANSPARENT,
+                )
+                detail
+            }
+        }
+        refreshSpatializer()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshSpatializer()
+        }
+        sheetLifecycle.addObserver(observer)
+        onDispose { sheetLifecycle.removeObserver(observer) }
+    }
+    val remoteSourceVerdict = remember(destination, safeObservation.sourceFormat, safeObservation.decodedFormat, currentTrack) {
+        // Only evaluate RemoteSourceTriangulator when the destination is genuinely local file
+        // or when a server-protocol verdict is available; never fabricate Subsonic/Jellyfin.
+        if (destination != SignalDestination.REMOTE_HOST && currentTrack?.source != org.michimusic.core.models.TrackSource.STREAMING) {
+            null
+        } else null
+    }
+    val fourAxis = remember(safeObservation, graph, spatializerDetail, remoteSourceVerdict) {
         SignalTruthFourAxisProjector.project(
             observation = safeObservation,
             graph = graph,
-            remoteSourceVerdict = null,
+            remoteSourceVerdict = remoteSourceVerdict,
             spatializerDetail = spatializerDetail,
         )
     }
@@ -443,8 +492,8 @@ fun SignalTruthMobileSheet(
     val effectiveModeRow = localDspRows.firstOrNull {
         it.id == "mode" && it.state == org.michimusic.mobile.playback.SignalTruthDspStageProjection.State.OBSERVED
     }
-    val modeDiffers = effectiveModeRow != null && currentMode != null &&
-        !effectiveModeRow.detail.startsWith(currentMode.name, ignoreCase = true)
+    val modeDiffers = effectiveModeRow?.effectiveMode != null && currentMode != null &&
+        effectiveModeRow.effectiveMode != currentMode.name
     var showModeControls by remember(graph.ownerKey, outputAuthority.revision, modeAuthorityAvailable) {
         mutableStateOf(false)
     }
@@ -499,6 +548,7 @@ fun SignalTruthMobileSheet(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
+                    .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -534,8 +584,7 @@ fun SignalTruthMobileSheet(
                             ),
                         ),
                     ),
-                )
-                .navigationBarsPadding(),
+                ),
         ) {
             if (!sheetPrefs.highContrast) {
                 Box(
@@ -597,6 +646,9 @@ fun SignalTruthMobileSheet(
                         )
                         .semantics(mergeDescendants = true) {
                             contentDescription = modeContentDescription
+                            if (modeAuthorityAvailable) {
+                                stateDescription = if (showModeControls) "Expandido" else "Contraído"
+                            }
                         }
                         .testTag("signal_truth_mode_toggle"),
                     contentAlignment = Alignment.Center,
@@ -668,7 +720,7 @@ fun SignalTruthMobileSheet(
                         Text(
                             text = "Signal Truth",
                             color = PureWhite,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).semantics { heading() },
                             fontSize = 20.sp,
                             lineHeight = 26.sp,
                             fontWeight = FontWeight.Bold,
@@ -715,7 +767,9 @@ fun SignalTruthMobileSheet(
                                     fontSize = 12.sp,
                                     lineHeight = 16.sp,
                                     fontWeight = FontWeight.Medium,
-                                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                                    style = androidx.compose.material3.LocalTextStyle.current.merge(
+                                        androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                                    ),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.testTag("signal_truth_header_summary"),
@@ -758,7 +812,9 @@ fun SignalTruthMobileSheet(
                                         fontSize = 12.sp,
                                         lineHeight = 16.sp,
                                         fontWeight = FontWeight.Medium,
-                                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                                        style = androidx.compose.material3.LocalTextStyle.current.merge(
+                                            androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                                        ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.testTag("signal_truth_header_summary"),
@@ -772,21 +828,18 @@ fun SignalTruthMobileSheet(
                     }
                 }
             }
-            if (showModeControls && modeAuthorityAvailable) {
-                Column(
-                    modifier = Modifier.fillMaxWidth()
-                        .background(Color(0xF0343E49))
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
-                        .testTag("signal_truth_mode_panel"),
-                ) {
-                    SignalTruthAudioModeControls()
-                }
-            }
             // Crisp Aero hairline separating fixed header from clipped scroll viewport.
             Box(
                 modifier = Modifier.fillMaxWidth().height(1.dp)
                     .background(if (prefs.highContrast) PureWhite.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.09f)),
             )
+            val activityFresh = playbackActive && (
+                (destination == SignalDestination.LOCAL &&
+                    org.michimusic.core.models.SignalTruthEvidencePolicy.isActivityFresh(
+                        safeObservation.lastPcmAdvanceElapsedMs, effectiveEvidenceNowMs,
+                    )) ||
+                    (destination == SignalDestination.MICHI_STREAM && currentSenderSample.active)
+                )
             // The chain scrolls only when it exceeds the available height and NEVER bleeds under header.
             Box(modifier = Modifier.weight(1f, fill = false).fillMaxWidth().clipToBounds()) {
                 SignalGraphList(graph, expandedStageId, onExpand = { stageId ->
@@ -798,6 +851,30 @@ fun SignalTruthMobileSheet(
                     onToggleTechnicalDetails = { showTechnicalDetails = !showTechnicalDetails },
                     usbManager = usbManager, routeStatus = routeStatus,
                     destination = destination, playbackActive = playbackActive,
+                    activityFresh = activityFresh,
+                    modeControlsPanel = if (showModeControls && modeAuthorityAvailable) {
+                        {
+                            Column(
+                                modifier = Modifier.fillMaxWidth()
+                                    .padding(bottom = 10.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .then(
+                                        if (prefs.highContrast) {
+                                            Modifier
+                                                .background(SurfaceObsidian)
+                                                .border(1.dp, PureWhite, RoundedCornerShape(14.dp))
+                                        } else {
+                                            Modifier.background(Color(0xF0343E49))
+                                        },
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                                    .testTag("signal_truth_mode_panel"),
+                            ) {
+                                SignalTruthAudioModeControls()
+                            }
+                        }
+                    } else null,
+                    modeControlsOpen = showModeControls && modeAuthorityAvailable,
                     initialScrollPosition = initialSnapshot?.scrollPosition ?: 0,
                     onUiSnapshotChanged = onUiSnapshotChanged,
                     modifier = Modifier.fillMaxWidth(),
@@ -832,23 +909,7 @@ fun SignalTruthMobileSheet(
                             }
                         }
                     } else null)
-                // Soften hard glyph/sliver clipping directly beneath the pinned header when scrolled.
-                if (!prefs.highContrast) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .height(14.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color(0xFF2E3945),
-                                        Color(0xFF2E3945).copy(alpha = 0f),
-                                    ),
-                                ),
-                            ),
-                    )
-                }
+                // Top scroll-fade gradient is drawn inside SignalGraphList only when scrolled.
             }
         }
             }
@@ -1015,6 +1076,9 @@ private fun SignalGraphList(
     routeStatus: AudioRouteStatus,
     destination: SignalDestination,
     playbackActive: Boolean,
+    activityFresh: Boolean = playbackActive,
+    modeControlsPanel: (@Composable () -> Unit)? = null,
+    modeControlsOpen: Boolean = false,
     initialScrollPosition: Int = 0,
     onUiSnapshotChanged: ((SignalTruthUiSnapshot) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -1035,8 +1099,8 @@ private fun SignalGraphList(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val activeEdges = remember(graph, playbackActive) {
-        SignalTruthFlowModel.eligibleEdges(graph, playbackActive)
+    val activeEdges = remember(graph, playbackActive, activityFresh) {
+        SignalTruthFlowModel.eligibleEdges(graph, playbackActive && activityFresh)
     }
     val systemAnimationsEnabled = rememberSystemAnimationsEnabled()
     val motionAllowed = !prefs.reducedMotion && !prefs.highContrast && systemAnimationsEnabled &&
@@ -1115,6 +1179,11 @@ private fun SignalGraphList(
         } else null
     }
     val scrollState = rememberScrollState(initial = initialScrollPosition)
+    LaunchedEffect(modeControlsOpen) {
+        if (modeControlsOpen && scrollState.value > 0) {
+            if (prefs.reducedMotion) scrollState.scrollTo(0) else scrollState.animateScrollTo(0)
+        }
+    }
     val latestSnapshotCallback by rememberUpdatedState(onUiSnapshotChanged)
     LaunchedEffect(expandedStageId, showSettings, showTechnicalDetails, scrollState) {
         if (latestSnapshotCallback == null) return@LaunchedEffect
@@ -1129,8 +1198,9 @@ private fun SignalGraphList(
             )
         }
     }
+    Box(modifier = modifier.fillMaxWidth()) {
     BoxWithConstraints(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(scrollState)
             .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 14.dp)
@@ -1145,6 +1215,7 @@ private fun SignalGraphList(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
+        modeControlsPanel?.invoke()
         Box(
             modifier = Modifier.fillMaxWidth()
                 .onGloballyPositioned { coordinates -> rootOrigin = coordinates.positionInRoot() },
@@ -1377,6 +1448,23 @@ private fun SignalGraphList(
         }
         }
     }
+    if (!prefs.highContrast && scrollState.value > 0) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(14.dp)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xFF2E3945),
+                            Color(0xFF2E3945).copy(alpha = 0f),
+                        ),
+                    ),
+                ),
+        )
+    }
+    }
 }
 
 @Composable
@@ -1554,7 +1642,9 @@ private fun SignalGraphStage(
                     fontSize = 14.sp,
                     lineHeight = 19.sp,
                     fontWeight = FontWeight.Medium,
-                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    style = androidx.compose.material3.LocalTextStyle.current.merge(
+                        androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                    ),
                 )
                 info.context?.takeIf { it.isNotBlank() }?.let { ctx ->
                     Text(
@@ -1636,6 +1726,11 @@ private fun SignalGroupedSettingsBody(
     val rgSwitchEnabled = localAuth && rgProcessor != null
     val cfSwitchEnabled = localAuth && store != null && !profileState.legacyBandsTruncated
     val tpdfSwitchEnabled = localAuth && store != null && !profileState.legacyBandsTruncated
+    val quantObservedGlobal = localDspRows.firstOrNull {
+        it.id == "quantization" && it.state == org.michimusic.mobile.playback.SignalTruthDspStageProjection.State.OBSERVED
+    }
+    val tpdfUnavailableOnPcm32Global = quantObservedGlobal != null &&
+        quantObservedGlobal.pcmBits == 32 && !quantObservedGlobal.tpdfApplied
 
     if (controls.isEmpty()) {
         Text(
@@ -1702,7 +1797,7 @@ private fun SignalGroupedSettingsBody(
                         lineHeight = 17.sp,
                         fontWeight = FontWeight.SemiBold,
                         letterSpacing = 0.1.sp,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp),
+                        modifier = Modifier.padding(top = 2.dp, bottom = 4.dp).semantics { heading() },
                     )
                     items.forEachIndexed { idx, stage ->
                         if (idx > 0) {
@@ -1728,7 +1823,7 @@ private fun SignalGroupedSettingsBody(
                                     store?.setCrossfeedEnabled(checked)
                                 }
                             }
-                            "settings:tpdf" -> Triple(profileState.tpdfEnabled, tpdfSwitchEnabled) { checked ->
+                            "settings:tpdf" -> Triple(profileState.tpdfEnabled, tpdfSwitchEnabled && !tpdfUnavailableOnPcm32Global) { checked ->
                                 val live = PlayerDependencies.outputAuthority.value
                                 if (live == outputAuthority && live.isLocal && live.endpointId == "local_phone" &&
                                     PlayerDependencies.headphoneProfileStore === store) {
@@ -1756,10 +1851,17 @@ private fun SignalGroupedSettingsBody(
                         val tpdfUnavailableOnPcm32 = quantObserved != null && profileState.tpdfEnabled &&
                             quantObserved.pcmBits == 32 && !quantObserved.tpdfApplied
 
+                        val isSettingAvailable = when (stage.stableId) {
+                            "settings:replaygain" -> rgSwitchEnabled || destination != SignalDestination.LOCAL
+                            "settings:crossfeed" -> cfSwitchEnabled || destination != SignalDestination.LOCAL
+                            "settings:tpdf" -> (tpdfSwitchEnabled && !tpdfUnavailableOnPcm32) || destination != SignalDestination.LOCAL
+                            else -> true
+                        }
                         val statusOverride: String? = when (stage.stableId) {
                             "settings:replaygain" -> {
                                 val modeLabel = if (rgSaved?.mode == ReplayGainMode.ALBUM) "Álbum" else "Pista"
                                 when {
+                                    !isSettingAvailable -> "No disponible sin autoridad local"
                                     rgChecked && rgObserved != null && rgObserved.transforms -> "Aplicado · ${rgObserved.detail}"
                                     rgChecked && rgObserved != null -> "Solicitado ($modeLabel) · bypass observado"
                                     rgChecked -> "Solicitado ($modeLabel) · pendiente"
@@ -1772,6 +1874,7 @@ private fun SignalGroupedSettingsBody(
                                 else -> null
                             }
                             "settings:crossfeed" -> when {
+                                !isSettingAvailable -> "No disponible"
                                 profileState.crossfeedEnabled && cfObserved != null && cfObserved.transforms -> "Aplicado · ${cfObserved.detail}"
                                 profileState.crossfeedEnabled -> "Solicitado · pendiente"
                                 else -> "Desactivado"
@@ -1779,6 +1882,7 @@ private fun SignalGroupedSettingsBody(
                             "settings:tpdf" -> when {
                                 tpdfApplied -> "Aplicado · ${quantObserved?.detail.orEmpty()}"
                                 tpdfUnavailableOnPcm32 -> "Omitido en PCM32 · ${quantObserved?.detail.orEmpty()}"
+                                !isSettingAvailable -> "No disponible"
                                 profileState.tpdfEnabled -> "Solicitado · pendiente"
                                 else -> "Desactivado"
                             }
@@ -1796,12 +1900,6 @@ private fun SignalGroupedSettingsBody(
                             "settings:tpdf" -> tpdfApplied
                             "settings:src" -> srcObserved?.transforms == true
                             else -> false
-                        }
-                        val isSettingAvailable = when (stage.stableId) {
-                            "settings:replaygain" -> rgSwitchEnabled || destination != SignalDestination.LOCAL
-                            "settings:crossfeed" -> cfSwitchEnabled || destination != SignalDestination.LOCAL
-                            "settings:tpdf" -> (tpdfSwitchEnabled && !tpdfUnavailableOnPcm32) || destination != SignalDestination.LOCAL
-                            else -> true
                         }
                         val isCurrentGeneration = when (stage.stableId) {
                             "settings:replaygain", "settings:crossfeed", "settings:tpdf", "settings:src" ->
@@ -1944,7 +2042,17 @@ private fun SignalSettingRow(
     val actionable = stage.action != SignalStageAction.NONE
     val title = SignalTruthChainPresentation.label(stage)
     val summary = statusOverride ?: stage.summary
-    val stateWord = signalEvidenceWord(stage.evidenceType)
+    val stateWord = when (visualStatus) {
+        SignalSettingVisualStatus.OFF -> "Desactivado"
+        SignalSettingVisualStatus.UNAVAILABLE -> "No disponible"
+        SignalSettingVisualStatus.ERROR -> "Error"
+        SignalSettingVisualStatus.HISTORICAL -> "Histórico"
+        SignalSettingVisualStatus.ACTIVE_CURRENT -> "Activo"
+        SignalSettingVisualStatus.OBSERVED_CURRENT -> "Observado"
+        SignalSettingVisualStatus.REQUESTED_PENDING -> "Pendiente"
+        SignalSettingVisualStatus.CONFIGURED_NOT_EFFECTIVE -> "Configurado"
+        SignalSettingVisualStatus.UNKNOWN -> signalEvidenceWord(stage.evidenceType)
+    }
     val hasSwitch = switchSpec != null
     val titleColor = when {
         prefs.highContrast -> PureWhite
@@ -1977,7 +2085,8 @@ private fun SignalSettingRow(
                         ) else Modifier,
                     )
                     .semantics(mergeDescendants = true) {
-                        contentDescription = "$title. $summary. $stateWord" +
+                        val duplicateState = summary.contains(stateWord, ignoreCase = true)
+                        contentDescription = (if (duplicateState) "$title. $summary" else "$title. $summary. $stateWord") +
                             (SignalTruthChainPresentation.actionLabel(stage.action)?.let { ". $it" } ?: "")
                         if (actionable && stage.action != SignalStageAction.OPEN_EQ) {
                             stateDescription = if (expanded) "Expandido" else "Contraído"
@@ -2011,7 +2120,9 @@ private fun SignalSettingRow(
                         color = statusTextColor,
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
-                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                        style = androidx.compose.material3.LocalTextStyle.current.merge(
+                            androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                        ),
                     )
                 }
             }
@@ -2050,7 +2161,15 @@ private fun SignalSettingRow(
                     },
                     modifier = Modifier
                         .size(width = 52.dp, height = 48.dp)
-                        .semantics { contentDescription = "$title: $summary" }
+                        .semantics {
+                            val includeState = visualStatus in setOf(
+                                SignalSettingVisualStatus.UNAVAILABLE,
+                                SignalSettingVisualStatus.ERROR,
+                                SignalSettingVisualStatus.HISTORICAL,
+                            ) && !summary.contains(stateWord, ignoreCase = true)
+                            contentDescription = if (includeState) "$title: $summary ($stateWord)"
+                            else "$title: $summary"
+                        }
                         .testTag("signal_switch_${stage.stableId}"),
                 )
             }

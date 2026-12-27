@@ -48,7 +48,11 @@ class SignalTruthDiagnosticsExporterTest {
         val injected="FLAC\nsecret=private-secret\ncontent://private/thing\n00:11:22:33:44:55\n192.168.1.42"
         val bad=fmt.copy(codec=injected); val text=report(all().copy(sourceFormat=bad, decodedFormat=bad, outputConfig=bad))
         for (raw in listOf("private-secret", "content://", "00:11:22:33:44:55", "192.168.1.42", secret, "private-session", "private-queue", "private-transport", "123456789", "claim ")) assertFalse(text.contains(raw))
-        assertTrue(text.contains("source_declared=unknown; 96000 Hz")); assertEquals(13, text.trimEnd().lines().size)
+        assertTrue(text.contains("source_declared=unknown; 96000 Hz")); assertEquals(23, text.trimEnd().lines().size)
+        assertTrue(text.contains("epistemic_class=E4_OBSERVED"))
+        assertTrue(text.contains("post_dsp_loudness_state="))
+        assertTrue(text.contains("rtp_receiver_jitter=not_observed_from_mobile"))
+        assertTrue(text.contains("flac_md5_status="))
     }
     @Test fun staleEvidenceIsNotExportedAsObserved() {
         val text=report(all(),4000L); assertTrue(text.contains("source_declared=FLAC")); assertTrue(text.contains("decoded_observed=unknown\n"));

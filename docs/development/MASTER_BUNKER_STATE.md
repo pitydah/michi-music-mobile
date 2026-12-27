@@ -267,3 +267,23 @@ Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original
 ### Veredictos honestos separados
 - `ST_SOFTWARE_GO`: sujeto a CI 9/9 exacta del SHA final en `master`.
 - `ST_PHYSICAL_GO=BLOCKED_HARDWARE`, `ST_VISUAL_GO=PENDING_OWNER`, `ST_MOBILE_100=NO`, `MEGA_WAVE_13=PARTIAL_BLOCKED_EXTERNAL` (Fase 3 sin `arm-none-eabi-gcc`/`kotlinc`/`pico-sdk`), `RELEASE_GO=NO_GO`.
+
+## 2026-12-27 — Sprint R4.1 (Convergencia Operativa Signal Truth + Mega Wave Fase 3)
+
+### Base y alcance
+- Base: `f3d006c6dbd4eed7b8981fd977ff0605a84ba80a` en `master` (Signal Truth R3.1, CI `52039754930` **9/9 `success`**; Modo Búnker absoluto; `data/schemas` **0 líneas de diff**; *clean-room* estricto verificado).
+- Registro consolidado: `docs/development/signal-truth-r3/R4_1_CONVERGENCE_CLOSURE.md`.
+- **Pipeline 5 capas en vivo:** `Wave2PostDspPcmObserver` (escaneo fuera de lock, trim de prefijo, True Peak + LUFS), `Wave2PrecisionCodecAudioRenderer` (`onOutputFormatChanged` fail-closed, fix `onPositionReset` inicial, `periodKey` para gapless), `SignalTruthTracker` (`previousFlacTrackKey` capturado antes de limpiar, monotonicidad `>` por etapa), `MichiPlaybackService` (`sample(150L)`), `SignalTruthRuntimeEvidenceGate` + `SignalTruthDiagnosticsExporter` (23 líneas simétricas) y `SignalTruthFourAxisPanel` (lectura en vivo sin textos fijos, 8 estados MD5 FLAC).
+- **UI/a11y/Neon Flow:** fin del estrobo de 1 Hz en `MICHI_STREAM`, `navigationBarsPadding` externo, `highContrast`, `ModeSelectorPill`, switch TPDF deshabilitado en PCM32, `LiveRegionMode.Polite` y `tnum` vía `merge` en `SignalTruthMobileSheet` y `Wave2SignalTruthBackendSection`.
+- **Mega Wave Fase 3 (toolchains temporales fuera del repo):** `kotlinc 2.1.20` (`FMT10` AIFF `57/57`+`8/8`), `libFLAC`+`FFmpeg` 4 ABIs (`NDK 27.0.12077973`, `Wave2NativeLosslessAndroidTest` **5/5 PASS sin skips**), `USB12` RP2040 (`arm-none-eabi-gcc 13.3.1` + `pico-sdk 2.1.1`, fix real en `usb_descriptors.c:89`, `.elf`/`.uf2`/`.bin` generados).
+
+### Auditoría y validación
+- **DeepSeek readonly (`20261227-101404-a6b5a4`, `deepseek/deepseek-flash`, `$0.054054`):** **5/5 áreas PASS** (0 CRITICAL, 0 HIGH, 0 MEDIUM; 1 observación LOW no bloqueante en TPDF PCM32 cuando `tpdfEnabled=false`).
+- **Host / Python:** `mega-wave-gapless-jvm/native/run.sh` (`2620/2620`, `625 checks`), `run_host.sh` (`4194/4194`, `1185/1185`, `32/32`), `verify_mega_wave_integration.py` **100 % PASS**, `check_settings_architecture.py` **PASS**, `test_wave2_*.py` **174/174 OK** (CycloneDX 1.5.1 `8/8 OK`).
+- **Gradle:** `:core:test`, `:player:testDebugUnitTest` (re-ejecutado tras fix `onPositionReset`), `:app:test{Normal,Fdroid,Playstore}DebugUnitTest`, `:app:lintNormalDebug`, `:app:assemble{Normal,Fdroid,Playstore}Debug` **BUILD SUCCESSFUL**.
+- **Emulador API 31 (`emulator-5554` únicamente):** `SignalTruthFlacRealPlaybackAndroidTest` **PASS**, `Wave2Fmt10OperationalPipelineAndroidTest` **PASS**, `Wave2NativeLosslessAndroidTest` **5/5 PASS (0 skips)**, `Wave2Tier2InstrumentQualificationTest` SKIP (instrumento físico), `MiniPlayerHostNowPlayingIntegrationTest` (36 ciclos) **PASS**, `AeroWavyMotionInstrumentedTest` **6/6 PASS**, `DiagnosticsLibraryIntegrityUiTest` **3/3 PASS**, `TramoCIntegrationVerificationTest` **6/6 PASS**, `SignalTruthR41LiveStatesCaptureTest` **7/7 PASS (9 PNGs)**, `SignalTruthR26VisualMatrixTest` **15/15 configs / 45 PNGs** + 2 clips.
+- **QA05:** `0` deps GMS/Firebase/Play Billing en `fdroidReleaseRuntimeClasspath` (1525 líneas); CycloneDX 1.5.1 offline `8/8 OK`.
+
+### Veredictos honestos separados
+- `ST_R4_1_SOFTWARE_GO`: sujeto a CI 9/9 y QA06 sobre el SHA final en `master`.
+- `ST_PHYSICAL_GO=BLOCKED_HARDWARE`, `ST_VISUAL_GO=PENDING_OWNER`, `QA05_LEGAL_GO=PENDING_REVIEW`, `RELEASE_GO=NO_GO`.
