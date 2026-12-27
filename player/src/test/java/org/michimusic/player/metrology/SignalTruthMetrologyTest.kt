@@ -667,4 +667,228 @@ class SignalTruthMetrologyTest {
         )
         assertEquals(SignalTruthFlacMd5Verifier.Status.UNSUPPORTED_FORMAT, verifier.currentResult().status)
     }
+
+    // ST-AUD08: Reference ITU-R BS.1770-5 True Peak vectors & edge cases
+    @Test fun r42_truePeakReferenceVectorsAndEdgeCases() {
+        val fs = 48_000
+        // 1. Fs/4 sine at 45° phase: sample peaks are 1/sqrt(2) (-3.01 dBFS), True Peak is ~0.00 dBTP (+3.01 dB above sample peak).
+        val tpFs4 = SignalTruthTruePeakMeter(fs, 1)
+        val frame = DoubleArray(1)
+        for (n in 0 until 1024) {
+            frame[0] = sin(2.0 * PI * n / 4.0 + PI / 4.0)
+            tpFs4.processFrame(frame)
+        }
+        val sFs4 = tpFs4.snapshot()
+        assertEquals(SignalLevelState.VALOR_FINITO, sFs4.levelState)
+        assertEquals(-3.01, sFs4.samplePeakSegmentDbfs!!, 0.05)
+        assertTrue("Fs/4 45° True Peak must exceed sample peak by ~3 dB, got ${sFs4.truePeakSegmentDbtp}", sFs4.truePeakSegmentDbtp!! > -0.25)
+
+        // 2. Dirac impulse (+1.0) -> 0.00 dBTP finite
+        val tpDirac = SignalTruthTruePeakMeter(fs, 1)
+        repeat(64) { frame[0] = 0.0; tpDirac.processFrame(frame) }
+        frame[0] = 1.0; tpDirac.processFrame(frame)
+        repeat(64) { frame[0] = 0.0; tpDirac.processFrame(frame) }
+        val sDirac = tpDirac.snapshot()
+        assertEquals(SignalLevelState.VALOR_FINITO, sDirac.levelState)
+        assertEquals(0.0, sDirac.samplePeakSegmentDbfs!!, 0.01)
+        assertEquals(0.0, sDirac.truePeakSegmentDbtp!!, 0.25)
+
+        // 3. Unit step (0 -> 1) -> finite Gibbs overshoot >= 0.0 dBTP
+        val tpStep = SignalTruthTruePeakMeter(fs, 1)
+        repeat(64) { frame[0] = 0.0; tpStep.processFrame(frame) }
+        repeat(64) { frame[0] = 1.0; tpStep.processFrame(frame) }
+        val sStep = tpStep.snapshot()
+        assertEquals(SignalLevelState.VALOR_FINITO, sStep.levelState)
+        assertTrue("Step overshoot must be >= 0 dBTP, got ${sStep.truePeakSegmentDbtp}", sStep.truePeakSegmentDbtp!! >= -0.05)
+
+        // 4. 16-sample full-scale clip (+1.0 run)
+        val tpClip = SignalTruthTruePeakMeter(fs, 1)
+        repeat(32) { frame[0] = 0.0; tpClip.processFrame(frame) }
+        repeat(16) { frame[0] = 1.0; tpClip.processFrame(frame) }
+        repeat(32) { frame[0] = 0.0; tpClip.processFrame(frame) }
+        assertTrue(tpClip.snapshot().truePeakSegmentDbtp!! >= 0.0)
+
+        // 5. Digital silence -> CERO_MEDIDO
+        val tpSilence = SignalTruthTruePeakMeter(fs, 2)
+        val stereo = DoubleArray(2)
+        repeat(256) { tpSilence.processFrame(stereo) }
+        assertEquals(SignalLevelState.CERO_MEDIDO, tpSilence.snapshot().levelState)
+        assertNull(tpSilence.snapshot().truePeakSegmentDbtp)
+
+        // 6. PCM32 minimum LSB (±1 / 2^31) -> finite non-zero (~ -186.6 dBFS), NOT collapsed to silence
+        val tpLsb = SignalTruthTruePeakMeter(fs, 1)
+        frame[0] = 1.0 / 2_147_483_648.0
+        repeat(64) { tpLsb.processFrame(frame) }
+        val sLsb = tpLsb.snapshot()
+        assertEquals(SignalLevelState.VALOR_FINITO, sLsb.levelState)
+        assertTrue("PCM32 LSB must stay finite near -186.6 dBFS, got ${sLsb.samplePeakSegmentDbfs}", sLsb.samplePeakSegmentDbfs!! in -187.5..-185.5)
+
+        // 7. Float32 NaN / +Inf / -Inf -> INVALIDO with nonFinite count == 3
+        val tpBad = SignalTruthTruePeakMeter(fs, 1)
+        for (bad in listOf(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY)) {
+            frame[0] = bad; tpBad.processFrame(frame)
+        }
+        val sBad = tpBad.snapshot()
+        assertEquals(SignalLevelState.INVALIDO, sBad.levelState)
+        assertEquals(3L, sBad.invalidSamples)
+    }
+
+    // ST-AUD08: Multi-rate 44.1/48/96 kHz mixed-level relative gate & confirmed vs unconfirmed 5.1 surround
+    @Test fun r42_loudnessMultiRateAndSurroundLayoutConfirmation() {
+        for (fs in listOf(44_100, 48_000, 96_000)) {
+            val meter = SignalTruthLoudnessMeter(fs, 2)
+            val ampHi = 10.0.pow(-20.0 / 20.0)
+            // Mean of 2s@-20 and 2s@-38 is ~-23.0 LUFS -> relative gate ~-33.0 LUFS, so -38 dBFS tail MUST be gated out.
+            val ampLo = 10.0.pow(-38.0 / 20.0)
+            val frame = DoubleArray(2)
+            repeat(fs * 2) { n ->
+                val v = ampHi * sin(2.0 * PI * 1000.0 * n / fs)
+                frame[0] = v; frame[1] = v
+                meter.processFrame(frame)
+            }
+            repeat(fs * 2) { n ->
+                val v = ampLo * sin(2.0 * PI * 1000.0 * n / fs)
+                frame[0] = v; frame[1] = v
+                meter.processFrame(frame)
+            }
+            val snap = meter.snapshot()
+            assertEquals("Rate $fs Hz must yield finite loudness", SignalLevelState.VALOR_FINITO, snap.levelState)
+            assertEquals("Rate $fs Hz must gate out -38 dBFS tail", -20.0, snap.integratedLufs!!, 0.85)
+        }
+
+        // Confirmed 5.1 applies surround weight 1.41 (~ +1.5 dB per surround channel) vs unconfirmed 5.1 returns null/SIN_DATOS
+        val confirmed51 = SignalTruthLoudnessMeter(48_000, 6, channelLayoutConfirmed = true)
+        val unconfirmed51 = SignalTruthLoudnessMeter(48_000, 6, channelLayoutConfirmed = false)
+        val amp = 10.0.pow(-20.0 / 20.0)
+        val frame6 = DoubleArray(6)
+        repeat(48_000) { n ->
+            val v = amp * sin(2.0 * PI * 1000.0 * n / 48_000)
+            // Drive Ls (ch 4) and Rs (ch 5) only
+            frame6[4] = v; frame6[5] = v
+            confirmed51.processFrame(frame6)
+            unconfirmed51.processFrame(frame6)
+        }
+        val sc = confirmed51.snapshot()
+        val su = unconfirmed51.snapshot()
+        assertEquals(SignalLevelState.VALOR_FINITO, sc.levelState)
+        assertTrue("Confirmed 5.1 surrounds must apply +1.5 dB BS.1770 weighting, got ${sc.integratedLufs}", sc.integratedLufs!! > -19.2)
+        assertEquals(SignalLevelState.SIN_DATOS, su.levelState)
+        assertNull("Unconfirmed 5.1 MUST NOT fabricate loudness", su.integratedLufs)
+    }
+
+    // ST-AUD07: 192 kHz pure digital silence keeps SAMPLE_PEAK_ONLY -> SIN_DATOS (never CERO_MEDIDO)
+    @Test fun r42_highRate192kSilenceReportsSamplePeakOnlyNotZeroMeasured() {
+        val observer = Wave2PostDspPcmObserver(elapsedClockMs = { 5_000L }).apply {
+            configure(AudioProcessor.AudioFormat(192_000, 2, C.ENCODING_PCM_16BIT))
+            flush()
+            beginMediaEpoch(1L)
+        }
+        val silence = ByteArray(1920 * 4)
+        observer.queueInput(ByteBuffer.wrap(silence))
+        val receipt = observer.currentStageReceipt()
+        assertEquals("SAMPLE_PEAK_ONLY", receipt.truePeakOversamplingMode)
+        val obs = org.michimusic.core.models.AudioSignalObservation(
+            sourceFormat = org.michimusic.core.models.SignalFormat("flac", 24, 192_000, 2),
+            decodedFormat = org.michimusic.core.models.SignalFormat("pcm", 24, 192_000, 2),
+            outputConfig = org.michimusic.core.models.SignalFormat("pcm", 24, 192_000, 2),
+            trackIdentity = "t192",
+            trackSourceId = "local",
+            trackGeneration = 1L,
+            audioTrackGeneration = 1L,
+            routeGeneration = 1L,
+            mediaEpoch = 1L,
+            sourceObservedAtMs = 4_900L,
+            decodedObservedAtMs = 4_900L,
+            outputObservedAtMs = 4_900L,
+            routeObservedAtMs = 4_900L,
+            dspStatus = org.michimusic.core.models.DspPipelineStatus(
+                postDspPcmObserved = true,
+                postDspMediaEpoch = 1L,
+                postDspFramesProcessed = receipt.processedFrames,
+                postDspLevelState = SignalLevelState.CERO_MEDIDO,
+                postDspObservedAtElapsedMs = 5_000L,
+                postDspTruePeakMode = "SAMPLE_PEAK_ONLY",
+                postDspTruePeakLevelState = SignalLevelState.CERO_MEDIDO, // deliberately bad input to verify gate fix
+            ),
+            evidenceEpoch = SignalTruthEpoch("s1", 1L, 1L, 1L, 1L, "local_phone", 1L, "local", "q1"),
+            evidenceReceipts = listOf(
+                SignalTruthReceipt(
+                    SignalTruthEpoch("s1", 1L, 1L, 1L, 1L, "local_phone", 1L, "local", "q1"),
+                    SignalTruthEvidenceStage.POST_DSP_PCM,
+                    EvidenceAuthority.PCM_PROCESSOR,
+                    EvidenceState.OBSERVED,
+                    4_900L,
+                    8_000L,
+                    "test",
+                ),
+            ),
+        )
+        val sanitized = org.michimusic.core.models.SignalTruthRuntimeEvidenceGate.filterForPresentation(obs, 5_000L)
+        assertEquals(
+            "SAMPLE_PEAK_ONLY silence must remain SIN_DATOS, never CERO_MEDIDO",
+            SignalLevelState.SIN_DATOS,
+            sanitized.dspStatus.postDspTruePeakLevelState,
+        )
+    }
+
+    // ST-AUD04: Live progress pulses emitted while VERIFYING (>= 12,000 samples) before EOS
+    @Test fun r42_flacMd5PublishesLiveProgressWhileVerifying() {
+        var clock = 1_000L
+        val pulse = org.michimusic.player.SignalTruthReactivePulse()
+        val verifier = SignalTruthFlacMd5Verifier(clockMs = { clock })
+        verifier.attachPulse(pulse)
+        val totalFrames = 14_000
+        val pcm = ByteArray(totalFrames * 4)
+        val md5 = MessageDigest.getInstance("MD5").digest(pcm).joinToString("") { "%02x".format(it) }
+        val gen = verifier.beginTrack(
+            buildStreamInfo(48_000, 2, 16, totalFrames.toLong(), md5),
+            fromFrameZero = true,
+        )
+        val chunkFrames = 4_000
+        val chunkBytes = chunkFrames * 4
+        var fed = 0
+        var token = 1L
+        while (fed < pcm.size) {
+            val n = minOf(chunkBytes, pcm.size - fed)
+            val slice = pcm.copyOfRange(fed, fed + n)
+            clock += 300L
+            verifier.feedAcceptedPcmContainer(gen, slice, n, n, token++, SignalTruthFlacMd5Verifier.PCM_ENCODING_16BIT)
+            fed += n
+        }
+        val mid = verifier.currentResult()
+        assertEquals(SignalTruthFlacMd5Verifier.Status.VERIFYING, mid.status)
+        assertTrue("Expected live samplesFed > 0 during VERIFYING, got ${mid.samplesFed}", mid.samplesFed >= 12_000L)
+        assertEquals(SignalTruthFlacMd5Verifier.Status.MATCH, verifier.finishAtEos(gen).status)
+    }
+
+    // ST-AUD06: Direct O(1) appendBlockEnergy() latency benchmark at 1 min, 60 min (36,000), and 120 min (72,000) blocks
+    @Test fun r42_loudnessAppendBlockEnergyStaysO1At60And120Minutes() {
+        val lm = SignalTruthLoudnessMeter(48_000, 2)
+        lm.preallocateExactBuffer()
+        val e18 = 10.0.pow((-18.0 + 0.691) / 10.0)
+        fun benchBlocks(count: Int, label: String): Triple<Double, Double, Double> {
+            val timesUs = DoubleArray(count)
+            for (i in 0 until count) {
+                val ts = System.nanoTime()
+                lm.appendBlockEnergyForBenchmark(e18)
+                timesUs[i] = (System.nanoTime() - ts) / 1_000.0
+            }
+            timesUs.sort()
+            val p95 = timesUs[(count * 0.95).toInt().coerceAtMost(count - 1)]
+            val p99 = timesUs[(count * 0.99).toInt().coerceAtMost(count - 1)]
+            val max = timesUs.last()
+            println("R42_LM_APPEND label=$label blocks=$count p95_us=${"%.2f".format(p95)} p99_us=${"%.2f".format(p99)} max_us=${"%.2f".format(max)}")
+            return Triple(p95, p99, max)
+        }
+        val (p95_1m, _, _) = benchBlocks(600, "1min")
+        val (p95_60m, p99_60m, _) = benchBlocks(35_400, "60min")
+        val snap60 = lm.snapshot()
+        assertEquals(-18.0, snap60.integratedLufs!!, 0.05)
+        val (p95_120m, p99_120m, max_120m) = benchBlocks(36_000, "120min")
+        val snap120 = lm.snapshot()
+        assertEquals(-18.0, snap120.integratedLufs!!, 0.05)
+        assertTrue("120min append p95 (${p95_120m} us) must stay O(1) (< 50 us)", p95_120m < 50.0)
+        assertTrue("60min p99 (${p99_60m} us) and 120min p99 (${p99_120m} us) must stay bounded (< 250 us)", p99_60m < 250.0 && p99_120m < 250.0)
+        assertTrue("1min p95=${p95_1m}us 60min p95=${p95_60m}us 120min max=${max_120m}us finite", p95_1m.isFinite() && p95_60m.isFinite() && max_120m.isFinite())
+    }
 }

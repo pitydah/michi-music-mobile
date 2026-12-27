@@ -57,3 +57,16 @@ internal fun formatSignalDisplayUnits(text: String): String {
         "${m.groupValues[1]}\u00A0$unit"
     }.replace("kb/s", "kb/\u2060s")
 }
+
+private val RTL_SPEC_RUN_REGEX = Regex("""[+\-−]?\d(?:[\d.,\u00A0\u2060 →]*\s*(?:kb/\u2060s|kHz|Hz|dBTP|dBFS|LUFS|LU|bits|bit|dB|ms|canales|ch|frames|URBs|URB|bytes|%))?(?:\s*·\s*[+\-−]?\d[\d.,\u00A0\u2060 →]*\s*(?:kb/\u2060s|kHz|Hz|dBTP|dBFS|LUFS|LU|bits|bit|dB|ms|canales|ch|frames|URBs|URB|bytes|%)?)+""")
+
+/**
+ * R4.2 (ST-UI-LOW-02): Same unit normalization as [formatSignalDisplayUnits], plus Unicode
+ * Left-to-Right Isolate (`\u2066...\u2069`) on compound numeric specs when rendering under RTL
+ * so BiDi reordering never flips e.g. `"48 kHz · 2 canales · 24 bits"`.
+ */
+internal fun formatSignalDisplayUnitsForDirection(text: String, isRtl: Boolean): String {
+    val normalized = formatSignalDisplayUnits(text)
+    if (!isRtl || normalized.isEmpty()) return normalized
+    return RTL_SPEC_RUN_REGEX.replace(normalized) { m -> "\u2066${m.value}\u2069" }
+}

@@ -287,3 +287,30 @@ Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original
 ### Veredictos honestos separados
 - `ST_R4_1_SOFTWARE_GO`: sujeto a CI 9/9 y QA06 sobre el SHA final en `master`.
 - `ST_PHYSICAL_GO=BLOCKED_HARDWARE`, `ST_VISUAL_GO=PENDING_OWNER`, `QA05_LEGAL_GO=PENDING_REVIEW`, `RELEASE_GO=NO_GO`.
+
+## 2026-12-27 — Sprint R4.2 (Cierre Correctivo Terminal: `ST-AUD01`–`ST-AUD10`)
+
+### Base y alcance
+- Base auditada: `c57d18c096d3a2f00a74bc468b4bdd8780a283f0` en `master` (CI `52114523751` **9/9 `success`**; Modo Búnker absoluto; `data/schemas` **0 líneas de diff**; *clean-room* estricto documentado en `docs/development/signal-truth-r3/CLEAN_ROOM_PROVENANCE.md`).
+- Registro consolidado: `docs/development/signal-truth-r3/R4_2_TERMINAL_CORRECTIVE_CLOSURE.md`.
+- **Correcciones clave (`ST-AUD01`–`ST-AUD10`):**
+  - `ST-AUD01`: `Wave2NativeFlacStreamInfoEntry` + `extractFlacStreamInfo()` (sin filtro rígido de prefijo `michi-native-lossless/flac/`) + fix centinela `flacActiveBufferIndex = Integer.MIN_VALUE` (bypass `AUDIO_RAW` entrega `bufferIndex = -1`) + `flacDecodedAnyBuffer` + `isEnded()` bypass EOS + validación estricta 16-in-32 MSB-aligned.
+  - `ST-AUD02`: identidad completa de productor (`sessionId`, `queueEntryId`, `periodUidHash`, `decoderGeneration`); remediado hallazgo **HIGH** de DeepSeek (rechazo incondicional de `mediaEpoch <= 0` cuando hay ocurrencia enlazada, sin fallback `previousFlacTrackKey`).
+  - `ST-AUD03`: 5 estados de cobertura (`NONE`, `WARMING_UP`, `PARTIAL`, `COMPLETE`, `DISCONTINUOUS`); remediado hallazgo **MEDIUM** de DeepSeek (`WARMING_UP` basado en frames vs `400 ms` para silencio inicial y `> 2 ch`).
+  - `ST-AUD04`: progreso en vivo durante `VERIFYING` + `LinearProgressIndicator` (`signal_truth_flac_md5_progress`).
+  - `ST-AUD05`: timestamps monotónicos de productor sin rejuvenecimiento al leer; `ReplayGainRenderEvidence` conserva cero asignaciones (`===`) en régimen estable con `latestObservedElapsedMs()` y `latestProcessedFrames()` (remediación **MEDIUM** de DeepSeek).
+  - `ST-AUD06`: `appendBlockEnergy()` O(1) estricto + `snapshot()` diferido + throttle de 200 ms (`120 min p95=0,09 µs / p99=0,11 µs`; `48 kHz PCM16 p95=59,3 µs / max=90,3 µs`, `96 kHz PCM24 p95=55,0 µs / max=77,2 µs`, `192 kHz PCM32 p95=281,8 µs / max=371,2 µs`, presupuesto `5333,3 µs`).
+  - `ST-AUD07`: `SAMPLE_PEAK_ONLY` precede a `CERO_MEDIDO` en `SignalTruthRuntimeEvidenceGate` y TalkBack.
+  - `ST-AUD08/09`: vectores BS.1770-5 / EBU Tech 3341 y matriz real `PlayerController` en `AorRecoveryRootCauseTest`.
+  - `ST-AUD10`, `ST-UI-LOW-01/02`, `ST-WIRE-01/02`: tarjetas métricas Aero Hi-Fi (`IntrinsicSize.Min`, `tnum`, NBSP, stacking `< 280 dp` / `>= 1.30x`), aislamiento RTL LRI/PDI verificado visualmente en `AudioTrack Android`, explicación TPDF en PCM32 aun en OFF, `SignalTruthRemoteSourceTriangulator` honesto y `AudioAttributes`/`AudioFormat` reales para `Spatializer`.
+
+### Auditoría y validación
+- **DeepSeek readonly (`20261227-142506-2ddc69`, `deepseek/deepseek-flash`, `$0.058909`):** 3 hallazgos accionables (**1 HIGH `ST-AUD02`, 2 MEDIUM `ST-AUD03/05`**), todos remediados y re-verificados.
+- **Host / Python:** `2620/2620`, `625 checks`, `4194/1185/32`, `verify_mega_wave_integration.py` 9/9 suites PASS, `check_settings_architecture.py` PASS, `test_wave2_*.py` **174/174 OK** (CycloneDX 1.5.1 `8/8 OK`).
+- **Gradle:** `:core:test`, `:player:testDebugUnitTest`, `:app:test{Normal,Fdroid,Playstore}DebugUnitTest`, `:app:lintNormalDebug`, `:app:assemble{Normal,Fdroid,Playstore}Debug` **PASS** (+ re-verificación tras remediación DeepSeek).
+- **API 31 emulador (`emulator-5554` únicamente):** `Wave2NativeLosslessAndroidTest` **6/6 PASS (0 skips)**, `SignalTruthFlacRealPlaybackAndroidTest` **5/5 strict PASS**, `Wave2Fmt10OperationalPipelineAndroidTest` **PASS** (`Wave2Tier2InstrumentQualificationTest` SKIP honesto), `SignalTruthR41LiveStatesCaptureTest` **8/8 PASS (11 PNGs)**, `MiniPlayerHostNowPlayingIntegrationTest` **36/36 PASS**, `AeroWavyMotionInstrumentedTest` **6/6 PASS**, `DiagnosticsLibraryIntegrityUiTest` **3/3 PASS**, `TramoCIntegrationVerificationTest` **6/6 PASS**, `SignalTruthR26VisualMatrixTest` **15/15 configs (45 PNGs @ 480 dpi)** + 2 clips MP4.
+- **QA05:** `fdroidReleaseRuntimeClasspath` (`1549` líneas, **0** GMS/Firebase/Billing hits), CycloneDX **8/8 OK**.
+
+### Veredictos honestos separados
+- `ST_R4_2_SOFTWARE_GO`: sujeto a QA06 y CI 9/9 sobre el SHA final en `master`.
+- `ST_PHYSICAL_GO=BLOCKED_HARDWARE`, `ST_VISUAL_GO=PENDING_OWNER`, `QA05_LEGAL_GO=PENDING_REVIEW`, `RELEASE_GO=NO_GO`.

@@ -14,8 +14,8 @@ import org.junit.Test
 import org.michimusic.core.models.Track
 
 /**
- * R4.1 Step 4.1: Operational end-to-end USB DAC disconnect & recovery test over
- * real UsbDacManager + SignalTruthTracker + AudioRouteObserver contract.
+ * Lightweight UsbDacManager + SignalTruthTracker contract test (NO PlayerController/ExoPlayer).
+ * For real PlayerController + ExoPlayer USB disconnect/recovery tests, see AorRecoveryRootCauseTest.
  * (No hardware fabricated; complements physical phone/DAC validation.)
  */
 class SignalTruthUsbOperationalRecoveryIntegrationTest {

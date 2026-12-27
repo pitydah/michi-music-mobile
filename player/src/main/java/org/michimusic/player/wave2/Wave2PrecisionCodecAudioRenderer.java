@@ -41,14 +41,19 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
     private int activeOutputPcmEncoding = C.ENCODING_INVALID;
     private int activeOutputSampleRate = Format.NO_VALUE;
     private int activeOutputChannelCount = Format.NO_VALUE;
-    private int flacActiveBufferIndex = -1;
+    private int flacActiveBufferIndex = Integer.MIN_VALUE;
     private int flacInitialBufferPos = 0;
     private int flacStagedLength = 0;
     private byte[] flacStagingBuffer = new byte[0];
     private final java.util.Map<Long, byte[]> pendingFlacStreamInfoByOffset = new java.util.HashMap<>();
     private final java.util.Map<Long, Boolean> pendingFlacAtStartByOffset = new java.util.HashMap<>();
     private final java.util.Map<Long, String> pendingFlacTrackKeyByOffset = new java.util.HashMap<>();
+    private final java.util.Map<Long, Boolean> pendingFlacNativeProjectedByOffset = new java.util.HashMap<>();
+    private final java.util.Map<Long, org.michimusic.player.Wave2PeriodGainRegistry.Key> pendingFlacPeriodKeyByOffset = new java.util.HashMap<>();
     private long activeFlacStreamOffsetUs = Long.MIN_VALUE;
+    private boolean activeFlacNativeProjected = false;
+    private boolean flacDecodedAnyBuffer = false;
+    private long flacDecoderGeneration = 0L;
     @Nullable private Format lastOutputSourceFormat;
     @Nullable private String lastOutputSourceSignature;
 
@@ -56,15 +61,59 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         return flacMd5Verifier;
     }
 
+    @Nullable private static byte[] extractFlacStreamInfo(@Nullable Format format) {
+        if (format == null) return null;
+        if (MimeTypes.AUDIO_FLAC.equals(format.sampleMimeType)
+                && format.initializationData != null && format.initializationData.size() == 1
+                && format.encoderDelay == 0 && format.encoderPadding == 0) {
+            return format.initializationData.get(0);
+        }
+        if (MimeTypes.AUDIO_RAW.equals(format.sampleMimeType) && format.metadata != null) {
+            for (int i = 0; i < format.metadata.length(); i++) {
+                androidx.media3.common.Metadata.Entry entry = format.metadata.get(i);
+                if (entry instanceof Wave2NativeFlacStreamInfoEntry) {
+                    return ((Wave2NativeFlacStreamInfoEntry) entry).streamInfoCopy();
+                }
+            }
+        }
+        return null;
+    }
+
     private void activateFlacStreamForOffset(long offsetUs) {
         if (offsetUs == activeFlacStreamOffsetUs) return;
+        // Finalize gapless native predecessor cleanly before switching stream identity.
+        if (activeFlacNativeProjected && flacMd5Generation > 0L && flacDecodedAnyBuffer) {
+            flacMd5Verifier.finishAtEos(flacMd5Generation);
+        }
         activeFlacStreamOffsetUs = offsetUs;
+        flacDecodedAnyBuffer = false;
         flacBufferToken++;
-        flacActiveBufferIndex = -1;
+        flacActiveBufferIndex = Integer.MIN_VALUE;
         flacStagedLength = 0;
         byte[] streamInfo = pendingFlacStreamInfoByOffset.remove(offsetUs);
         Boolean atStart = pendingFlacAtStartByOffset.remove(offsetUs);
         String trackKey = pendingFlacTrackKeyByOffset.remove(offsetUs);
+        Boolean nativeProjected = pendingFlacNativeProjectedByOffset.remove(offsetUs);
+        org.michimusic.player.Wave2PeriodGainRegistry.Key periodKey = pendingFlacPeriodKeyByOffset.remove(offsetUs);
+        activeFlacNativeProjected = Boolean.TRUE.equals(nativeProjected);
+
+        long producerEpoch = 0L;
+        String producerSession = null;
+        String producerEntry = periodKey != null ? periodKey.getEntry() : null;
+        int periodUidHash = periodKey != null ? System.identityHashCode(periodKey.getUid()) : 0;
+        if (periodKey != null) {
+            org.michimusic.core.models.SignalTruthPlaybackOccurrence occ =
+                    org.michimusic.player.PlayerDependencies.INSTANCE.getPlaybackEvidenceOccurrence().getValue();
+            if (occ != null && occ.isBound()
+                    && periodKey.getEntry().equals(occ.getQueueEntryId())
+                    && periodKey.getTrack().equals(occ.getTrackId())
+                    && periodKey.getSource().equals(occ.getSourceId())) {
+                producerEpoch = occ.getMediaEpoch();
+                producerSession = occ.getSessionId();
+            }
+        }
+        long decGen = ++flacDecoderGeneration;
+
         if (streamInfo != null) {
             org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.StreamInfo parsed =
                     org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.Companion.parseStreamInfo(streamInfo);
@@ -72,14 +121,18 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
                 flacExpectedBytesPerSample = (parsed.getBitsPerSample() + 7) / 8;
                 flacExpectedSampleRate = parsed.getSampleRateHz();
                 flacExpectedChannels = parsed.getChannels();
-                flacMd5Generation = flacMd5Verifier.beginTrack(streamInfo, Boolean.TRUE.equals(atStart), 0L, trackKey);
+                flacMd5Generation = flacMd5Verifier.beginTrack(
+                        streamInfo, Boolean.TRUE.equals(atStart), producerEpoch, trackKey,
+                        producerSession, producerEntry, periodUidHash, decGen);
                 return;
             }
         }
         flacExpectedBytesPerSample = 0;
         flacExpectedSampleRate = 0;
         flacExpectedChannels = 0;
-        flacMd5Generation = flacMd5Verifier.beginTrack(null, false, 0L, trackKey);
+        flacMd5Generation = flacMd5Verifier.beginTrack(
+                null, false, producerEpoch, trackKey,
+                producerSession, producerEntry, periodUidHash, decGen);
     }
 
     public Wave2PrecisionCodecAudioRenderer(Context context, MediaCodecSelector selector,
@@ -97,20 +150,26 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         Format declared = formats.length == 1 ? formats[0] : null;
         org.michimusic.player.Wave2PeriodGainRegistry.Key periodKey = periodId.isAd()
                 ? null : org.michimusic.player.Wave2PeriodGainRegistry.keyOf(getTimeline(), periodId.periodUid);
-        if (declared != null && MimeTypes.AUDIO_FLAC.equals(declared.sampleMimeType)
-                && declared.initializationData != null && declared.initializationData.size() == 1
-                && declared.encoderDelay == 0 && declared.encoderPadding == 0) {
-            pendingFlacStreamInfoByOffset.put(offsetUs, declared.initializationData.get(0));
+        byte[] flacStreamInfo = extractFlacStreamInfo(declared);
+        boolean isNativeProjectedFlac = flacStreamInfo != null && declared != null
+                && MimeTypes.AUDIO_RAW.equals(declared.sampleMimeType);
+        if (flacStreamInfo != null) {
+            pendingFlacStreamInfoByOffset.put(offsetUs, flacStreamInfo);
             pendingFlacAtStartByOffset.put(offsetUs, startPositionUs == offsetUs);
+            pendingFlacNativeProjectedByOffset.put(offsetUs, isNativeProjectedFlac);
             if (periodKey != null) {
                 pendingFlacTrackKeyByOffset.put(offsetUs, periodKey.getSource() + ":" + periodKey.getTrack());
+                pendingFlacPeriodKeyByOffset.put(offsetUs, periodKey);
             } else {
                 pendingFlacTrackKeyByOffset.remove(offsetUs);
+                pendingFlacPeriodKeyByOffset.remove(offsetUs);
             }
         } else {
             pendingFlacStreamInfoByOffset.remove(offsetUs);
             pendingFlacAtStartByOffset.remove(offsetUs);
             pendingFlacTrackKeyByOffset.remove(offsetUs);
+            pendingFlacNativeProjectedByOffset.remove(offsetUs);
+            pendingFlacPeriodKeyByOffset.remove(offsetUs);
         }
         if (epochSink != null) {
             epochs.announced(periodId, periodId.windowSequenceNumber, !periodId.isAd(),
@@ -208,18 +267,23 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         }
         int beforePos = (buffer != null) ? buffer.position() : 0;
         int beforeRemaining = (buffer != null) ? buffer.remaining() : 0;
-        // Fail closed until onOutputFormatChanged reports the decoder's real output encoding.
-        int effectiveEncoding = activeOutputPcmEncoding;
-        int effectiveRate = activeOutputSampleRate;
-        int effectiveChannels = activeOutputChannelCount;
+        boolean isNativeProjectedFlacOut = activeFlacNativeProjected && codec == null && isBypassEnabled()
+                && MimeTypes.AUDIO_RAW.equals(format.sampleMimeType);
+        // Fail closed for stock MediaCodec FLAC until onOutputFormatChanged reports real decoder encoding.
+        // Native projected FLAC bypasses MediaCodec and delivers MSB-aligned PCM32 directly.
+        int effectiveEncoding = isNativeProjectedFlacOut ? format.pcmEncoding : activeOutputPcmEncoding;
+        int effectiveRate = isNativeProjectedFlacOut ? format.sampleRate : activeOutputSampleRate;
+        int effectiveChannels = isNativeProjectedFlacOut ? format.channelCount : activeOutputChannelCount;
         boolean flacStream = flacMd5Generation > 0L && flacExpectedBytesPerSample > 0
-                && !isDecodeOnlyBuffer && MimeTypes.AUDIO_FLAC.equals(format.sampleMimeType);
+                && !isDecodeOnlyBuffer
+                && (MimeTypes.AUDIO_FLAC.equals(format.sampleMimeType) || isNativeProjectedFlacOut);
         boolean rateAndChannelsMatch = flacStream
                 && effectiveRate == flacExpectedSampleRate
                 && effectiveChannels == flacExpectedChannels;
         boolean encodingCompatible = rateAndChannelsMatch
                 && effectiveEncoding != C.ENCODING_INVALID
-                && ((effectiveEncoding == C.ENCODING_PCM_16BIT && flacExpectedBytesPerSample == 2)
+                && (((effectiveEncoding == C.ENCODING_PCM_16BIT || effectiveEncoding == C.ENCODING_PCM_32BIT)
+                        && flacExpectedBytesPerSample == 2)
                 || ((effectiveEncoding == C.ENCODING_PCM_24BIT || effectiveEncoding == C.ENCODING_PCM_32BIT)
                         && flacExpectedBytesPerSample == 3)
                 || (effectiveEncoding == C.ENCODING_PCM_32BIT && flacExpectedBytesPerSample == 4));
@@ -256,12 +320,13 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         if (encodingCompatible && flacStagedLength > 0) {
             int accepted = consumed ? flacStagedLength : Math.max(0, Math.min(flacStagedLength, buffer.position() - flacInitialBufferPos));
             if (accepted > 0) {
+                flacDecodedAnyBuffer = true;
                 flacMd5Verifier.feedAcceptedPcmContainer(
                         flacMd5Generation, flacStagingBuffer, flacStagedLength, accepted, flacBufferToken, effectiveEncoding);
             }
             if (consumed) {
                 flacBufferToken++;
-                flacActiveBufferIndex = -1;
+                flacActiveBufferIndex = Integer.MIN_VALUE;
                 flacStagedLength = 0;
             }
         }
@@ -279,6 +344,9 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
      * apply this to codecs with hidden output, lookahead or incomplete writes. */
     @Override public void render(long positionUs, long elapsedRealtimeUs) throws ExoPlaybackException {
         super.render(positionUs, elapsedRealtimeUs);
+        if (activeFlacNativeProjected && flacMd5Generation > 0L && isEnded()) {
+            flacMd5Verifier.finishAtEos(flacMd5Generation);
+        }
         if (rawEndSink == null || getState() != STATE_STARTED) return;
         Wave2RendererStreamEpoch.Epoch proven = rawEnd.exhausted(epochs.observable(), isBypassEnabled(),
                 hasReadStreamToEnd(), getLastBufferInStreamPresentationTimeUs(), getLargestQueuedPresentationTimeUs());
@@ -307,8 +375,11 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
     @Override protected void onPositionReset(long positionUs, boolean joining,
             boolean sampleStreamIsResetToKeyFrame) throws ExoPlaybackException {
         rawEnd.reset();
-        if (activeFlacStreamOffsetUs != Long.MIN_VALUE) {
+        if (flacDecodedAnyBuffer) {
             // Stream already started decoding -> genuine seek/discontinuity.
+            flacMd5Verifier.markNotComplete(flacMd5Generation);
+        } else if (activeFlacStreamOffsetUs != Long.MIN_VALUE && positionUs != activeFlacStreamOffsetUs) {
+            // Stream started mid-track (not at its start offset).
             flacMd5Verifier.markNotComplete(flacMd5Generation);
         } else {
             // Initial enable before any decoded output buffer: keep atStart=true only when offsetUs == positionUs.
@@ -318,7 +389,7 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
                 }
             }
         }
-        flacActiveBufferIndex = -1;
+        flacActiveBufferIndex = Integer.MIN_VALUE;
         flacInitialBufferPos = 0;
         flacStagedLength = 0;
         lastOutputSourceFormat = null; lastOutputSourceSignature = null;
@@ -337,11 +408,15 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         pendingFlacStreamInfoByOffset.clear();
         pendingFlacAtStartByOffset.clear();
         pendingFlacTrackKeyByOffset.clear();
+        pendingFlacNativeProjectedByOffset.clear();
+        pendingFlacPeriodKeyByOffset.clear();
         activeFlacStreamOffsetUs = Long.MIN_VALUE;
+        activeFlacNativeProjected = false;
+        flacDecodedAnyBuffer = false;
         activeOutputPcmEncoding = C.ENCODING_INVALID;
         activeOutputSampleRate = Format.NO_VALUE;
         activeOutputChannelCount = Format.NO_VALUE;
-        flacActiveBufferIndex = -1;
+        flacActiveBufferIndex = Integer.MIN_VALUE;
         flacStagedLength = 0;
         super.onReset();
     }
@@ -353,11 +428,15 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         pendingFlacStreamInfoByOffset.clear();
         pendingFlacAtStartByOffset.clear();
         pendingFlacTrackKeyByOffset.clear();
+        pendingFlacNativeProjectedByOffset.clear();
+        pendingFlacPeriodKeyByOffset.clear();
         activeFlacStreamOffsetUs = Long.MIN_VALUE;
+        activeFlacNativeProjected = false;
+        flacDecodedAnyBuffer = false;
         activeOutputPcmEncoding = C.ENCODING_INVALID;
         activeOutputSampleRate = Format.NO_VALUE;
         activeOutputChannelCount = Format.NO_VALUE;
-        flacActiveBufferIndex = -1;
+        flacActiveBufferIndex = Integer.MIN_VALUE;
         flacInitialBufferPos = 0;
         flacStagedLength = 0;
         lastOutputSourceFormat = null; lastOutputSourceSignature = null;

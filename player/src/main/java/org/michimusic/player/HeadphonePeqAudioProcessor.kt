@@ -13,7 +13,9 @@ import org.michimusic.player.wave2.Wave2DspHeadroomOracle
 
 /** Local PCM PEQ is positioned AFTER RTP tap, so a personal headphone profile never reaches Michi Stream. */
 @OptIn(UnstableApi::class)
-class HeadphonePeqAudioProcessor : BaseAudioProcessor(), org.michimusic.player.wave2.Wave2DoublePcmStage {
+class HeadphonePeqAudioProcessor(
+    private val elapsedClockMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+) : BaseAudioProcessor(), org.michimusic.player.wave2.Wave2DoublePcmStage {
     /** Verified output guard: evaluated on every audio buffer, not only when preferences change. */
     fun interface RouteGate { fun isAllowed(): Boolean }
     /** Atomically published control snapshot; no mix of old bands and new enable flag. */
@@ -326,7 +328,7 @@ class HeadphonePeqAudioProcessor : BaseAudioProcessor(), org.michimusic.player.w
                 // Capture one timestamp at the first PCM buffer of this epoch/revision.
                 revisionObservedAtMs = 0L
             }
-            if (stableFrames > 0L && revisionFramesProcessed == 0L) revisionObservedAtMs = System.currentTimeMillis()
+            if (stableFrames > 0L) revisionObservedAtMs = elapsedClockMs().coerceAtLeast(1L)
             revisionFramesProcessed += stableFrames
             revisionClipSamples += clippedStable
             processingRevision = control.revision

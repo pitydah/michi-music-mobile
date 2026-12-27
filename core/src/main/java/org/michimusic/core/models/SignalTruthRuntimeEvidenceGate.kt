@@ -133,9 +133,9 @@ object SignalTruthRuntimeEvidenceGate {
         }
         val safeTpLevelState = when {
             !postDsp -> SignalLevelState.SIN_DATOS
-            isMeasuredSilence -> SignalLevelState.CERO_MEDIDO
-            isInvalidLevel -> SignalLevelState.INVALIDO
             isSamplePeakOnly -> SignalLevelState.SIN_DATOS
+            isInvalidLevel -> SignalLevelState.INVALIDO
+            isMeasuredSilence -> SignalLevelState.CERO_MEDIDO
             safeTpWindow != null || safeTpSegment != null -> SignalLevelState.VALOR_FINITO
             else -> SignalLevelState.SIN_DATOS
         }

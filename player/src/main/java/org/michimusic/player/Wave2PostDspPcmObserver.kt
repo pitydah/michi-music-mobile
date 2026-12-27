@@ -39,6 +39,10 @@ class Wave2PostDspPcmObserver(
     private var loudnessMeter: SignalTruthLoudnessMeter? = null
     private var frameScratch = DoubleArray(0)
     private var lastPulseElapsedMs = 0L
+    private var lastMetrologyCommitMs = 0L
+    private var segmentStartedCleanly = false
+    private var discontinuous = false
+    private var eosCompletedCleanly = false
     private val metrologyResetSeq = AtomicLong(0L)
     private var localMetrologyResetSeq = -1L
     private data class MetrologySnapshot(
@@ -69,6 +73,9 @@ class Wave2PostDspPcmObserver(
             // Internal revision must differ even when the same service epoch is reused.
             // Otherwise an in-flight buffer could be committed to the next occurrence.
             mediaEpoch.incrementAndGet()
+            segmentStartedCleanly = true
+            discontinuous = false
+            eosCompletedCleanly = false
             resetObservationsLocked()
         }
         pulse?.notifyStateTransition()
@@ -83,6 +90,7 @@ class Wave2PostDspPcmObserver(
         observedAtElapsedMs.set(0L)
         firstPulseEpoch.set(0L)
         lastPulseElapsedMs = 0L
+        lastMetrologyCommitMs = 0L
     }
     override fun invalidateStageEvidence() {
         synchronized(evidenceLock) {
@@ -109,9 +117,15 @@ class Wave2PostDspPcmObserver(
     }
     private fun resetRendererBoundary(commitCarry: Boolean) {
         synchronized(evidenceLock) {
+            val hadFrames = observedFrames.get() > 0L
             rendererBoundarySuppressed = false
             mixedHistoryFrames = if (commitCarry) pendingCarryFrames else 0L
             pendingCarryFrames = 0L
+            if (hadFrames || mixedHistoryFrames > 0L) {
+                discontinuous = true
+                segmentStartedCleanly = false
+                eosCompletedCleanly = false
+            }
             mediaEpoch.incrementAndGet()
             resetObservationsLocked()
         }
@@ -156,16 +170,18 @@ class Wave2PostDspPcmObserver(
     override fun onQueueEndOfStream() {
         val fenceOk = rendererEvidenceFence?.invoke() != false
         if (!fenceOk) return
-        val (tp, lu, epochBefore, resetSeq) = synchronized(evidenceLock) {
+        val (tp, lu, epochBefore, resetSeq, isCleanComplete) = synchronized(evidenceLock) {
             if (rendererBoundarySuppressed || observedFrames.get() <= 0L) return
-            Quad(truePeakMeter, loudnessMeter, mediaEpoch.get(), metrologyResetSeq.get())
+            val clean = segmentStartedCleanly && !discontinuous && mixedHistoryFrames == 0L
+            Quint(truePeakMeter, loudnessMeter, mediaEpoch.get(), metrologyResetSeq.get(), clean)
         }
         if (tp == null) return
         if (localMetrologyResetSeq != resetSeq) return
         tp.flush()
-        val snap = buildMetrologySnapshot(tp, lu)
+        val snap = buildMetrologySnapshot(tp, lu, eosClean = isCleanComplete)
         val shouldPulse = synchronized(evidenceLock) {
             if (!rendererBoundarySuppressed && epochBefore == mediaEpoch.get() && resetSeq == metrologyResetSeq.get()) {
+                eosCompletedCleanly = isCleanComplete
                 latestMetrology = snap
                 true
             } else false
@@ -173,14 +189,23 @@ class Wave2PostDspPcmObserver(
         if (shouldPulse) pulse?.notifyStateTransition()
     }
 
-    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+    private data class Quint<A, B, C, D, E>(val first: A, val second: B, val third: C, val fourth: D, val fifth: E)
 
-    private fun buildMetrologySnapshot(tp: SignalTruthTruePeakMeter?, lu: SignalTruthLoudnessMeter?): MetrologySnapshot {
+    private fun buildMetrologySnapshot(
+        tp: SignalTruthTruePeakMeter?,
+        lu: SignalTruthLoudnessMeter?,
+        eosClean: Boolean = false,
+    ): MetrologySnapshot {
         val tpSnap = tp?.snapshot()
         val luSnap = lu?.snapshot()
+        val warmingFrames = (inputAudioFormat.sampleRate.coerceAtLeast(1) * 4L) / 10L
         val coverage = when {
             tpSnap == null || tpSnap.framesObserved <= 0L -> SignalMeasurementCoverage.NONE
-            luSnap != null && luSnap.levelState == SignalLevelState.CALENTANDO -> SignalMeasurementCoverage.WARMING_UP
+            discontinuous -> SignalMeasurementCoverage.DISCONTINUOUS
+            eosClean -> SignalMeasurementCoverage.COMPLETE
+            // ST-AUD03 (DeepSeek MEDIUM): determine 400 ms warming purely by frame count
+            // so early digital silence and >2 ch (loudnessMeter == null) stay WARMING_UP.
+            tpSnap.framesObserved < warmingFrames -> SignalMeasurementCoverage.WARMING_UP
             else -> SignalMeasurementCoverage.PARTIAL
         }
         return MetrologySnapshot(
@@ -310,8 +335,10 @@ class Wave2PostDspPcmObserver(
             C.ENCODING_PCM_32BIT -> peakIntAbs.toDouble() / 2147483648.0
             else -> peakFloatLinear
         }
-        val metroSnap = if (runMetrology) buildMetrologySnapshot(tp, lu) else null
         val observedAt = elapsedClockMs()
+        val needsMetrologySnap = runMetrology &&
+            (observedFrames.get() == 0L || observedAt - lastMetrologyCommitMs >= METROLOGY_SNAPSHOT_INTERVAL_MS)
+        val metroSnap = if (needsMetrologySnap) buildMetrologySnapshot(tp, lu) else null
         val rendererConfirmedAtCommit = rendererEvidenceFence?.invoke() != false
         val shouldPulse = synchronized(evidenceLock) {
             if (rendererBoundarySuppressed || !rendererConfirmedAtCommit ||
@@ -322,7 +349,10 @@ class Wave2PostDspPcmObserver(
                 peakMeter.recordBufferMetricsDouble(
                     peakLinearDouble, invalidFloatSamples, validFrames.toLong() * channels,
                 )
-                if (metroSnap != null) latestMetrology = metroSnap
+                if (metroSnap != null) {
+                    latestMetrology = metroSnap
+                    lastMetrologyCommitMs = observedAt
+                }
                 observedFrames.addAndGet(validFrames.toLong())
                 observedAtElapsedMs.set(observedAt)
                 val first = firstPulseEpoch.getAndSet(epochBefore) != epochBefore
@@ -377,5 +407,6 @@ class Wave2PostDspPcmObserver(
 
     companion object {
         private const val PULSE_INTERVAL_MS = 250L
+        private const val METROLOGY_SNAPSHOT_INTERVAL_MS = 200L
     }
 }

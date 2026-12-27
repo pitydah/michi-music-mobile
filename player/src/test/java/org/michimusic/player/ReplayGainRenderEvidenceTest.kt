@@ -58,6 +58,7 @@ class ReplayGainRenderEvidenceTest {
         val first = e.snapshot()
         e.confirm(revision, 480, 0, 0.8f)
         assertTrue(first === e.snapshot())
+        assertEquals(960L, e.latestProcessedFrames())
     }
     @Test fun concurrentControlsIncrementDistinctRevisions() {
         val e = ReplayGainRenderEvidence()

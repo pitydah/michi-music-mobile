@@ -118,7 +118,9 @@ import org.michimusic.mobile.playback.SignalTruthUsbBackend
 import org.michimusic.mobile.playback.SignalTruthSurfaceReader
 import org.michimusic.mobile.playback.SignalTruthResolver
 import org.michimusic.mobile.playback.SignalSourcePresentation
-import org.michimusic.mobile.playback.formatSignalDisplayUnits
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import org.michimusic.mobile.playback.formatSignalDisplayUnitsForDirection
 import org.michimusic.mobile.playback.formatSignalRateKhz
 import org.michimusic.mobile.playback.SignalTruthFlowModel
 import org.michimusic.mobile.playback.SignalFlowTone
@@ -439,15 +441,38 @@ fun SignalTruthMobileSheet(
     var spatializerDetail by remember(destination, currentMode, contextForSpatializer) {
         mutableStateOf<String?>(null)
     }
-    DisposableEffect(sheetLifecycle, destination, currentMode, contextForSpatializer) {
+    val activeFormatForSpatializer = safeObservation.outputConfig ?: safeObservation.decodedFormat
+    DisposableEffect(sheetLifecycle, destination, currentMode, contextForSpatializer, activeFormatForSpatializer) {
         fun refreshSpatializer() {
             spatializerDetail = if (destination != SignalDestination.LOCAL) null
             else {
                 val am = contextForSpatializer.getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+                val audioAttrs = android.media.AudioAttributes.Builder()
+                    .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val audioFmt = activeFormatForSpatializer?.takeIf {
+                    it.sampleRate > 0 && it.channels in 1..2
+                }?.let { fmt ->
+                    val mask = if (fmt.channels == 1) android.media.AudioFormat.CHANNEL_OUT_MONO
+                        else android.media.AudioFormat.CHANNEL_OUT_STEREO
+                    val enc = when (fmt.bitDepth) {
+                        32 -> android.media.AudioFormat.ENCODING_PCM_FLOAT
+                        24 -> android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED
+                        else -> android.media.AudioFormat.ENCODING_PCM_16BIT
+                    }
+                    runCatching {
+                        android.media.AudioFormat.Builder()
+                            .setSampleRate(fmt.sampleRate)
+                            .setChannelMask(mask)
+                            .setEncoding(enc)
+                            .build()
+                    }.getOrNull()
+                }
                 val (_, detail) = org.michimusic.player.SignalTruthE2eIntegrityAuditor.inspectSpatializer(
                     audioManager = am,
-                    audioAttributes = null,
-                    audioFormat = null,
+                    audioAttributes = audioAttrs,
+                    audioFormat = audioFmt,
                     appRequestedNeverSpatialize = currentMode == org.michimusic.core.models.AudioProcessingMode.TRANSPARENT,
                 )
                 detail
@@ -461,10 +486,18 @@ fun SignalTruthMobileSheet(
         onDispose { sheetLifecycle.removeObserver(observer) }
     }
     val remoteSourceVerdict = remember(destination, safeObservation.sourceFormat, safeObservation.decodedFormat, currentTrack) {
-        // Only evaluate RemoteSourceTriangulator when the destination is genuinely local file
-        // or when a server-protocol verdict is available; never fabricate Subsonic/Jellyfin.
-        if (destination != SignalDestination.REMOTE_HOST && currentTrack?.source != org.michimusic.core.models.TrackSource.STREAMING) {
-            null
+        if (destination != SignalDestination.REMOTE_HOST && currentTrack?.source == org.michimusic.core.models.TrackSource.STREAMING) {
+            org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+                org.michimusic.player.RemoteSourceTriangulationInput(
+                    protocol = org.michimusic.player.RemoteServerProtocol.SUBSONIC_LEGACY,
+                    catalogFormatTag = currentTrack.format.takeIf { it.isNotBlank() },
+                    catalogSampleRateHz = currentTrack.sampleRate.takeIf { it > 0 },
+                    catalogBitDepth = null,
+                    serverDeclaredDirectPlay = null,
+                    media3ObservedMime = safeObservation.sourceFormat?.codec?.takeIf { it.isNotBlank() },
+                    media3ObservedSampleRateHz = safeObservation.decodedFormat?.sampleRate?.takeIf { it > 0 },
+                ),
+            )
         } else null
     }
     val fourAxis = remember(safeObservation, graph, spatializerDetail, remoteSourceVerdict) {
@@ -762,7 +795,7 @@ fun SignalTruthMobileSheet(
                             }
                             if (showHeaderConversion) {
                                 Text(
-                                    text = formatSignalDisplayUnits(headerSummary),
+                                    text = formatSignalDisplayUnitsForDirection(headerSummary, LocalLayoutDirection.current == LayoutDirection.Rtl),
                                     color = headerAccent,
                                     fontSize = 12.sp,
                                     lineHeight = 16.sp,
@@ -807,7 +840,7 @@ fun SignalTruthMobileSheet(
                                 }
                                 if (showHeaderConversion) {
                                     Text(
-                                        text = formatSignalDisplayUnits(headerSummary),
+                                        text = formatSignalDisplayUnitsForDirection(headerSummary, LocalLayoutDirection.current == LayoutDirection.Rtl),
                                         color = headerAccent,
                                         fontSize = 12.sp,
                                         lineHeight = 16.sp,
@@ -1637,7 +1670,7 @@ private fun SignalGraphStage(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    text = formatSignalDisplayUnits(info.value),
+                    text = formatSignalDisplayUnitsForDirection(info.value, LocalLayoutDirection.current == LayoutDirection.Rtl),
                     color = valueColor,
                     fontSize = 14.sp,
                     lineHeight = 19.sp,
@@ -1648,7 +1681,7 @@ private fun SignalGraphStage(
                 )
                 info.context?.takeIf { it.isNotBlank() }?.let { ctx ->
                     Text(
-                        text = formatSignalDisplayUnits(ctx),
+                        text = formatSignalDisplayUnitsForDirection(ctx, LocalLayoutDirection.current == LayoutDirection.Rtl),
                         color = contextColor,
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
@@ -1848,7 +1881,8 @@ private fun SignalGroupedSettingsBody(
                             it.state == org.michimusic.mobile.playback.SignalTruthDspStageProjection.State.OBSERVED
                         }
                         val tpdfApplied = quantObserved != null && profileState.tpdfEnabled && quantObserved.tpdfApplied
-                        val tpdfUnavailableOnPcm32 = quantObserved != null && profileState.tpdfEnabled &&
+                        // ST-UI-LOW-01: Explain PCM32 omission even when the toggle is currently OFF.
+                        val tpdfUnavailableOnPcm32 = quantObserved != null &&
                             quantObserved.pcmBits == 32 && !quantObserved.tpdfApplied
 
                         val isSettingAvailable = when (stage.stableId) {
@@ -2116,7 +2150,7 @@ private fun SignalSettingRow(
                         )
                     }
                     Text(
-                        text = formatSignalDisplayUnits(summary),
+                        text = formatSignalDisplayUnitsForDirection(summary, LocalLayoutDirection.current == LayoutDirection.Rtl),
                         color = statusTextColor,
                         fontSize = 12.sp,
                         lineHeight = 16.sp,

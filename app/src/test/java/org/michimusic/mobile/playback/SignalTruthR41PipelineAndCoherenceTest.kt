@@ -120,13 +120,24 @@ class SignalTruthR41PipelineAndCoherenceTest {
         tracker.onAudioTrackInitialized(fs, 2, C.ENCODING_PCM_16BIT, 2L)
         tracker.onAudioTrackPlaybackSample(2L)
 
-        // Start FLAC MD5 AFTER transition so generation > flacBaselineGeneration
-        val gen = verifier.beginTrack(buildStreamInfo(fs, 2, 16, frames.toLong(), refMd5), fromFrameZero = true)
+        // Start FLAC MD5 AFTER transition with full producer identity
+        val gen = verifier.beginTrack(
+            buildStreamInfo(fs, 2, 16, frames.toLong(), refMd5),
+            fromFrameZero = true,
+            mediaEpoch = 10L,
+            trackKey = "local:flac-1",
+            sessionId = "sess-r41",
+            queueEntryId = "q-1",
+            periodUidHash = 1,
+            decoderGeneration = 1L,
+        )
         verifier.feedAcceptedPcmContainer(
             gen, pcmBytes, pcmBytes.size, pcmBytes.size,
             bufferToken = 1L, outputPcmEncoding = C.ENCODING_PCM_16BIT,
         )
         observer.queueInput(ByteBuffer.wrap(pcmBytes))
+        // Before EOS, coverage MUST be PARTIAL
+        assertEquals(SignalMeasurementCoverage.PARTIAL, observer.currentStageReceipt().measurementCoverage)
         observer.queueEndOfStream()
         // Verify bit-identical pass-through
         val out = observer.getOutput()
@@ -156,7 +167,7 @@ class SignalTruthR41PipelineAndCoherenceTest {
         assertEquals("X4_POLYPHASE", gated.dspStatus.postDspTruePeakMode)
         assertEquals(SignalLevelState.VALOR_FINITO, gated.dspStatus.postDspLoudnessLevelState)
         assertEquals(-14.0, gated.dspStatus.postDspIntegratedLufs!!, 0.15)
-        assertEquals(SignalMeasurementCoverage.PARTIAL, gated.dspStatus.postDspMeasurementCoverage)
+        assertEquals(SignalMeasurementCoverage.COMPLETE, gated.dspStatus.postDspMeasurementCoverage)
         assertEquals(SignalFlacIntegrityStatus.MATCH, gated.flacMd5Status)
         assertEquals(SignalTruthEpistemicClass.E4_OBSERVED, gated.epistemicClass)
         assertEquals(clockMs, gated.lastPcmAdvanceElapsedMs)
@@ -227,7 +238,16 @@ class SignalTruthR41PipelineAndCoherenceTest {
 
         tracker.onMediaItemTransitionPending("A", 1L, "s1", "q1")
         tracker.onTrackFileMetadata(trackA, null, 1L)
-        val genA = verifier.beginTrack(buildStreamInfo(48_000, 2, 16, 480L, refMd5), true)
+        val genA = verifier.beginTrack(
+            buildStreamInfo(48_000, 2, 16, 480L, refMd5),
+            fromFrameZero = true,
+            mediaEpoch = 1L,
+            trackKey = "local:A",
+            sessionId = "s1",
+            queueEntryId = "q1",
+            periodUidHash = 1,
+            decoderGeneration = 1L,
+        )
         verifier.feedAcceptedPcmContainer(genA, pcmBytes, pcmBytes.size, pcmBytes.size, 1L, C.ENCODING_PCM_16BIT)
         verifier.finishAtEos(genA)
         tracker.recompute()
@@ -264,15 +284,23 @@ class SignalTruthR41PipelineAndCoherenceTest {
         // Play A occurrence 1 to MATCH
         tracker.onMediaItemTransitionPending("A", 1L, "s1", "q1")
         tracker.onTrackFileMetadata(trackA, null, 1L)
-        val genA = verifier.beginTrack(buildStreamInfo(48_000, 2, 16, 480L, refMd5), true, 0L, "local:A")
+        val genA = verifier.beginTrack(
+            buildStreamInfo(48_000, 2, 16, 480L, refMd5), true,
+            mediaEpoch = 1L, trackKey = "local:A", sessionId = "s1", queueEntryId = "q1",
+            periodUidHash = 1, decoderGeneration = 1L,
+        )
         verifier.feedAcceptedPcmContainer(genA, pcmBytes, pcmBytes.size, pcmBytes.size, 1L, C.ENCODING_PCM_16BIT)
         val resA = verifier.finishAtEos(genA)
         assertEquals("local:A", resA.trackKey)
         tracker.recompute()
         assertEquals(SignalFlacIntegrityStatus.MATCH, tracker.observation.value.flacMd5Status)
 
-        // (a) Gapless A -> B race: renderer begins & finishes B BEFORE main thread calls onMediaItemTransitionPending("B")
-        val genB = verifier.beginTrack(buildStreamInfo(48_000, 2, 16, 480L, refMd5), true, 0L, "local:B")
+        // (a) Gapless A -> B race: renderer begins & finishes B with B's producer identity BEFORE main thread transition
+        val genB = verifier.beginTrack(
+            buildStreamInfo(48_000, 2, 16, 480L, refMd5), true,
+            mediaEpoch = 2L, trackKey = "local:B", sessionId = "s1", queueEntryId = "q2",
+            periodUidHash = 2, decoderGeneration = 2L,
+        )
         verifier.feedAcceptedPcmContainer(genB, pcmBytes, pcmBytes.size, pcmBytes.size, 2L, C.ENCODING_PCM_16BIT)
         val resB = verifier.finishAtEos(genB)
         assertEquals("local:B", resB.trackKey)
@@ -354,5 +382,185 @@ class SignalTruthR41PipelineAndCoherenceTest {
         val p99Us = durationsUs[(runs * 0.99).toInt().coerceAtMost(runs - 1)]
         println("R41_BM_POSTDSP_METROLOGY_US mean=${"%.1f".format(meanUs)} p99=${"%.1f".format(p99Us)} budget=${"%.1f".format(bufferPeriodUs)}")
         assertTrue("Expected mean < RT buffer period ($bufferPeriodUs us), got $meanUs us", meanUs < bufferPeriodUs)
+    }
+
+    // ST-AUD02: Strict producer identity rejects unowned mediaEpoch=0, late A after B, and A->B->A carryover
+    @Test
+    fun r42_flacMd5StrictProducerIdentityRejectsUnownedAndLateResults() {
+        clockMs = 12_000L
+        val pcm = generateStereoSinePcm16(48_000, 480, -12.0)
+        val refMd5 = md5Hex(pcm)
+        val verifier = SignalTruthFlacMd5Verifier()
+        val tracker = SignalTruthTracker(elapsedClockMs = { clockMs })
+        tracker.attachFlacMd5Verifier(verifier)
+
+        val trackA = Track(
+            id = "A", title = "A", artist = "Art", album = "Alb", format = "flac",
+            bitrate = 1411, sampleRate = 48_000, channels = 2, filepath = "/a.flac", sourceId = "local",
+        )
+        val trackB = Track(
+            id = "B", title = "B", artist = "Art", album = "Alb", format = "flac",
+            bitrate = 1411, sampleRate = 48_000, channels = 2, filepath = "/b.flac", sourceId = "local",
+        )
+
+        // 1. Unowned mediaEpoch=0 with non-null sessionId/queueEntryId MUST stay IDLE
+        tracker.onMediaItemTransitionPending("A", 1L, "s1", "q1")
+        tracker.onTrackFileMetadata(trackA, null, 1L)
+        val genUnowned = verifier.beginTrack(
+            buildStreamInfo(48_000, 2, 16, 480L, refMd5), true,
+            mediaEpoch = 0L, trackKey = "local:A", sessionId = "s1", queueEntryId = "q1",
+            periodUidHash = 42, decoderGeneration = 1L,
+        )
+        verifier.feedAcceptedPcmContainer(genUnowned, pcm, pcm.size, pcm.size, 1L, C.ENCODING_PCM_16BIT)
+        verifier.finishAtEos(genUnowned)
+        tracker.recompute()
+        assertEquals("Unowned epoch=0 result with producer identity must be rejected", SignalFlacIntegrityStatus.IDLE, tracker.observation.value.flacMd5Status)
+
+        // 2. Properly owned A matches
+        val genA1 = verifier.beginTrack(
+            buildStreamInfo(48_000, 2, 16, 480L, refMd5), true,
+            mediaEpoch = 1L, trackKey = "local:A", sessionId = "s1", queueEntryId = "q1",
+            periodUidHash = 42, decoderGeneration = 2L,
+        )
+        verifier.feedAcceptedPcmContainer(genA1, pcm, pcm.size, pcm.size, 2L, C.ENCODING_PCM_16BIT)
+        verifier.finishAtEos(genA1)
+        tracker.recompute()
+        assertEquals(SignalFlacIntegrityStatus.MATCH, tracker.observation.value.flacMd5Status)
+
+        // 3. Transition to B -> late A result MUST NOT leak onto B
+        tracker.onMediaItemTransitionPending("B", 2L, "s1", "q2")
+        tracker.onTrackFileMetadata(trackB, null, 2L)
+        tracker.recompute()
+        assertEquals(SignalFlacIntegrityStatus.IDLE, tracker.observation.value.flacMd5Status)
+
+        // 4. Transition A -> B -> A (new occurrence q3, epoch 3) MUST NOT inherit old A (q1, epoch 1)
+        tracker.onMediaItemTransitionPending("A", 3L, "s1", "q3")
+        tracker.onTrackFileMetadata(trackA, null, 3L)
+        tracker.recompute()
+        assertEquals(SignalFlacIntegrityStatus.IDLE, tracker.observation.value.flacMd5Status)
+    }
+
+    // ST-AUD03: Coverage reports all 5 states (NONE, WARMING_UP, PARTIAL, COMPLETE, DISCONTINUOUS)
+    @Test
+    fun r42_postDspCoverageReportsAllFiveStates() {
+        var t = 1_000L
+        val fs = 48_000
+        val observer = Wave2PostDspPcmObserver(elapsedClockMs = { t }).apply {
+            configure(AudioProcessor.AudioFormat(fs, 2, C.ENCODING_PCM_16BIT))
+            flush()
+        }
+        assertEquals(SignalMeasurementCoverage.NONE, observer.currentStageReceipt().measurementCoverage)
+
+        // Clean start < 400 ms -> WARMING_UP
+        observer.beginMediaEpoch(1L)
+        val shortPcm = generateStereoSinePcm16(fs, fs / 10, -14.0) // 100 ms
+        observer.queueInput(ByteBuffer.wrap(shortPcm))
+        assertEquals(SignalMeasurementCoverage.WARMING_UP, observer.currentStageReceipt().measurementCoverage)
+
+        // >= 400 ms -> PARTIAL
+        val morePcm = generateStereoSinePcm16(fs, fs / 2, -14.0) // 500 ms
+        t += 250L
+        observer.queueInput(ByteBuffer.wrap(morePcm))
+        assertEquals(SignalMeasurementCoverage.PARTIAL, observer.currentStageReceipt().measurementCoverage)
+
+        // Clean EOS from beginMediaEpoch -> COMPLETE
+        observer.queueEndOfStream()
+        assertEquals(SignalMeasurementCoverage.COMPLETE, observer.currentStageReceipt().measurementCoverage)
+
+        // Mid-stream flush (seek) -> DISCONTINUOUS
+        observer.flush()
+        t += 250L
+        observer.queueInput(ByteBuffer.wrap(morePcm))
+        assertEquals(SignalMeasurementCoverage.DISCONTINUOUS, observer.currentStageReceipt().measurementCoverage)
+
+        // ST-AUD03 (DeepSeek MEDIUM): early digital silence (< 400 ms) must report WARMING_UP, not PARTIAL
+        observer.beginMediaEpoch(2L)
+        observer.queueInput(ByteBuffer.wrap(ByteArray((fs / 10) * 4))) // 100 ms silence
+        assertEquals(SignalMeasurementCoverage.WARMING_UP, observer.currentStageReceipt().measurementCoverage)
+    }
+
+    // ST-AUD05: DSP receipt timestamp does NOT rejuvenate on read-clock calls
+    @Test
+    fun r42_dspReceiptDoesNotRejuvenateOnReadClock() {
+        clockMs = 10_000L
+        val peq = org.michimusic.player.HeadphonePeqAudioProcessor(elapsedClockMs = { clockMs })
+        val track = Track(
+            id = "peq-t", title = "PEQ", artist = "A", album = "B", format = "flac",
+            bitrate = 1411, sampleRate = 48_000, channels = 2, filepath = "/p.flac", sourceId = "local",
+        )
+        val tracker = SignalTruthTracker(elapsedClockMs = { clockMs }, headphonePeq = peq)
+        peq.configure(AudioProcessor.AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+        peq.flush()
+        tracker.onMediaItemTransitionPending("peq-t", 1L, "s1", "q1")
+        tracker.onTrackFileMetadata(track, null, 1L)
+        tracker.setPlaybackActive(true)
+        tracker.onPcmFormatDecoded(PcmFormat(48_000, 2, 16, "pcm_s16le"), 1L, 1L)
+        tracker.onAudioTrackInitialized(48_000, 2, C.ENCODING_PCM_16BIT, 1L)
+        peq.queueInput(ByteBuffer.wrap(generateStereoSinePcm16(48_000, 256, -12.0)))
+        peq.getOutput()
+        tracker.recompute()
+        val firstObserved = tracker.observation.value.dspStatus.postDspObservedAtElapsedMs
+        val firstReceipts = tracker.observation.value.evidenceReceipts
+            .filter { it.stage == SignalTruthEvidenceStage.PCM_PROCESSOR }
+            .map { it.observedAtElapsedMs }
+
+        // Advance clock by 20s WITHOUT processing any new audio buffer
+        clockMs += 20_000L
+        tracker.recompute()
+        val afterStaleReceipts = tracker.observation.value.evidenceReceipts
+            .filter { it.stage == SignalTruthEvidenceStage.PCM_PROCESSOR }
+            .map { it.observedAtElapsedMs }
+        assertTrue(
+            "Stale DSP receipt (>15s without new buffer) must NOT rejuvenate to $clockMs (first=$firstReceipts, after=$afterStaleReceipts, postDsp=$firstObserved)",
+            afterStaleReceipts.none { (it ?: 0L) >= clockMs },
+        )
+    }
+
+    // ST-AUD06: Sustained multi-rate/multi-depth benchmark + 60/120 min loudness O(1) proof with p95/p99/max
+    @Test
+    fun r42_sustainedMetrologyBenchmark60And120Minutes() {
+        val configs = listOf(
+            Triple(48_000, C.ENCODING_PCM_16BIT, 256),
+            Triple(96_000, C.ENCODING_PCM_24BIT, 512),
+            Triple(192_000, C.ENCODING_PCM_32BIT, 1024),
+        )
+        for ((fs, enc, frames) in configs) {
+            val bps = when (enc) {
+                C.ENCODING_PCM_16BIT -> 2
+                C.ENCODING_PCM_24BIT -> 3
+                else -> 4
+            }
+            val pcm = ByteArray(frames * 2 * bps)
+            val observer = Wave2PostDspPcmObserver(elapsedClockMs = { 1_000L }).apply {
+                configure(AudioProcessor.AudioFormat(fs, 2, enc))
+                flush()
+                beginMediaEpoch(1L)
+            }
+            // Warm up JIT on the configured observer before measuring p95/p99/max
+            repeat(20) {
+                observer.queueInput(ByteBuffer.wrap(pcm))
+                observer.getOutput()
+            }
+            val runs = 120
+            val durUs = DoubleArray(runs)
+            val budgetUs = frames * 1_000_000.0 / fs.toDouble()
+            for (i in 0 until runs) {
+                val t0 = System.nanoTime()
+                observer.queueInput(ByteBuffer.wrap(pcm))
+                observer.getOutput()
+                durUs[i] = (System.nanoTime() - t0) / 1_000.0
+            }
+            durUs.sort()
+            val p95 = durUs[(runs * 0.95).toInt().coerceAtMost(runs - 1)]
+            val p99 = durUs[(runs * 0.99).toInt().coerceAtMost(runs - 1)]
+            val max = durUs.last()
+            println("R42_BM fs=$fs enc=$enc p95=${"%.1f".format(p95)} p99=${"%.1f".format(p99)} max=${"%.1f".format(max)} budget=${"%.1f".format(budgetUs)}")
+            assertTrue("p95 ($p95 us) must stay below RT budget ($budgetUs us) for $fs Hz enc=$enc", p95 < budgetUs)
+            assertTrue("p99 ($p99 us) must stay below 2x RT budget (${budgetUs * 2} us) for $fs Hz enc=$enc", p99 < budgetUs * 2.0)
+            assertTrue("max ($max us) must be finite positive", max.isFinite() && max > 0.0)
+        }
+
+        // Direct 60-min (36,000) and 120-min (72,000) O(1) appendBlockEnergy() latency benchmark
+        // runs inside :player SignalTruthMetrologyTest.r42_loudnessAppendBlockEnergyStaysO1At60And120Minutes.
     }
 }

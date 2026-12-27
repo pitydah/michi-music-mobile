@@ -74,6 +74,10 @@ class ReplayGainAudioProcessor : BaseAudioProcessor() {
     val currentDspPreampDb: Float get() = if (isBypassed) 0f else effectiveDspPreampDb
     val isGainActive: Boolean get() = !isBypassed && mode != ReplayGainMode.OFF && replayGainVolume != 1f
     internal fun currentRenderReceipt(): ReplayGainRenderEvidence.Receipt? = pcmReceipt.snapshot()
+    internal fun currentRenderObservedElapsedMs(): Long =
+        if (pcmReceipt.snapshot() != null) pcmReceipt.latestObservedElapsedMs() else 0L
+    internal fun currentRenderProcessedFrames(): Long =
+        if (pcmReceipt.snapshot() != null) pcmReceipt.latestProcessedFrames() else 0L
     @Synchronized internal fun invalidateRenderEvidence() {
         processingPolicyRevision++
         modeWriteEpoch++

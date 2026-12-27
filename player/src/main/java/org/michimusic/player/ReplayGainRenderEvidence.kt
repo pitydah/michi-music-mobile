@@ -13,17 +13,20 @@ internal class ReplayGainRenderEvidence(private val nowNanos: () -> Long = andro
         val processedFrames: Long,
         val rampFramesRemaining: Int,
         val lastFrameGain: Float,
+        val observedAtElapsedMs: Long = 0L,
     )
 
     private val requestedRevision = AtomicLong(0L)
     @Volatile private var lastReceipt: Receipt? = null
 
     private var observedAtNanos: Long? = null
+    private var totalProcessedFrames: Long = 0L
 
     @Synchronized fun invalidate() {
         requestedRevision.incrementAndGet()
         lastReceipt = null
         observedAtNanos = null
+        totalProcessedFrames = 0L
     }
 
     fun captureRevision(): Long = requestedRevision.get()
@@ -32,14 +35,21 @@ internal class ReplayGainRenderEvidence(private val nowNanos: () -> Long = andro
     @Synchronized fun confirm(revision: Long, frames: Int, remaining: Int, gain: Float) {
         if (frames <= 0 || remaining < 0 || !gain.isFinite() || gain < 0f) return
         if (revision != requestedRevision.get()) return
-        observedAtNanos = nowNanos()
+        val observed = nowNanos()
+        observedAtNanos = observed
         val previous = lastReceipt
-        // Once settled, retain one immutable proof without allocating on each audio buffer.
-        if (previous?.revision == revision && previous.rampFramesRemaining == 0) return
-        val total = if (previous?.revision == revision) {
-            (previous.processedFrames + frames.toLong()).coerceAtLeast(previous.processedFrames)
+        val nextTotal = if (previous?.revision == revision) {
+            (totalProcessedFrames + frames.toLong()).coerceAtLeast(totalProcessedFrames)
         } else frames.toLong()
-        val next = Receipt(revision, total, remaining, gain)
+        totalProcessedFrames = nextTotal
+        // Preserve zero-allocation steady-state Receipt identity while still refreshing
+        // observedAtNanos and totalProcessedFrames (ST-AUD05).
+        if (previous != null && previous.revision == revision && remaining == 0 &&
+            previous.rampFramesRemaining == 0 && previous.lastFrameGain == gain) {
+            return
+        }
+        val elapsedMs = (observed / 1_000_000L).coerceAtLeast(1L)
+        val next = Receipt(revision, nextTotal, remaining, gain, elapsedMs)
         // A change arriving mid-buffer must not revive the old revision.
         if (revision == requestedRevision.get()) lastReceipt = next
     }
@@ -58,4 +68,11 @@ internal class ReplayGainRenderEvidence(private val nowNanos: () -> Long = andro
         val age = nowNanos() - observed
         return receipt.takeIf { maxAgeNanos >= 0 && age in 0L..maxAgeNanos }
     }
+
+    /** Zero-allocation monotonic elapsedMs of the latest accepted buffer (refreshed even in steady state). */
+    @Synchronized fun latestObservedElapsedMs(): Long =
+        observedAtNanos?.let { (it / 1_000_000L).coerceAtLeast(1L) } ?: 0L
+
+    /** Zero-allocation monotonic processed frames counter (advances even in steady state, ST-AUD05). */
+    @Synchronized fun latestProcessedFrames(): Long = totalProcessedFrames
 }

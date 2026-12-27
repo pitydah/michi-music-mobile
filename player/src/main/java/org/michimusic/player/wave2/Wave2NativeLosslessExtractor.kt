@@ -4,6 +4,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.DataReader
 import androidx.media3.common.Format
+import androidx.media3.common.Metadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.ParserException
 import androidx.media3.common.util.ParsableByteArray
@@ -15,6 +16,18 @@ import androidx.media3.extractor.PositionHolder
 import androidx.media3.extractor.SeekMap
 import androidx.media3.extractor.TrackOutput
 import java.io.EOFException
+
+/**
+ * In-memory Metadata.Entry preserving canonical RFC 9639 STREAMINFO bytes across
+ * native lossless PCM32 projection without altering initializationData (ST-AUD01).
+ */
+@OptIn(UnstableApi::class)
+class Wave2NativeFlacStreamInfoEntry(
+    val streamInfo: ByteArray,
+    val bitsPerSample: Int,
+) : Metadata.Entry {
+    fun streamInfoCopy(): ByteArray = streamInfo.copyOf()
+}
 
 /** Optional native lossless candidate. One extractor, one sample queue, one existing renderer.
  * Experimental raw projection: USB admission additionally requires an exact native marker,
@@ -306,9 +319,13 @@ internal class Wave2NativeLosslessExtractor(
             // restricted above to the exact same decoder and trim contract.
             val marker = Wave2NativeLossless.projectionMarker(format,c)
             eligibleNativePaddingBytes = if (marker != null) (32-c.bits)/8 else 0
+            val projectedMetadata = if (c.codec == 2 && format.initializationData.size == 1) {
+                val entry = Wave2NativeFlacStreamInfoEntry(c.init.copyOf(), c.bits)
+                format.metadata?.copyWithAppendedEntries(entry) ?: Metadata(entry)
+            } else format.metadata
             mutation { target.format(format.buildUpon().setSampleMimeType(MimeTypes.AUDIO_RAW)
                 .setCodecs(marker ?: (Wave2NativeLossless.PROJECTED_CODEC + c.name + "/" + c.bits))
-                .setInitializationData(emptyList()).setPcmEncoding(C.ENCODING_PCM_32BIT)
+                .setInitializationData(emptyList()).setMetadata(projectedMetadata).setPcmEncoding(C.ENCODING_PCM_32BIT)
                 .setMaxInputSize(c.maxFrames * c.channels * 4).build())
                 configured = format
             }

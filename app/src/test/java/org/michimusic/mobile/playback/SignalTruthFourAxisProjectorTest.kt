@@ -157,5 +157,9 @@ class SignalTruthFourAxisProjectorTest {
         assertEquals("MP3 · 44,1\u00A0kHz · 320\u00A0kb/\u2060s", formatSignalDisplayUnits("MP3 · 44,1 kHz · 320 kb/s"))
         assertEquals("8\u00A0kHz hasta entrada", formatSignalDisplayUnits("8000 Hz hasta entrada"))
         assertEquals("96 → 48\u00A0kHz", formatSignalDisplayUnits("96000 → 48000 Hz"))
+        // ST-UI-LOW-02: RTL isolation wraps compound numeric specs with LRI/PDI while preserving LTR output.
+        assertEquals("48\u00A0kHz · 2 canales · 24\u00A0bits", formatSignalDisplayUnitsForDirection("48 kHz · 2 canales · 24 bits", isRtl = false))
+        val rtl = formatSignalDisplayUnitsForDirection("48 kHz · 2 canales · 24 bits", isRtl = true)
+        assertTrue("Expected LRI/PDI isolation in RTL: $rtl", rtl.startsWith("\u2066") && rtl.endsWith("\u2069"))
     }
 }

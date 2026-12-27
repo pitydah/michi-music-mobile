@@ -257,4 +257,118 @@ class SignalTruthR41LiveStatesCaptureTest {
         compose.onNodeWithTag("signal_truth_popup").assertExists()
         save("state_07_high_contrast_rtl")
     }
+
+    /**
+     * R4.2: Drives SignalTruthMobileSheet from a REAL ExoPlayer + Wave2PostDspPcmObserver +
+     * SignalTruthTracker with reducedMotion = false to prove live Neon Flow rendering and
+     * active True Peak/LUFS readout (plus paused static state).
+     */
+    @Test fun captureLiveExoPlayerSignalTruthAndNeonFlowMotion() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val wavFile = File(ctx.cacheDir, "r42_live_neon.wav")
+        // Build 2.0 s 48 kHz 16-bit stereo WAV (-12 dBFS 1 kHz sine)
+        val fs = 48_000
+        val frames = fs * 2
+        val dataBytes = frames * 4
+        val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()); putInt(36 + dataBytes); put("WAVE".toByteArray())
+            put("fmt ".toByteArray()); putInt(16); putShort(1); putShort(2)
+            putInt(fs); putInt(fs * 4); putShort(4); putShort(16)
+            put("data".toByteArray()); putInt(dataBytes)
+        }.array()
+        val pcm = java.nio.ByteBuffer.allocate(dataBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (n in 0 until frames) {
+            val s = (0.25 * kotlin.math.sin(2.0 * kotlin.math.PI * 1000.0 * n / fs) * 32768.0)
+                .toInt().coerceIn(-32768, 32767).toShort()
+            pcm.putShort(s); pcm.putShort(s)
+        }
+        wavFile.outputStream().use { it.write(header); it.write(pcm.array()) }
+
+        val observer = org.michimusic.player.Wave2PostDspPcmObserver(elapsedClockMs = { android.os.SystemClock.elapsedRealtime() })
+        val tracker = org.michimusic.player.SignalTruthTracker(
+            elapsedClockMs = { android.os.SystemClock.elapsedRealtime() },
+            postDspPcmObserver = observer,
+        )
+        var exo: androidx.media3.exoplayer.ExoPlayer? = null
+        val liveObsState = androidx.compose.runtime.mutableStateOf(AudioSignalObservation())
+        val isPlayingState = androidx.compose.runtime.mutableStateOf(true)
+        val liveTrack = flacTrack.copy(id = "r42-live-wav", format = "wav", filepath = wavFile.absolutePath)
+        val liveOcc = SignalTruthPlaybackOccurrence("r42-live-sess", 42L, "r42-live-q", liveTrack.id, "local")
+        PlayerDependencies.publishPlaybackEvidenceOccurrence(liveOcc)
+        try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                val sink = androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(ctx)
+                    .setAudioProcessors(arrayOf(observer))
+                    .build()
+                val rf = androidx.media3.exoplayer.RenderersFactory { h, _, l, _, _ ->
+                    arrayOf(
+                        androidx.media3.exoplayer.audio.MediaCodecAudioRenderer(
+                            ctx, androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT, h, l, sink,
+                        ),
+                    )
+                }
+                exo = androidx.media3.exoplayer.ExoPlayer.Builder(ctx, rf).build().apply {
+                    tracker.onMediaItemTransitionPending(liveTrack.id, 42L, "r42-live-sess", "r42-live-q")
+                    tracker.onTrackFileMetadata(liveTrack, null, 42L)
+                    tracker.setPlaybackActive(true)
+                    observer.beginMediaEpoch(42L)
+                    tracker.onPcmFormatDecoded(org.michimusic.core.models.PcmFormat(fs, 2, 16, "pcm_s16le"), 42L, 42L)
+                    tracker.onAudioTrackInitialized(fs, 2, androidx.media3.common.C.ENCODING_PCM_16BIT, 42L)
+                    tracker.onAudioTrackPlaybackSample(42L)
+                    setMediaItem(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(wavFile)))
+                    prepare()
+                    play()
+                }
+            }
+            compose.setContent {
+                val prefs = VisualPreferences(highContrast = false, reducedMotion = false)
+                MichiTheme {
+                    CompositionLocalProvider(LocalVisualPreferences provides prefs) {
+                        Box(Modifier.fillMaxSize()) {
+                            SignalTruthMobileSheet(
+                                observation = liveObsState.value,
+                                activeEndpoint = PlaybackEndpoint.LocalPhone,
+                                currentTrack = liveTrack,
+                                isRemote = false,
+                                streamSelectedBySession = false,
+                                queueEntryId = "r42-live-q",
+                                playbackActive = isPlayingState.value,
+                                onOpenEqualizer = {},
+                                onOpenOutputRoutes = {},
+                                onDismiss = {},
+                            )
+                        }
+                    }
+                }
+            }
+            // Wait until real ExoPlayer feeds >= 480ms into Wave2PostDspPcmObserver
+            val deadline = android.os.SystemClock.elapsedRealtime() + 8_000L
+            while (android.os.SystemClock.elapsedRealtime() < deadline) {
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    tracker.recompute()
+                    liveObsState.value = tracker.observation.value
+                }
+                if (liveObsState.value.dspStatus.postDspFramesProcessed >= fs / 2L) break
+                Thread.sleep(80L)
+            }
+            assertTrue("Expected live ExoPlayer frames >= 24000, got ${liveObsState.value.dspStatus.postDspFramesProcessed}",
+                liveObsState.value.dspStatus.postDspFramesProcessed >= fs / 2L)
+            compose.waitForIdle()
+            save("state_10_live_exoplayer_neon_flow_playing")
+
+            // Pause playback and capture static state
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                exo?.pause()
+                tracker.setPlaybackActive(false)
+                tracker.recompute()
+                liveObsState.value = tracker.observation.value
+                isPlayingState.value = false
+            }
+            compose.waitForIdle()
+            save("state_11_live_exoplayer_paused")
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { exo?.release() }
+            wavFile.delete()
+        }
+    }
 }

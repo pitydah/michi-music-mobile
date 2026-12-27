@@ -442,17 +442,30 @@ class SignalTruthTracker(
                     now - receipt.observedAtElapsedMs < 3_000L
             }
         } else null
-        val dspFingerprint = if (playbackActive && instrumentationAvailable &&
-            ((upstreamReceipt?.processedFrames ?: 0L) > 0L ||
-                (peqReceipt?.processedFrames ?: 0L) > 0L)) {
-            "${upstreamReceipt?.processedFrames}:${peqReceipt?.revision}:${peqReceipt?.processedFrames}"
-        } else null
-        if (dspFingerprint == null) {
+        // ST-AUD05: DSP receipt timestamp comes strictly from producer-emitted monotonic timestamps,
+        // never rejuvenated with elapsedClockMs() at read time.
+        val nowForDsp = elapsedClockMs()
+        val rgProducerTs = if (rgPcmReceipt != null || upstreamReceipt != null) {
+            maxOf(
+                rgPcmReceipt?.observedAtElapsedMs ?: 0L,
+                upstreamReceipt?.observedAtElapsedMs ?: 0L,
+                replayGainProcessor?.currentRenderObservedElapsedMs() ?: 0L,
+            ).takeIf { it in 1L..nowForDsp && nowForDsp - it < 15_000L } ?: 0L
+        } else 0L
+        val peqProducerTs = peqReceipt?.observedAtMs?.takeIf {
+            it in 1L..nowForDsp && nowForDsp - it < 15_000L
+        } ?: 0L
+        val latestProducerDspTs = maxOf(rgProducerTs, peqProducerTs)
+        if (!playbackActive || !instrumentationAvailable ||
+            ((upstreamReceipt?.processedFrames ?: 0L) <= 0L &&
+                (peqReceipt?.processedFrames ?: 0L) <= 0L)
+        ) {
             dspReceiptElapsedMs = null
             dspFrameFingerprint = null
-        } else if (dspFrameFingerprint != dspFingerprint) {
+        } else {
+            val dspFingerprint = "${upstreamReceipt?.processedFrames}:${peqReceipt?.revision}:${peqReceipt?.processedFrames}"
             dspFrameFingerprint = dspFingerprint
-            dspReceiptElapsedMs = elapsedClockMs()
+            dspReceiptElapsedMs = if (latestProducerDspTs > 0L) latestProducerDspTs else null
         }
         val postFramesNow = postDspReceipt?.processedFrames ?: 0L
         val upFramesNow = upstreamReceipt?.processedFrames ?: 0L
@@ -486,16 +499,26 @@ class SignalTruthTracker(
         val expectedFlacTrackKey = if (currentTrackIdentity != null && currentTrackSourceId != null) {
             "$currentTrackSourceId:$currentTrackIdentity"
         } else null
-        val flacResult = if (instrumentationAvailable && currentMediaEpoch > 0L && !sourceIsDeclaredNonFlac) {
+        // ST-AUD02 (DeepSeek HIGH): Strict producer-owned occurrence binding.
+        // Whenever the tracker has a bound occurrence (sessionId + queueEntryId present),
+        // unconditionally reject mediaEpoch <= 0 and require exact session, entry, trackKey,
+        // and epoch equality. Never accept unowned epoch=0 results via previousFlacTrackKey.
+        val hasBoundOccurrence = !playbackEvidenceSessionId.isNullOrBlank() && !playbackOccurrenceId.isNullOrBlank()
+        val flacResult = if (instrumentationAvailable && currentMediaEpoch > 0L && !sourceIsDeclaredNonFlac &&
+            expectedFlacTrackKey != null
+        ) {
             flacMd5Verifier?.currentResult()?.takeIf { res ->
-                when {
-                    res.mediaEpoch > 0L -> res.mediaEpoch == currentMediaEpoch
-                    res.generation > flacBaselineGeneration ->
-                        res.trackKey == null || expectedFlacTrackKey == null || res.trackKey == expectedFlacTrackKey
-                    // Gapless A -> B: renderer may activate B before main thread calls onMediaItemTransitionPending.
-                    res.trackKey != null && expectedFlacTrackKey != null &&
-                        res.trackKey == expectedFlacTrackKey && res.trackKey != previousFlacTrackKey -> true
-                    else -> false
+                val trackMatches = res.trackKey != null && res.trackKey == expectedFlacTrackKey
+                if (!trackMatches) return@takeIf false
+                if (hasBoundOccurrence) {
+                    res.mediaEpoch == currentMediaEpoch &&
+                        res.sessionId == playbackEvidenceSessionId &&
+                        res.queueEntryId == playbackOccurrenceId
+                } else {
+                    res.mediaEpoch <= 0L &&
+                        res.sessionId == null &&
+                        res.queueEntryId == null &&
+                        res.generation > flacBaselineGeneration
                 }
             }
         } else null
@@ -525,7 +548,10 @@ class SignalTruthTracker(
             replayGainAppliedDb = if (rgActive) rgDb else 0f,
             replayGainPcmObserved = rgPcmReceipt != null,
             replayGainRampPendingFrames = rgPcmReceipt?.rampFramesRemaining ?: 0,
-            replayGainFramesProcessed = rgPcmReceipt?.processedFrames ?: 0L,
+            replayGainFramesProcessed = maxOf(
+                rgPcmReceipt?.processedFrames ?: 0L,
+                replayGainProcessor?.currentRenderProcessedFrames() ?: 0L,
+            ),
             bassBoostActive = bbActive,
             virtualizerActive = virtActive,
             preampAppliedDb = preampDb,
@@ -673,7 +699,9 @@ class SignalTruthTracker(
             flacMd5Status = mappedFlacStatus,
             flacMd5SamplesVerified = if (mappedFlacStatus != SignalFlacIntegrityStatus.IDLE) flacResult?.samplesFed ?: 0L else 0L,
             flacMd5ExpectedSamples = if (mappedFlacStatus != SignalFlacIntegrityStatus.IDLE) flacResult?.expectedSamples ?: 0L else 0L,
-            flacMd5MediaEpoch = if (mappedFlacStatus != SignalFlacIntegrityStatus.IDLE) currentMediaEpoch else 0L,
+            flacMd5MediaEpoch = if (mappedFlacStatus != SignalFlacIntegrityStatus.IDLE) {
+                flacResult?.mediaEpoch?.takeIf { it > 0L } ?: 0L
+            } else 0L,
             lastPcmAdvanceElapsedMs = lastPcmAdvanceElapsedMs,
             epistemicClass = when {
                 postDspReceipt != null || (playbackActive && currentDecodedFormat != null && pcmReceiptEpoch == currentMediaEpoch) ->

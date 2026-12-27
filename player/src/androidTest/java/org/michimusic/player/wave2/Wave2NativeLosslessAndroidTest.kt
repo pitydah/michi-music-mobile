@@ -548,6 +548,147 @@ class Wave2NativeLosslessAndroidTest {
         )
     }
 
+    /**
+     * R4.2 ST-AUD01: Proves native projected FLAC (16/24/32) carries Wave2NativeFlacStreamInfoEntry
+     * through Wave2PrecisionCodecAudioRenderer -> SignalTruthFlacMd5Verifier -> MATCH (and MISMATCH /
+     * NO_REFERENCE / NOT_COMPLETE) without losing the STREAMINFO MD5 reference.
+     */
+    @Test fun nativeFlacProjectedMd5ThroughWave2Renderer() {
+        assumeTrue(BuildConfig.WAVE2_NATIVE_LOSSLESS)
+        assertTrue(Wave2NativeLossless.available)
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val ctx = instrumentation.targetContext
+        val assets = instrumentation.context.assets
+        fun bytes(name: String) = assets.open(name).use { it.readBytes() }
+        val manifest = JSONArray(String(bytes("manifest.json"), Charsets.UTF_8))
+        val prevOcc = org.michimusic.player.PlayerDependencies.playbackEvidenceOccurrence.value
+
+        fun runNativeFlac(
+            flacBytes: ByteArray,
+            name: String,
+            epoch: Long,
+            seekMidStream: Boolean = false,
+        ): org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.Result {
+            val tempFile = java.io.File(ctx.cacheDir, "r42-native-md5-$epoch-$name.flac")
+            tempFile.writeBytes(flacBytes)
+            val provider = CapturingAudioOutputProvider(onOutputConfig = {}, onWrite = {})
+            val done = java.util.concurrent.CountDownLatch(1)
+            var playError: Throwable? = null
+            var result: org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.Result? = null
+            var player: androidx.media3.exoplayer.ExoPlayer? = null
+            var verifierRef: org.michimusic.player.metrology.SignalTruthFlacMd5Verifier? = null
+            var sought = false
+            try {
+                instrumentation.runOnMainSync {
+                    val qEntry = "nat-q-$epoch"
+                    org.michimusic.player.PlayerDependencies.publishPlaybackEvidenceOccurrence(
+                        org.michimusic.core.models.SignalTruthPlaybackOccurrence("nat-sess", epoch, qEntry, name, "local"),
+                    )
+                    val operationalSink = androidx.media3.exoplayer.audio.Wave2PrecisionAudioSink.Builder(
+                        ctx, provider, emptyArray(),
+                    ).build()
+                    val rf = androidx.media3.exoplayer.RenderersFactory { handler, _, audioListener, _, _ ->
+                        arrayOf(
+                            Wave2PrecisionCodecAudioRenderer(
+                                ctx,
+                                androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT,
+                                handler,
+                                audioListener,
+                                operationalSink,
+                            ).also { verifierRef = it.flacMd5Verifier },
+                        )
+                    }
+                    val msf = androidx.media3.exoplayer.source.DefaultMediaSourceFactory(
+                        ctx, Wave2AiffExtractorsFactory(),
+                    )
+                    val extras = android.os.Bundle().apply {
+                        putString(org.michimusic.player.PlaybackMediaMetadata.EXTRA_TRACK_ID, name)
+                        putString(org.michimusic.player.PlaybackMediaMetadata.EXTRA_SOURCE_ID, "local")
+                        putString(org.michimusic.player.PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID, qEntry)
+                    }
+                    val item = androidx.media3.common.MediaItem.Builder()
+                        .setUri(android.net.Uri.fromFile(tempFile))
+                        .setMediaId(name)
+                        .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setExtras(extras).build())
+                        .build()
+                    player = androidx.media3.exoplayer.ExoPlayer.Builder(ctx, rf)
+                        .setMediaSourceFactory(msf)
+                        .build().apply {
+                            addListener(object : androidx.media3.common.Player.Listener {
+                                override fun onPlaybackStateChanged(state: Int) {
+                                    if (seekMidStream && !sought && state == androidx.media3.common.Player.STATE_READY) {
+                                        sought = true
+                                        seekTo(50L)
+                                        return
+                                    }
+                                    if (state == androidx.media3.common.Player.STATE_ENDED) done.countDown()
+                                }
+                                override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                    playError = error
+                                    done.countDown()
+                                }
+                            })
+                            setMediaItem(item)
+                            playWhenReady = true
+                            prepare()
+                        }
+                }
+                assertTrue("$name native MD5 timed out", done.await(30, java.util.concurrent.TimeUnit.SECONDS))
+                instrumentation.runOnMainSync {
+                    result = verifierRef?.currentResult()
+                    player?.release()
+                    org.michimusic.player.PlayerDependencies.publishPlaybackEvidenceOccurrence(prevOcc)
+                }
+                assertNull("$name native MD5 error: $playError", playError)
+                return requireNotNull(result)
+            } finally {
+                tempFile.delete()
+            }
+        }
+
+        // Verify ALL native FLAC fixtures (16/24/32) have explicit non-IDLE MD5 results.
+        var flacVerified = 0
+        var firstFlacBytes: ByteArray? = null
+        var firstFlacName = ""
+        for (index in 0 until manifest.length()) {
+            val e = manifest.getJSONObject(index)
+            if (e.getInt("codec") != 2) continue
+            val name = e.getString("name")
+            val encoded = bytes(e.getString("container"))
+            if (firstFlacBytes == null) {
+                firstFlacBytes = encoded
+                firstFlacName = name
+            }
+            val res = runNativeFlac(encoded, name, 300L + index)
+            // Some corpus fixtures carry a zeroed MD5 (NO_REFERENCE); non-zero MUST MATCH!
+            val md5AllZero = encoded.size >= 42 && (26 until 42).all { encoded[it] == 0.toByte() }
+            val expectedStatus = if (md5AllZero) {
+                org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.Status.NO_REFERENCE
+            } else {
+                org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.Status.MATCH
+            }
+            assertEquals("$name native projected FLAC MD5 status (bits=${e.getInt("bits")}, res=$res)", expectedStatus, res.status)
+            assertEquals(300L + index, res.mediaEpoch)
+            flacVerified++
+        }
+        assertTrue("Expected at least 3 native FLAC fixtures (16/24/32), verified=$flacVerified", flacVerified >= 3)
+
+        // Verify MISMATCH, NO_REFERENCE, and NOT_COMPLETE on the first native FLAC fixture (fLaC + STREAMINFO header at bytes 8..41, MD5 at 26..41)
+        val base = requireNotNull(firstFlacBytes)
+        if (base.size >= 42 && base[0] == 'f'.code.toByte() && base[1] == 'L'.code.toByte()) {
+            val corrupt = base.copyOf().also { it[26] = (it[26].toInt() xor 0xFF).toByte() }
+            val resCorrupt = runNativeFlac(corrupt, "${firstFlacName}_corrupt", 350L)
+            assertEquals(org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.Status.MISMATCH, resCorrupt.status)
+
+            val zeroed = base.copyOf().also { for (i in 26 until 42) it[i] = 0 }
+            val resZero = runNativeFlac(zeroed, "${firstFlacName}_zero", 351L)
+            assertEquals(org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.Status.NO_REFERENCE, resZero.status)
+
+            val resSeek = runNativeFlac(base, "${firstFlacName}_seek", 352L, seekMidStream = true)
+            assertEquals(org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.Status.NOT_COMPLETE, resSeek.status)
+        }
+    }
+
     private class CapturingAudioOutputProvider(
         private val onOutputConfig: (androidx.media3.exoplayer.audio.AudioOutputProvider.OutputConfig) -> Unit,
         private val onWrite: (ByteArray) -> Unit,

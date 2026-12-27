@@ -24,6 +24,7 @@ import org.junit.runner.RunWith
 import org.michimusic.core.models.PcmFormat
 import org.michimusic.core.models.SignalFlacIntegrityStatus
 import org.michimusic.core.models.SignalLevelState
+import org.michimusic.core.models.SignalTruthPlaybackOccurrence
 import org.michimusic.core.models.Track
 import org.michimusic.core.models.TrackSource
 import org.michimusic.player.wave2.Wave2PrecisionCodecAudioRenderer
@@ -164,6 +165,7 @@ class SignalTruthFlacRealPlaybackAndroidTest {
     private fun runFlacThroughRealPipeline(
         flacFile: File,
         epoch: Long,
+        seekMidStream: Boolean = false,
     ): Pair<SignalFlacIntegrityStatus, SignalTruthTracker> {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val mainHandler = Handler(Looper.getMainLooper())
@@ -175,6 +177,9 @@ class SignalTruthFlacRealPlaybackAndroidTest {
         val endedLatch = CountDownLatch(1)
         var capturedError: Throwable? = null
         var playerRef: ExoPlayer? = null
+        var seekPerformed = false
+        val prevOccurrence = PlayerDependencies.playbackEvidenceOccurrence.value
+        val queueEntryId = "q-$epoch"
 
         val setupLatch = CountDownLatch(1)
         mainHandler.post {
@@ -199,7 +204,11 @@ class SignalTruthFlacRealPlaybackAndroidTest {
                     sampleRate = 48_000, channels = 2, filepath = flacFile.absolutePath,
                     source = TrackSource.LOCAL, sourceId = "test",
                 )
-                tracker.onMediaItemTransitionPending(track.id, epoch, "e2e-flac", "q-$epoch")
+                // Publish exact production occurrence & MediaItem extras so Wave2PeriodGainRegistry.keyOf binds identity.
+                PlayerDependencies.publishPlaybackEvidenceOccurrence(
+                    SignalTruthPlaybackOccurrence("e2e-flac", epoch, queueEntryId, track.id, track.sourceId),
+                )
+                tracker.onMediaItemTransitionPending(track.id, epoch, "e2e-flac", queueEntryId)
                 tracker.onTrackFileMetadata(track, null, epoch)
                 tracker.setPlaybackActive(true)
                 observer.beginMediaEpoch(epoch)
@@ -207,8 +216,24 @@ class SignalTruthFlacRealPlaybackAndroidTest {
                 tracker.onAudioTrackInitialized(48_000, 2, C.ENCODING_PCM_16BIT, epoch)
                 tracker.onAudioTrackPlaybackSample(epoch)
 
+                val extras = android.os.Bundle().apply {
+                    putString(PlaybackMediaMetadata.EXTRA_TRACK_ID, track.id)
+                    putString(PlaybackMediaMetadata.EXTRA_SOURCE_ID, track.sourceId)
+                    putString(PlaybackMediaMetadata.EXTRA_QUEUE_ENTRY_ID, queueEntryId)
+                }
+                val item = MediaItem.Builder()
+                    .setUri(Uri.fromFile(flacFile))
+                    .setMediaId(track.id)
+                    .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setExtras(extras).build())
+                    .build()
+
                 player.addListener(object : Player.Listener {
                     override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (seekMidStream && !seekPerformed && playbackState == Player.STATE_READY) {
+                            seekPerformed = true
+                            player.seekTo(250L)
+                            return
+                        }
                         if (playbackState == Player.STATE_ENDED) {
                             tracker.recompute()
                             endedLatch.countDown()
@@ -220,7 +245,7 @@ class SignalTruthFlacRealPlaybackAndroidTest {
                         endedLatch.countDown()
                     }
                 })
-                player.setMediaItem(MediaItem.fromUri(Uri.fromFile(flacFile)))
+                player.setMediaItem(item)
                 player.prepare()
                 player.play()
             } catch (t: Throwable) {
@@ -236,6 +261,7 @@ class SignalTruthFlacRealPlaybackAndroidTest {
         mainHandler.post {
             tracker.recompute()
             playerRef?.release()
+            PlayerDependencies.publishPlaybackEvidenceOccurrence(prevOccurrence)
             releaseLatch.countDown()
         }
         assertTrue(releaseLatch.await(5, TimeUnit.SECONDS))
@@ -244,42 +270,74 @@ class SignalTruthFlacRealPlaybackAndroidTest {
     }
 
     @Test
-    fun realFlacPlaybackValidCorruptAndZeroMd5ThroughWave2Renderer() {
+    fun validFlacPlaysToEosWithStrictMatchAndLiveMetrology() {
         val cacheDir = ApplicationProvider.getApplicationContext<Context>().cacheDir
-        val valid = buildRealFlac16Stereo(File(cacheDir, "r41_valid.flac"))
-        val corrupt = buildRealFlac16Stereo(File(cacheDir, "r41_corrupt.flac"), corruptMd5 = true)
-        val zero = buildRealFlac16Stereo(File(cacheDir, "r41_zero.flac"), zeroMd5 = true)
+        val valid = buildRealFlac16Stereo(File(cacheDir, "r42_valid.flac"))
         try {
-            val (validStatus, validTracker) = runFlacThroughRealPipeline(valid, 101L)
-            val validObs = validTracker.observation.value
-            // On emulator codecs that deliver PCM16 directly, we expect MATCH;
-            // if a specific emulator codec emits float/unexpected packing, verify honest UNSUPPORTED_FORMAT (never fake MATCH).
-            assertTrue(
-                "Expected MATCH or honest UNSUPPORTED_FORMAT on valid FLAC, got $validStatus " +
-                    "(samples=${validObs.flacMd5SamplesVerified}/${validObs.flacMd5ExpectedSamples}, " +
-                    "postDspFrames=${validObs.dspStatus.postDspFramesProcessed}, " +
-                    "tpState=${validObs.dspStatus.postDspTruePeakLevelState}, " +
-                    "src=${validObs.sourceFormat}, dec=${validObs.decodedFormat}, out=${validObs.outputConfig})",
-                validStatus == SignalFlacIntegrityStatus.MATCH ||
-                    validStatus == SignalFlacIntegrityStatus.UNSUPPORTED_FORMAT,
+            val (status, tracker) = runFlacThroughRealPipeline(valid, 201L)
+            val obs = tracker.observation.value
+            assertEquals(
+                "Expected strict MATCH on valid FLAC (samples=${obs.flacMd5SamplesVerified}/${obs.flacMd5ExpectedSamples}, dec=${obs.decodedFormat})",
+                SignalFlacIntegrityStatus.MATCH,
+                status,
             )
-            // Post-DSP True Peak & loudness MUST have been observed on the live audio path!
-            assertTrue("Expected live post-DSP PCM frames > 0", validObs.dspStatus.postDspFramesProcessed > 0L)
-            assertEquals(SignalLevelState.VALOR_FINITO, validObs.dspStatus.postDspTruePeakLevelState)
-            assertNotNull(validObs.dspStatus.postDspTruePeakSegmentDbtp)
-
-            val (corruptStatus, _) = runFlacThroughRealPipeline(corrupt, 102L)
-            if (validStatus == SignalFlacIntegrityStatus.MATCH) {
-                assertEquals(SignalFlacIntegrityStatus.MISMATCH, corruptStatus)
-            } else {
-                assertEquals(SignalFlacIntegrityStatus.UNSUPPORTED_FORMAT, corruptStatus)
-            }
-
-            val (zeroStatus, _) = runFlacThroughRealPipeline(zero, 103L)
-            assertEquals(SignalFlacIntegrityStatus.NO_REFERENCE, zeroStatus)
+            assertTrue("Expected live post-DSP PCM frames > 0", obs.dspStatus.postDspFramesProcessed > 0L)
+            assertEquals(SignalLevelState.VALOR_FINITO, obs.dspStatus.postDspTruePeakLevelState)
+            assertNotNull(obs.dspStatus.postDspTruePeakSegmentDbtp)
         } finally {
             valid.delete()
+        }
+    }
+
+    @Test
+    fun corruptMd5FlacPlaysToEosWithStrictMismatch() {
+        val cacheDir = ApplicationProvider.getApplicationContext<Context>().cacheDir
+        val corrupt = buildRealFlac16Stereo(File(cacheDir, "r42_corrupt.flac"), corruptMd5 = true)
+        try {
+            val (status, _) = runFlacThroughRealPipeline(corrupt, 202L)
+            assertEquals(SignalFlacIntegrityStatus.MISMATCH, status)
+        } finally {
             corrupt.delete()
+        }
+    }
+
+    @Test
+    fun zeroMd5FlacPlaysToEosWithStrictNoReference() {
+        val cacheDir = ApplicationProvider.getApplicationContext<Context>().cacheDir
+        val zero = buildRealFlac16Stereo(File(cacheDir, "r42_zero.flac"), zeroMd5 = true)
+        try {
+            val (status, _) = runFlacThroughRealPipeline(zero, 203L)
+            assertEquals(SignalFlacIntegrityStatus.NO_REFERENCE, status)
+        } finally {
+            zero.delete()
+        }
+    }
+
+    @Test
+    fun seekMidStreamMarksFlacMd5NotComplete() {
+        val cacheDir = ApplicationProvider.getApplicationContext<Context>().cacheDir
+        val valid = buildRealFlac16Stereo(File(cacheDir, "r42_seek.flac"), blocks = 12)
+        try {
+            val (status, _) = runFlacThroughRealPipeline(valid, 204L, seekMidStream = true)
+            assertEquals(SignalFlacIntegrityStatus.NOT_COMPLETE, status)
+        } finally {
+            valid.delete()
+        }
+    }
+
+    @Test
+    fun sequentialTrackTransitionIsolatesFlacMd5Match() {
+        val cacheDir = ApplicationProvider.getApplicationContext<Context>().cacheDir
+        val valid = buildRealFlac16Stereo(File(cacheDir, "r42_iso_a.flac"))
+        val zero = buildRealFlac16Stereo(File(cacheDir, "r42_iso_b.flac"), zeroMd5 = true)
+        try {
+            val (sA, _) = runFlacThroughRealPipeline(valid, 205L)
+            assertEquals(SignalFlacIntegrityStatus.MATCH, sA)
+            val (sB, trackerB) = runFlacThroughRealPipeline(zero, 206L)
+            assertEquals(SignalFlacIntegrityStatus.NO_REFERENCE, sB)
+            assertEquals(206L, trackerB.observation.value.flacMd5MediaEpoch)
+        } finally {
+            valid.delete()
             zero.delete()
         }
     }

@@ -565,4 +565,72 @@ class AorRecoveryRootCauseTest {
         assertEquals(speakerDesc.androidDeviceId, usbManager.selectedDeviceId.value)
         assertTrue("onPlayWhenReadyChanged must NOT re-pause after authorized recovery", exoPlayer.playWhenReady)
     }
+
+    // ST-AUD09: Reconnect same DAC, different DAC with reused Android ID, repeated Play, and PlayCommandOrigin checks
+    @Test
+    fun `stAud09 reconnect same dac different dac id reuse and repeated play origins`() {
+        val speakerDesc = OutputDescriptor(7, "Altavoz", AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val dacA = OutputDescriptor(101, "HA01-A", AudioDeviceInfo.TYPE_USB_DEVICE)
+        val dacBReusedId = OutputDescriptor(101, "HA01-B-DIFFERENT", AudioDeviceInfo.TYPE_USB_DEVICE)
+        val nativeSpeaker = nativeDevice(7, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val nativeDacA = nativeDevice(101, AudioDeviceInfo.TYPE_USB_DEVICE)
+        val nativeDacB = nativeDevice(101, AudioDeviceInfo.TYPE_USB_DEVICE)
+
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeDacA)
+        source.update(listOf(speakerDesc, dacA))
+        usbManager.selectDevice(dacA.androidDeviceId)
+        val queue = listOf(
+            Track(id = "r42-1", title = "T1", filepath = "http://fake.local/1.mp3", duration = 60_000L),
+            Track(id = "r42-2", title = "T2", filepath = "http://fake.local/2.mp3", duration = 60_000L),
+        )
+        playerCtrl.playQueue(queue, 0)
+        val playerField = playerCtrl.javaClass.getDeclaredField("player").apply { isAccessible = true }
+        val exoPlayer = playerField.get(playerCtrl) as androidx.media3.common.Player
+        val mediaCountBefore = exoPlayer.mediaItemCount
+
+        // Detach DAC A -> safe pause, recovery required
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker)
+        source.update(listOf(speakerDesc))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(usbManager.isRecoveryRequired)
+        assertFalse(exoPlayer.playWhenReady)
+
+        // Stage speaker and test repeated/automatic Play origins
+        assertTrue(usbManager.selectRecoveryDestinationWhilePaused(speakerDesc.androidDeviceId))
+        // Automatic focus callback must NEVER resume during recovery
+        assertEquals(LocalPlayAdmission.Rejected, playerCtrl.admitLocalPlay(PlayCommandOrigin.AUTOMATIC_FOCUS_OR_SYSTEM_CALLBACK))
+        assertEquals(LocalPlayRejectionReason.GESTURE_REQUIRED, playerCtrl.lastLocalPlayRejectionReason)
+
+        // Single explicit UI Play handles recovery and preserves queue
+        armLease()
+        assertEquals(LocalPlayAdmission.PlaybackHandled, playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON))
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(usbManager.isRecoveryRequired)
+        assertEquals(mediaCountBefore, exoPlayer.mediaItemCount)
+
+        // Repeated Play without new recovery lease while already cleared stays safe
+        assertEquals(LocalPlayAdmission.Allowed, playerCtrl.admitLocalPlay(PlayCommandOrigin.NOTIFICATION_MEDIA_BUTTON))
+
+        // Select DAC A again, detach, then plug in a DIFFERENT DAC reusing ID 101:
+        // staged selection of the old DAC MUST be rejected with DESTINATION_REMOVED
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeDacA)
+        source.update(listOf(speakerDesc, dacA))
+        usbManager.selectDevice(dacA.androidDeviceId)
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker)
+        source.update(listOf(speakerDesc))
+        assertTrue(usbManager.isRecoveryRequired)
+        // Re-appear with different product/name sharing ID 101
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeDacB)
+        source.update(listOf(speakerDesc, dacBReusedId))
+        assertTrue(usbManager.selectRecoveryDestinationWhilePaused(dacBReusedId.androidDeviceId))
+        // Remove dacB before Play -> DESTINATION_REMOVED
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker)
+        source.update(listOf(speakerDesc))
+        every { mockAudioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) } returns arrayOf(nativeSpeaker, nativeDacB)
+        source.update(listOf(speakerDesc, dacBReusedId))
+        armLease()
+        assertEquals(LocalPlayAdmission.Rejected, playerCtrl.admitLocalPlay(PlayCommandOrigin.IN_APP_UI_BUTTON))
+        assertEquals(LocalPlayRejectionReason.DESTINATION_REMOVED, playerCtrl.lastLocalPlayRejectionReason)
+        assertEquals(mediaCountBefore, exoPlayer.mediaItemCount)
+    }
 }

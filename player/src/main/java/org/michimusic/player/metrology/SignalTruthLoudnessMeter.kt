@@ -94,6 +94,8 @@ class SignalTruthLoudnessMeter(
     private var lastMomentaryLufs: Double? = null
     private var lastShortTermLufs: Double? = null
     private var lastIntegratedLufs: Double? = null
+    private var histVersion: Long = 0L
+    private var cachedIntegratedVersion: Long = -1L
     private var anyNonZero = false
     private var totalFrames = 0L
     private var invalidSamples = 0L
@@ -117,6 +119,8 @@ class SignalTruthLoudnessMeter(
         lastMomentaryLufs = null
         lastShortTermLufs = null
         lastIntegratedLufs = null
+        histVersion = 0L
+        cachedIntegratedVersion = -1L
         anyNonZero = false
         totalFrames = 0L
         invalidSamples = 0L
@@ -190,6 +194,11 @@ class SignalTruthLoudnessMeter(
         if (exactBlockEnergies == null) exactBlockEnergies = DoubleArray(EXACT_BLOCK_CAP)
     }
 
+    /** Test-only entry point exercising the exact production appendBlockEnergy() path. */
+    internal fun appendBlockEnergyForBenchmark(energy: Double) {
+        appendBlockEnergy(energy)
+    }
+
     private fun appendBlockEnergy(energy: Double) {
         gatingBlockCount++
         if (energy <= ABSOLUTE_GATE_ENERGY) return
@@ -206,12 +215,12 @@ class SignalTruthLoudnessMeter(
         val bin = ((lufs - ABSOLUTE_GATE_LUFS) * HIST_BINS_PER_LU).toInt().coerceIn(0, HIST_BIN_COUNT - 1)
         histCounts[bin]++
         histEnergySums[bin] += energy
-        // Recompute cached integrated LUFS only when a new 100 ms gating block is added (O(1) snapshot reads).
-        lastIntegratedLufs = computeIntegratedLufs()
+        // ST-AUD06: strictly O(1) on audio thread; integrated LUFS recomputes lazily in snapshot().
+        histVersion++
     }
 
     private fun computeIntegratedLufs(): Double? {
-        if (!exactOverflow) {
+        if (!exactOverflow && exactBlockCount <= EXACT_DIRECT_SNAPSHOT_LIMIT) {
             val buf = exactBlockEnergies ?: return null
             if (exactBlockCount == 0) return null
             return integratedLufsFromBlockEnergies(buf, exactBlockCount)
@@ -257,6 +266,10 @@ class SignalTruthLoudnessMeter(
                 channelLayoutConfirmed = false,
             )
         }
+        if (cachedIntegratedVersion != histVersion) {
+            lastIntegratedLufs = computeIntegratedLufs()
+            cachedIntegratedVersion = histVersion
+        }
         val integrated = lastIntegratedLufs
         val state = when {
             totalFrames <= 0L -> SignalLevelState.SIN_DATOS
@@ -285,6 +298,7 @@ class SignalTruthLoudnessMeter(
         const val ABSOLUTE_GATE_LUFS = -70.0
         const val RELATIVE_GATE_LU = -10.0
         private const val EXACT_BLOCK_CAP = 36_000
+        private const val EXACT_DIRECT_SNAPSHOT_LIMIT = 1_000
         private val ABSOLUTE_GATE_ENERGY = 10.0.pow((ABSOLUTE_GATE_LUFS + 0.691) / 10.0)
         private const val MOMENTARY_STEPS = 4
         private const val SHORT_TERM_STEPS = 30

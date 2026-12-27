@@ -9,7 +9,11 @@ public final class C {public static final int CRYPTO_TYPE_NONE=0,ENCODING_INVALI
 JAVA
 cat > "$S/Format.java" <<'JAVA'
 package androidx.media3.common;
-public final class Format {public static final int NO_VALUE=-1; public final String sampleMimeType; public final int pcmEncoding; public final String codecs; public final Object drmInitData=null; public final int cryptoType=0; public final java.util.List<byte[]> initializationData=java.util.Collections.emptyList(); public final int encoderDelay=0,encoderPadding=0,sampleRate=48000,channelCount=2; public Format(String m,int e){this(m,e,null);} public Format(String m,int e,String c){sampleMimeType=m;pcmEncoding=e;codecs=c;}}
+public final class Format {public static final int NO_VALUE=-1; public final String sampleMimeType; public final int pcmEncoding; public final String codecs; public final Object drmInitData=null; public final int cryptoType=0; public final java.util.List<byte[]> initializationData=java.util.Collections.emptyList(); public final Metadata metadata=null; public final int encoderDelay=0,encoderPadding=0,sampleRate=48000,channelCount=2; public Format(String m,int e){this(m,e,null);} public Format(String m,int e,String c){sampleMimeType=m;pcmEncoding=e;codecs=c;}}
+JAVA
+cat > "$S/Metadata.java" <<'JAVA'
+package androidx.media3.common;
+public final class Metadata { public interface Entry {} public int length(){return 0;} public Entry get(int i){return null;} }
 JAVA
 cat > "$S/PlaybackException.java" <<'JAVA'
 package androidx.media3.common; public class PlaybackException {public static final int ERROR_CODE_AUDIO_TRACK_WRITE_FAILED=5002;}
@@ -59,7 +63,7 @@ JAVA
 cat > "$TMP/src/androidx/media3/exoplayer/audio/MediaCodecAudioRenderer.java" <<'JAVA'
 package androidx.media3.exoplayer.audio;
 import android.content.Context; import android.media.MediaFormat; import android.os.Handler; import androidx.media3.common.Format; import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
-public class MediaCodecAudioRenderer {public long testOutputOffsetUs, testLastSourceTime=Long.MIN_VALUE, testLargestQueuedTime=Long.MIN_VALUE; public boolean testBypass=false,testReadToEnd=false,testConsumed=true; public int testState=2; protected static final int STATE_STARTED=2; public int getState(){return testState;} public boolean hasReadStreamToEnd(){return testReadToEnd;} protected final boolean isBypassEnabled(){return testBypass;} protected long getLastBufferInStreamPresentationTimeUs(){return testLastSourceTime;} protected long getLargestQueuedPresentationTimeUs(){return testLargestQueuedTime;} public void render(long p,long t)throws androidx.media3.exoplayer.ExoPlaybackException{} protected androidx.media3.exoplayer.ExoPlaybackException createRendererException(Throwable e,Format f,boolean recoverable,int code){return new androidx.media3.exoplayer.ExoPlaybackException();} protected final long getOutputStreamOffsetUs(){return testOutputOffsetUs;} protected void onOutputFormatChanged(Format fmt,MediaFormat mf)throws androidx.media3.exoplayer.ExoPlaybackException{} protected boolean processOutputBuffer(long p,long t,androidx.media3.exoplayer.mediacodec.MediaCodecAdapter c,java.nio.ByteBuffer b,int i,int f,int n,long pts,boolean d,boolean l,Format fmt)throws androidx.media3.exoplayer.ExoPlaybackException{return testConsumed;} public Object getTimeline(){return null;} public void experimentalEnableProcessedStreamChangedAtStart(){} protected void onStreamChanged(Format[] f,long start,long offset,androidx.media3.exoplayer.source.MediaSource.MediaPeriodId id)throws androidx.media3.exoplayer.ExoPlaybackException{} protected androidx.media3.exoplayer.DecoderReuseEvaluation onInputFormatChanged(androidx.media3.exoplayer.FormatHolder holder)throws androidx.media3.exoplayer.ExoPlaybackException{return null;} protected void onProcessedStreamChange(){} protected void onPositionReset(long p,boolean j,boolean r)throws androidx.media3.exoplayer.ExoPlaybackException{} protected void onReset(){} protected void onDisabled(){} public MediaCodecAudioRenderer(Context c,MediaCodecSelector s,boolean fallback,Handler h,AudioRendererEventListener l,AudioSink a){} protected MediaFormat getMediaFormat(Format f,String m,int size,float rate){MediaFormat x=new MediaFormat();x.setInteger(MediaFormat.KEY_PCM_ENCODING,4);return x;}}
+public class MediaCodecAudioRenderer {public long testOutputOffsetUs, testLastSourceTime=Long.MIN_VALUE, testLargestQueuedTime=Long.MIN_VALUE; public boolean testBypass=false,testReadToEnd=false,testConsumed=true; public int testState=2; protected static final int STATE_STARTED=2; public int getState(){return testState;} public boolean hasReadStreamToEnd(){return testReadToEnd;} public boolean isEnded(){return false;} protected final boolean isBypassEnabled(){return testBypass;} protected long getLastBufferInStreamPresentationTimeUs(){return testLastSourceTime;} protected long getLargestQueuedPresentationTimeUs(){return testLargestQueuedTime;} public void render(long p,long t)throws androidx.media3.exoplayer.ExoPlaybackException{} protected androidx.media3.exoplayer.ExoPlaybackException createRendererException(Throwable e,Format f,boolean recoverable,int code){return new androidx.media3.exoplayer.ExoPlaybackException();} protected final long getOutputStreamOffsetUs(){return testOutputOffsetUs;} protected void onOutputFormatChanged(Format fmt,MediaFormat mf)throws androidx.media3.exoplayer.ExoPlaybackException{} protected boolean processOutputBuffer(long p,long t,androidx.media3.exoplayer.mediacodec.MediaCodecAdapter c,java.nio.ByteBuffer b,int i,int f,int n,long pts,boolean d,boolean l,Format fmt)throws androidx.media3.exoplayer.ExoPlaybackException{return testConsumed;} public Object getTimeline(){return null;} public void experimentalEnableProcessedStreamChangedAtStart(){} protected void onStreamChanged(Format[] f,long start,long offset,androidx.media3.exoplayer.source.MediaSource.MediaPeriodId id)throws androidx.media3.exoplayer.ExoPlaybackException{} protected androidx.media3.exoplayer.DecoderReuseEvaluation onInputFormatChanged(androidx.media3.exoplayer.FormatHolder holder)throws androidx.media3.exoplayer.ExoPlaybackException{return null;} protected void onProcessedStreamChange(){} protected void onPositionReset(long p,boolean j,boolean r)throws androidx.media3.exoplayer.ExoPlaybackException{} protected void onReset(){} protected void onDisabled(){} public MediaCodecAudioRenderer(Context c,MediaCodecSelector s,boolean fallback,Handler h,AudioRendererEventListener l,AudioSink a){} protected MediaFormat getMediaFormat(Format f,String m,int size,float rate){MediaFormat x=new MediaFormat();x.setInteger(MediaFormat.KEY_PCM_ENCODING,4);return x;}}
 JAVA
 mkdir -p "$TMP/src/org/michimusic/player/metrology"
 cat > "$TMP/src/org/michimusic/player/metrology/SignalTruthFlacMd5Verifier.java" <<'JAVA'
@@ -70,6 +74,7 @@ public final class SignalTruthFlacMd5Verifier {
  public static final CompanionClass Companion = new CompanionClass();
  public long beginTrack(byte[] d,boolean s){return 0L;}
  public long beginTrack(byte[] d,boolean s,long e,String k){return 0L;}
+ public long beginTrack(byte[] d,boolean s,long e,String k,String sid,String qid,int pid,long dg){return 0L;}
  public void feedAcceptedStagedBytes(long g,byte[] b,int l,int a,long t){}
  public void feedAcceptedPcmContainer(long g,byte[] b,int l,int a,long t,int enc){}
  public void markUnsupportedFormat(long g){}
@@ -83,7 +88,20 @@ cat > "$TMP/src/org/michimusic/player/BuildConfig.java" <<'JAVA'
 package org.michimusic.player; public final class BuildConfig {public static final boolean WAVE2_NATIVE_LOSSLESS=true;}
 JAVA
 cat > "$TMP/src/org/michimusic/player/Wave2PeriodGainRegistry.java" <<'JAVA'
-package org.michimusic.player; public final class Wave2PeriodGainRegistry {public static final class Key { public final Object uid; public Key(Object u){uid=u;} public String getSource(){return "";} public String getTrack(){return "";} } public static Key keyOf(Object timeline,Object uid){return uid==null?null:new Key(uid);}}
+package org.michimusic.player; public final class Wave2PeriodGainRegistry {public static final class Key { public final Object uid; public Key(Object u){uid=u;} public Object getUid(){return uid;} public String getSource(){return "";} public String getTrack(){return "";} public String getEntry(){return "";} } public static Key keyOf(Object timeline,Object uid){return uid==null?null:new Key(uid);}}
+JAVA
+mkdir -p "$TMP/src/org/michimusic/core/models" "$TMP/src/org/michimusic/player/wave2"
+cat > "$TMP/src/org/michimusic/core/models/SignalTruthPlaybackOccurrence.java" <<'JAVA'
+package org.michimusic.core.models;
+public final class SignalTruthPlaybackOccurrence { public boolean isBound(){return false;} public long getMediaEpoch(){return 0L;} public String getSessionId(){return "";} public String getQueueEntryId(){return "";} public String getTrackId(){return "";} public String getSourceId(){return "";} }
+JAVA
+cat > "$TMP/src/org/michimusic/player/PlayerDependencies.java" <<'JAVA'
+package org.michimusic.player;
+public final class PlayerDependencies { public static final PlayerDependencies INSTANCE = new PlayerDependencies(); public static final class Holder { public org.michimusic.core.models.SignalTruthPlaybackOccurrence getValue(){return null;} } private static final Holder H=new Holder(); public static Holder getPlaybackEvidenceOccurrence(){return H;} }
+JAVA
+cat > "$TMP/src/org/michimusic/player/wave2/Wave2NativeFlacStreamInfoEntry.java" <<'JAVA'
+package org.michimusic.player.wave2;
+public final class Wave2NativeFlacStreamInfoEntry implements androidx.media3.common.Metadata.Entry { public byte[] streamInfoCopy(){return null;} }
 JAVA
 cat > "$S/util/UnstableApi.java" <<'JAVA'
 package androidx.media3.common.util;
