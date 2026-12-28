@@ -7,12 +7,19 @@ import kotlinx.coroutines.withContext
 /** Process-wide single-flight coordinator; one instance owns all provider federation. */
 object ArtistArtworkService {
     @Volatile private var instance: ArtistArtworkCoordinator? = null
+    @Volatile private var testingOverride: ArtistArtworkCoordinator? = null
 
     fun from(context: Context): ArtistArtworkCoordinator {
+        testingOverride?.let { return it }
         val app = context.applicationContext
         return instance ?: synchronized(this) {
             instance ?: build(app).also { instance = it }
         }
+    }
+
+    @androidx.annotation.VisibleForTesting
+    fun setTestingCoordinatorOverride(override: ArtistArtworkCoordinator?) {
+        testingOverride = override
     }
 
     private fun build(context: Context): ArtistArtworkCoordinator {

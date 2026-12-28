@@ -374,16 +374,16 @@ class SearchViewModel(
                             combine(
                                 dao.observeGroups(ownerLib),
                                 dao.observeAliases(ownerLib),
-                            ) { _, _ -> Unit }
+                                dao.observeAlbumBindings(ownerLib),
+                            ) { _, _, _ -> Unit }
                                 .flatMapLatest {
                                     // Always read a coherent transactional snapshot rather than mixing
-                                    // two asynchronous Flow emissions from groups and aliases.
-                                    kotlinx.coroutines.flow.flow<Pair<List<org.michimusic.data.artist.ArtistIdentityGroupRecord>, List<org.michimusic.data.artist.ArtistIdentityAliasRecord>>> {
-                                        val (groups, aliases) = dao.getGroupsAndAliasesSnapshot(ownerLib)
-                                        emit(groups to aliases)
+                                    // asynchronous Flow emissions from groups, aliases, and album bindings.
+                                    kotlinx.coroutines.flow.flow<Triple<List<org.michimusic.data.artist.ArtistIdentityGroupRecord>, List<org.michimusic.data.artist.ArtistIdentityAliasRecord>, List<org.michimusic.data.artist.ArtistIdentityAlbumBindingRecord>>> {
+                                        emit(dao.getFullIdentitySnapshot(ownerLib))
                                     }
                                 }
-                                .collect { (groups, aliases) ->
+                                .collect { (groups, aliases, albumBindings) ->
                                     publicationFence.write {
                                         if (observedScopeKey != targetKey ||
                                             currentScopeTarget() != targetKey ||
@@ -399,6 +399,7 @@ class SearchViewModel(
                                             ownerLibraryId = ownerLib,
                                             scopeEpoch = epoch,
                                             projectionRevision = prev.projectionRevision,
+                                            albumBindings = albumBindings,
                                         )
                                         val semanticallyChanged = wasDegraded ||
                                             prev.ownerLibraryId != candidate.ownerLibraryId ||
@@ -406,6 +407,7 @@ class SearchViewModel(
                                             prev.groupsById != candidate.groupsById ||
                                             prev.aliasToIdentityId != candidate.aliasToIdentityId ||
                                             prev.aliasesByIdentityId != candidate.aliasesByIdentityId ||
+                                            prev.albumCreditToIdentityId != candidate.albumCreditToIdentityId ||
                                             prev.ambiguousCreditKeys != candidate.ambiguousCreditKeys
                                         if (semanticallyChanged) {
                                             val rev = projectionRevisionCounter.incrementAndGet()

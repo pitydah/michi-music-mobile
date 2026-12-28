@@ -40,7 +40,7 @@ internal fun artistLivePageRows(plan: ArtistBatchPlan, evidence: ArtistLivePageE
 /** Catalogue totals are lower bounds from explicit observations, not a simultaneous
  * snapshot, not an admission input. Missing pages remain unknown. */
 internal fun artistLiveCatalogueCoverage(pages: List<ArtistBatchPlan>, observed: Map<Int, ArtistLivePageEvidence>): ArtistLiveCatalogueCoverage? {
-    if (pages.isEmpty() || pages.size > 16 || pages.any { !it.valid() || it.stamp != pages.first().stamp } ||
+    if (pages.isEmpty() || pages.size > 256 || pages.any { !it.valid() || it.stamp != pages.first().stamp } ||
         observed.keys.any { it !in pages.indices }) return null
     val allKeys = pages.flatMap { it.tasks.map { t -> t.key } }
     if (allKeys.size > ArtistBatchPlanner.MAX_CATALOGUE_CONTEXTS || allKeys.distinct().size != allKeys.size) return null

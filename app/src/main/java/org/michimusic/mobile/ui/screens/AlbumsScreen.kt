@@ -1297,9 +1297,18 @@ fun AlbumsScreen(
                                     kotlinx.coroutines.flow.flowOf(emptyList())
                                 }
                             }.collectAsStateWithLifecycle(initialValue = emptyList())
+                            val unifiedAlbumBindings by remember(unifiedIdentityDao, scoped.identityLibraryId) {
+                                val libId = scoped.identityLibraryId
+                                if (unifiedIdentityDao != null && !libId.isNullOrBlank()) {
+                                    unifiedIdentityDao.observeAlbumBindings(libId)
+                                } else {
+                                    kotlinx.coroutines.flow.flowOf(emptyList())
+                                }
+                            }.collectAsStateWithLifecycle(initialValue = emptyList())
                             val artistEntries = remember(presentation, aggregateProfileScopes, completeLiteralAlbums,
                                 verifiedIdentities.ready, verifiedIdentities.error, activeScope, scoped, verifiedRows,
-                                exactCollectionLibrary, multiMemberships, presentationEpoch, unifiedGroups, unifiedAliases) {
+                                exactCollectionLibrary, multiMemberships, presentationEpoch, unifiedGroups, unifiedAliases,
+                                unifiedAlbumBindings) {
                                 val baseEntries = presentation.entries.map { entry ->
                                     val groups = completeLiteralAlbums[entry.credit].orEmpty()
                                     val wholeLiteral = entry.mergedCredits == listOf(entry.credit) && !entry.identityPartitioned &&
@@ -1328,16 +1337,32 @@ fun AlbumsScreen(
                                             ?: if (wholeLiteral) aggregateProfileScopes[entry.credit].orEmpty() else emptyList(),
                                     )
                                 }
-                                if (unifiedGroups.isEmpty() || unifiedAliases.isEmpty()) {
+                                if (unifiedGroups.isEmpty() || (unifiedAliases.isEmpty() && unifiedAlbumBindings.isEmpty())) {
                                     baseEntries
                                 } else {
                                     val groupsById = unifiedGroups.associateBy { it.identityId }
                                     val identityByCredit = unifiedAliases.associate { it.creditKey to it.identityId }
+                                    val identityByAlbumCredit = unifiedAlbumBindings.associate {
+                                        (it.albumKey to it.creditKey) to it.identityId
+                                    }
                                     val merged = mutableListOf<ArtistMosaicEntry>()
                                     val bucketByIdentity = linkedMapOf<String, MutableList<ArtistMosaicEntry>>()
                                     baseEntries.forEach { item ->
-                                        val id = identityByCredit[item.credit.trim()]
-                                        if (id != null && id in groupsById && item.identityMbid == null) {
+                                        val literalKey = item.credit.trim()
+                                        // Prefer homonym-safe album-scoped binding when present (E17).
+                                        val albumMatchedIds = item.albumIds
+                                            .mapNotNull { identityByAlbumCredit[it to literalKey] }
+                                            .distinct()
+                                        val id = when {
+                                            albumMatchedIds.size == 1 -> albumMatchedIds.single()
+                                            albumMatchedIds.size > 1 -> null // homonyms on separate albums stay split
+                                            else -> identityByCredit[literalKey]
+                                        }
+                                        val group = id?.let { groupsById[it] }
+                                        // Group both local-only AND externally accredited identities matching MBID (R5.1).
+                                        if (id != null && group != null &&
+                                            (item.identityMbid == null || item.identityMbid == group.externalMbid)
+                                        ) {
                                             bucketByIdentity.getOrPut(id) { mutableListOf() }.add(item)
                                         } else {
                                             merged.add(item)
@@ -1346,6 +1371,20 @@ fun AlbumsScreen(
                                     bucketByIdentity.forEach { (id, items) ->
                                         val group = groupsById.getValue(id)
                                         val allAlbumIds = items.flatMap { it.albumIds }.distinct().sorted()
+                                        val libId = scoped.identityLibraryId
+                                        val mergedScopes = if (libId != null && allAlbumIds.isNotEmpty() && group.externalMbid != null) {
+                                            listOf(
+                                                org.michimusic.mobile.artist.ArtistProfileScope(
+                                                    libraryId = libId,
+                                                    // Audit #9: use real persisted literal credit key, never display preferredName!
+                                                    credit = items.first().credit,
+                                                    albumIds = allAlbumIds,
+                                                    expectedMbid = group.externalMbid,
+                                                ),
+                                            )
+                                        } else {
+                                            items.flatMap { it.profileScopes }.distinct()
+                                        }
                                         merged.add(
                                             items.first().copy(
                                                 credit = group.preferredName,
@@ -1354,7 +1393,8 @@ fun AlbumsScreen(
                                                 trackCount = items.sumOf { it.trackCount },
                                                 entryKey = "unified:$id",
                                                 identityMbid = group.externalMbid,
-                                                profileScopes = items.flatMap { it.profileScopes }.distinct(),
+                                                suppressArtwork = if (group.externalMbid != null) false else items.all { it.suppressArtwork },
+                                                profileScopes = mergedScopes,
                                             ),
                                         )
                                     }

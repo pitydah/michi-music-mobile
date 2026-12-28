@@ -1,0 +1,477 @@
+package org.michimusic.mobile.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import org.michimusic.mobile.artist.ArtistEnrichmentField
+import org.michimusic.mobile.artist.ArtistEnrichmentFieldStatus
+import org.michimusic.mobile.artist.ArtistEnrichmentPermissions
+import org.michimusic.mobile.artist.ArtistEnrichmentRunMode
+import org.michimusic.mobile.artist.ArtistEnrichmentSessionSnapshot
+import org.michimusic.mobile.artist.ArtistEnrichmentSessionStatus
+import org.michimusic.mobile.artist.ArtistEnrichmentUnitState
+import org.michimusic.mobile.artist.ArtistIdentityResolutionClass
+import org.michimusic.mobile.ui.theme.PrimaryPinkContainer
+import org.michimusic.mobile.ui.theme.PureWhite
+import org.michimusic.mobile.ui.theme.SurfaceContainer
+import org.michimusic.mobile.ui.theme.SurfaceObsidian
+import org.michimusic.mobile.ui.theme.TertiaryCyan
+import org.michimusic.mobile.ui.theme.TextSecondary
+
+/**
+ * Pure, state-hoisted Aero UI panel for the durable Artist Enrichment R5.1 session.
+ * Renders mode selection, independent capability permissions, separated honest progress,
+ * collective proposal approval, exception handling, and selective per-field retries.
+ */
+@Composable
+internal fun ArtistBatchDurableControlsCard(
+    mode: ArtistEnrichmentRunMode,
+    permissions: ArtistEnrichmentPermissions,
+    enabled: Boolean,
+    onSelectMode: (ArtistEnrichmentRunMode) -> Unit,
+    onPermissionsChange: (ArtistEnrichmentPermissions) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(SurfaceContainer, RoundedCornerShape(16.dp))
+            .border(0.75.dp, PureWhite.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+            .padding(14.dp)
+            .testTag("artist_batch_durable_controls"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            "Modo y permisos de esta serie",
+            color = PureWhite,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { heading() },
+        )
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(ArtistEnrichmentRunMode.entries) { candidate ->
+                FilterChip(
+                    selected = mode == candidate,
+                    enabled = enabled,
+                    onClick = { onSelectMode(candidate) },
+                    label = { Text(candidate.labelEs) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("artist_batch_run_mode_${candidate.name}"),
+                )
+            }
+        }
+        Text(mode.descriptionEs, color = TextSecondary, fontSize = 12.sp)
+
+        if (mode != ArtistEnrichmentRunMode.UNIFY) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PermissionToggle(
+                    label = "Identificar pendientes",
+                    checked = permissions.allowIdentifyPending,
+                    enabled = enabled && mode in setOf(
+                        ArtistEnrichmentRunMode.INTELLIGENT,
+                        ArtistEnrichmentRunMode.IDENTIFY,
+                        ArtistEnrichmentRunMode.COMPLETE_NEW,
+                    ),
+                    tag = "artist_batch_perm_identify",
+                    modifier = Modifier.weight(1f),
+                ) { onPermissionsChange(permissions.copy(allowIdentifyPending = it)) }
+                PermissionToggle(
+                    label = "Enviar títulos",
+                    checked = permissions.allowSendTitlesForDisambiguation,
+                    enabled = enabled && permissions.allowIdentifyPending,
+                    tag = "artist_batch_perm_titles",
+                    modifier = Modifier.weight(1f),
+                ) { onPermissionsChange(permissions.copy(allowSendTitlesForDisambiguation = it)) }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PermissionToggle(
+                    label = "Biografía",
+                    checked = permissions.allowBiography,
+                    enabled = enabled && mode != ArtistEnrichmentRunMode.IDENTIFY,
+                    tag = "artist_batch_perm_bio",
+                    modifier = Modifier.weight(1f),
+                ) { onPermissionsChange(permissions.copy(allowBiography = it)) }
+                PermissionToggle(
+                    label = "Retrato",
+                    checked = permissions.allowPortrait,
+                    enabled = enabled && mode != ArtistEnrichmentRunMode.IDENTIFY,
+                    tag = "artist_batch_perm_portrait",
+                    modifier = Modifier.weight(1f),
+                ) { onPermissionsChange(permissions.copy(allowPortrait = it)) }
+                PermissionToggle(
+                    label = "Cabecera",
+                    checked = permissions.allowHero,
+                    enabled = enabled && mode != ArtistEnrichmentRunMode.IDENTIFY,
+                    tag = "artist_batch_perm_hero",
+                    modifier = Modifier.weight(1f),
+                ) { onPermissionsChange(permissions.copy(allowHero = it)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionToggle(
+    label: String,
+    checked: Boolean,
+    enabled: Boolean,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onToggle: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, enabled = enabled, onCheckedChange = onToggle)
+        Text(label, color = if (enabled) PureWhite else TextSecondary, fontSize = 12.sp, maxLines = 2)
+    }
+}
+
+@Composable
+internal fun ArtistBatchDurableProgressCard(
+    snapshot: ArtistEnrichmentSessionSnapshot,
+    onResume: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val p = snapshot.progress
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(SurfaceContainer, RoundedCornerShape(16.dp))
+            .border(0.75.dp, TertiaryCyan.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+            .padding(14.dp)
+            .testTag("artist_batch_durable_progress"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            sessionStatusLabelEs(snapshot.status),
+            color = PureWhite,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { heading() },
+        )
+        snapshot.noticeEs?.let {
+            Text(it, color = TertiaryCyan, fontSize = 12.sp)
+        }
+        if (snapshot.isBusy) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = TertiaryCyan)
+        }
+        ProgressRow("Inventario", "${p.totalCredits} créditos · ${p.totalAlbums} álbumes · ${p.totalTracks} pistas")
+        ProgressRow(
+            "Identidad",
+            "${p.confirmedIdentities} confirmadas · ${p.pendingProposals} propuestas (${p.pendingProposalCredits} créditos) · ${p.trackCorroboratedCount} con prueba de pista",
+        )
+        ProgressRow(
+            "Disponibilidad",
+            "${p.fieldsReady} campos listos · ${p.fieldsAbsent} sin fuente · ${p.fieldsPending} pendientes · ${p.fieldsProtectedManual} manuales",
+        )
+        ProgressRow(
+            "Excepciones",
+            "${p.ambiguousCount} ambiguas · ${p.probableCount} probables · ${p.noMatchCount} sin coincidencia · ${p.researchErrorCount} err. búsqueda · ${p.fieldsError} err. campo · ${p.blockedCount} bloqueadas",
+        )
+        if (snapshot.status in setOf(
+                ArtistEnrichmentSessionStatus.PAUSED_NETWORK,
+                ArtistEnrichmentSessionStatus.PAUSED_QUOTA,
+                ArtistEnrichmentSessionStatus.PAUSED_STORAGE,
+                ArtistEnrichmentSessionStatus.CANCELLED,
+                ArtistEnrichmentSessionStatus.CONTEXT_INVALIDATED,
+            ) || (!snapshot.isBusy && snapshot.status in setOf(
+                ArtistEnrichmentSessionStatus.RUNNING,
+                ArtistEnrichmentSessionStatus.PLANNING,
+            ))
+        ) {
+            Button(
+                onClick = onResume,
+                colors = ButtonDefaults.buttonColors(containerColor = TertiaryCyan, contentColor = SurfaceObsidian),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("artist_batch_durable_resume"),
+            ) { Text("Reanudar pendientes") }
+        } else if (snapshot.isBusy) {
+            TextButton(
+                onClick = onCancel,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("artist_batch_durable_cancel"),
+            ) { Text("Cancelar serie", color = TertiaryCyan) }
+        }
+    }
+}
+
+@Composable
+private fun ProgressRow(label: String, value: String) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(label, color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        Text(value, color = PureWhite, fontSize = 13.sp)
+    }
+}
+
+@Composable
+internal fun ArtistBatchProposalsCard(
+    proposals: List<ArtistEnrichmentUnitState>,
+    selectedIds: Set<String>,
+    enabled: Boolean,
+    onToggleSelection: (String, Boolean) -> Unit,
+    onApproveSelected: () -> Unit,
+    onRejectAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (proposals.isEmpty()) return
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(SurfaceContainer, RoundedCornerShape(16.dp))
+            .border(1.dp, PrimaryPinkContainer.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+            .padding(14.dp)
+            .testTag("artist_batch_proposals_card"),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            "Propuestas fiables listas para confirmar (${proposals.size})",
+            color = PureWhite,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            "Evidencia estructurada verificada sin exigir MBID de pista. Confirma en un paso para unir alias y descargar biografía e imágenes autorizadas.",
+            color = TextSecondary,
+            fontSize = 12.sp,
+        )
+        proposals.forEach { unit ->
+            val checked = unit.unitId in selectedIds
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceObsidian.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .padding(10.dp)
+                    .testTag("artist_batch_proposal_${unit.unitId}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Checkbox(
+                    checked = checked,
+                    enabled = enabled,
+                    onCheckedChange = { onToggleSelection(unit.unitId, it) },
+                )
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(unit.displayName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Créditos: ${unit.credits.joinToString(" · ")} · ${unit.albumIds.size} álbum(es) · ${unit.trackIds.size} pista(s)",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                    )
+                    Text(unit.explanationEs, color = TertiaryCyan, fontSize = 11.sp)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = onApproveSelected,
+                enabled = enabled && selectedIds.isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryPinkContainer, contentColor = SurfaceObsidian),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("artist_batch_approve_proposals"),
+            ) {
+                Text("Confirmar (${selectedIds.size})", fontWeight = FontWeight.SemiBold)
+            }
+            TextButton(
+                onClick = onRejectAll,
+                enabled = enabled,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("artist_batch_reject_proposals"),
+            ) {
+                Text("Descartar lote", color = TextSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ArtistBatchUnitResultsSection(
+    confirmed: List<ArtistEnrichmentUnitState>,
+    exceptions: List<ArtistEnrichmentUnitState>,
+    enabled: Boolean,
+    onRetryField: (ArtistEnrichmentUnitState, ArtistEnrichmentField) -> Unit,
+    onKeepSeparate: (ArtistEnrichmentUnitState) -> Unit,
+    onDefer: (ArtistEnrichmentUnitState) -> Unit,
+    onDismiss: (ArtistEnrichmentUnitState) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (confirmed.isNotEmpty()) {
+            Text(
+                "Perfiles confirmados (${confirmed.size})",
+                color = PureWhite,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
+            )
+            confirmed.forEach { unit ->
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceContainer, RoundedCornerShape(14.dp))
+                        .padding(12.dp)
+                        .testTag("artist_batch_confirmed_${unit.unitId}"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(unit.displayName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "${unit.credits.joinToString(" · ")} · ${unit.trackIds.size} pista(s)",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                    )
+                    FieldStatusRow("Biografía", unit.bioStatus, unit.bioReason, enabled) {
+                        onRetryField(unit, ArtistEnrichmentField.BIOGRAPHY)
+                    }
+                    FieldStatusRow("Retrato", unit.portraitStatus, unit.portraitReason, enabled) {
+                        onRetryField(unit, ArtistEnrichmentField.PORTRAIT)
+                    }
+                    FieldStatusRow("Cabecera", unit.heroStatus, unit.heroReason, enabled) {
+                        onRetryField(unit, ArtistEnrichmentField.HERO)
+                    }
+                }
+            }
+        }
+
+        if (exceptions.isNotEmpty()) {
+            Text(
+                "Casos por revisar o excepciones (${exceptions.size})",
+                color = PureWhite,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
+            )
+            exceptions.forEach { unit ->
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(SurfaceContainer, RoundedCornerShape(14.dp))
+                        .padding(12.dp)
+                        .testTag("artist_batch_exception_${unit.unitId}"),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(unit.displayName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(classificationLabelEs(unit.classification), color = TertiaryCyan, fontSize = 12.sp)
+                    Text(unit.explanationEs, color = TextSecondary, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (unit.classification in setOf(
+                                ArtistIdentityResolutionClass.AMBIGUA_CONFLICTO,
+                                ArtistIdentityResolutionClass.PROBABLE,
+                            )
+                        ) {
+                            TextButton(
+                                onClick = { onKeepSeparate(unit) },
+                                enabled = enabled,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("Mantener separados", color = TertiaryCyan, fontSize = 12.sp) }
+                        }
+                        TextButton(
+                            onClick = { onDefer(unit) },
+                            enabled = enabled,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text("Aplazar", color = TextSecondary, fontSize = 12.sp) }
+                        TextButton(
+                            onClick = { onDismiss(unit) },
+                            enabled = enabled,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text("Descartar", color = TextSecondary, fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FieldStatusRow(
+    label: String,
+    status: ArtistEnrichmentFieldStatus,
+    reason: String?,
+    enabled: Boolean,
+    onRetry: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 36.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "$label: ${fieldStatusLabelEs(status)}${reason?.let { " ($it)" }.orEmpty()}",
+            color = when (status) {
+                ArtistEnrichmentFieldStatus.READY, ArtistEnrichmentFieldStatus.SKIPPED_CURRENT -> TertiaryCyan
+                ArtistEnrichmentFieldStatus.ERROR -> PrimaryPinkContainer
+                else -> TextSecondary
+            },
+            fontSize = 12.sp,
+            modifier = Modifier.weight(1f),
+        )
+        if (status == ArtistEnrichmentFieldStatus.ERROR) {
+            TextButton(
+                onClick = onRetry,
+                enabled = enabled,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("Reintentar", color = TertiaryCyan, fontSize = 12.sp) }
+        }
+    }
+}
+
+private fun sessionStatusLabelEs(status: ArtistEnrichmentSessionStatus): String = when (status) {
+    ArtistEnrichmentSessionStatus.IDLE -> "Listo para iniciar"
+    ArtistEnrichmentSessionStatus.PLANNING -> "Preparando inventario local…"
+    ArtistEnrichmentSessionStatus.AWAITING_APPROVAL -> "Esperando tu confirmación"
+    ArtistEnrichmentSessionStatus.RUNNING -> "Enriquecimiento en curso…"
+    ArtistEnrichmentSessionStatus.PAUSED_NETWORK -> "Pausado por red"
+    ArtistEnrichmentSessionStatus.PAUSED_QUOTA -> "Pausado por cuota del proveedor"
+    ArtistEnrichmentSessionStatus.PAUSED_STORAGE -> "Pausado por espacio insuficiente"
+    ArtistEnrichmentSessionStatus.CANCELLED -> "Cancelado"
+    ArtistEnrichmentSessionStatus.COMPLETED -> "Serie completada"
+    ArtistEnrichmentSessionStatus.CONTEXT_INVALIDATED -> "Contexto modificado"
+}
+
+private fun classificationLabelEs(cls: ArtistIdentityResolutionClass): String = when (cls) {
+    ArtistIdentityResolutionClass.RESUELTA -> "Confirmada"
+    ArtistIdentityResolutionClass.ALTA_CONFIANZA -> "Propuesta fiable"
+    ArtistIdentityResolutionClass.PROBABLE -> "Coincidencia probable"
+    ArtistIdentityResolutionClass.AMBIGUA_CONFLICTO -> "Ambigua / conflicto"
+    ArtistIdentityResolutionClass.SOLO_LOCAL -> "Solo local"
+    ArtistIdentityResolutionClass.SIN_FUENTE -> "Sin coincidencias"
+    ArtistIdentityResolutionClass.BLOQUEADA -> "Bloqueada"
+    ArtistIdentityResolutionClass.ERROR_TEMPORAL -> "Error temporal"
+}
+
+private fun fieldStatusLabelEs(status: ArtistEnrichmentFieldStatus): String = when (status) {
+    ArtistEnrichmentFieldStatus.NOT_REQUESTED -> "No solicitado"
+    ArtistEnrichmentFieldStatus.PENDING -> "Pendiente"
+    ArtistEnrichmentFieldStatus.READY -> "Disponible"
+    ArtistEnrichmentFieldStatus.ABSENT -> "Sin fuente"
+    ArtistEnrichmentFieldStatus.ERROR -> "Error"
+    ArtistEnrichmentFieldStatus.PROTECTED_MANUAL -> "Manual protegido"
+    ArtistEnrichmentFieldStatus.EXCLUDED -> "Excluido"
+    ArtistEnrichmentFieldStatus.SKIPPED_CURRENT -> "Vigente"
+}

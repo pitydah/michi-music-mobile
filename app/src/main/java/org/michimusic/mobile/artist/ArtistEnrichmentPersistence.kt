@@ -25,6 +25,9 @@ import org.michimusic.data.artist.ArtistAlbumCreditBindingRecord
 import org.michimusic.data.artist.ArtistAssociationResolutionRecord
 import org.michimusic.data.artist.ArtistMembershipEvidenceRecord
 import org.michimusic.data.artist.ArtistTrackEvidenceRecord
+import org.michimusic.data.artist.ArtistIdentityAliasRecord
+import org.michimusic.data.artist.ArtistIdentityAlbumBindingRecord
+import org.michimusic.data.artist.ArtistIdentityGroupRecord
 import org.michimusic.data.artist.DurableArtistAssociationRecord
 import java.security.MessageDigest
 import java.util.Locale
@@ -140,6 +143,17 @@ interface ArtistEnrichmentSelectionStore {
 
     /** A fake store may omit evidence recording; the production Room store overrides this. */
     suspend fun saveLocalTagEvidence(libraryId: String, trackId: String, tags: EmbeddedArtistTags) {}
+}
+
+/** Result of atomically committing a batch-confirmed external identity across both stores (R5.1). */
+sealed interface BatchIdentityConfirmationResult {
+    data class Confirmed(
+        val identityId: String,
+        val associationId: String,
+        val confirmedMbid: String,
+    ) : BatchIdentityConfirmationResult
+
+    data class Rejected(val reasonEs: String) : BatchIdentityConfirmationResult
 }
 
 /** The logical Room commit succeeded, but file cleanup is a separate durable stage. */
@@ -358,7 +372,8 @@ class RoomArtistEnrichmentSelectionStore(
         val tracker = database.invalidationTracker
         val observer = object : InvalidationTracker.Observer(
             "artist_enrichment", "durable_artist_association", "artist_album_credit_binding",
-            "artist_association_resolution",
+            "artist_association_resolution", "artist_identity_group",
+            "artist_identity_alias", "artist_identity_album_binding",
         ) {
             override fun onInvalidated(tables: Set<String>) { trySend(Unit) }
         }
@@ -366,6 +381,236 @@ class RoomArtistEnrichmentSelectionStore(
         trySend(Unit) // Register first; no initial-read/observer race.
         awaitClose { tracker.removeObserver(observer) }
     }.buffer(Channel.CONFLATED).flowOn(Dispatchers.IO)
+
+    /**
+     * R5.1 atomic bridge between Identity Groups (UI mosaic/detail/search/Atlas) and
+     * Durable Artist Associations (profile/artwork/worker download pipeline).
+     *
+     * Supports:
+     * - Multiple literal credits unified to one confirmed MBID -> 1 logical `associationId`.
+     * - Homonyms with identical literal credit on different albums -> isolated by `(libraryId, albumKey, creditKey)`.
+     * - Reusing a compatible prior local-only `identityId` when accredited later (E20).
+     * - Full readback verification inside the transaction and root stamp check under `ArtistArtworkWriteGate`.
+     */
+    suspend fun confirmBatchArtistProfileIdentity(
+        libraryId: String,
+        preferredName: String,
+        literalCredits: List<String>,
+        albumIds: List<String>,
+        creditAlbums: Map<String, List<String>>,
+        mbid: String,
+        evidenceLevel: ArtistIdentityEvidenceLevel,
+        existingIdentityId: String? = null,
+        expectedRootSource: String? = null,
+        expectedRootEpoch: Long? = null,
+    ): BatchIdentityConfirmationResult {
+        val cleanName = preferredName.trim()
+        val canonicalMbid = canonicalArtistMbid(mbid)
+            ?: return BatchIdentityConfirmationResult.Rejected("MBID inválido.")
+        if (libraryId.isBlank() || libraryId == "SCOPE_ALL" || cleanName.isBlank() ||
+            literalCredits.isEmpty() || albumIds.isEmpty()
+        ) {
+            return BatchIdentityConfirmationResult.Rejected("Contexto local incompleto.")
+        }
+        val cleanCredits = literalCredits.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        val cleanAlbums = albumIds.filter { it.isNotBlank() && '\u0000' !in it }.distinct().sorted()
+        if (cleanCredits.isEmpty() || cleanAlbums.isEmpty()) {
+            return BatchIdentityConfirmationResult.Rejected("Sin créditos o álbumes válidos.")
+        }
+        if (evidenceLevel != ArtistIdentityEvidenceLevel.ARTIST_PROFILE_RESOLVED &&
+            evidenceLevel != ArtistIdentityEvidenceLevel.TRACK_CORROBORATED
+        ) {
+            return BatchIdentityConfirmationResult.Rejected("Nivel de evidencia insuficiente para MBID externo.")
+        }
+        val enteredRoot = rootStampProvider()
+        if (expectedRootSource != null && expectedRootEpoch != null &&
+            (enteredRoot == null || enteredRoot.sourceId != expectedRootSource || enteredRoot.epoch != expectedRootEpoch)
+        ) {
+            return BatchIdentityConfirmationResult.Rejected("La raíz musical cambió antes de confirmar.")
+        }
+        return org.michimusic.mobile.artist.artwork.ArtistArtworkWriteGate.guarding {
+            database.withTransaction {
+                val liveRoot = rootStampProvider()
+                if (expectedRootSource != null && expectedRootEpoch != null &&
+                    (liveRoot == null || liveRoot.sourceId != expectedRootSource || liveRoot.epoch != expectedRootEpoch)
+                ) {
+                    return@withTransaction BatchIdentityConfirmationResult.Rejected("La raíz musical cambió.")
+                }
+                val identityDao = database.artistIdentityDao()
+                val now = clock()
+                // Audit #5 (E20): reuse compatible prior local-only group ID instead of deleting its alias!
+                val reusableLocalId = if (existingIdentityId.isNullOrBlank()) {
+                    cleanCredits.mapNotNull { literal ->
+                        val flatAlias = identityDao.getAliasesByCreditKeys(libraryId, listOf(literal)).firstOrNull()
+                        val grp = flatAlias?.let { identityDao.getGroup(libraryId, it.identityId) }
+                        grp?.takeIf { it.externalMbid == null }?.identityId
+                    }.distinct().singleOrNull()
+                } else null
+                val resolvedIdentityId = existingIdentityId?.takeIf { it.isNotBlank() }
+                    ?: reusableLocalId
+                    ?: "aid_${java.util.UUID.randomUUID()}"
+                val existingGroup = identityDao.getGroup(libraryId, resolvedIdentityId)
+                if (existingGroup?.externalMbid != null && existingGroup.externalMbid != canonicalMbid) {
+                    return@withTransaction BatchIdentityConfirmationResult.Rejected(
+                        "La identidad existente ya tiene otro MBID confirmado.",
+                    )
+                }
+                val group = ArtistIdentityGroupRecord(
+                    libraryId = libraryId,
+                    identityId = resolvedIdentityId,
+                    preferredName = cleanName,
+                    externalMbid = canonicalMbid,
+                    origin = "EXTERNAL_VERIFIED",
+                    provenance = if (evidenceLevel == ArtistIdentityEvidenceLevel.TRACK_CORROBORATED) {
+                        ArtistExternalMbidProvenance.MUSICBRAINZ_TRACK_CORROBORATED.name
+                    } else {
+                        ArtistExternalMbidProvenance.MUSICBRAINZ_ARTIST_PROFILE.name
+                    },
+                    evidenceLevel = evidenceLevel.name,
+                    userLocked = true,
+                    revision = (existingGroup?.revision ?: 0L) + 1L,
+                    updatedAtMs = now,
+                )
+                if (existingGroup == null) {
+                    if (identityDao.insertGroupIfAbsent(group) == -1L) {
+                        return@withTransaction BatchIdentityConfirmationResult.Rejected("Colisión al crear identidad.")
+                    }
+                } else {
+                    if (identityDao.updateGroup(group) != 1) {
+                        return@withTransaction BatchIdentityConfirmationResult.Rejected("Conflicto concurrente de identidad.")
+                    }
+                }
+
+                // Always persist album-scoped bindings (homonym-safe, E17).
+                val albumBindingRecords = mutableListOf<ArtistIdentityAlbumBindingRecord>()
+                val aliasesToUpsert = mutableListOf<ArtistIdentityAliasRecord>()
+                for (literal in cleanCredits) {
+                    val assignedAlbums = (creditAlbums[literal] ?: cleanAlbums)
+                        .filter { it.isNotBlank() && it in cleanAlbums }.distinct().sorted()
+                    for (albumId in assignedAlbums) {
+                        val existingAlbumBinding = identityDao.getAlbumBindingsByAlbums(libraryId, listOf(albumId))
+                            .firstOrNull { it.creditKey == literal }
+                        if (existingAlbumBinding != null && existingAlbumBinding.identityId != resolvedIdentityId) {
+                            return@withTransaction BatchIdentityConfirmationResult.Rejected(
+                                "El álbum $albumId ya pertenece a otra identidad para '$literal'.",
+                            )
+                        }
+                        albumBindingRecords += ArtistIdentityAlbumBindingRecord(
+                            libraryId = libraryId,
+                            albumKey = albumId,
+                            creditKey = literal,
+                            literalCredit = literal,
+                            identityId = resolvedIdentityId,
+                            evidenceLevel = evidenceLevel.name,
+                            revision = (existingAlbumBinding?.revision ?: 0L) + 1L,
+                            updatedAtMs = now,
+                        )
+                    }
+                    // Only write flat alias row if no homonym conflict exists for this exact literal credit.
+                    val existingBindingsForCredit = identityDao.getAlbumBindingsForCredit(libraryId, literal)
+                    val existingAlias = identityDao.getAliasesByCreditKeys(libraryId, listOf(literal)).firstOrNull()
+                    val hasHomonymConflict = existingBindingsForCredit.any { it.identityId != resolvedIdentityId } ||
+                        (existingAlias != null && existingAlias.identityId != resolvedIdentityId)
+                    if (!hasHomonymConflict) {
+                        aliasesToUpsert += ArtistIdentityAliasRecord(
+                            libraryId = libraryId,
+                            creditKey = literal,
+                            literalCredit = literal,
+                            identityId = resolvedIdentityId,
+                            occurrenceCount = assignedAlbums.size,
+                            revision = (existingAlias?.revision ?: 0L) + 1L,
+                        )
+                    } else if (existingAlias != null && existingAlias.identityId != resolvedIdentityId) {
+                        // Remove ambiguous flat alias so lookup fails closed to album-scoped binding!
+                        identityDao.deleteAliases(libraryId, listOf(literal))
+                    }
+                }
+                albumBindingRecords.chunked(200).forEach { identityDao.upsertAlbumBindings(it) }
+                if (aliasesToUpsert.isNotEmpty()) {
+                    identityDao.upsertAliases(aliasesToUpsert)
+                }
+
+                // Bridge into ArtistEnrichmentDao so ArtistBatchConfirmedWorker, Mosaic & Detail see 1 association.
+                val normalizedCredits = cleanCredits.map { normalizedCreditKey(it) }.distinct()
+                val assocIdByNormalizedCredit = linkedMapOf<String, String>()
+                for (normKey in normalizedCredits) {
+                    val existingBindings = cleanAlbums.chunked(400).flatMap { chunk ->
+                        dao.getAlbumCreditBindings(libraryId, normKey, chunk)
+                    }
+                    val conflicting = existingBindings.firstOrNull { binding ->
+                        val durable = dao.getDurableAssociation(libraryId, normKey, binding.associationId)
+                        val enr = durable?.let { dao.get(libraryId, normKey, it.identityAssociationId) }
+                        enr == null || enr.confirmedMbid != canonicalMbid
+                    }
+                    if (conflicting != null) {
+                        return@withTransaction BatchIdentityConfirmationResult.Rejected(
+                            "Un álbum ya está asociado a otro MBID en el almacén de perfiles.",
+                        )
+                    }
+                    val assocId = existingBindings.firstOrNull()?.associationId
+                        ?: albumMembershipFingerprint(cleanAlbums)
+                        ?: return@withTransaction BatchIdentityConfirmationResult.Rejected("No se pudo generar clave de asociación.")
+                    val existingEnr = dao.get(libraryId, normKey, assocId)
+                    if (existingEnr != null && existingEnr.confirmedMbid != canonicalMbid) {
+                        return@withTransaction BatchIdentityConfirmationResult.Rejected(
+                            "La asociación existente pertenece a otro MBID.",
+                        )
+                    }
+                    val profile = existingEnr?.let(::decodeIdentityProfile)
+                        ?: ArtistExternalProfile(mbid = canonicalMbid, name = cleanName)
+                    val record = existingEnr ?: ArtistEnrichmentRecord(
+                        libraryId = libraryId,
+                        creditKey = normKey,
+                        albumGroupKey = assocId,
+                        confirmedMbid = canonicalMbid,
+                        profileJson = json.encodeToString(profile),
+                        savedAtMs = now,
+                        staleAfterMs = Long.MAX_VALUE,
+                        source = "batch-profile-confirmed-pending",
+                        biographySourceUrl = null,
+                        portraitSourceUrl = null,
+                        portraitLicense = null,
+                        portraitLicenseUrl = null,
+                        portraitAttribution = null,
+                        albumIdsJson = json.encodeToString(cleanAlbums),
+                        membershipFingerprint = assocId,
+                    )
+                    dao.put(record)
+                    dao.putDurableAssociation(
+                        DurableArtistAssociationRecord(
+                            libraryId = libraryId,
+                            creditKey = normKey,
+                            associationId = assocId,
+                            identityAssociationId = assocId,
+                            createdAtMs = existingEnr?.savedAtMs ?: now,
+                            updatedAtMs = now,
+                        ),
+                    )
+                    bindAlbumsLocked(
+                        libraryId = libraryId,
+                        creditKey = normKey,
+                        albumIds = cleanAlbums,
+                        associationId = assocId,
+                        expectedMbid = canonicalMbid,
+                        evidenceType = ArtistMembershipEvidenceType.USER_EXPLICIT_IDENTITY_CONFIRMATION,
+                        now = now,
+                    )
+                    // Mandatory readback inside the same transaction.
+                    val readBack = dao.get(libraryId, normKey, assocId)
+                    if (readBack == null || readBack.confirmedMbid != canonicalMbid) {
+                        return@withTransaction BatchIdentityConfirmationResult.Rejected("Falló la relectura de la asociación.")
+                    }
+                    assocIdByNormalizedCredit[normKey] = assocId
+                }
+
+                BatchIdentityConfirmationResult.Confirmed(
+                    identityId = resolvedIdentityId,
+                    associationId = assocIdByNormalizedCredit.values.first(),
+                    confirmedMbid = canonicalMbid,
+                )
+            }
+        }
+    }
 
     /** Best-effort post-COMMIT signal: no provider/network work inside Room transactions. */
     private suspend fun signalVerifiedAssociation(
@@ -1614,6 +1859,7 @@ object ArtistEnrichmentPersistence {
                     ArtistEnrichmentCacheDatabase.MIGRATION_17_18,
                     ArtistEnrichmentCacheDatabase.MIGRATION_18_19,
                     ArtistEnrichmentCacheDatabase.MIGRATION_19_20,
+                    ArtistEnrichmentCacheDatabase.MIGRATION_20_21,
                 )
                 .build().also { databaseInstance = it }
         }

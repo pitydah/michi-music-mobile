@@ -24,7 +24,7 @@ internal object ArtistStructuredCreditClaimPlanner {
         val claims = mutableListOf<Receipt>()
         var ambiguous = false
         var malformed = false
-        for (entry in review.trackEvidence.take(24)) {
+        for (entry in review.trackEvidence) {
             val tags = entry.tags
             val namedTrack = tags.creditedNames.map { it.trim().lowercase(Locale.ROOT) }
             val namedAlbum = tags.albumArtists.map { it.trim().lowercase(Locale.ROOT) }

@@ -285,11 +285,12 @@ fun ArtistDetailScreen(
             kotlinx.coroutines.flow.combine(
                 unifiedIdentityDao.observeGroups(unifiedOwnerLib),
                 unifiedIdentityDao.observeAliases(unifiedOwnerLib),
-            ) { _, _ -> Unit }
+                unifiedIdentityDao.observeAlbumBindings(unifiedOwnerLib),
+            ) { _, _, _ -> Unit }
                 .flatMapLatest {
                     kotlinx.coroutines.flow.flow<Pair<Triple<String, org.michimusic.data.repository.MusicRootStamp, Pair<Long, Long>>, org.michimusic.mobile.artist.ArtistIdentityProjectionMap>?> {
-                        val (groups, aliases) = try {
-                            unifiedIdentityDao.getGroupsAndAliasesSnapshot(unifiedOwnerLib)
+                        val (groups, aliases, albumBindings) = try {
+                            unifiedIdentityDao.getFullIdentitySnapshot(unifiedOwnerLib)
                         } catch (cancel: kotlinx.coroutines.CancellationException) {
                             throw cancel
                         } catch (_: Exception) {
@@ -307,6 +308,7 @@ fun ArtistDetailScreen(
                                 ownerLibraryId = unifiedOwnerLib,
                                 scopeEpoch = detailProjectionEpoch,
                                 projectionRevision = detailProjectionRevision,
+                                albumBindings = albumBindings,
                             ),
                         )
                     }

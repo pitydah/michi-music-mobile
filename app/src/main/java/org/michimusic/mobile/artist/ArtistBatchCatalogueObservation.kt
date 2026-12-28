@@ -34,7 +34,7 @@ internal object ArtistCatalogueObservationPolicy {
         if (now <= 0) return null
         val pages = when (planning) {
             is ArtistBatchPlanning.Ready -> listOf(planning.plan)
-            is ArtistBatchPlanning.Paged -> planning.pages.takeIf { it.size in 2..16 &&
+            is ArtistBatchPlanning.Paged -> planning.pages.takeIf { it.size in 2..256 &&
                 it.sumOf { p -> p.tasks.size } == planning.contexts && it.all { p -> p.tasks.isNotEmpty() } } ?: return null
             else -> return null
         }

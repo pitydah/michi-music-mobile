@@ -50,6 +50,29 @@ class ArtistArtworkCoordinator internal constructor(
             protectedSlots = emptySet(), validateContext = validateContext)
     }
 
+    /** Slot-scoped resolution without requiring a batch DB lease (protects unselected slots, e.g. retryField HERO). */
+    internal suspend fun resolveSelectedSlots(
+        anchor: ArtistIdentityAnchor,
+        requestedSlots: Set<ArtworkSlot>,
+        repairExistingOnly: Boolean = false,
+        forceRefresh: Boolean = false,
+        validateContext: suspend () -> Unit = {},
+    ): ArtworkResolutionReport {
+        require(requestedSlots.isNotEmpty())
+        val excluded = ArtworkSlot.entries.toSet() - requestedSlots
+        return withAnchorLock(anchor) {
+            resolveLocked(
+                anchor = anchor,
+                forceRefresh = forceRefresh,
+                expectedAutoSource = null,
+                expectedAutoEpoch = null,
+                protectedSlots = excluded,
+                validateContext = validateContext,
+                repairExistingOnly = repairExistingOnly,
+            )
+        }
+    }
+
     /** Selective foreground repair: protect every unrequested slot as well as manual choices.
      * No additional provider path; reuse the same anchor lock and resolution stages. */
     internal suspend fun resolveRequestedSlots(

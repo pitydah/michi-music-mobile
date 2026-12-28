@@ -97,6 +97,7 @@ class ArtistRoomInterbaseIntegrationTest {
                 ArtistEnrichmentCacheDatabase.MIGRATION_15_16, ArtistEnrichmentCacheDatabase.MIGRATION_16_17,
                 ArtistEnrichmentCacheDatabase.MIGRATION_17_18, ArtistEnrichmentCacheDatabase.MIGRATION_18_19,
                 ArtistEnrichmentCacheDatabase.MIGRATION_19_20,
+                ArtistEnrichmentCacheDatabase.MIGRATION_20_21,
             ).build()
 
     private fun open() {

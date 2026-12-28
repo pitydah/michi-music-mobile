@@ -28,6 +28,7 @@ import org.michimusic.core.models.LibraryType
 import org.michimusic.core.models.MusicLibrary
 import org.michimusic.core.models.Track
 import org.michimusic.core.models.TrackSource
+import org.michimusic.data.artist.ArtistIdentityAlbumBindingRecord
 import org.michimusic.data.artist.ArtistIdentityAliasRecord
 import org.michimusic.data.artist.ArtistIdentityDao
 import org.michimusic.data.artist.ArtistIdentityGroupRecord
@@ -145,9 +146,17 @@ class SearchViewModelR23RecoveryTest {
             if (shouldFail.get()) flow { throw IllegalStateException("dao down") }
             else flowOf(aliases)
         }
+        every { dao.observeAlbumBindings(any()) } answers {
+            if (shouldFail.get()) flow { throw IllegalStateException("dao down") }
+            else flowOf(emptyList())
+        }
         io.mockk.coEvery { dao.getGroupsAndAliasesSnapshot("lib_A") } coAnswers {
             if (shouldFail.get()) throw IllegalStateException("dao down")
             listOf(group) to aliases
+        }
+        io.mockk.coEvery { dao.getFullIdentitySnapshot("lib_A") } coAnswers {
+            if (shouldFail.get()) throw IllegalStateException("dao down")
+            Triple(listOf(group), aliases, emptyList())
         }
 
         val vm = SearchViewModel(
@@ -209,6 +218,7 @@ class SearchViewModelR23RecoveryTest {
         val staleAliases = listOf(ArtistIdentityAliasRecord("lib_A", "a-ha", "a-ha", "stale-id", 1, 1L))
         every { dao.observeGroups(any()) } returns flowOf(emptyList())
         every { dao.observeAliases(any()) } returns flowOf(emptyList())
+        every { dao.observeAlbumBindings(any()) } returns flowOf(emptyList())
         io.mockk.coEvery { dao.getGroupsAndAliasesSnapshot(any()) } coAnswers {
             snapshotCalls++
             if (snapshotCalls == 1) {
@@ -217,6 +227,16 @@ class SearchViewModelR23RecoveryTest {
                 listOf(staleGroup) to staleAliases
             } else {
                 emptyList<ArtistIdentityGroupRecord>() to emptyList()
+            }
+        }
+        io.mockk.coEvery { dao.getFullIdentitySnapshot(any()) } coAnswers {
+            snapshotCalls++
+            if (snapshotCalls == 1) {
+                startedOld.complete(Unit)
+                releaseOld.await()
+                Triple(listOf(staleGroup), staleAliases, emptyList())
+            } else {
+                Triple(emptyList<ArtistIdentityGroupRecord>(), emptyList(), emptyList<ArtistIdentityAlbumBindingRecord>())
             }
         }
 

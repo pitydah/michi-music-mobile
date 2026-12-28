@@ -10,8 +10,8 @@ internal fun confirmedVariantPresentationScope(
     val mbid = snapshot.verifiedMbid ?: return null
     if (canonicalArtistMbid(mbid) != mbid) return null
     val credits = snapshot.mergedCredits
-    if (credits.size !in 2..4 || credits.distinct().size != credits.size || snapshot.displayCredit !in credits ||
-        credits.any { it.isBlank() || it != it.trim() || it.any { c -> c.code !in 32..126 } }) return null
+    if (credits.size !in 2..16 || credits.distinct().size != credits.size || snapshot.displayCredit !in credits ||
+        credits.any { it.isBlank() || it != it.trim() }) return null
     val key = variantCreditKey(credits.first())
     if (credits.any { variantCreditKey(it) != key }) return null
     // Only complete literal albums can contribute. A partial/guest projection cannot

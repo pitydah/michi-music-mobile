@@ -192,3 +192,16 @@ No se declara `100%`, `RELEASE_GO` ni aceptación visual del propietario; este l
   - Suite JVM 7 tareas distintas: **1,896 suites / 14,964 tests / 0 fail / 0 err / 26 skip opt-in**.
   - Registro individualizado de 64 IDs bloqueados en `build/verification/mega-wave-t13/r14_64_blocked_ids_reconciliation.md` y `r14_ledger.json`.
 - **Bloqueos físicos/externos genuinos vigentes (64 IDs):** hardware Xiaomi `26dfb91d` (`LIB-GHOST-01`, TalkBack/60 FPS/16 KiB físicos), DAC USB físico, placa RP2040/AD5545 + revisión de pines + VID/PID USB-IF (`USB12`), receptor Stream real 2 nodos (`RTP05`/`RTP06`), videos `244154/244155`, provisión MW2V Tier2, revisión legal humana QA05 (278 coordenadas `unreviewed`), política QA06 v2 independiente, keystore/firma release y aprobación estética del propietario (`ST_VISUAL_GO`).
+
+## Actualización Artist Enrichment R5.1 (2026-12-28)
+
+- **Cerrado en software/AVD en `master`:**
+  - Room `ArtistEnrichmentCacheDatabase` v20 → v21 (`21.json` exportado, `MIGRATION_20_21`, `localEvidenceJson`, `replaceGroupedUnits` atómico, fencing `workerGeneration`).
+  - Flujo durable completo desde `artist_batch_primary_cta`: descubrimiento estructurado no-MBID, clasificación E14/E15/E54/E55, aprobación colectiva + puente atómico `confirmBatchArtistProfileIdentity()` con `albumBindings` homónimos (E17) y reutilización local-only (E20), descarga de confirmados antes de pendientes (E28/E52), reintento selectivo C32 (E40), vetos persistentes (E21/E53), exclusión manual de campo (E65), restauración offline en frío (E34) y coherencia Mosaico/Ficha/Búsqueda.
+  - Remediados **12/13** hallazgos de auditoría independiente DeepSeek readonly (`20261228-112358-1e9be4`) + 2 mocks v21 en `SearchViewModelR23RecoveryTest`.
+  - Validación amplia (`0017.log`): **1.684 suites / 13.039 tests / 0 fail / 0 err / 20 skip**, lint + 3 flavors debug + 2 `androidTest` compile PASS; API 31 (`0014.log`): **27/27 PASS**; Anexo A Python: **balance exacto 44/33/97/2**.
+- **Deuda menor y bloqueos externos abiertos (separados):**
+  - `AE-R51-LOW-01` (DeepSeek #13, baja/opcional): mapeo `associationIdsByCredit` para asociaciones preexistentes mixtas dentro de un mismo crédito compuesto.
+  - `AE-R51-WARN-01` (cosmético): 7 warnings de Kotlin `Condition is always 'true'` en `ArtistBatchCenterHost.kt` (líneas 847, 956, 1350, 1368, 1449, 1493, 1708) observables en `0017.log` sin impacto funcional.
+  - `E49` (`NOT_RUN`): prueba viva contra proveedores públicos reales (`michiLiveProviders=true`).
+  - `E50` (`PENDING_OWNER_DEVICE`): recorrido físico en teléfono personal autorizado.

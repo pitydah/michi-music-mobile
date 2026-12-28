@@ -27,12 +27,12 @@ internal data class ArtistVariantConfirmationPlan(
         val all = destinations.flatMap { it.destination.occurrences }
         val allAlbums = destinations.flatMap { it.destination.albumIds }
         return stamp.valid() && (stamp.scope == "all" || stamp.scope == "one:$libraryId") && libraryId.isNotBlank() && libraryId != "SCOPE_ALL" &&
-            (if (kind == ArtistIdentityReviewKind.CASE_VARIANTS) destinations.size in 2..4 else destinations.size == 1) &&
+            (if (kind == ArtistIdentityReviewKind.CASE_VARIANTS) destinations.size in 2..16 else destinations.size == 1) &&
             credits.distinct().size == credits.size &&
-            // SQLite NOCASE is ASCII. Other alias classes stay on the explicit per-ficha path.
-            credits.all { it.isNotBlank() && it == it.trim() && it.all { c -> c.code in 32..126 } && variantCreditKey(it) == creditKey } &&
+            // Preserve full Unicode credits and large artists (chunked downstream).
+            credits.all { it.isNotBlank() && it == it.trim() && variantCreditKey(it) == creditKey } &&
             canonicalArtistMbid(candidateMbid) == candidateMbid &&
-            all.size in (if (kind == ArtistIdentityReviewKind.CASE_VARIANTS) 2 else 1)..24 &&
+            all.size in (if (kind == ArtistIdentityReviewKind.CASE_VARIANTS) 2 else 1)..8192 &&
             all.distinct().size == all.size && all.map { it.trackId }.distinct().size == all.size &&
             allAlbums.distinct().size == allAlbums.size &&
             destinations.all { r -> r.destination.libraryId == libraryId && r.plan.select(r.destination) == r.destination &&
@@ -59,9 +59,9 @@ internal fun prepareArtistVariantConfirmation(
     report: ArtistVariantTrackReport, credits: List<String>, owner: String?,
     planning: ArtistBatchPlanning, existingMbids: Set<String>,
 ): ArtistVariantConfirmationPlan? {
-    if (owner.isNullOrBlank() || owner == "SCOPE_ALL" || credits.size !in 2..4 ||
+    if (owner.isNullOrBlank() || owner == "SCOPE_ALL" || credits.size !in 2..16 ||
         credits.distinct().size != credits.size || credits.map(::variantCreditKey).distinct().size != 1 ||
-        !report.fullyCorroboratedForReview || report.rows.size !in 2..24 ||
+        !report.fullyCorroboratedForReview || report.rows.size !in 2..8192 ||
         report.rows.map { it.occurrence }.distinct().size != report.rows.size ||
         existingMbids.any { canonicalArtistMbid(it) != report.candidateMbid }) return null
     val pages = when (planning) {
@@ -194,7 +194,7 @@ internal fun artistVariantBindingDecision(albumIds: List<String>, mbid: String,
     identityIds: List<String>, associations: List<ArtistVariantBindingSnapshot>,
     directBindings: List<Pair<String, String>>, hasMixedResolution: Boolean): ArtistVariantBindingDecision {
     val blocked = ArtistVariantBindingDecision.Blocked
-    if (albumIds.size !in 1..24 || albumIds.any(String::isBlank) || albumIds.distinct().size != albumIds.size ||
+    if (albumIds.size !in 1..512 || albumIds.any(String::isBlank) || albumIds.distinct().size != albumIds.size ||
         canonicalArtistMbid(mbid) != mbid || hasMixedResolution) return blocked
     if (identityIds.isEmpty() && associations.isEmpty() && directBindings.isEmpty()) return ArtistVariantBindingDecision.Create
     val existing = associations.singleOrNull() ?: return blocked

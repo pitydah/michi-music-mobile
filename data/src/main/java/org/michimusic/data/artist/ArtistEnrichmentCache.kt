@@ -1091,8 +1091,12 @@ interface ArtistEnrichmentDao {
         ArtistIdentityGroupRecord::class,
         ArtistIdentityAliasRecord::class,
         ArtistIdentityMergeJournalRecord::class,
+        ArtistIdentityAlbumBindingRecord::class,
+        ArtistIdentityVetoRecord::class,
+        ArtistEnrichmentSessionRecord::class,
+        ArtistEnrichmentUnitRecord::class,
     ],
-    version = 20,
+    version = 21,
     exportSchema = true,
 )
 abstract class ArtistEnrichmentCacheDatabase : RoomDatabase() {
@@ -1103,8 +1107,110 @@ abstract class ArtistEnrichmentCacheDatabase : RoomDatabase() {
     abstract fun artistBulkProviderLeaseDao(): ArtistBulkProviderLeaseDao
     abstract fun artistBulkProviderObservationDao(): ArtistBulkProviderObservationDao
     abstract fun artistIdentityDao(): ArtistIdentityDao
+    abstract fun artistEnrichmentSessionDao(): ArtistEnrichmentSessionDao
 
     companion object {
+        /** Artist Enrichment R5.1: additive album-scoped homonym bindings, vetoes, and durable session/unit tables. */
+        val MIGRATION_20_21 = Migration(20, 21) { db ->
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS `artist_identity_album_binding` (
+                    `libraryId` TEXT NOT NULL,
+                    `albumKey` TEXT NOT NULL,
+                    `creditKey` TEXT NOT NULL,
+                    `literalCredit` TEXT NOT NULL,
+                    `identityId` TEXT NOT NULL,
+                    `evidenceLevel` TEXT NOT NULL,
+                    `revision` INTEGER NOT NULL,
+                    `updatedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`libraryId`, `albumKey`, `creditKey`),
+                    FOREIGN KEY(`libraryId`, `identityId`) REFERENCES `artist_identity_group`(`libraryId`, `identityId`)
+                        ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_artist_identity_album_binding_libraryId_identityId` ON `artist_identity_album_binding` (`libraryId`, `identityId`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_artist_identity_album_binding_libraryId_creditKey` ON `artist_identity_album_binding` (`libraryId`, `creditKey`)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS `artist_identity_veto` (
+                    `libraryId` TEXT NOT NULL,
+                    `vetoPairKey` TEXT NOT NULL,
+                    `leftCreditKey` TEXT NOT NULL,
+                    `rightCreditKey` TEXT NOT NULL,
+                    `leftAlbumScope` TEXT NOT NULL,
+                    `rightAlbumScope` TEXT NOT NULL,
+                    `reason` TEXT NOT NULL,
+                    `createdAtMs` INTEGER NOT NULL,
+                    `active` INTEGER NOT NULL,
+                    PRIMARY KEY(`libraryId`, `vetoPairKey`)
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_artist_identity_veto_libraryId_active` ON `artist_identity_veto` (`libraryId`, `active`)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS `artist_enrichment_session` (
+                    `sessionId` TEXT NOT NULL,
+                    `libraryScopeKey` TEXT NOT NULL,
+                    `mode` TEXT NOT NULL,
+                    `allowIdentifyPending` INTEGER NOT NULL,
+                    `allowSendTitlesForDisambiguation` INTEGER NOT NULL,
+                    `allowBiography` INTEGER NOT NULL,
+                    `allowPortrait` INTEGER NOT NULL,
+                    `allowHero` INTEGER NOT NULL,
+                    `rootSourceId` TEXT NOT NULL,
+                    `rootEpoch` INTEGER NOT NULL,
+                    `catalogRevision` INTEGER NOT NULL,
+                    `selectionEpoch` INTEGER NOT NULL,
+                    `status` TEXT NOT NULL,
+                    `approvalCount` INTEGER NOT NULL,
+                    `consentIssuedAtMs` INTEGER NOT NULL,
+                    `consentExpiresAtMs` INTEGER NOT NULL,
+                    `quotaRetryAtMs` INTEGER NOT NULL,
+                    `workerGeneration` INTEGER NOT NULL,
+                    `createdAtMs` INTEGER NOT NULL,
+                    `updatedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`sessionId`)
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_artist_enrichment_session_libraryScopeKey_updatedAtMs` ON `artist_enrichment_session` (`libraryScopeKey`, `updatedAtMs`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_artist_enrichment_session_status` ON `artist_enrichment_session` (`status`)")
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS `artist_enrichment_unit` (
+                    `sessionId` TEXT NOT NULL,
+                    `unitId` TEXT NOT NULL,
+                    `libraryId` TEXT,
+                    `unitKind` TEXT NOT NULL,
+                    `displayName` TEXT NOT NULL,
+                    `creditsJson` TEXT NOT NULL,
+                    `albumIdsJson` TEXT NOT NULL,
+                    `trackIdsJson` TEXT NOT NULL,
+                    `classification` TEXT NOT NULL,
+                    `evidenceLevel` TEXT NOT NULL,
+                    `proposedMbid` TEXT,
+                    `proposedPreferredName` TEXT,
+                    `candidatesJson` TEXT NOT NULL,
+                    `approvalState` TEXT NOT NULL,
+                    `identityId` TEXT,
+                    `associationId` TEXT,
+                    `bioStatus` TEXT NOT NULL,
+                    `portraitStatus` TEXT NOT NULL,
+                    `heroStatus` TEXT NOT NULL,
+                    `bioReason` TEXT,
+                    `portraitReason` TEXT,
+                    `heroReason` TEXT,
+                    `bioExcludedByUser` INTEGER NOT NULL,
+                    `portraitExcludedByUser` INTEGER NOT NULL,
+                    `heroExcludedByUser` INTEGER NOT NULL,
+                    `explanationEs` TEXT NOT NULL,
+                    `localEvidenceJson` TEXT NOT NULL,
+                    `workerGeneration` INTEGER NOT NULL,
+                    `updatedAtMs` INTEGER NOT NULL,
+                    PRIMARY KEY(`sessionId`, `unitId`),
+                    FOREIGN KEY(`sessionId`) REFERENCES `artist_enrichment_session`(`sessionId`)
+                        ON UPDATE NO ACTION ON DELETE CASCADE
+                )
+            """.trimIndent())
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_artist_enrichment_unit_sessionId_classification` ON `artist_enrichment_unit` (`sessionId`, `classification`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_artist_enrichment_unit_sessionId_approvalState` ON `artist_enrichment_unit` (`sessionId`, `approvalState`)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS `index_artist_enrichment_unit_libraryId_identityId` ON `artist_enrichment_unit` (`libraryId`, `identityId`)")
+        }
         /** D43: explicitly reviewed local track identities; no implicit album/metadata write. */
         val MIGRATION_17_18 = Migration(17, 18) { db ->
             db.execSQL("""

@@ -48,6 +48,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +59,11 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.michimusic.mobile.artist.ArtistBatchHistory
+import org.michimusic.mobile.artist.ArtistBatchSourceContext
+import org.michimusic.mobile.artist.ArtistEnrichmentBatchCoordinator
+import org.michimusic.mobile.artist.ArtistEnrichmentPermissions
+import org.michimusic.mobile.artist.ArtistEnrichmentRunMode
+import org.michimusic.mobile.artist.ArtistEnrichmentSessionStatus
 import org.michimusic.mobile.artist.ArtistBulkDurableSessionStore
 import org.michimusic.mobile.artist.ArtistBulkHistoricalEntry
 import org.michimusic.mobile.artist.ArtistBulkHistoryCursor
@@ -1054,6 +1060,66 @@ internal fun ArtistBatchCenterHost(
                 }
             }
             // Annex C R4.2 / F05: unified 3-tab Aero Enrichment Centre sharing one runner/state.
+            // Annex C R4.2 / F05 & R5.1: durable coordinator bound to the real scope.
+            val durableCoordinator = remember(context) { ArtistEnrichmentBatchCoordinator.from(context) }
+            val durableSnapshot by durableCoordinator.state.collectAsStateWithLifecycle()
+            var selectedRunMode by rememberSaveable { mutableStateOf(ArtistEnrichmentRunMode.INTELLIGENT) }
+            var durablePermissions by remember { mutableStateOf(ArtistEnrichmentPermissions()) }
+            var selectedProposalIds by remember(durableSnapshot.sessionId, durableSnapshot.reliableProposals) {
+                mutableStateOf(durableSnapshot.reliableProposals.map { it.unitId }.toSet())
+            }
+            val durableScopeKey = remember(plan, scoped.identityLibraryId) {
+                plan?.stamp?.scope ?: scoped.identityLibraryId?.let { "one:$it" } ?: "all"
+            }
+            LaunchedEffect(opened, durableScopeKey) {
+                if (opened) {
+                    durableCoordinator.restoreSession(durableScopeKey)
+                }
+            }
+            fun buildRealBatchSources(): List<ArtistBatchSourceContext> {
+                val allTasks = pages.flatMap { it.tasks }.ifEmpty { plan?.tasks.orEmpty() }
+                if (allTasks.isEmpty()) return emptyList()
+                val albumsById = scoped.albums.associateBy { it.album.id }
+                return allTasks.map { task ->
+                    val receipt = task.receipt
+                    val libId = receipt?.destination?.libraryId ?: task.key.libraryId
+                    val albumIds = receipt?.destination?.albumIds.orEmpty()
+                    val groups = albumIds.mapNotNull { albumsById[it] }
+                    val matchingTracks = groups.flatMap { g ->
+                        g.tracks.filter {
+                            it.artist.trim().ifBlank { g.album.artist.trim() } == task.key.credit
+                        }
+                    }
+                    ArtistBatchSourceContext(
+                        libraryId = libId,
+                        literalCredit = task.key.credit,
+                        albumIds = albumIds,
+                        albumTitles = groups.map { it.album.title }.filter { it.isNotBlank() }.toSet(),
+                        trackIds = receipt?.destination?.trackIds?.toList()
+                            ?: matchingTracks.map { it.id }.distinct(),
+                        trackTitles = matchingTracks.map { it.title }.filter { it.isNotBlank() }.toSet(),
+                        trackDurationsMs = matchingTracks.map { it.duration },
+                        hasVerifiedLocalOwner = libId != null && receipt != null,
+                    )
+                }
+            }
+            fun launchDurableRun(runMode: ArtistEnrichmentRunMode) {
+                val activePlan = plan ?: return
+                if (!valid || durableSnapshot.isBusy) return
+                selectedRunMode = runMode
+                val sources = buildRealBatchSources()
+                scope.launch {
+                    durableCoordinator.startSession(
+                        scopeKey = durableScopeKey,
+                        mode = runMode,
+                        permissions = durablePermissions,
+                        sources = sources,
+                        catalogueRevision = epoch.catalogueRevision,
+                        selectionEpoch = epoch.selectionEpoch,
+                    )
+                }
+            }
+
             Row(
                 Modifier.fillMaxWidth().testTag("artist_centre_tabs"),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1073,35 +1139,143 @@ internal fun ArtistBatchCenterHost(
                     )
                 }
             }
-            // Single primary CTA entry point (Annex C R4.2 / F04): starts the unified flow.
+            // R5.1 primary CTA: drives the full durable enrichment workflow end-to-end.
             if (centreTab == "resumen") {
                 Button(
-                    onClick = { start(false) },
-                    enabled = valid && !busy && !historyBusy && plan?.tasks?.isNotEmpty() == true,
+                    onClick = { launchDurableRun(selectedRunMode) },
+                    enabled = valid && !busy && !durableSnapshot.isBusy && !historyBusy && plan?.tasks?.isNotEmpty() == true,
                     colors = ButtonDefaults.buttonColors(containerColor = org.michimusic.mobile.ui.theme.PrimaryPinkContainer, contentColor = SurfaceObsidian),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("artist_batch_primary_cta"),
                 ) {
                     Text(
-                        if (busy) "Enriquecimiento en curso…" else "Identificar y enriquecer biblioteca",
+                        if (durableSnapshot.isBusy || busy) "Enriquecimiento en curso…" else "Identificar y enriquecer biblioteca",
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { centreTab = "identidades" }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    TextButton(
+                        onClick = {
+                            launchDurableRun(ArtistEnrichmentRunMode.IDENTIFY)
+                            centreTab = "identidades"
+                        },
+                        enabled = valid && !durableSnapshot.isBusy && plan?.tasks?.isNotEmpty() == true,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("artist_batch_action_identify"),
+                    ) {
                         Text("Identificar", color = TertiaryCyan, fontSize = 13.sp)
                     }
-                    TextButton(onClick = { centreTab = "identidades" }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    TextButton(
+                        onClick = {
+                            launchDurableRun(ArtistEnrichmentRunMode.UNIFY)
+                            centreTab = "identidades"
+                        },
+                        enabled = valid && !durableSnapshot.isBusy && plan?.tasks?.isNotEmpty() == true,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("artist_batch_action_unify"),
+                    ) {
                         Text("Unificar", color = TertiaryCyan, fontSize = 13.sp)
                     }
-                    TextButton(onClick = { centreTab = "descargas" }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                    TextButton(
+                        onClick = {
+                            launchDurableRun(ArtistEnrichmentRunMode.DOWNLOAD)
+                            centreTab = "descargas"
+                        },
+                        enabled = valid && !durableSnapshot.isBusy && plan?.tasks?.isNotEmpty() == true,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("artist_batch_action_download"),
+                    ) {
                         Text("Descargar", color = TertiaryCyan, fontSize = 13.sp)
                     }
                 }
             }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 16.dp),
+            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("artist_batch_center_list"), contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (centreTab == "resumen") {
+                item {
+                    ArtistBatchDurableControlsCard(
+                        mode = selectedRunMode,
+                        permissions = durablePermissions,
+                        enabled = !durableSnapshot.isBusy && !busy,
+                        onSelectMode = { selectedRunMode = it },
+                        onPermissionsChange = { durablePermissions = it },
+                    )
+                }
+                if (durableSnapshot.status != ArtistEnrichmentSessionStatus.IDLE) {
+                    item {
+                        ArtistBatchDurableProgressCard(
+                            snapshot = durableSnapshot,
+                            onResume = {
+                                val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
+                                scope.launch { durableCoordinator.resumeSession(id) }
+                            },
+                            onCancel = {
+                                val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
+                                scope.launch { durableCoordinator.cancelSession(id) }
+                            },
+                        )
+                    }
+                }
+                if (durableSnapshot.reliableProposals.isNotEmpty()) {
+                    item {
+                        ArtistBatchProposalsCard(
+                            proposals = durableSnapshot.reliableProposals,
+                            selectedIds = selectedProposalIds,
+                            enabled = !durableSnapshot.isBusy && !busy,
+                            onToggleSelection = { id, checked ->
+                                selectedProposalIds = if (checked) selectedProposalIds + id else selectedProposalIds - id
+                            },
+                            onApproveSelected = {
+                                val id = durableSnapshot.sessionId ?: return@ArtistBatchProposalsCard
+                                scope.launch {
+                                    durableCoordinator.approveProposals(id, selectedProposalIds)
+                                    identityRefresh++
+                                }
+                            },
+                            onRejectAll = {
+                                val id = durableSnapshot.sessionId ?: return@ArtistBatchProposalsCard
+                                scope.launch { durableCoordinator.rejectAllPendingProposals(id) }
+                            },
+                        )
+                    }
+                }
+                if (durableSnapshot.confirmedUnits.isNotEmpty() || durableSnapshot.reviewUnits.isNotEmpty()) {
+                    item {
+                        ArtistBatchUnitResultsSection(
+                            confirmed = durableSnapshot.confirmedUnits,
+                            exceptions = durableSnapshot.reviewUnits,
+                            enabled = !durableSnapshot.isBusy && !busy,
+                            onRetryField = { unit, field ->
+                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
+                                scope.launch { durableCoordinator.retryField(id, unit.unitId, field) }
+                            },
+                            onKeepSeparate = { unit ->
+                                val libId = unit.libraryId ?: return@ArtistBatchUnitResultsSection
+                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
+                                val left = unit.credits.firstOrNull().orEmpty()
+                                val right = unit.credits.getOrNull(1)
+                                    ?: unit.candidates.firstOrNull { !it.name.equals(left, ignoreCase = false) }?.mbid
+                                    ?: unit.proposedMbid
+                                    ?: return@ArtistBatchUnitResultsSection
+                                scope.launch {
+                                    durableCoordinator.keepSeparate(
+                                        libraryId = libId,
+                                        leftCredit = left,
+                                        rightCredit = right,
+                                        leftAlbumScope = unit.albumIds.sorted().joinToString(","),
+                                        sessionId = id,
+                                        unitId = unit.unitId,
+                                    )
+                                }
+                            },
+                            onDefer = { unit ->
+                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
+                                scope.launch { durableCoordinator.deferUnit(id, unit.unitId) }
+                            },
+                            onDismiss = { unit ->
+                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
+                                scope.launch { durableCoordinator.dismissUnit(id, unit.unitId) }
+                            },
+                        )
+                    }
+                }
                 item {
                     Column(Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {

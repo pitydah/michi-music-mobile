@@ -107,12 +107,58 @@ interface ArtistIdentityDao {
     @Query("SELECT * FROM artist_identity_alias WHERE libraryId = :libraryId ORDER BY creditKey ASC")
     suspend fun getAliases(libraryId: String): List<ArtistIdentityAliasRecord>
 
-    /** Coherent transactional snapshot of groups + aliases (read-only; Room v20 schema unchanged). */
+    @Query("SELECT * FROM artist_identity_album_binding WHERE libraryId = :libraryId ORDER BY albumKey ASC, creditKey ASC")
+    fun observeAlbumBindings(libraryId: String): Flow<List<ArtistIdentityAlbumBindingRecord>>
+
+    @Query("SELECT * FROM artist_identity_album_binding WHERE libraryId = :libraryId ORDER BY albumKey ASC, creditKey ASC")
+    suspend fun getAlbumBindings(libraryId: String): List<ArtistIdentityAlbumBindingRecord>
+
+    @Query("SELECT * FROM artist_identity_album_binding WHERE libraryId = :libraryId AND identityId = :identityId")
+    suspend fun getAlbumBindingsForIdentity(libraryId: String, identityId: String): List<ArtistIdentityAlbumBindingRecord>
+
+    @Query("SELECT * FROM artist_identity_album_binding WHERE libraryId = :libraryId AND creditKey = :creditKey")
+    suspend fun getAlbumBindingsForCredit(libraryId: String, creditKey: String): List<ArtistIdentityAlbumBindingRecord>
+
+    @Query("SELECT * FROM artist_identity_album_binding WHERE libraryId = :libraryId AND albumKey IN (:albumKeys)")
+    suspend fun getAlbumBindingsByAlbums(libraryId: String, albumKeys: List<String>): List<ArtistIdentityAlbumBindingRecord>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAlbumBindings(bindings: List<ArtistIdentityAlbumBindingRecord>)
+
+    @Query("DELETE FROM artist_identity_album_binding WHERE libraryId = :libraryId AND albumKey = :albumKey AND creditKey = :creditKey")
+    suspend fun deleteAlbumBinding(libraryId: String, albumKey: String, creditKey: String): Int
+
+    @Query("DELETE FROM artist_identity_album_binding WHERE libraryId = :libraryId AND identityId = :identityId")
+    suspend fun deleteAlbumBindingsForIdentity(libraryId: String, identityId: String): Int
+
+    @Query("SELECT * FROM artist_identity_veto WHERE libraryId = :libraryId AND active = 1 ORDER BY createdAtMs DESC")
+    suspend fun getActiveVetoes(libraryId: String): List<ArtistIdentityVetoRecord>
+
+    @Query("SELECT * FROM artist_identity_veto WHERE libraryId = :libraryId AND active = 1 ORDER BY createdAtMs DESC")
+    fun observeActiveVetoes(libraryId: String): Flow<List<ArtistIdentityVetoRecord>>
+
+    @Query("SELECT * FROM artist_identity_veto WHERE libraryId = :libraryId AND vetoPairKey = :vetoPairKey LIMIT 1")
+    suspend fun getVeto(libraryId: String, vetoPairKey: String): ArtistIdentityVetoRecord?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertVeto(veto: ArtistIdentityVetoRecord)
+
+    @Query("UPDATE artist_identity_veto SET active = 0 WHERE libraryId = :libraryId AND vetoPairKey = :vetoPairKey")
+    suspend fun deactivateVeto(libraryId: String, vetoPairKey: String): Int
+
+    /** Coherent transactional snapshot of groups + aliases (read-only; Room v20+ compatible). */
     @Transaction
     suspend fun getGroupsAndAliasesSnapshot(
         libraryId: String,
     ): Pair<List<ArtistIdentityGroupRecord>, List<ArtistIdentityAliasRecord>> =
         getGroups(libraryId) to getAliases(libraryId)
+
+    /** Coherent transactional snapshot of groups, aliases, album bindings, and active vetoes (v21). */
+    @Transaction
+    suspend fun getFullIdentitySnapshot(
+        libraryId: String,
+    ): Triple<List<ArtistIdentityGroupRecord>, List<ArtistIdentityAliasRecord>, List<ArtistIdentityAlbumBindingRecord>> =
+        Triple(getGroups(libraryId), getAliases(libraryId), getAlbumBindings(libraryId))
 
     @Query("SELECT * FROM artist_identity_alias WHERE libraryId = :libraryId AND identityId = :identityId")
     suspend fun getAliasesForIdentity(libraryId: String, identityId: String): List<ArtistIdentityAliasRecord>
@@ -173,6 +219,7 @@ interface ArtistIdentityDao {
         expectedAliasRevisions: Map<String, Long?>,
         aliases: List<ArtistIdentityAliasRecord>,
         journal: ArtistIdentityMergeJournalRecord,
+        albumBindings: List<ArtistIdentityAlbumBindingRecord> = emptyList(),
     ): Boolean {
         val existing = getGroup(group.libraryId, group.identityId)
         if (expectedGroupRevision == null) {
@@ -196,7 +243,12 @@ interface ArtistIdentityDao {
         } else {
             if (updateGroup(group.copy(revision = existing.revision + 1L)) != 1) return false
         }
-        upsertAliases(aliases)
+        if (aliases.isNotEmpty()) {
+            upsertAliases(aliases)
+        }
+        if (albumBindings.isNotEmpty()) {
+            albumBindings.chunked(200).forEach { upsertAlbumBindings(it) }
+        }
         insertJournal(journal)
         return true
     }
@@ -207,6 +259,7 @@ interface ArtistIdentityDao {
     @Transaction
     suspend fun deleteGroupIfUnreferenced(libraryId: String, identityId: String): Boolean {
         if (getAliasesForIdentity(libraryId, identityId).isNotEmpty()) return false
+        if (getAlbumBindingsForIdentity(libraryId, identityId).isNotEmpty()) return false
         if (countAppliedJournalsForGroup(libraryId, identityId) > 0) return false
         return deleteGroup(libraryId, identityId) == 1
     }
@@ -221,19 +274,25 @@ interface ArtistIdentityDao {
         deleteCreditKeys: List<String>,
         undoneAtMs: Long,
         recreateGroups: List<ArtistIdentityGroupRecord> = emptyList(),
+        restoreAlbumBindings: List<ArtistIdentityAlbumBindingRecord> = emptyList(),
+        deleteAlbumBindingKeys: List<Pair<String, String>> = emptyList(),
     ): Boolean {
-        if (expectedAfterKeysAndRevs.isEmpty()) return false
+        if (expectedAfterKeysAndRevs.isEmpty() && deleteAlbumBindingKeys.isEmpty() && restoreAlbumBindings.isEmpty()) {
+            return false
+        }
         val entry = getJournalEntry(journalId) ?: return false
         if (entry.status != "APPLIED" || entry.libraryId != libraryId || entry.targetIdentityId != targetIdentityId) {
             return false
         }
         // CAS verification: if any alias was modified independently since the merge, refuse blind undo.
-        val currentAliases = getAliasesByCreditKeysChunked(libraryId, expectedAfterKeysAndRevs.keys.toList())
-        if (currentAliases.size != expectedAfterKeysAndRevs.size) return false
-        for (alias in currentAliases) {
-            val expectedRev = expectedAfterKeysAndRevs[alias.creditKey] ?: return false
-            if (alias.identityId != targetIdentityId || alias.revision != expectedRev) {
-                return false
+        if (expectedAfterKeysAndRevs.isNotEmpty()) {
+            val currentAliases = getAliasesByCreditKeysChunked(libraryId, expectedAfterKeysAndRevs.keys.toList())
+            if (currentAliases.size != expectedAfterKeysAndRevs.size) return false
+            for (alias in currentAliases) {
+                val expectedRev = expectedAfterKeysAndRevs[alias.creditKey] ?: return false
+                if (alias.identityId != targetIdentityId || alias.revision != expectedRev) {
+                    return false
+                }
             }
         }
         // Recreate any prior group that was removed since the merge so restoring aliases never fails FK constraints.
@@ -248,9 +307,16 @@ interface ArtistIdentityDao {
         if (restoreAliases.isNotEmpty()) {
             upsertAliases(restoreAliases)
         }
+        for ((albumKey, creditKey) in deleteAlbumBindingKeys) {
+            deleteAlbumBinding(libraryId, albumKey, creditKey)
+        }
+        if (restoreAlbumBindings.isNotEmpty()) {
+            restoreAlbumBindings.chunked(200).forEach { upsertAlbumBindings(it) }
+        }
         if (markJournalUndone(journalId, undoneAtMs) != 1) return false
-        // Only clean up the target group if zero aliases and zero active journals still reference it.
+        // Only clean up the target group if zero aliases, zero album bindings, and zero active journals still reference it.
         if (getAliasesForIdentity(libraryId, targetIdentityId).isEmpty() &&
+            getAlbumBindingsForIdentity(libraryId, targetIdentityId).isEmpty() &&
             countAppliedJournalsForGroup(libraryId, targetIdentityId) == 0
         ) {
             deleteGroup(libraryId, targetIdentityId)

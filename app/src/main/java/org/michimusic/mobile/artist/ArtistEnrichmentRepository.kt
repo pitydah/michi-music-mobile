@@ -29,6 +29,28 @@ import kotlin.coroutines.resumeWithException
  * evidence on user request; this gateway itself neither scans tags nor writes to Room.
  * A candidate never becomes an identity association without confirmation.
  */
+/** Structured external discography/recording evidence for non-MBID matching (R5.1 §8.3). */
+data class ArtistCandidateReleaseEvidence(
+    val releaseGroupMbid: String,
+    val title: String,
+    val creditedNames: Set<String> = emptySet(),
+    val isMainArtistCredit: Boolean = true,
+)
+
+data class ArtistCandidateRecordingEvidence(
+    val recordingMbid: String,
+    val title: String,
+    val creditedNames: Set<String> = emptySet(),
+    val isMainArtistCredit: Boolean = true,
+)
+
+data class ArtistCandidateDiscographyEvidence(
+    val artistMbid: String,
+    val releaseGroups: List<ArtistCandidateReleaseEvidence> = emptyList(),
+    val recordings: List<ArtistCandidateRecordingEvidence> = emptyList(),
+    val truncated: Boolean = false,
+)
+
 interface ArtistEnrichmentGateway {
     suspend fun findCandidates(localCredit: String): List<ArtistLookupCandidate>
     suspend fun confirmedProfile(mbid: String): ArtistExternalProfile
@@ -41,6 +63,15 @@ interface ArtistEnrichmentGateway {
     /** Explicit-user-only independent credit check. Never updates identity or Room. */
     suspend fun corroborateStructuredCredit(claim: MusicBrainzCreditClaim): MusicBrainzCreditProofResult =
         MusicBrainzCreditProofResult.Blocked(MusicBrainzCreditProofResult.Reason.MISSING_RESPONSE)
+
+    /** Optional structured discography/recording lookup for non-MBID artist resolution (R5.1). */
+    suspend fun fetchCandidateEvidence(
+        mbid: String,
+        includeRecordings: Boolean = true,
+        maxReleaseGroups: Int = 50,
+        maxRecordings: Int = 50,
+    ): ArtistCandidateDiscographyEvidence =
+        ArtistCandidateDiscographyEvidence(artistMbid = mbid)
 }
 
 class ArtistEnrichmentRepository(
@@ -189,6 +220,85 @@ class ArtistEnrichmentRepository(
         val page = parseMusicBrainzAlbumGroups(response, offset)
         discographyCache.put(id, offset, page)
         return page
+    }
+
+    override suspend fun fetchCandidateEvidence(
+        mbid: String,
+        includeRecordings: Boolean,
+        maxReleaseGroups: Int,
+        maxRecordings: Int,
+    ): ArtistCandidateDiscographyEvidence {
+        val id = canonicalArtistMbid(mbid) ?: throw IllegalArgumentException("MBID no válido")
+        val rgLimit = maxReleaseGroups.coerceIn(1, 100)
+        val rgJson = musicBrainzJson(
+            api(
+                "https://musicbrainz.org/ws/2/release-group",
+                mapOf(
+                    "artist" to id,
+                    "fmt" to "json",
+                    "limit" to rgLimit.toString(),
+                    "inc" to "artist-credits",
+                ),
+            ),
+        )
+        val rgCount = (rgJson["release-group-count"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+        val releaseGroups = (rgJson["release-groups"] as? JsonArray).orEmpty().mapNotNull { raw ->
+            val obj = raw as? JsonObject ?: return@mapNotNull null
+            val rgId = canonicalAlbumMbid(obj.string("id")) ?: return@mapNotNull null
+            val title = obj.string("title")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val creditArray = (obj["artist-credit"] as? JsonArray).orEmpty()
+            val creditedNames = creditArray.mapNotNull { entry ->
+                val creditObj = entry as? JsonObject ?: return@mapNotNull null
+                creditObj.string("name")?.takeIf { it.isNotBlank() }
+                    ?: (creditObj["artist"] as? JsonObject)?.string("name")?.takeIf { it.isNotBlank() }
+            }.toSet()
+            val isMain = creditArray.isEmpty() || creditArray.any { entry ->
+                val creditObj = entry as? JsonObject ?: return@any false
+                canonicalArtistMbid((creditObj["artist"] as? JsonObject)?.string("id")) == id
+            }
+            ArtistCandidateReleaseEvidence(rgId, title, creditedNames, isMain)
+        }
+        var recTruncated = false
+        val recordings = if (includeRecordings) {
+            val recLimit = maxRecordings.coerceIn(1, 100)
+            val recJson = musicBrainzJson(
+                api(
+                    "https://musicbrainz.org/ws/2/recording",
+                    mapOf(
+                        "artist" to id,
+                        "fmt" to "json",
+                        "limit" to recLimit.toString(),
+                        "inc" to "artist-credits",
+                    ),
+                ),
+            )
+            val recCount = (recJson["recording-count"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
+            recTruncated = recCount > recLimit
+            (recJson["recordings"] as? JsonArray).orEmpty().mapNotNull { raw ->
+                val obj = raw as? JsonObject ?: return@mapNotNull null
+                val recId = canonicalArtistMbid(obj.string("id")) ?: return@mapNotNull null
+                val title = obj.string("title")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val creditArray = (obj["artist-credit"] as? JsonArray).orEmpty()
+                val creditedNames = creditArray.mapNotNull { entry ->
+                    val creditObj = entry as? JsonObject ?: return@mapNotNull null
+                    creditObj.string("name")?.takeIf { it.isNotBlank() }
+                        ?: (creditObj["artist"] as? JsonObject)?.string("name")?.takeIf { it.isNotBlank() }
+                }.toSet()
+                val isMain = creditArray.isEmpty() || creditArray.any { entry ->
+                    val creditObj = entry as? JsonObject ?: return@any false
+                    canonicalArtistMbid((creditObj["artist"] as? JsonObject)?.string("id")) == id
+                }
+                ArtistCandidateRecordingEvidence(recId, title, creditedNames, isMain)
+            }
+        } else {
+            emptyList()
+        }
+        return ArtistCandidateDiscographyEvidence(
+            artistMbid = id,
+            releaseGroups = releaseGroups,
+            recordings = recordings,
+            truncated = (rgCount > rgLimit) || recTruncated,
+        )
     }
 
     override suspend fun confirmedProfile(mbid: String): ArtistExternalProfile =
@@ -547,7 +657,18 @@ class ArtistEnrichmentRepository(
 
 /** One shared rate limiter and bounded volatile cache for all artist-detail screens. */
 object ArtistEnrichmentService {
+    @Volatile
+    private var testingGatewayOverride: ArtistEnrichmentGateway? = null
+
     val repository: ArtistEnrichmentRepository by lazy { ArtistEnrichmentRepository() }
+
+    val gateway: ArtistEnrichmentGateway
+        get() = testingGatewayOverride ?: repository
+
+    @androidx.annotation.VisibleForTesting
+    fun setTestingGatewayOverride(override: ArtistEnrichmentGateway?) {
+        testingGatewayOverride = override
+    }
 }
 
 /** Upper bound for any provider-requested wait, so a header cannot freeze the screen. */

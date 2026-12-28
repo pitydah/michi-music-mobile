@@ -18,7 +18,7 @@ internal object EmbeddedArtistIdentityReview {
     fun evaluate(credit: String, review: EmbeddedArtistReview): EmbeddedArtistIdentityProposal {
         val expected = credit.trim().lowercase(Locale.ROOT)
         // A corrupt/partial probe receipt must never support a review candidate.
-        if (expected.isBlank() || review.inspectedFiles !in 1..24 ||
+        if (expected.isBlank() || review.inspectedFiles !in 1..8192 ||
             review.taggedFiles !in 1..review.inspectedFiles ||
             review.trackEvidence.size > review.inspectedFiles ||
             review.trackEvidence.count { row ->

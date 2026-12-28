@@ -51,6 +51,9 @@ data class ArtistLocalEvidenceInput(
     val hasVerifiedLocalOwner: Boolean,
     val existingConfirmedMbid: String? = null,
     val isUserLocalOnly: Boolean = false,
+    val tagReadFailed: Boolean = false,
+    val tagsExplicitlyAbsent: Boolean = false,
+    val sourceReadOnly: Boolean = false,
 )
 
 data class ArtistExternalCandidateInput(
@@ -61,6 +64,10 @@ data class ArtistExternalCandidateInput(
     val country: String? = null,
     val releaseGroupTitles: Set<String> = emptySet(),
     val recordingTitles: Set<String> = emptySet(),
+    /** Optional per-title role compatibility (false = composer/producer/non-main role). */
+    val releaseGroupMainRoleTitles: Set<String>? = null,
+    val recordingMainRoleTitles: Set<String>? = null,
+    val evidenceTruncated: Boolean = false,
 )
 
 data class ArtistIdentityDecision(
@@ -132,15 +139,19 @@ object ArtistIdentityResolutionEngine {
             )
         }
 
-        // 2. Ownership boundary first: reading in All never grants write authority.
-        if (!local.hasVerifiedLocalOwner || local.libraryId.isNullOrBlank()) {
+        // 2. Ownership / read-only boundary first: reading in All never grants write authority.
+        if (!local.hasVerifiedLocalOwner || local.libraryId.isNullOrBlank() || local.sourceReadOnly) {
             return ArtistIdentityDecision(
                 resolutionClass = ArtistIdentityResolutionClass.BLOQUEADA,
                 evidenceLevel = ArtistIdentityEvidenceLevel.NONE,
                 proposedMbid = null,
                 proposedPreferredName = local.literalCredit.trim(),
                 matchedAlbums = emptySet(),
-                explanationEs = "Pistas sin propietario local verificable. Usa Reconciliar biblioteca local.",
+                explanationEs = if (local.sourceReadOnly) {
+                    "Fuente de solo lectura; no se permite modificar identidades en este origen."
+                } else {
+                    "Pistas sin propietario local verificable. Usa Reconciliar biblioteca local."
+                },
             )
         }
 
@@ -255,38 +266,59 @@ object ArtistIdentityResolutionEngine {
             val nameMatches: Boolean,
             val matchedAlbums: Set<String>,
             val matchedTracks: Set<String>,
+            val roleCompatible: Boolean,
+            val truncated: Boolean,
         )
 
-        val scored = candidates.map { cand ->
+        // Evaluate all candidates deterministically (order-independent, E15).
+        val orderedCandidates = candidates.distinctBy { canonicalArtistMbid(it.mbid) ?: it.mbid }
+            .sortedBy { canonicalArtistMbid(it.mbid) ?: it.mbid }
+
+        val scored = orderedCandidates.map { cand ->
             val candAlbums = cand.releaseGroupTitles.map(::normalizedAlbumKey).toSet()
             val candTracks = cand.recordingTitles.map(::normalizedAlbumKey).toSet()
             val albumHits = local.albumTitles.filter { normalizedAlbumKey(it) in candAlbums }.toSet()
             val trackHits = local.trackTitles.filter { normalizedAlbumKey(it) in candTracks }.toSet()
+            val albumRoleOk = cand.releaseGroupMainRoleTitles == null || albumHits.isEmpty() ||
+                albumHits.all { normalizedAlbumKey(it) in cand.releaseGroupMainRoleTitles.map(::normalizedAlbumKey).toSet() }
+            val trackRoleOk = cand.recordingMainRoleTitles == null || trackHits.isEmpty() ||
+                trackHits.all { normalizedAlbumKey(it) in cand.recordingMainRoleTitles.map(::normalizedAlbumKey).toSet() }
             ScoredCandidate(
                 candidate = cand,
                 nameMatches = discoveryKey(cand.name) == localKey,
                 matchedAlbums = albumHits,
                 matchedTracks = trackHits,
+                roleCompatible = albumRoleOk && trackRoleOk,
+                truncated = cand.evidenceTruncated,
             )
         }
 
         val corroborated = scored.filter { it.nameMatches && (it.matchedAlbums.isNotEmpty() || it.matchedTracks.isNotEmpty()) }
+        val nonMatchingRivalWithHits = scored.any { !it.nameMatches && it.matchedAlbums.isNotEmpty() && it.matchedTracks.isNotEmpty() }
         return when {
             corroborated.size == 1 -> {
                 val winner = corroborated.single()
-                val strong = winner.matchedAlbums.isNotEmpty() &&
-                    (winner.matchedTracks.isNotEmpty() || (localAlbums.size == 1 && winner.matchedAlbums.size == 1))
+                val roleIncompatible = !winner.roleCompatible
+                val strong = !roleIncompatible && !nonMatchingRivalWithHits && !winner.truncated &&
+                    winner.matchedAlbums.isNotEmpty() &&
+                    (winner.matchedTracks.isNotEmpty() || (localAlbums.size == 1 && winner.matchedAlbums.size == 1 && localTracks.size <= 1))
+                // Also support single-track/album artist without embedded MBID when both album & track match uniquely (E55).
+                val singleTrackExact = !roleIncompatible && !nonMatchingRivalWithHits && !winner.truncated &&
+                    localAlbums.size == 1 && localTracks.size == 1 &&
+                    winner.matchedAlbums.size == 1 && winner.matchedTracks.size == 1
                 ArtistIdentityDecision(
-                    resolutionClass = if (strong) ArtistIdentityResolutionClass.ALTA_CONFIANZA
+                    resolutionClass = if (strong || singleTrackExact) ArtistIdentityResolutionClass.ALTA_CONFIANZA
                     else ArtistIdentityResolutionClass.PROBABLE,
-                    evidenceLevel = ArtistIdentityEvidenceLevel.ARTIST_PROFILE_RESOLVED,
+                    evidenceLevel = if (roleIncompatible) ArtistIdentityEvidenceLevel.NONE
+                    else ArtistIdentityEvidenceLevel.ARTIST_PROFILE_RESOLVED,
                     proposedMbid = winner.candidate.mbid,
                     proposedPreferredName = winner.candidate.name,
                     matchedAlbums = winner.matchedAlbums,
-                    explanationEs = if (strong) {
-                        "Coincidencia única por nombre y álbum/grabaciones verificadas (sin exigir MBID incrustado)."
-                    } else {
-                        "Candidato probable por coincidencia parcial; revisa antes de unificar."
+                    explanationEs = when {
+                        roleIncompatible -> "El candidato coincide por título, pero con un rol incompatible; requiere revisión."
+                        winner.truncated -> "La discografía consultada está truncada; requiere revisión manual."
+                        strong || singleTrackExact -> "Coincidencia única por nombre y álbum/grabaciones verificadas (sin exigir MBID incrustado)."
+                        else -> "Candidato probable por coincidencia parcial; revisa antes de unificar."
                     },
                 )
             }
@@ -312,11 +344,51 @@ object ArtistIdentityResolutionEngine {
             else -> ArtistIdentityDecision(
                 resolutionClass = ArtistIdentityResolutionClass.PROBABLE,
                 evidenceLevel = ArtistIdentityEvidenceLevel.NONE,
-                proposedMbid = scored.firstOrNull { it.nameMatches }?.candidate?.mbid,
+                proposedMbid = scored.singleOrNull { it.nameMatches }?.candidate?.mbid,
                 proposedPreferredName = local.literalCredit.trim(),
                 matchedAlbums = emptySet(),
-                explanationEs = "Requiere revisión: los álbumes locales no confirman de forma única un candidato.",
+                explanationEs = if (local.tagReadFailed) {
+                    "No se pudieron leer las etiquetas y la evidencia externa es insuficiente; requiere revisión."
+                } else {
+                    "Requiere revisión: los álbumes locales no confirman de forma única un candidato."
+                },
             )
         }
+    }
+
+    /** Canonical sorted veto pair key so (A, B) and (B, A) map identically. */
+    fun vetoPairKey(leftContextKey: String, rightContextKey: String): String {
+        val a = leftContextKey.trim()
+        val b = rightContextKey.trim()
+        return if (a <= b) "$a\u0000$b" else "$b\u0000$a"
+    }
+
+    /**
+     * Groups credits resolving to the SAME canonical MBID into one logical proposal unit
+     * without transitive merges (E54) and respecting persistent "Keep Separate" vetoes (E21/E53).
+     */
+    fun shouldGroupIntoSingleProposal(
+        leftCredit: String,
+        rightCredit: String,
+        leftDecision: ArtistIdentityDecision,
+        rightDecision: ArtistIdentityDecision,
+        activeVetoKeys: Set<String>,
+        leftAlbumScope: String = "",
+        rightAlbumScope: String = "",
+    ): Boolean {
+        if (leftDecision.resolutionClass != ArtistIdentityResolutionClass.ALTA_CONFIANZA &&
+            leftDecision.resolutionClass != ArtistIdentityResolutionClass.RESUELTA
+        ) return false
+        if (rightDecision.resolutionClass != ArtistIdentityResolutionClass.ALTA_CONFIANZA &&
+            rightDecision.resolutionClass != ArtistIdentityResolutionClass.RESUELTA
+        ) return false
+        val leftMbid = canonicalArtistMbid(leftDecision.proposedMbid) ?: return false
+        val rightMbid = canonicalArtistMbid(rightDecision.proposedMbid) ?: return false
+        if (leftMbid != rightMbid) return false
+        val leftKey = "$leftCredit\u0001$leftAlbumScope"
+        val rightKey = "$rightCredit\u0001$rightAlbumScope"
+        if (vetoPairKey(leftKey, rightKey) in activeVetoKeys) return false
+        if (vetoPairKey(discoveryKey(leftCredit), discoveryKey(rightCredit)) in activeVetoKeys) return false
+        return true
     }
 }

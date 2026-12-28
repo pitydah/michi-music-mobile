@@ -164,7 +164,7 @@ class ArtistBatchCenterHostTest {
     }
 
     private fun scrollTo(tag: String) {
-        compose.onNode(hasScrollAction()).performScrollToNode(hasTestTag(tag))
+        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag(tag))
     }
 
     private object EmptySelectionStore : ArtistEnrichmentSelectionStore {

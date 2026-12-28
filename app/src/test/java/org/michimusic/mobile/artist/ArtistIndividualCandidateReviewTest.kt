@@ -50,9 +50,11 @@ class ArtistIndividualCandidateReviewTest {
         val p=plan(credit("Artist"));assertNull(request(p,ArtistBatchPlanning.Ready(plan(credit("Other")))))
         assertNull(request(p,ArtistBatchPlanning.Paged(listOf(p,p.copy(stamp=stamp.copy(epoch=2))),2)))
     }
-    @Test fun budgetAndConservativeCreditConstraint() {
-        assertNotNull(request(plan(credit("Artist",n=24))));assertNull(request(plan(credit("Artist",n=25))))
-        assertNull(request(plan(credit("Björk"))))
+    @Test fun unicodeAndMoreThan24TracksSupportedWithinSafeBudget() {
+        assertNotNull(request(plan(credit("Artist",n=24))))
+        assertNotNull(request(plan(credit("Artist",n=25))))
+        assertNotNull(request(plan(credit("Björk"))))
+        assertNull(request(plan(credit("Artist",n=8193))))
     }
     @Test fun reportMustProveAllExactOccurrences() {
         val r=request(plan(credit("Artist",n=2)))!!;val proof=report(r)

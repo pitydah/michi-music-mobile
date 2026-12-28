@@ -22,7 +22,7 @@ internal fun prepareArtistIndividualCandidate(catalogue: ArtistBatchPlanning, pa
     val receipt = task.receipt ?: return null
     val owner = receipt.destination.libraryId
     val credit = receipt.credit
-    if (credit != credit.trim() || credit.any { it.code !in 32..126 } || receipt.destination.occurrences.size !in 1..24 ||
+    if (credit != credit.trim() || credit.isBlank() || receipt.destination.occurrences.size !in 1..8192 ||
         receipt.destination.trackIds.size != receipt.destination.occurrences.size || receipt.plan.snapshot.entryKey != "literal:$credit" ||
         page.stamp.scope !in setOf("all", "one:$owner")) return null
     val pages = when (catalogue) {

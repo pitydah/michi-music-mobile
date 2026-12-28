@@ -2,6 +2,7 @@ package org.michimusic.mobile.artist
 
 import org.michimusic.core.models.Track
 import org.michimusic.core.models.TrackSource
+import org.michimusic.data.artist.ArtistIdentityAlbumBindingRecord
 import org.michimusic.data.artist.ArtistIdentityAliasRecord
 import org.michimusic.data.artist.ArtistIdentityGroupRecord
 import org.michimusic.mobile.screens.SearchArtistResult
@@ -25,6 +26,7 @@ data class ArtistIdentityProjectionMap(
     val groupsById: Map<String, ArtistIdentityGroupRecord> = emptyMap(),
     val aliasToIdentityId: Map<String, String> = emptyMap(),
     val aliasesByIdentityId: Map<String, List<String>> = emptyMap(),
+    val albumCreditToIdentityId: Map<Pair<String, String>, String> = emptyMap(),
     val ownerLibraryId: String? = null,
     val scopeEpoch: Long = 0L,
     val projectionRevision: Long = 0L,
@@ -35,6 +37,17 @@ data class ArtistIdentityProjectionMap(
         if (key.isEmpty() || key in ambiguousCreditKeys) return null
         val identityId = aliasToIdentityId[key] ?: return null
         return groupsById[identityId]
+    }
+
+    /** Homonym-safe resolution preferring exact `(albumId, literalCredit)` binding (E17, E46). */
+    fun resolveGroupForAlbum(literalCredit: String, albumId: String?): ArtistIdentityGroupRecord? {
+        val key = literalCredit.trim()
+        if (key.isEmpty()) return null
+        if (!albumId.isNullOrBlank()) {
+            val boundId = albumCreditToIdentityId[albumId to key]
+            if (boundId != null) return groupsById[boundId]
+        }
+        return resolveGroup(key)
     }
 
     fun aliasCreditsFor(identityId: String): List<String> =
@@ -49,16 +62,17 @@ data class ArtistIdentityProjectionMap(
             ownerLibraryId: String? = null,
             scopeEpoch: Long = 0L,
             projectionRevision: Long = 0L,
+            albumBindings: List<ArtistIdentityAlbumBindingRecord> = emptyList(),
         ): ArtistIdentityProjectionMap {
             val cleanOwner = ownerLibraryId?.takeIf { it.isNotBlank() }
-            if (groups.isEmpty() || aliases.isEmpty()) {
+            if (groups.isEmpty() || (aliases.isEmpty() && albumBindings.isEmpty())) {
                 return ArtistIdentityProjectionMap(
                     ownerLibraryId = cleanOwner,
                     scopeEpoch = scopeEpoch,
                     projectionRevision = projectionRevision,
                 )
             }
-            val distinctLibraries = (groups.map { it.libraryId } + aliases.map { it.libraryId }).toSet()
+            val distinctLibraries = (groups.map { it.libraryId } + aliases.map { it.libraryId } + albumBindings.map { it.libraryId }).toSet()
             if (cleanOwner == null && distinctLibraries.size > 1) {
                 return ArtistIdentityProjectionMap(
                     ownerLibraryId = null,
@@ -76,7 +90,12 @@ data class ArtistIdentityProjectionMap(
             } else {
                 aliases
             }
-            if (scopedGroups.isEmpty() || scopedAliases.isEmpty()) {
+            val scopedAlbumBindings = if (cleanOwner != null) {
+                albumBindings.filter { it.libraryId == cleanOwner }
+            } else {
+                albumBindings
+            }
+            if (scopedGroups.isEmpty() || (scopedAliases.isEmpty() && scopedAlbumBindings.isEmpty())) {
                 return ArtistIdentityProjectionMap(
                     ownerLibraryId = cleanOwner,
                     scopeEpoch = scopeEpoch,
@@ -90,6 +109,17 @@ data class ArtistIdentityProjectionMap(
                     val key = alias.creditKey.trim()
                     if (key.isNotEmpty()) {
                         ownersByKey.getOrPut(key) { linkedSetOf() }.add(alias.identityId)
+                    }
+                }
+            }
+            // If album bindings assign the same literal credit to distinct identities, treat global flat lookup as ambiguous!
+            val albumCreditMap = LinkedHashMap<Pair<String, String>, String>()
+            scopedAlbumBindings.forEach { binding ->
+                if (binding.identityId in byId) {
+                    val key = binding.creditKey.trim()
+                    if (binding.albumKey.isNotBlank() && key.isNotEmpty()) {
+                        albumCreditMap[binding.albumKey to key] = binding.identityId
+                        ownersByKey.getOrPut(key) { linkedSetOf() }.add(binding.identityId)
                     }
                 }
             }
@@ -111,6 +141,7 @@ data class ArtistIdentityProjectionMap(
                 groupsById = byId,
                 aliasToIdentityId = aliasMap,
                 aliasesByIdentityId = creditsByIdentity.mapValues { (_, list) -> list.filter { it.isNotEmpty() }.distinct() },
+                albumCreditToIdentityId = albumCreditMap,
                 ownerLibraryId = cleanOwner,
                 scopeEpoch = scopeEpoch,
                 projectionRevision = projectionRevision,

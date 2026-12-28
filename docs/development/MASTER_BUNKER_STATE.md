@@ -314,3 +314,25 @@ Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original
 ### Veredictos honestos separados
 - `ST_R4_2_SOFTWARE_GO`: sujeto a QA06 y CI 9/9 sobre el SHA final en `master`.
 - `ST_PHYSICAL_GO=BLOCKED_HARDWARE`, `ST_VISUAL_GO=PENDING_OWNER`, `QA05_LEGAL_GO=PENDING_REVIEW`, `RELEASE_GO=NO_GO`.
+
+## 2026-12-28 — Artist Enrichment R5.1 (Flujo Durable de Lote, Room v21 e Integración UI)
+
+### Base y alcance
+- Base auditada: `8cfeaf3af5ec3d7406504fecc6d890f21257a48e` en `master` (Modo Búnker absoluto; cero ramas, worktrees, PRs, tags, releases ni force-push; fuera de alcance intactos: Home, Mega Wave, Signal Truth, DAC, AirCat, Link, Hub, Atlas editorial y `MichiDatabase`).
+- **Room `ArtistEnrichmentCacheDatabase` v20 → v21** (`data/schemas/org.michimusic.data.artist.ArtistEnrichmentCacheDatabase/21.json`): nuevas entidades `ArtistIdentityAlbumBindingRecord`, `ArtistIdentityVetoRecord`, `ArtistEnrichmentSessionRecord` (incl. `localEvidenceJson`), `ArtistEnrichmentUnitRecord`, `ArtistEnrichmentSessionDao` (`replaceGroupedUnits` atómico, `deleteUnitsByIds`, fencing `workerGeneration`, flags de exclusión manual) y `getFullIdentitySnapshot`.
+- **Pipeline end-to-end durable:** `ArtistEnrichmentRepository.fetchCandidateEvidence(...)` (gate 1,1 s, HTTPS allowlist, tope 256 KiB), `ArtistIdentityResolutionEngine.classify()` (independencia de orden E15, compatibilidad de rol E14/E55, single-track sin MBID E55, truncamiento, veto `vetoPairKey()` y no transitividad E54), remoción de límites rígidos ASCII/24-item y ampliación de paginación 16 → 256.
+- **Coordinador y puente atómico:** `ArtistEnrichmentBatchModels.kt` + `ArtistEnrichmentBatchCoordinator.kt` (single-flight `Mutex`, 7 modos, permisos independientes por campo, descarga de confirmados antes de dudas E28/E52, aprobación colectiva + readback, reintento selectivo C32 E40, vetos persistentes E21/E53, pausas red/cuota/almacenamiento E30/E62/E63, exclusión de campo E65, fencing `workerGeneration` E60, restauración en frío `restoreSession` E34) y `confirmBatchArtistProfileIdentity()` bajo `ArtistArtworkWriteGate` con bindings homónimos E17 y reutilización local-only E20.
+- **UI y proyecciones coherentes:** `ArtistBatchDurablePanel.kt`, cableado real de `artist_batch_primary_cta` en `ArtistBatchCenterHost.kt` (con botón Reanudar en sesiones restauradas y `testTag("artist_batch_center_list")`), `AlbumsScreen.kt` (agrupación MBID externa acreditada, `albumBindings` homónimo y clave literal `items.first().credit`), `ArtistIdentityProjection.kt`, `ArtistDetailScreen.kt` y `SearchViewModel.kt` (observación coherente de `observeAlbumBindings` + `getFullIdentitySnapshot`).
+
+### Auditoría independiente y validación
+- **DeepSeek readonly (`deepseek/deepseek-flash`, sesión `ses_d42f69ad4ffe3jOr8lxLq84doI`, run `20261228-112358-1e9be4`, `$0.043845`, `changed_files: none`):** 0 bugs de esquema/migración y 0 *special-casing* de catálogos de prueba (`a-ha`, `C01..C42`, `M1..M6`, `44/62/70`); **12/13 hallazgos corregidos** (7 High, 5 Medium). Hallazgo #13 (`associationIdsByCredit` mixto) registrado como deuda baja/opcional.
+- **Suites JVM + Anexo A Python (`0011.log`):** `ArtistEnrichmentR51CatalogABTest` (Catálogo A vertical + homónimos + **verificador Python Anexo A**: `Balance válido · 44 créditos · 33 perfiles · 97 campos disponibles · 2 ausencias` + rechazo total), `ArtistEnrichmentR51ScaleAndMatrixTest` (Catálogo C 0..65 / 25 álbumes / 500 pistas / 600 identidades TTL, Catálogo E M1–M6, matriz E09–E65), `ArtistIndividualCandidateReviewTest` y `ArtistVariantConfirmationTest` **PASS**.
+- **Emulador API 31 (`SciR3Api31`, `emulator-5554`, `0014.log`):** **27/27 PASS** (`ArtistEnrichmentR51UiE2EAndroidTest`, `ArtistBatchCenterHostTest`, `ArtistRoomInterbaseIntegrationTest` 9/9, `ArtistMosaicGridTest` 16/16).
+- **Validación amplia Gradle (`0017.log`, `exit_status=0`, 2000,97 s, tras fix de mocks v21 en `SearchViewModelR23RecoveryTest` en `0016.log`):** `:data` **180/1165**, `:core` **132/1190**, `:app:normal` **686/5342** (10 skip), `:app:fdroid` **686/5342** (10 skip) — **total 1.684 suites / 13.039 tests / 0 fail / 0 err / 20 skip opt-in**; `lintNormalDebug`, `assemble{Normal,Fdroid,Playstore}Debug` y `compile{Normal,Fdroid}DebugAndroidTestKotlin` **PASS**.
+- **Checks estáticos:** `git diff --check` PASS, `check_settings_architecture.py` PASS.
+
+### Veredictos honestos separados
+- `AE_R5_1_SOFTWARE_GO`: sujeto a CI 9/9 exacta del SHA final en `master` (`CI_STATUS=PENDING` pre-push).
+- `AE_R5_1_LIVE_PROVIDER_E49=NOT_RUN` (pendiente ejecución con red/proveedores públicos autorizados; resultados controlados no acreditan E49).
+- `AE_R5_1_PHYSICAL_PHONE_E50=PENDING_OWNER_DEVICE` (sin instalación no autorizada en el teléfono personal del propietario).
+- `ST_VISUAL_GO=PENDING_OWNER`, `RELEASE_GO=NO_GO`.
