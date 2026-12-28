@@ -149,12 +149,15 @@ data class ArtistEnrichmentUnitState(
     val heroExcludedByUser: Boolean,
     val explanationEs: String,
     val updatedAtMs: Long,
+    val mergeJournalId: String? = null,
 ) {
     val isReliableProposal: Boolean
         get() = unitKind in setOf(ArtistEnrichmentUnitKind.GROUP_PROPOSAL, ArtistEnrichmentUnitKind.SINGLE_CREDIT) &&
             classification == ArtistIdentityResolutionClass.ALTA_CONFIANZA &&
-            proposedMbid != null &&
-            approvalState == ArtistEnrichmentUnitApproval.PENDING
+            approvalState == ArtistEnrichmentUnitApproval.PENDING &&
+            (proposedMbid != null ||
+                (unitKind == ArtistEnrichmentUnitKind.GROUP_PROPOSAL &&
+                    evidenceLevel == ArtistIdentityEvidenceLevel.LOCAL_ONLY))
 
     val isExceptionForReview: Boolean
         get() = classification in setOf(
@@ -207,7 +210,11 @@ data class ArtistEnrichmentProgressSummary(
     val pageClicks: Int = 0,
 ) {
     companion object {
-        fun compute(units: List<ArtistEnrichmentUnitState>, approvalCount: Int): ArtistEnrichmentProgressSummary {
+        fun compute(
+            units: List<ArtistEnrichmentUnitState>,
+            approvalCount: Int,
+            pageClicks: Int = 0,
+        ): ArtistEnrichmentProgressSummary {
             val allCredits = units.flatMap { it.credits }.distinct()
             val allAlbums = units.flatMap { it.albumIds }.distinct()
             val allTracks = units.flatMap { it.trackIds }.distinct()
@@ -247,7 +254,7 @@ data class ArtistEnrichmentProgressSummary(
                     it.evidenceLevel == ArtistIdentityEvidenceLevel.TRACK_CORROBORATED
                 },
                 approvalCount = approvalCount,
-                pageClicks = 0,
+                pageClicks = pageClicks,
             )
         }
     }
@@ -267,6 +274,11 @@ data class ArtistEnrichmentSessionSnapshot(
     val workerGeneration: Long = 0L,
     val activeUnitName: String? = null,
     val isBusy: Boolean = false,
+    val requiresConsentRenewal: Boolean = false,
+    val requiresScopeReapproval: Boolean = false,
+    val foreignLibraryRejected: Boolean = false,
+    val catalogRevision: Long = 0L,
+    val selectionEpoch: Long = 0L,
 ) {
     val reliableProposals: List<ArtistEnrichmentUnitState> get() = units.filter { it.isReliableProposal }
     val reviewUnits: List<ArtistEnrichmentUnitState> get() = units.filter { it.isExceptionForReview }

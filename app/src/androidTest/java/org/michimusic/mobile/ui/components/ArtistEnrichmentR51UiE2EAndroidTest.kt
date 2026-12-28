@@ -78,7 +78,10 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
     fun setup() {
         dir = File(context.cacheDir, "r51-ui-${System.nanoTime()}").apply { mkdirs() }
         db = Room.databaseBuilder(context, ArtistEnrichmentCacheDatabase::class.java, dbName)
-            .addMigrations(ArtistEnrichmentCacheDatabase.MIGRATION_20_21)
+            .addMigrations(
+                ArtistEnrichmentCacheDatabase.MIGRATION_20_21,
+                ArtistEnrichmentCacheDatabase.MIGRATION_21_22,
+            )
             .build()
         store = RoomArtistEnrichmentSelectionStore(db)
         artworkStore = UiTestArtworkStore(dir)
@@ -215,14 +218,16 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
 
         // Confirmed unit + progress remain visible when switching to Descargas tab (P1-2).
         compose.onNodeWithTag("artist_centre_tab_descargas").performClick()
-        compose.waitUntil(5_000) {
-            compose.onAllNodesWithTag("artist_batch_durable_progress").fetchSemanticsNodes().isNotEmpty()
-        }
+        compose.waitForIdle()
+        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_durable_progress"))
         compose.onNodeWithTag("artist_batch_durable_progress").assertExists()
 
         // Cold restart restore offline -> zero network calls, 4 tracks & all 3 fields intact!
         val coldDb = Room.databaseBuilder(context, ArtistEnrichmentCacheDatabase::class.java, dbName)
-            .addMigrations(ArtistEnrichmentCacheDatabase.MIGRATION_20_21)
+            .addMigrations(
+                ArtistEnrichmentCacheDatabase.MIGRATION_20_21,
+                ArtistEnrichmentCacheDatabase.MIGRATION_21_22,
+            )
             .build()
         try {
             val coldGwCalls = mutableListOf<String>()

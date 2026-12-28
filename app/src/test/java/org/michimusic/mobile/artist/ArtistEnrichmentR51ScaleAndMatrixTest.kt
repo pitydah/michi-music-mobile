@@ -53,7 +53,10 @@ class ArtistEnrichmentR51ScaleAndMatrixTest {
         dbName = "r51-scale-${System.nanoTime()}.db"
         tempDir = File(context.cacheDir, "r51-scale-${System.nanoTime()}").apply { mkdirs() }
         db = Room.databaseBuilder(context, ArtistEnrichmentCacheDatabase::class.java, dbName)
-            .addMigrations(ArtistEnrichmentCacheDatabase.MIGRATION_20_21)
+            .addMigrations(
+                ArtistEnrichmentCacheDatabase.MIGRATION_20_21,
+                ArtistEnrichmentCacheDatabase.MIGRATION_21_22,
+            )
             .build()
         store = RoomArtistEnrichmentSelectionStore(db, clock = { nowMs })
         artworkStore = TestArtworkStore(tempDir)

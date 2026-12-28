@@ -113,7 +113,8 @@ class ArtistEnrichmentMigrationTest {
                 ArtistEnrichmentCacheDatabase.MIGRATION_17_18,
                 ArtistEnrichmentCacheDatabase.MIGRATION_18_19,
                 ArtistEnrichmentCacheDatabase.MIGRATION_19_20,
-                ArtistEnrichmentCacheDatabase.MIGRATION_20_21)
+                ArtistEnrichmentCacheDatabase.MIGRATION_20_21,
+                ArtistEnrichmentCacheDatabase.MIGRATION_21_22)
             .build()
         try {
             assertEquals("bd6d4f63-5cd0-4d78-a292-167997794c21",
@@ -180,7 +181,8 @@ class ArtistEnrichmentMigrationTest {
                 ArtistEnrichmentCacheDatabase.MIGRATION_17_18,
                 ArtistEnrichmentCacheDatabase.MIGRATION_18_19,
                 ArtistEnrichmentCacheDatabase.MIGRATION_19_20,
-                ArtistEnrichmentCacheDatabase.MIGRATION_20_21)
+                ArtistEnrichmentCacheDatabase.MIGRATION_20_21,
+                ArtistEnrichmentCacheDatabase.MIGRATION_21_22)
             .build()
         try {
             assertEquals("bd6d4f63-5cd0-4d78-a292-167997794c21",

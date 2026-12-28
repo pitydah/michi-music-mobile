@@ -1095,8 +1095,9 @@ interface ArtistEnrichmentDao {
         ArtistIdentityVetoRecord::class,
         ArtistEnrichmentSessionRecord::class,
         ArtistEnrichmentUnitRecord::class,
+        ArtistEnrichmentFieldExclusionRecord::class,
     ],
-    version = 21,
+    version = 22,
     exportSchema = true,
 )
 abstract class ArtistEnrichmentCacheDatabase : RoomDatabase() {
@@ -1110,6 +1111,25 @@ abstract class ArtistEnrichmentCacheDatabase : RoomDatabase() {
     abstract fun artistEnrichmentSessionDao(): ArtistEnrichmentSessionDao
 
     companion object {
+        /** Artist Enrichment R5.1.2 (AE-AUD07 / E65): durable cross-session per-field exclusions. */
+        val MIGRATION_21_22 = Migration(21, 22) { db ->
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS `artist_enrichment_field_exclusion` (
+                    `libraryId` TEXT NOT NULL,
+                    `targetKey` TEXT NOT NULL,
+                    `field` TEXT NOT NULL,
+                    `excluded` INTEGER NOT NULL,
+                    `updatedAtMs` INTEGER NOT NULL,
+                    `active` INTEGER NOT NULL,
+                    PRIMARY KEY(`libraryId`, `targetKey`, `field`)
+                )
+            """.trimIndent())
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_artist_enrichment_field_exclusion_libraryId_active` " +
+                    "ON `artist_enrichment_field_exclusion` (`libraryId`, `active`)",
+            )
+        }
+
         /** Artist Enrichment R5.1: additive album-scoped homonym bindings, vetoes, and durable session/unit tables. */
         val MIGRATION_20_21 = Migration(20, 21) { db ->
             db.execSQL("""

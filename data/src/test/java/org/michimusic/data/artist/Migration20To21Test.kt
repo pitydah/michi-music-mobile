@@ -101,7 +101,10 @@ class Migration20To21Test {
 
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = Room.databaseBuilder(context, ArtistEnrichmentCacheDatabase::class.java, name)
-            .addMigrations(ArtistEnrichmentCacheDatabase.MIGRATION_20_21)
+            .addMigrations(
+                ArtistEnrichmentCacheDatabase.MIGRATION_20_21,
+                ArtistEnrichmentCacheDatabase.MIGRATION_21_22,
+            )
             .build()
         try {
             // Existing v20 rows survive untouched (including Catalog D manual slot, shared asset & journal).

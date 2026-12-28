@@ -786,3 +786,22 @@ APK 1050, 1048, 1042 and 1033 remain archived. Residual non-blocking interoperab
 - **`E49` (proveedor público real):** `NOT_RUN` (listo para ejecutarse tras los fixes P0-1 y P0-6).
 - **`E50` (teléfono físico autorizado):** `PENDING_OWNER_DEVICE`.
 - **CI exacta 9/9 del SHA final:** se valida sobre `origin/master` tras el push de R5.1.1.
+
+## 2026-12-28 — Artist Enrichment R5.1.2 (`master`, base `64f1c2ed534006f718aee9565ef62d254e4b830d`, CI previa `52343616413` 9/9)
+
+### Evidencia por capa
+- **Migración Room `ArtistEnrichmentCacheDatabase` v21 → v22:** esquema `22.json` exportado (`100K`), `Migration21To22Test` **PASS** (`gradle-run` `0df9a363011996f10cffedc475b9bd1c`, log `0002.log`, 5,291 s, 0 warnings).
+- **Auditoría independiente DeepSeek readonly (`20261228-190900-0bb5c5`, `deepseek/deepseek-flash`, `$0.050332`, `changed_files: none`):** todos los hallazgos accionables P0/P1/P2/P3 corregidos (header duplicado en `CatalogABTest`, no adopción silenciosa de `catalogRevision`/`selectionEpoch` en `renewConsentAndResumeSession`, forwarding de epoch en `launchApproveProposals`, compensación `undoMerge` si falla `mergeJournalId`, lectura fail-closed sin tragar `CancellationException`, preservación de `savedAtMs` en refrescos combinados, `DECODE_ERROR` transitorio en caché + `wikidataCovered` estricto, preservación de flags de exclusión concurrentes y fusión de `localEvidenceJson` al reagrupar).
+- **Pruebas JVM R5.1/R5.1.2 (`0006.log`, 34,368 s, `exit_status=0`):** **24/24 PASS** (`ArtistEnrichmentR512CorrectiveTest` 10/10, `ArtistEnrichmentR51CatalogABTest` 3/3 con `comprobar_catalogo_b.py` empaquetado + 3 contrapruebas E66, `ArtistEnrichmentR51P0FixesTest` 6/6, `ArtistEnrichmentR51RealFileScanTest` 1/1, `ArtistEnrichmentR51ScaleAndMatrixTest` 4/4).
+- **Instrumentación API 31 (`SciR3Api31`, `0007.log` + `0008.log`):** **12/12 PASS** (`ArtistEnrichmentR51UiE2EAndroidTest` 2/2, `ArtistBatchCenterHostTest` 1/1, `ArtistRoomInterbaseIntegrationTest` 9/9).
+- **AE14 (`E49` live providers API 31, `0009.log` + `0010.log`):** evidencia redactada real en logcat:
+  - `A Flock Of Seagulls`: `LIVE provider=musicbrainz operation=profile mbid=aaa436da-b331-4e58-a0fd-3d64d090c120 type=Group area=United Kingdom bioOutcome=SUCCESS bioPresent=true portraitOutcome=SUCCESS license=CC BY-SA 2.0 attributionPresent=true` (**PASS**, `7,651 s`).
+  - `Midnight Oil`: `LIVE_HTTP provider=musicbrainz operation=search status=503` ×3 en ambos intentos → `ArtistProviderQuotaException` (límite temporal real del servidor público, no falsa ausencia).
+- **Validación amplia final (`0011.log`, 2457,42 s, `exit_status=0`):** `:data` **181/1166**, `:core` **132/1190**, `:app:normal` **689/5359** (10 skip), `:app:fdroid` **689/5359** (10 skip) — **total 1.691 suites / 13.074 tests / 0 fail / 0 err / 20 skip opt-in**; `lintNormalDebug`, `assemble{Normal,Fdroid,Playstore}Debug` y `compile{Normal,Fdroid}DebugAndroidTestKotlin` **PASS**; `gradle_run.py finish` eliminó solo logs propiedad del wrapper.
+- **Checks estáticos:** `git diff --check` PASS, `tools/check_settings_architecture.py` PASS (`175 root lines, 8 domain panels`).
+
+### Pendientes externos separados
+- **`E49` (`AE14`):** `PARTIAL_LIVE_VALIDATED` (1/2 artista completo HTTP 200 en 4 etapas; 1/2 HTTP 503 público real de MusicBrainz clasificado como cuota).
+- **`E50` (`AE15`):** `PENDING_PHYSICAL_VALIDATION` (sin instalación no autorizada en el teléfono personal).
+- **Matriz detallada:** `docs/development/ARTIST_ENRICHMENT_R5_1_2_E01_E66_MATRIX.md`.
+- **CI exacta 9/9 del SHA final:** se valida sobre `origin/master` tras el push de R5.1.2.

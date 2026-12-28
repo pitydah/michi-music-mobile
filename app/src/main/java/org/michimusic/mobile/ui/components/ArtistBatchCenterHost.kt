@@ -1151,6 +1151,17 @@ internal fun ArtistBatchCenterHost(
             }
             // R5.1 primary CTA: drives the full durable enrichment workflow end-to-end.
             if (centreTab == "resumen") {
+                val scopeCredits = plan?.tasks?.size ?: 0
+                val scopeAlbums = scoped.albums.size
+                val scopeTracks = scoped.albums.sumOf { it.tracks.size }
+                if (scopeCredits > 0 || scopeAlbums > 0) {
+                    Text(
+                        "Alcance seleccionado: $scopeCredits créditos · $scopeAlbums álbumes · $scopeTracks pistas",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.testTag("artist_batch_scope_summary"),
+                    )
+                }
                 Button(
                     onClick = { launchDurableRun(selectedRunMode) },
                     enabled = valid && !busy && !durableSnapshot.isBusy && !historyBusy && plan?.tasks?.isNotEmpty() == true,
@@ -1206,7 +1217,23 @@ internal fun ArtistBatchCenterHost(
                             snapshot = durableSnapshot,
                             onResume = {
                                 val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
-                                durableCoordinator.launchResumeSession(id)
+                                durableCoordinator.launchResumeSession(
+                                    sessionId = id,
+                                    renewConsentIfExpired = false,
+                                    expectedScopeKey = durableScopeKey,
+                                    expectedCatalogRevision = epoch.catalogueRevision,
+                                    expectedSelectionEpoch = epoch.selectionEpoch,
+                                )
+                            },
+                            onRenewConsent = {
+                                val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
+                                durableCoordinator.launchRenewConsentAndResumeSession(
+                                    sessionId = id,
+                                    permissions = durablePermissions,
+                                    expectedScopeKey = durableScopeKey,
+                                    expectedCatalogRevision = epoch.catalogueRevision,
+                                    expectedSelectionEpoch = epoch.selectionEpoch,
+                                )
                             },
                             onCancel = {
                                 val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
@@ -1231,9 +1258,12 @@ internal fun ArtistBatchCenterHost(
                             onApproveSelected = {
                                 val id = durableSnapshot.sessionId ?: return@ArtistBatchProposalsCard
                                 durableCoordinator.launchApproveProposals(
-                                    id,
-                                    selectedProposalIds,
-                                    preferredNamesByUnit,
+                                    sessionId = id,
+                                    approvedUnitIds = selectedProposalIds,
+                                    preferredNames = preferredNamesByUnit,
+                                    expectedCatalogRevision = epoch.catalogueRevision,
+                                    expectedSelectionEpoch = epoch.selectionEpoch,
+                                    expectedScopeKey = durableScopeKey,
                                 ) {
                                     identityRefresh++
                                 }
@@ -1245,7 +1275,9 @@ internal fun ArtistBatchCenterHost(
                         )
                     }
                 }
-                val showConfirmedHere = (centreTab == "resumen" || centreTab == "descargas") && durableSnapshot.confirmedUnits.isNotEmpty()
+                val showConfirmedHere = (centreTab == "resumen" || centreTab == "descargas" ||
+                    (centreTab == "identidades" && durableSnapshot.confirmedUnits.any { it.mergeJournalId != null })) &&
+                    durableSnapshot.confirmedUnits.isNotEmpty()
                 val showExceptionsHere = (centreTab == "resumen" || centreTab == "identidades") && durableSnapshot.reviewUnits.isNotEmpty()
                 if (showConfirmedHere || showExceptionsHere) {
                     item {
@@ -1264,6 +1296,12 @@ internal fun ArtistBatchCenterHost(
                                 durableCoordinator.launchSetFieldExcluded(id, unit.unitId, field, excluded)
                             },
                             onOpenArtist = ::openConfirmedUnitArtist,
+                            onUndoLocalMerge = { unit ->
+                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
+                                durableCoordinator.launchUndoLocalMerge(id, unit.unitId) {
+                                    identityRefresh++
+                                }
+                            },
                             onChooseCandidate = { unit, cand ->
                                 val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
                                 durableCoordinator.launchConfirmManualCandidate(id, unit.unitId, cand.mbid, cand.name) {
@@ -1317,7 +1355,7 @@ internal fun ArtistBatchCenterHost(
                 item {
                     Column(Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(if (download.rows.isEmpty()) "Cobertura local" else "Última cobertura comprobada", color = PureWhite, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                        Text(if (download.rows.isEmpty()) "Cobertura local heredada (solo lectura)" else "Última cobertura comprobada", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                         Text(if (stale) "El catálogo cambió; los resultados anteriores ya no son actuales."
                             else if (cancelling) "Cancelando…"
                             else if (downloading) "Descarga de información en curso…"

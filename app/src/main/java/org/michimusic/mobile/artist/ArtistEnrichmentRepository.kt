@@ -51,15 +51,42 @@ data class ArtistCandidateDiscographyEvidence(
     val truncated: Boolean = false,
 )
 
+/**
+ * Explicit transport-level stage selection (AE-AUD05 / E37 / E51).
+ * Ensures the repository never fetches biography or portrait endpoints that the
+ * user did not authorize for the active operation.
+ */
+data class ArtistProfileFetchStages(
+    val includeBiography: Boolean = true,
+    val includePortrait: Boolean = true,
+    val includeWikidata: Boolean = true,
+) {
+    companion object {
+        val ALL = ArtistProfileFetchStages()
+    }
+}
+
 interface ArtistEnrichmentGateway {
     suspend fun findCandidates(localCredit: String): List<ArtistLookupCandidate>
     suspend fun confirmedProfile(mbid: String): ArtistExternalProfile
+
+    /** Stage-scoped profile fetch; defaults preserve compatibility with existing fakes. */
+    suspend fun confirmedProfile(
+        mbid: String,
+        stages: ArtistProfileFetchStages,
+    ): ArtistExternalProfile = confirmedProfile(mbid)
 
     /**
      * Explicit retry from the enrichment surface. Bypasses the in-memory profile
      * cache so a transient provider failure is not replayed for an hour.
      */
     suspend fun refreshProfile(mbid: String): ArtistExternalProfile = confirmedProfile(mbid)
+
+    /** Stage-scoped explicit refresh bypassing the in-memory profile cache. */
+    suspend fun refreshProfile(
+        mbid: String,
+        stages: ArtistProfileFetchStages,
+    ): ArtistExternalProfile = refreshProfile(mbid)
     /** Explicit-user-only independent credit check. Never updates identity or Room. */
     suspend fun corroborateStructuredCredit(claim: MusicBrainzCreditClaim): MusicBrainzCreditProofResult =
         MusicBrainzCreditProofResult.Blocked(MusicBrainzCreditProofResult.Reason.MISSING_RESPONSE)
@@ -344,18 +371,56 @@ class ArtistEnrichmentRepository(
     }
 
     override suspend fun confirmedProfile(mbid: String): ArtistExternalProfile =
-        loadProfile(mbid, forceRefresh = false)
+        loadProfile(mbid, forceRefresh = false, stages = ArtistProfileFetchStages.ALL)
+
+    override suspend fun confirmedProfile(
+        mbid: String,
+        stages: ArtistProfileFetchStages,
+    ): ArtistExternalProfile = loadProfile(mbid, forceRefresh = false, stages = stages)
 
     override suspend fun refreshProfile(mbid: String): ArtistExternalProfile =
-        loadProfile(mbid, forceRefresh = true)
+        loadProfile(mbid, forceRefresh = true, stages = ArtistProfileFetchStages.ALL)
 
-    private suspend fun loadProfile(mbid: String, forceRefresh: Boolean): ArtistExternalProfile {
+    override suspend fun refreshProfile(
+        mbid: String,
+        stages: ArtistProfileFetchStages,
+    ): ArtistExternalProfile = loadProfile(mbid, forceRefresh = true, stages = stages)
+
+    private fun coversStages(
+        cached: ArtistExternalProfile,
+        stages: ArtistProfileFetchStages,
+    ): Boolean {
+        val bioCovered = !stages.includeBiography ||
+            (cached.biographyOutcome != null && cached.biographyOutcome !in setOf(
+                ArtistMetadataOutcome.HTTP_ERROR,
+                ArtistMetadataOutcome.TIMEOUT,
+                ArtistMetadataOutcome.NETWORK_ERROR,
+                ArtistMetadataOutcome.DECODE_ERROR,
+            ))
+        val portraitCovered = !stages.includePortrait ||
+            (cached.portraitOutcome != null && cached.portraitOutcome !in setOf(
+                ArtistMetadataOutcome.HTTP_ERROR,
+                ArtistMetadataOutcome.TIMEOUT,
+                ArtistMetadataOutcome.NETWORK_ERROR,
+                ArtistMetadataOutcome.DECODE_ERROR,
+            ))
+        val wikidataCovered = !stages.includeWikidata ||
+            !cached.wikidataQid.isNullOrBlank() ||
+            cached.biographyOutcome == ArtistMetadataOutcome.NO_IDENTITY
+        return bioCovered && portraitCovered && wikidataCovered
+    }
+
+    private suspend fun loadProfile(
+        mbid: String,
+        forceRefresh: Boolean,
+        stages: ArtistProfileFetchStages,
+    ): ArtistExternalProfile {
         val id = canonicalArtistMbid(mbid) ?: throw IllegalArgumentException("MBID no válido")
-        if (!forceRefresh) {
-            synchronized(profiles) {
-                profiles[id]?.takeIf { SystemClock.elapsedRealtime() - it.first < 60 * 60 * 1000L }
-                    ?.second?.let { return it }
-            }
+        val existingCached = synchronized(profiles) {
+            profiles[id]?.takeIf { SystemClock.elapsedRealtime() - it.first < 60 * 60 * 1000L }?.second
+        }
+        if (!forceRefresh && existingCached != null && coversStages(existingCached, stages)) {
+            return existingCached
         }
         val artist = musicBrainzJson(api("https://musicbrainz.org/ws/2/artist/$id", mapOf(
             "inc" to "url-rels", "fmt" to "json",
@@ -366,12 +431,54 @@ class ArtistEnrichmentRepository(
         val wikipediaUrl = related("wikipedia")
         val wikidataUrl = related("wikidata")
 
-        // One Wikidata read feeds both optional stages: sitelinks for the
-        // biography fallback and P18 for the portrait. The stages remain
-        // independent, so a portrait failure never erases a verified text.
-        val wikidata = wikidataSnapshot(wikidataUrl)
-        val biography = biographyStage(wikipediaUrl, wikidata)
-        val portrait = portraitStage(wikidata)
+        // Stage-isolated transport (AE-AUD05 / E37 / E51):
+        // - Biography executes direct Wikipedia extract ONLY when `includeBiography` is true.
+        // - Wikidata executes ONLY when portrait/wikidata is requested OR biography lacks a direct
+        //   Wikipedia relation and needs the sitelink fallback.
+        // - Portrait (Commons P18) executes ONLY when `includePortrait` is true.
+        val needDirectWikipedia = stages.includeBiography && wikipediaUrl != null
+        val directBio: Stage<WikipediaArticle>? = if (needDirectWikipedia) {
+            stage(ArtistMetadataOutcome.NO_TEXT) { wikipediaExtract(wikipediaUrl!!) }
+        } else {
+            null
+        }
+        val bioNeedsWikidataFallback = stages.includeBiography && (directBio == null || directBio.value == null)
+        val needWikidata = stages.includePortrait || stages.includeWikidata || bioNeedsWikidataFallback
+        val wikidata = if (needWikidata) {
+            wikidataSnapshot(wikidataUrl)
+        } else {
+            Stage(null, ArtistMetadataOutcome.NO_IDENTITY)
+        }
+        val biography: Stage<WikipediaArticle>? = if (stages.includeBiography) {
+            if (directBio != null && directBio.value != null) {
+                directBio
+            } else {
+                val baseDirect = directBio ?: Stage(null, ArtistMetadataOutcome.NO_IDENTITY)
+                val snapshot = wikidata.value
+                val fallback = if (snapshot == null) {
+                    Stage(null, wikidata.outcome)
+                } else {
+                    val article = sitelinkArticle(snapshot.entity)
+                    if (article == null) Stage(null, ArtistMetadataOutcome.NO_SITELINK)
+                    else stage(ArtistMetadataOutcome.NO_TEXT) { wikipediaExtract(article) }
+                }
+                if (fallback.value != null) fallback
+                else {
+                    val informative = baseDirect.outcome.takeIf {
+                        it == ArtistMetadataOutcome.HTTP_ERROR || it == ArtistMetadataOutcome.TIMEOUT ||
+                            it == ArtistMetadataOutcome.NETWORK_ERROR || it == ArtistMetadataOutcome.DECODE_ERROR
+                    }
+                    Stage(null, informative ?: fallback.outcome)
+                }
+            }
+        } else {
+            null
+        }
+        val portrait: Stage<CommonsPortrait>? = if (stages.includePortrait) {
+            portraitStage(wikidata)
+        } else {
+            null
+        }
 
         val result = ArtistExternalProfile(
             mbid = id,
@@ -379,25 +486,44 @@ class ArtistEnrichmentRepository(
             disambiguation = artist.string("disambiguation").orEmpty(),
             type = artist.string("type").orEmpty(),
             area = (artist["area"] as? JsonObject)?.string("name").orEmpty(),
-            biography = biography.value?.text,
-            biographySourceUrl = biography.value?.sourceUrl,
-            portrait = portrait.value,
-            biographyOutcome = biography.outcome,
-            portraitOutcome = portrait.outcome,
-            wikidataQid = wikidata.value?.qid,
+            biography = biography?.value?.text,
+            biographySourceUrl = biography?.value?.sourceUrl,
+            portrait = portrait?.value,
+            biographyOutcome = biography?.outcome,
+            portraitOutcome = portrait?.outcome,
+            wikidataQid = if (needWikidata) wikidata.value?.qid else existingCached?.wikidataQid,
         )
-        val transientBio = result.biographyOutcome in setOf(
+        val transientBio = stages.includeBiography && result.biographyOutcome in setOf(
             ArtistMetadataOutcome.HTTP_ERROR,
             ArtistMetadataOutcome.TIMEOUT,
             ArtistMetadataOutcome.NETWORK_ERROR,
+            ArtistMetadataOutcome.DECODE_ERROR,
         )
-        val transientPortrait = result.portraitOutcome in setOf(
+        val transientPortrait = stages.includePortrait && result.portraitOutcome in setOf(
             ArtistMetadataOutcome.HTTP_ERROR,
             ArtistMetadataOutcome.TIMEOUT,
             ArtistMetadataOutcome.NETWORK_ERROR,
+            ArtistMetadataOutcome.DECODE_ERROR,
         )
         if (!transientBio && !transientPortrait) {
-            synchronized(profiles) { profiles[id] = SystemClock.elapsedRealtime() to result }
+            synchronized(profiles) {
+                val prior = if (forceRefresh) null else profiles[id]?.takeIf {
+                    SystemClock.elapsedRealtime() - it.first < 60 * 60 * 1000L
+                }?.second
+                val merged = if (prior == null) {
+                    result
+                } else {
+                    result.copy(
+                        biography = if (stages.includeBiography) result.biography else prior.biography,
+                        biographySourceUrl = if (stages.includeBiography) result.biographySourceUrl else prior.biographySourceUrl,
+                        biographyOutcome = if (stages.includeBiography) result.biographyOutcome else prior.biographyOutcome,
+                        portrait = if (stages.includePortrait) result.portrait else prior.portrait,
+                        portraitOutcome = if (stages.includePortrait) result.portraitOutcome else prior.portraitOutcome,
+                        wikidataQid = result.wikidataQid ?: prior.wikidataQid,
+                    )
+                }
+                profiles[id] = SystemClock.elapsedRealtime() to merged
+            }
         }
         return result
     }
@@ -457,36 +583,6 @@ class ArtistEnrichmentRepository(
             }
             WikidataSnapshot(qid, entity)
         }
-    }
-
-    private suspend fun biographyStage(
-        wikipediaUrl: String?,
-        wikidata: Stage<WikidataSnapshot>,
-    ): Stage<WikipediaArticle> {
-        val direct = if (wikipediaUrl != null) {
-            stage(ArtistMetadataOutcome.NO_TEXT) { wikipediaExtract(wikipediaUrl) }
-        } else {
-            Stage(null, ArtistMetadataOutcome.NO_IDENTITY)
-        }
-        if (direct.value != null) return direct
-
-        val snapshot = wikidata.value
-        val fallback = if (snapshot == null) {
-            Stage(null, wikidata.outcome)
-        } else {
-            val article = sitelinkArticle(snapshot.entity)
-            if (article == null) Stage(null, ArtistMetadataOutcome.NO_SITELINK)
-            else stage(ArtistMetadataOutcome.NO_TEXT) { wikipediaExtract(article) }
-        }
-        if (fallback.value != null) return fallback
-
-        // A concrete transport/diagnostic failure is more useful than the
-        // absence of a fallback link; otherwise report the fallback diagnosis.
-        val informative = direct.outcome.takeIf {
-            it == ArtistMetadataOutcome.HTTP_ERROR || it == ArtistMetadataOutcome.TIMEOUT ||
-                it == ArtistMetadataOutcome.NETWORK_ERROR || it == ArtistMetadataOutcome.DECODE_ERROR
-        }
-        return Stage(null, informative ?: fallback.outcome)
     }
 
     private suspend fun portraitStage(wikidata: Stage<WikidataSnapshot>): Stage<CommonsPortrait> {

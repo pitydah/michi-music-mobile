@@ -1868,6 +1868,7 @@ object ArtistEnrichmentPersistence {
                     ArtistEnrichmentCacheDatabase.MIGRATION_18_19,
                     ArtistEnrichmentCacheDatabase.MIGRATION_19_20,
                     ArtistEnrichmentCacheDatabase.MIGRATION_20_21,
+                    ArtistEnrichmentCacheDatabase.MIGRATION_21_22,
                 )
                 .build().also { databaseInstance = it }
         }

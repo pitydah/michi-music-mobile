@@ -160,6 +160,7 @@ private fun PermissionToggle(
 internal fun ArtistBatchDurableProgressCard(
     snapshot: ArtistEnrichmentSessionSnapshot,
     onResume: () -> Unit,
+    onRenewConsent: () -> Unit = onResume,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -199,7 +200,23 @@ internal fun ArtistBatchDurableProgressCard(
             "Excepciones",
             "${p.ambiguousCount} ambiguas · ${p.probableCount} probables · ${p.noMatchCount} sin coincidencia · ${p.researchErrorCount} err. búsqueda · ${p.fieldsError} err. campo · ${p.blockedCount} bloqueadas",
         )
-        if (snapshot.status in setOf(
+        if (snapshot.requiresConsentRenewal) {
+            Button(
+                onClick = onRenewConsent,
+                colors = ButtonDefaults.buttonColors(containerColor = PrimaryPinkContainer, contentColor = SurfaceObsidian),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("artist_batch_durable_renew_consent"),
+            ) { Text("Revisar alcance y renovar") }
+        } else if (snapshot.requiresScopeReapproval || snapshot.foreignLibraryRejected) {
+            Text(
+                if (snapshot.foreignLibraryRejected) {
+                    "Esta sesión pertenece a otra biblioteca o raíz. Inicia una nueva serie para el catálogo actual."
+                } else {
+                    "El catálogo o la selección cambiaron. Inicia una revisión actualizada antes de continuar."
+                },
+                color = PrimaryPinkContainer,
+                fontSize = 12.sp,
+            )
+        } else if (snapshot.status in setOf(
                 ArtistEnrichmentSessionStatus.PAUSED_NETWORK,
                 ArtistEnrichmentSessionStatus.PAUSED_QUOTA,
                 ArtistEnrichmentSessionStatus.PAUSED_STORAGE,
@@ -350,6 +367,7 @@ internal fun ArtistBatchUnitResultsSection(
     onRetryField: (ArtistEnrichmentUnitState, ArtistEnrichmentField) -> Unit,
     onToggleFieldExcluded: (ArtistEnrichmentUnitState, ArtistEnrichmentField, Boolean) -> Unit = { _, _, _ -> },
     onOpenArtist: ((ArtistEnrichmentUnitState) -> Unit)? = null,
+    onUndoLocalMerge: (ArtistEnrichmentUnitState) -> Unit = {},
     onChooseCandidate: (ArtistEnrichmentUnitState, ArtistEnrichmentCandidateSummary) -> Unit = { _, _ -> },
     onConfirmLocalOnly: (ArtistEnrichmentUnitState) -> Unit = {},
     onKeepSeparate: (ArtistEnrichmentUnitState) -> Unit,
@@ -383,6 +401,13 @@ internal fun ArtistBatchUnitResultsSection(
                                 color = TextSecondary,
                                 fontSize = 12.sp,
                             )
+                        }
+                        if (unit.mergeJournalId != null) {
+                            TextButton(
+                                onClick = { onUndoLocalMerge(unit) },
+                                enabled = enabled,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("artist_batch_undo_local_${unit.unitId}"),
+                            ) { Text("Deshacer unificación", color = TertiaryCyan, fontSize = 12.sp) }
                         }
                         if (onOpenArtist != null) {
                             TextButton(

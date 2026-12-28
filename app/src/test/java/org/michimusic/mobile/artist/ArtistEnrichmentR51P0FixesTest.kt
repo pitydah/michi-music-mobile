@@ -75,7 +75,10 @@ class ArtistEnrichmentR51P0FixesTest {
         dbName = "r511-p0-${System.nanoTime()}.db"
         artworkDir = File(context.filesDir, "artist-artwork").apply { mkdirs() }
         db = Room.databaseBuilder(context, ArtistEnrichmentCacheDatabase::class.java, dbName)
-            .addMigrations(ArtistEnrichmentCacheDatabase.MIGRATION_20_21)
+            .addMigrations(
+                ArtistEnrichmentCacheDatabase.MIGRATION_20_21,
+                ArtistEnrichmentCacheDatabase.MIGRATION_21_22,
+            )
             .build()
         store = RoomArtistEnrichmentSelectionStore(db, clock = { nowMs })
         artworkStore = RoomArtistArtworkStore(db, context, clock = { nowMs })

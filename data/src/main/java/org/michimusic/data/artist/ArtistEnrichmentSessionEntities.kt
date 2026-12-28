@@ -177,6 +177,33 @@ data class ArtistEnrichmentUnitRecord(
     val updatedAtMs: Long,
 )
 
+/**
+ * Durable per-library, per-identity/credit field exclusion (AE-AUD07 / E65).
+ * Survives session completion, cancellation, and cold restarts so a new
+ * enrichment session never resurrects a user-excluded bio, portrait, or hero.
+ *
+ * `targetKey` uses canonical prefixes:
+ * - `"id:<identityId>"`
+ * - `"mbid:<canonicalMbid>"`
+ * - `"credit:<normalizedCreditKey>"`
+ */
+@Entity(
+    tableName = "artist_enrichment_field_exclusion",
+    primaryKeys = ["libraryId", "targetKey", "field"],
+    indices = [
+        Index(value = ["libraryId", "active"]),
+    ],
+)
+data class ArtistEnrichmentFieldExclusionRecord(
+    val libraryId: String,
+    val targetKey: String,
+    /** BIOGRAPHY, PORTRAIT, HERO */
+    val field: String,
+    val excluded: Boolean,
+    val updatedAtMs: Long,
+    val active: Boolean = true,
+)
+
 @Dao
 interface ArtistEnrichmentSessionDao {
     @Upsert
@@ -424,6 +451,114 @@ interface ArtistEnrichmentSessionDao {
             upsertUnits(chunk)
         }
     }
+
+    @Query("""
+        UPDATE artist_enrichment_session
+        SET consentIssuedAtMs = :issuedAtMs, consentExpiresAtMs = :expiresAtMs,
+            catalogRevision = :catalogRevision, selectionEpoch = :selectionEpoch,
+            workerGeneration = workerGeneration + 1, updatedAtMs = :updatedAtMs
+        WHERE sessionId = :sessionId AND workerGeneration = :expectedGeneration
+    """)
+    suspend fun renewConsentAndUpdateContext(
+        sessionId: String,
+        issuedAtMs: Long,
+        expiresAtMs: Long,
+        catalogRevision: Long,
+        selectionEpoch: Long,
+        expectedGeneration: Long,
+        updatedAtMs: Long,
+    ): Int
+
+    @Query("""
+        UPDATE artist_enrichment_session
+        SET allowIdentifyPending = :allowIdentifyPending,
+            allowSendTitlesForDisambiguation = :allowSendTitlesForDisambiguation,
+            allowBiography = :allowBiography,
+            allowPortrait = :allowPortrait,
+            allowHero = :allowHero,
+            updatedAtMs = :updatedAtMs
+        WHERE sessionId = :sessionId AND workerGeneration = :expectedGeneration
+    """)
+    suspend fun updateSessionPermissions(
+        sessionId: String,
+        allowIdentifyPending: Boolean,
+        allowSendTitlesForDisambiguation: Boolean,
+        allowBiography: Boolean,
+        allowPortrait: Boolean,
+        allowHero: Boolean,
+        expectedGeneration: Long,
+        updatedAtMs: Long,
+    ): Int
+
+    @Query("""
+        UPDATE artist_enrichment_unit
+        SET approvalState = :approvalState,
+            proposedPreferredName = COALESCE(:preferredName, proposedPreferredName),
+            updatedAtMs = :updatedAtMs
+        WHERE sessionId = :sessionId AND unitId = :unitId
+          AND EXISTS (
+              SELECT 1 FROM artist_enrichment_session s
+              WHERE s.sessionId = :sessionId AND s.workerGeneration = :expectedGeneration
+          )
+    """)
+    suspend fun updateUnitApprovalGuarded(
+        sessionId: String,
+        unitId: String,
+        approvalState: String,
+        preferredName: String?,
+        expectedGeneration: Long,
+        updatedAtMs: Long,
+    ): Int
+
+    @Transaction
+    suspend fun replaceUnitIfGenerationMatches(
+        sessionId: String,
+        expectedGeneration: Long,
+        unit: ArtistEnrichmentUnitRecord,
+    ): Boolean {
+        val current = getSession(sessionId) ?: return false
+        if (current.workerGeneration != expectedGeneration) return false
+        replaceUnit(unit.copy(workerGeneration = expectedGeneration))
+        return true
+    }
+
+    @Transaction
+    suspend fun replaceGroupedUnitsIfGenerationMatches(
+        sessionId: String,
+        expectedGeneration: Long,
+        deleteIds: List<String>,
+        upsertUnitsList: List<ArtistEnrichmentUnitRecord>,
+        chunkSize: Int = 200,
+    ): Boolean {
+        val current = getSession(sessionId) ?: return false
+        if (current.workerGeneration != expectedGeneration) return false
+        deleteIds.chunked(chunkSize).forEach { chunk ->
+            deleteUnitsByIds(sessionId, chunk)
+        }
+        val fenced = upsertUnitsList.map { it.copy(workerGeneration = expectedGeneration) }
+        fenced.chunked(chunkSize).forEach { chunk ->
+            upsertUnits(chunk)
+        }
+        return true
+    }
+
+    @Upsert
+    suspend fun upsertFieldExclusions(records: List<ArtistEnrichmentFieldExclusionRecord>)
+
+    @Query("""
+        SELECT * FROM artist_enrichment_field_exclusion
+        WHERE libraryId = :libraryId AND active = 1 AND excluded = 1
+    """)
+    suspend fun getActiveFieldExclusions(libraryId: String): List<ArtistEnrichmentFieldExclusionRecord>
+
+    @Query("""
+        SELECT * FROM artist_enrichment_field_exclusion
+        WHERE libraryId = :libraryId AND targetKey IN (:targetKeys) AND active = 1 AND excluded = 1
+    """)
+    suspend fun getFieldExclusionsForTargets(
+        libraryId: String,
+        targetKeys: List<String>,
+    ): List<ArtistEnrichmentFieldExclusionRecord>
 
     @Transaction
     suspend fun updateUnitsChunked(units: List<ArtistEnrichmentUnitRecord>, chunkSize: Int = 200) {

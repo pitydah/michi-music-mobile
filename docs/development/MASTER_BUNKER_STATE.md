@@ -362,3 +362,35 @@ Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original
 - `AE_R5_1_LIVE_PROVIDER_E49=NOT_RUN` (listo para probar con `michiLiveProviders=true` tras los fixes P0-1 y P0-6).
 - `AE_R5_1_PHYSICAL_PHONE_E50=PENDING_OWNER_DEVICE`.
 - `ST_VISUAL_GO=PENDING_OWNER`, `RELEASE_GO=NO_GO`.
+
+## 2026-12-28 — Artist Enrichment R5.1.2 (Cierre correctivo `AE01`–`AE14`, Room v22 y Anexo A en CI)
+
+### Base y alcance
+- Base auditada: `64f1c2ed534006f718aee9565ef62d254e4b830d` en `master` (CI `52343616413` **9/9 `success`**; Modo Búnker absoluto; Signal Truth, Mega Wave, Aero Wavy, Home, DAC, AirCat, Link, Hub, Atlas editorial y `MichiDatabase` intactos).
+- **Room `ArtistEnrichmentCacheDatabase` v21 → v22** (`data/schemas/org.michimusic.data.artist.ArtistEnrichmentCacheDatabase/22.json`, `MIGRATION_21_22`): nueva entidad `ArtistEnrichmentFieldExclusionRecord` (exclusiones E65 persistentes entre sesiones por `(libraryId, targetKey, field)`) y DAOs cercados por generación (`updateUnitApprovalGuarded`, `replaceUnitIfGenerationMatches`, `replaceGroupedUnitsIfGenerationMatches`, `renewConsentAndUpdateContext`, `updateSessionPermissions`).
+- **Correcciones `AE01`–`AE12`:**
+  - `AE01`: `UNIFY` operacional estrictamente offline (detección de variantes compatibles con clustering de vetos sin transitividad, `GROUP_PROPOSAL`/`LOCAL_ONLY`, `artist_identity_album_binding` por álbum, `undoLocalMerge` idempotente E23 + Delta Undo E24, y reutilización de `identityId` interno al acreditar MBID externo E20).
+  - `AE02`: `approveProposals()` desacoplado en 2 fases (Fase 1 confirma y encola todas las propuestas seleccionadas sin red; Fase 2 descarga independientemente para reanudar tras cuota/red/espacio con `approvalCount == 1`).
+  - `AE03`: cancelación cooperativa inmediata (`activeRunJob`), cercado por `workerGeneration` en todas las escrituras, compensación automática `undoMerge` ante fallo del guardado de `mergeJournalId`, lectura fail-closed de perfil y revalidación de generación dentro de `ArtistArtworkWriteGate.guarding`.
+  - `AE04`: `resumeSession` cambia por defecto a `renewConsentIfExpired = false`, agrega `renewConsentAndResumeSession` explícito (sin adoptar revisiones/epochs distintos), distingue biblioteca ajena / raíz cambiada / revisión o track set cambiado / consentimiento caducado, y reenvía `expectedCatalogRevision`/`expectedSelectionEpoch`/`expectedScopeKey` desde la UI (`launchApproveProposals`).
+  - `AE05`: `ArtistProfileFetchStages` aísla en el transporte HTTP qué etapas se consultan (`includeBiography`, `includePortrait`, `includeWikidata`); caché no guarda `DECODE_ERROR` y exige QID real para `wikidataCovered`.
+  - `AE06`: fallos estructurados de biografía (`HTTP_ERROR`, `TIMEOUT`, `NETWORK_ERROR`, `DECODE_ERROR`) preservan la biografía sana previa y su `savedAtMs` (también en refrescos combinados).
+  - `AE07`: persistencia de exclusiones E65 en `artist_enrichment_field_exclusion` heredada automáticamente en nuevas sesiones y tras reapertura fría.
+  - `AE08`: recuperación y reagrupación de propuestas `ALTA_CONFIANZA` tras descubrimiento interrumpido conservando `localEvidenceJson` y flags de exclusión concurrentes.
+  - `AE09` + `AE10`: `comprobar_catalogo_b.py` (Anexo A exacto) empaquetado en `app/src/test/resources/artist_enrichment/comprobar_catalogo_b.py` y ejecutado incondicionalmente en `ArtistEnrichmentR51CatalogABTest` con 70 archivos reales en disco, escaneos `before`/`after` independientes con SHA-256 real, imágenes PNG RFC 2083 válidas y relectura fría desde tablas Room + bytes en disco, más 3 contrapruebas **E66** explícitas.
+  - `AE11`: UI consolidada con botón explícito «Revisar alcance y renovar», «Deshacer unificación», confirmados locales visibles en `Identidades` y resumen de alcance previo al CTA (`artist_batch_scope_summary`).
+  - `AE12`: `ArtistEnrichmentR51RealFileScanTest` verifica archivos sintéticos reales en disco con SHA-256 intacto (E05, E06, E56, E57).
+  - `AE13`: matriz individual `docs/development/ARTIST_ENRICHMENT_R5_1_2_E01_E66_MATRIX.md`.
+
+### Auditoría y validación
+- **DeepSeek readonly (`run 20261228-190900-0bb5c5`, `deepseek/deepseek-flash`, `$0.050332`, `changed_files: none`):** todos los hallazgos accionables P0/P1/P2/P3 corregidos y revalidados.
+- **Suites R5.1/R5.1.2 (`0006.log`, `exit_status=0`):** **24/24 PASS** (`ArtistEnrichmentR512CorrectiveTest` **10/10**, `ArtistEnrichmentR51CatalogABTest` **3/3** incl. Anexo A Python + 3 contrapruebas E66, `ArtistEnrichmentR51P0FixesTest` **6/6**, `ArtistEnrichmentR51RealFileScanTest` **1/1**, `ArtistEnrichmentR51ScaleAndMatrixTest` **4/4**).
+- **API 31 (`SciR3Api31`, `0007.log` + `0008.log`):** **12/12 PASS** (`ArtistEnrichmentR51UiE2EAndroidTest` 2/2, `ArtistBatchCenterHostTest` 1/1, `ArtistRoomInterbaseIntegrationTest` 9/9).
+- **AE14 (`E49` live providers, `0009.log` + `0010.log`):** `PARTIAL_LIVE_VALIDATED` — `flockOfSeagullsRecordsALegitimatePortraitOutcome` **PASS** en vivo (`mbid=aaa436da-b331-4e58-a0fd-3d64d090c120`, 4/4 etapas HTTP 200, `bioOutcome=SUCCESS`, `portraitOutcome=SUCCESS`, `CC BY-SA 2.0`, atribución presente); `midnightOilHasAVerifiableBiographyAndClassifiedPortrait` recibió **HTTP 503 público real de MusicBrainz** (`status=503` ×3) correctamente traducido a `ArtistProviderQuotaException`.
+- **Validación amplia final (`0011.log`, `exit_status=0`, 2457,42 s):** `:data` **181/1166**, `:core` **132/1190**, `:app:normal` **689/5359** (10 skip), `:app:fdroid` **689/5359** (10 skip) — **total 1.691 suites / 13.074 tests / 0 fail / 0 err / 20 skip opt-in**; `lintNormalDebug`, `assemble{Normal,Fdroid,Playstore}Debug` y `compile{Normal,Fdroid}DebugAndroidTestKotlin` **PASS**; `git diff --check` y `check_settings_architecture.py` **PASS**.
+
+### Veredictos honestos separados
+- `AE_R5_1_2_SOFTWARE_GO`: sujeto a CI 9/9 exacta del SHA final en `master`.
+- `AE_R5_1_LIVE_PROVIDER_E49=PARTIAL_LIVE_VALIDATED` (1/2 artista completo HTTP 200 en 4 etapas; 1/2 HTTP 503 transitorio real de MusicBrainz correctamente clasificado como cuota).
+- `AE_R5_1_PHYSICAL_PHONE_E50=PENDING_OWNER_DEVICE`.
+- `ST_VISUAL_GO=PENDING_OWNER`, `RELEASE_GO=NO_GO`.

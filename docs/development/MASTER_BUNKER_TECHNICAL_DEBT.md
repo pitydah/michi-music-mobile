@@ -217,3 +217,14 @@ No se declara `100%`, `RELEASE_GO` ni aceptación visual del propietario; este l
 - **Pendientes externos vigentes (separados de código):**
   - `E49` (`NOT_RUN`): prueba viva contra MusicBrainz/Wikidata/Commons (`michiLiveProviders=true`).
   - `E50` (`PENDING_OWNER_DEVICE`): instalación autorizada y prueba física en el teléfono de Cristian.
+
+## Actualización Artist Enrichment R5.1.2 (2026-12-28)
+
+- **Cerrado en software/AVD en `master` (base `64f1c2ed`, cierre de `AE01`–`AE13`):**
+  - Room `ArtistEnrichmentCacheDatabase` v21 → v22 (`22.json`, `MIGRATION_21_22`) con exclusiones persistentes entre sesiones (`artist_enrichment_field_exclusion`) y DAOs cercados por `workerGeneration`.
+  - Resueltos todos los hallazgos `AE-AUD01`–`AE-AUD07` + §5 arnés Catálogo B + §6 consolidación UI + todos los hallazgos de auditoría readonly DeepSeek (`20261228-190900-0bb5c5`).
+  - `comprobar_catalogo_b.py` (Anexo A) empaquetado en `app/src/test/resources/artist_enrichment/` y ejecutado incondicionalmente con 3 contrapruebas **E66** explícitas.
+  - Suites R5.1/R5.1.2 (`0006.log`): **24/24 PASS**; API 31 (`0007.log` + `0008.log`): **12/12 PASS**; validación amplia (`0011.log`): **1.691 suites / 13.074 tests / 0 fail / 0 err / 20 skip opt-in**, lint + 3 flavors debug + 2 `androidTest` compile PASS.
+- **Pendientes externos vigentes (separados de código):**
+  - `E49` (`AE14`, `PARTIAL_LIVE_VALIDATED`): `A Flock Of Seagulls` PASS 4/4 etapas en vivo (`CC BY-SA 2.0`); `Midnight Oil` recibió HTTP 503 público real de MusicBrainz (traducido correctamente a `ArtistProviderQuotaException`). Reintentar en ventana de tráfico normal del proveedor para completar 2/2.
+  - `E50` (`AE15`, `PENDING_PHYSICAL_VALIDATION`): instalación autorizada y prueba física en el teléfono de Cristian.
