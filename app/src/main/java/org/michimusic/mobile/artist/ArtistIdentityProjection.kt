@@ -158,18 +158,30 @@ data class UnifiedArtistDetailProjection(
     val ownerLibraryId: String? = null,
     val scopeEpoch: Long = 0L,
     val projectionRevision: Long = 0L,
+    val externalMbid: String? = null,
+    val boundAlbumIds: Set<String> = emptySet(),
 )
 
 /**
  * Resolves a unified identity group for `ArtistDetailScreen` strictly from a proven single-library
- * owner's Room v20 tables. Returns null when `artistCredit` is not mapped to any group.
+ * owner's Room v20/v21 tables. Supports optional [albumId] for homonym disambiguation (E17).
  */
 fun resolveUnifiedArtistDetailProjection(
     artistCredit: String,
     projection: ArtistIdentityProjectionMap,
+    albumId: String? = null,
 ): UnifiedArtistDetailProjection? {
-    val group = projection.resolveGroup(artistCredit) ?: return null
-    val aliases = (projection.aliasCreditsFor(group.identityId) + artistCredit)
+    val group = projection.resolveGroupForAlbum(artistCredit, albumId) ?: return null
+    val boundAlbums = projection.albumCreditToIdentityId
+        .filterValues { it == group.identityId }
+        .keys
+        .map { it.first }
+        .toSet()
+    val boundCredits = projection.albumCreditToIdentityId
+        .filterValues { it == group.identityId }
+        .keys
+        .map { it.second }
+    val aliases = (projection.aliasCreditsFor(group.identityId) + boundCredits + artistCredit)
         .map { it.trim() }
         .filter { it.isNotEmpty() }
         .distinct()
@@ -181,6 +193,8 @@ fun resolveUnifiedArtistDetailProjection(
         ownerLibraryId = projection.ownerLibraryId,
         scopeEpoch = projection.scopeEpoch,
         projectionRevision = projection.projectionRevision,
+        externalMbid = group.externalMbid,
+        boundAlbumIds = boundAlbums,
     )
 }
 
@@ -198,6 +212,7 @@ fun projectSearchArtistResults(
     projection: ArtistIdentityProjectionMap,
     limit: Int = 10,
     ownedLocalTrackIds: Set<String>? = null,
+    albumIdByTrackId: Map<String, String> = emptyMap(),
 ): List<SearchArtistResult> {
     if (tracks.isEmpty()) return emptyList()
 
@@ -220,7 +235,7 @@ fun projectSearchArtistResults(
             true
         }
         val group = if (track.source == TrackSource.LOCAL && ownershipProven) {
-            projection.resolveGroup(literal)
+            projection.resolveGroupForAlbum(literal, albumIdByTrackId[track.id])
         } else {
             null
         }

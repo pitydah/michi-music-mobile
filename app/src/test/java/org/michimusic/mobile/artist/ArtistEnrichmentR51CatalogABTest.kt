@@ -563,6 +563,7 @@ class ArtistEnrichmentR51CatalogABTest {
             includeRecordings: Boolean,
             maxReleaseGroups: Int,
             maxRecordings: Int,
+            preferredTrackTitles: Set<String>,
         ): ArtistCandidateDiscographyEvidence =
             evidence[mbid] ?: ArtistCandidateDiscographyEvidence(mbid)
 

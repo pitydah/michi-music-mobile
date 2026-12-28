@@ -151,6 +151,8 @@ class SearchViewModel(
     @Volatile
     private var ownedLocalTrackIds: Set<String>? = null
     @Volatile
+    private var localAlbumIdByTrackId: Map<String, String> = emptyMap()
+    @Volatile
     private var ownedLocalTrackOwner: String? = null
     @Volatile
     private var observedScopeKey: Pair<String?, Long>? = null
@@ -695,6 +697,14 @@ class SearchViewModel(
             try {
                 val albums = localRepo.loadAlbums()
                 if (catalogGate.current() !== ticket || !isActive) return@launch
+                val albumMap = buildMap {
+                    for (entry in albums) {
+                        for (track in entry.tracks) {
+                            put(track.id, entry.album.id)
+                        }
+                    }
+                }
+                localAlbumIdByTrackId = albumMap
                 val local = albums.flatMap { it.tracks }
                 syncedVersionAtRead = syncedRoomRevision.get()
                 val syncedRows = syncedRepo.getAllSynced().first()
@@ -892,7 +902,7 @@ class SearchViewModel(
         val lower = normalizedSearchText(q)
         val allCombinedTracks = catalog.tracks
 
-        // Typed Artists (projected through owner-isolated Room v20 unified identities)
+        // Typed Artists (projected through owner-isolated Room v20/v21 unified identities + homonym album map)
         val artistMatches = if (filter == SearchFilter.ALL || filter == SearchFilter.ARTISTS) {
             projectSearchArtistResults(
                 tracks = allCombinedTracks,
@@ -900,6 +910,7 @@ class SearchViewModel(
                 projection = capturedProjection,
                 limit = 10,
                 ownedLocalTrackIds = capturedOwnedIds,
+                albumIdByTrackId = localAlbumIdByTrackId,
             )
         } else emptyList()
 

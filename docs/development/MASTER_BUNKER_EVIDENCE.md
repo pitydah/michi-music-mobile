@@ -768,3 +768,21 @@ APK 1050, 1048, 1042 and 1033 remain archived. Residual non-blocking interoperab
 - **`E49` (proveedor público real MusicBrainz/Wikidata/Commons):** `NOT_RUN` en este cierre; las pruebas controladas no acreditan el canal público vivo.
 - **`E50` (teléfono físico autorizado del propietario):** `PENDING_OWNER_DEVICE`; no se instaló ningún APK en el teléfono personal.
 - **CI exacta 9/9 del SHA final:** se valida sobre `origin/master` tras el push normal de cierre.
+
+## 2026-12-28 — Artist Enrichment R5.1.1 (`master`, base `d70402209e6ba6bbc40b2605885c76cf86e2ae6f`, CI previa `52325335332` 9/9)
+
+### Evidencia por capa
+- **Auditoría independiente DeepSeek readonly (`20261228-131755-c41fe0`, sesión `ses_d428e4a11fferzEwrp04bGQXBw`, `deepseek/deepseek-flash`, `$0.077521`, `changed_files: none`):** **16/16 hallazgos accionables** (11 HIGH, 5 MEDIUM) remediados en código productivo: unqueried rivals marcados `evidenceTruncated = true` (#1), `retryAt = clock() + retryAfterMs` post-backoff (#2), relanzamiento de `ArtistProviderQuotaException` en `stage()` y no cachear errores transitorios + `forceRefresh` en `retryField` (#3), `HTTP_429`/`HTTP_503` en `report.outcomes` de Commons/Wikimedia (#4), propagación de `DownloadPauseReason` en `confirmManualCandidate` (#5), validaciones TTL/raíz/owner/read-only/epoch y fallo cerrado en `confirmLocalOnly` (#6), pertenencia a `candidatesJson` y `applyUnitIdentityGuarded == 1` (#7), guarda de cancelación y preservación de `isBusy` (#8), reintento de `ERROR_TEMPORAL` tras vencer cuota (#9), `unitId` agrupado con `libId` + SHA-256 (#10), validación de asociación destino + rechazo de MBID ajeno + `bumpArtworkRevisionAndReturn` en `mirrorVerifiedSelection` (#11), sanitización `\r`/`\n`/80 chars y filtrado individual en consultas dirigidas (#12), `readableFiles` en `LocalArtistTagProbe` (#13), `boundAlbumIds` en `ArtistDetailScreen` (#14), `ArtistIdentityProjectionMap.from(...)` fail-closed en `AlbumsScreen` (#15) y `onDone()` en `Dispatchers.Main.immediate` (#16).
+- **Pruebas de frontera real (`gradle-run` `0756ebe33e5d5e9dc5155250949f4b9e`):**
+  - `0003.log`: `Migration20To21Test` (Catálogo D: arte manual, asset compartido, journal), `ArtistEnrichmentR51CatalogABTest` (incl. Anexo A Python), `ArtistEnrichmentR51ScaleAndMatrixTest`, `ArtistIdentityProjectionTest`, `ArtistPresentationReadGateTest`, `SearchViewModelR23RecoveryTest` **PASS**.
+  - `0004.log`: `ArtistEnrichmentR51P0FixesTest` **6/6 PASS** (10,2 s; interceptor OkHttp HTTP 429 + `Retry-After` real, snapshot 1-álbum, mirroring sin sobrescribir manual + homónimos en búsqueda, supervivencia a cancelación de UI scope, P1-4 controles).
+  - `0006.log`: re-verificación de las 6 suites focales JVM tras los 16 fixes de DeepSeek **PASS** (34,301 s).
+  - `0007.log`: **28/28** pruebas instrumentadas en `SciR3Api31` (`emulator-5554`, 37,284 s, 0 fallos, 0 omitidas), incluida la nueva prueba de «Identificar» + chip de nombre preferido + visibilidad entre pestañas.
+  - `0008.log`: validación amplia final (`exit_status=0`, 2366,558 s): `:data` **180/1165**, `:core` **132/1190**, `:app:normal` **687/5348** (10 skip), `:app:fdroid` **687/5348** (10 skip) — **total 1.686 suites / 13.051 tests / 0 fail / 0 err / 20 skip opt-in**; `lintNormalDebug`, `assemble{Normal,Fdroid,Playstore}Debug` y `compile{Normal,Fdroid}DebugAndroidTestKotlin` **PASS**.
+  - `gradle_run.py finish` eliminó solo logs propiedad del wrapper.
+- **Checks estáticos:** `git diff --check` PASS, `tools/check_settings_architecture.py` PASS.
+
+### Pendientes externos separados
+- **`E49` (proveedor público real):** `NOT_RUN` (listo para ejecutarse tras los fixes P0-1 y P0-6).
+- **`E50` (teléfono físico autorizado):** `PENDING_OWNER_DEVICE`.
+- **CI exacta 9/9 del SHA final:** se valida sobre `origin/master` tras el push de R5.1.1.

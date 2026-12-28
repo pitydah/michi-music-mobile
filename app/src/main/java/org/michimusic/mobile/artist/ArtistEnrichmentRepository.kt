@@ -70,6 +70,7 @@ interface ArtistEnrichmentGateway {
         includeRecordings: Boolean = true,
         maxReleaseGroups: Int = 50,
         maxRecordings: Int = 50,
+        preferredTrackTitles: Set<String> = emptySet(),
     ): ArtistCandidateDiscographyEvidence =
         ArtistCandidateDiscographyEvidence(artistMbid = mbid)
 }
@@ -227,6 +228,7 @@ class ArtistEnrichmentRepository(
         includeRecordings: Boolean,
         maxReleaseGroups: Int,
         maxRecordings: Int,
+        preferredTrackTitles: Set<String>,
     ): ArtistCandidateDiscographyEvidence {
         val id = canonicalArtistMbid(mbid) ?: throw IllegalArgumentException("MBID no válido")
         val rgLimit = maxReleaseGroups.coerceIn(1, 100)
@@ -259,7 +261,7 @@ class ArtistEnrichmentRepository(
             ArtistCandidateReleaseEvidence(rgId, title, creditedNames, isMain)
         }
         var recTruncated = false
-        val recordings = if (includeRecordings) {
+        val parsedRecordings = if (includeRecordings) {
             val recLimit = maxRecordings.coerceIn(1, 100)
             val recJson = musicBrainzJson(
                 api(
@@ -274,31 +276,71 @@ class ArtistEnrichmentRepository(
             )
             val recCount = (recJson["recording-count"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull() ?: 0
             recTruncated = recCount > recLimit
-            (recJson["recordings"] as? JsonArray).orEmpty().mapNotNull { raw ->
-                val obj = raw as? JsonObject ?: return@mapNotNull null
-                val recId = canonicalArtistMbid(obj.string("id")) ?: return@mapNotNull null
-                val title = obj.string("title")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                val creditArray = (obj["artist-credit"] as? JsonArray).orEmpty()
-                val creditedNames = creditArray.mapNotNull { entry ->
-                    val creditObj = entry as? JsonObject ?: return@mapNotNull null
-                    creditObj.string("name")?.takeIf { it.isNotBlank() }
-                        ?: (creditObj["artist"] as? JsonObject)?.string("name")?.takeIf { it.isNotBlank() }
-                }.toSet()
-                val isMain = creditArray.isEmpty() || creditArray.any { entry ->
-                    val creditObj = entry as? JsonObject ?: return@any false
-                    canonicalArtistMbid((creditObj["artist"] as? JsonObject)?.string("id")) == id
+            val baseList = (recJson["recordings"] as? JsonArray).orEmpty().mapNotNull { raw ->
+                parseCandidateRecording(raw, id)
+            }.toMutableList()
+            if (recTruncated && preferredTrackTitles.isNotEmpty()) {
+                val baseNormalized = baseList.map { ArtistIdentityResolutionEngine.normalizedAlbumKey(it.title) }.toSet()
+                val missingTargets = preferredTrackTitles
+                    .filter { ArtistIdentityResolutionEngine.normalizedAlbumKey(it) !in baseNormalized }
+                    .map {
+                        it.replace("\"", "")
+                            .replace("\\", "")
+                            .replace("\r", " ")
+                            .replace("\n", " ")
+                            .trim()
+                            .take(80)
+                    }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .take(2)
+                if (missingTargets.isNotEmpty()) {
+                    val seenIds = baseList.mapTo(mutableSetOf()) { it.recordingMbid }
+                    for (title in missingTargets) {
+                        val targetedJson = musicBrainzJson(
+                            api(
+                                "https://musicbrainz.org/ws/2/recording",
+                                mapOf(
+                                    "query" to "arid:$id AND recording:\"$title\"",
+                                    "fmt" to "json",
+                                    "limit" to "5",
+                                ),
+                            ),
+                        )
+                        (targetedJson["recordings"] as? JsonArray).orEmpty().forEach { raw ->
+                            val parsed = parseCandidateRecording(raw, id) ?: return@forEach
+                            if (seenIds.add(parsed.recordingMbid)) baseList += parsed
+                        }
+                    }
                 }
-                ArtistCandidateRecordingEvidence(recId, title, creditedNames, isMain)
             }
+            baseList
         } else {
             emptyList()
         }
         return ArtistCandidateDiscographyEvidence(
             artistMbid = id,
             releaseGroups = releaseGroups,
-            recordings = recordings,
+            recordings = parsedRecordings,
             truncated = (rgCount > rgLimit) || recTruncated,
         )
+    }
+
+    private fun parseCandidateRecording(raw: kotlinx.serialization.json.JsonElement, artistId: String): ArtistCandidateRecordingEvidence? {
+        val obj = raw as? JsonObject ?: return null
+        val recId = canonicalArtistMbid(obj.string("id")) ?: return null
+        val title = obj.string("title")?.takeIf { it.isNotBlank() } ?: return null
+        val creditArray = (obj["artist-credit"] as? JsonArray).orEmpty()
+        val creditedNames = creditArray.mapNotNull { entry ->
+            val creditObj = entry as? JsonObject ?: return@mapNotNull null
+            creditObj.string("name")?.takeIf { it.isNotBlank() }
+                ?: (creditObj["artist"] as? JsonObject)?.string("name")?.takeIf { it.isNotBlank() }
+        }.toSet()
+        val isMain = creditArray.isEmpty() || creditArray.any { entry ->
+            val creditObj = entry as? JsonObject ?: return@any false
+            canonicalArtistMbid((creditObj["artist"] as? JsonObject)?.string("id")) == artistId
+        }
+        return ArtistCandidateRecordingEvidence(recId, title, creditedNames, isMain)
     }
 
     override suspend fun confirmedProfile(mbid: String): ArtistExternalProfile =
@@ -344,7 +386,19 @@ class ArtistEnrichmentRepository(
             portraitOutcome = portrait.outcome,
             wikidataQid = wikidata.value?.qid,
         )
-        synchronized(profiles) { profiles[id] = SystemClock.elapsedRealtime() to result }
+        val transientBio = result.biographyOutcome in setOf(
+            ArtistMetadataOutcome.HTTP_ERROR,
+            ArtistMetadataOutcome.TIMEOUT,
+            ArtistMetadataOutcome.NETWORK_ERROR,
+        )
+        val transientPortrait = result.portraitOutcome in setOf(
+            ArtistMetadataOutcome.HTTP_ERROR,
+            ArtistMetadataOutcome.TIMEOUT,
+            ArtistMetadataOutcome.NETWORK_ERROR,
+        )
+        if (!transientBio && !transientPortrait) {
+            synchronized(profiles) { profiles[id] = SystemClock.elapsedRealtime() to result }
+        }
         return result
     }
 
@@ -368,6 +422,8 @@ class ArtistEnrichmentRepository(
         Stage(value, if (value == null) emptyOutcome else ArtistMetadataOutcome.SUCCESS)
     } catch (cancelled: CancellationException) {
         throw cancelled
+    } catch (quota: ArtistProviderQuotaException) {
+        throw quota
     } catch (failure: MetadataFailure) {
         Stage(null, failure.outcome)
     } catch (error: Exception) {
@@ -376,6 +432,7 @@ class ArtistEnrichmentRepository(
 
     private fun outcomeFor(error: Throwable): ArtistMetadataOutcome = when {
         error is ProviderHttpException -> ArtistMetadataOutcome.HTTP_ERROR
+        error is ArtistProviderQuotaException -> ArtistMetadataOutcome.HTTP_ERROR
         error is java.net.SocketTimeoutException -> ArtistMetadataOutcome.TIMEOUT
         error is java.io.InterruptedIOException -> ArtistMetadataOutcome.TIMEOUT
         error is java.io.IOException -> ArtistMetadataOutcome.NETWORK_ERROR
@@ -580,7 +637,12 @@ class ArtistEnrichmentRepository(
             try {
                 return readJsonOnce(url)
             } catch (e: ProviderHttpException) {
-                if (e.status != 429 && e.status != 503 || retries >= 2) throw e
+                if (e.status != 429 && e.status != 503) throw e
+                if (retries >= 2) {
+                    throw ArtistProviderQuotaException(
+                        retryAfterMs = e.retryAfterMs.takeIf { it > 0L } ?: 15_000L,
+                    )
+                }
                 // Honour Retry-After when the provider sends seconds; otherwise back off
                 // exponentially. Both paths are capped so a hostile header cannot stall UI.
                 val wait = e.retryAfterMs.takeIf { it > 0L } ?: (1_000L shl retries)

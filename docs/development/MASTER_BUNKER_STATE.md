@@ -334,5 +334,31 @@ Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original
 ### Veredictos honestos separados
 - `AE_R5_1_SOFTWARE_GO`: sujeto a CI 9/9 exacta del SHA final en `master` (`CI_STATUS=PENDING` pre-push).
 - `AE_R5_1_LIVE_PROVIDER_E49=NOT_RUN` (pendiente ejecución con red/proveedores públicos autorizados; resultados controlados no acreditan E49).
-- `AE_R5_1_PHYSICAL_PHONE_E50=PENDING_OWNER_DEVICE` (sin instalación no autorizada en el teléfono personal del propietario).
+- `AE-R51-PHYSICAL_PHONE_E50=PENDING_OWNER_DEVICE` (sin instalación no autorizada en el teléfono personal del propietario).
+- `ST_VISUAL_GO=PENDING_OWNER`, `RELEASE_GO=NO_GO`.
+
+## 2026-12-28 — Artist Enrichment R5.1.1 (Cierre de P0 productivos, UI durable y 16 hallazgos DeepSeek)
+
+### Base y alcance
+- Base auditada: `d70402209e6ba6bbc40b2605885c76cf86e2ae6f` en `master` (CI `52325335332` **9/9 `success`**; Modo Búnker absoluto; Room `ArtistEnrichmentCacheDatabase` se mantiene en **v21**, sin cambios de esquema).
+- **6 P0 productivos corregidos:**
+  1. `P0-1`: `ArtistIdentityResolutionEngine.classify()` evalúa `rivalTruncated` en lugar de degradar a un ganador único con discografía >100 grabaciones; `ArtistEnrichmentRepository.fetchCandidateEvidence()` añade hasta 2 consultas dirigidas por título (`recording:"..."` sanitizado); `ArtistEnrichmentBatchCoordinator` consulta discografía solo para top 3 exact-name y marca los no consultados como `evidenceTruncated = true`.
+  2. `P0-2`: `AlbumsScreen.openExactArtist()` acepta tarjetas unificadas con MBID confirmado y resuelve homónimos desde `unifiedAlbumBindings` reutilizando `ArtistIdentityProjectionMap.from(...)` fail-closed.
+  3. `P0-3`: `ArtistEnrichmentPersistence.loadPresentationProfileSnapshot()` permite `albumIds.size == 1` con `expectedMbid` (corrigiendo retratos ausentes de artistas de 1 solo álbum).
+  4. `P0-4`: `ArtistDetailScreen` construye `profileScopes` sobre `boundAlbumIds` + `expectedMbid`; `RoomArtistArtworkStore.mirrorVerifiedSelection()` comparte la referencia verificada entre alias con distinta normalización (sin duplicar bytes, sin pisar manuales, validando asociación durable y subiendo `bumpArtworkRevisionAndReturn`); `SearchViewModel` pasa `localAlbumIdByTrackId` a `projectSearchArtistResults()`.
+  5. `P0-5`: `ArtistEnrichmentBatchCoordinator` posee su propio `CoroutineScope(SupervisorJob() + Dispatchers.IO)` con wrappers `launch*` y `onDone()` en `Dispatchers.Main.immediate`, de modo que cerrar el diálogo o rotar ya no cancela sesiones activas.
+  6. `P0-6`: `ArtistEnrichmentRepository.readJson()` lanza `ArtistProviderQuotaException` en HTTP 429/503 persistente (preservando `Retry-After`, relanzada en `stage()` sin cachear errores transitorios); `ArtistEnrichmentBatchCoordinator` propaga cuota desde `ArtworkHttpException` y desde `report.outcomes` (`HTTP_429`/`HTTP_503`), usa `clock()` post-backoff y reintenta `ERROR_TEMPORAL` al reanudar tras expirar la cuota.
+- **P1 y deuda previa cerrados:** `trackUris` y `sourceReadOnly` reales en `buildRealBatchSources()`, `LocalArtistTagProbe` hasta 64 URIs distinguiendo `readableFiles` de tags ausentes, progreso/propuestas/resultados visibles en las 3 pestañas, selector de nombre preferido (`E19`), elección manual de candidato (`confirmManualCandidate`), «Solo en Michi» fail-closed (`confirmLocalOnly`), botón «Abrir ficha», toggle `Excluir`/`Permitir` (`E65`), `AE-R51-LOW-01` (verificación por crédito normalizado en `confirmBatchArtistProfileIdentity`) y `AE-R51-WARN-01` (0 warnings en `ArtistBatchCenterHost.kt` y `AlbumsScreen.kt`).
+
+### Auditoría y validación
+- **DeepSeek readonly (`run 20261228-131755-c41fe0`, `deepseek/deepseek-flash`, `$0.077521`, `changed_files: none`):** **16/16 hallazgos** (11 HIGH, 5 MEDIUM) corregidos y re-verificados.
+- **JVM focal (`0003.log`, `0004.log`, `0006.log`):** `Migration20To21Test` (con datos Catálogo D), `ArtistEnrichmentR51P0FixesTest` **6/6**, `ArtistEnrichmentR51CatalogABTest` (incl. Anexo A Python), `ArtistEnrichmentR51ScaleAndMatrixTest`, `ArtistIdentityProjectionTest`, `ArtistPresentationReadGateTest` y `SearchViewModelR23RecoveryTest` **PASS**.
+- **Emulador API 31 (`SciR3Api31`, `0007.log`, 37,284 s):** **28/28 PASS** (0 fallos, 0 omitidas).
+- **Validación amplia (`0008.log`, `exit_status=0`, 2366,558 s):** `:data` **180/1165**, `:core` **132/1190**, `:app:normal` **687/5348** (10 skip), `:app:fdroid` **687/5348** (10 skip) — **total 1.686 suites / 13.051 tests / 0 fail / 0 err / 20 skip opt-in**; `lintNormalDebug`, `assemble{Normal,Fdroid,Playstore}Debug` y `compile{Normal,Fdroid}DebugAndroidTestKotlin` **PASS**.
+- **Checks estáticos:** `git diff --check` PASS, `check_settings_architecture.py` PASS.
+
+### Veredictos honestos separados
+- `AE_R5_1_1_SOFTWARE_GO`: sujeto a CI 9/9 exacta del SHA final en `master` (`CI_STATUS=PENDING` pre-push).
+- `AE_R5_1_LIVE_PROVIDER_E49=NOT_RUN` (listo para probar con `michiLiveProviders=true` tras los fixes P0-1 y P0-6).
+- `AE_R5_1_PHYSICAL_PHONE_E50=PENDING_OWNER_DEVICE`.
 - `ST_VISUAL_GO=PENDING_OWNER`, `RELEASE_GO=NO_GO`.

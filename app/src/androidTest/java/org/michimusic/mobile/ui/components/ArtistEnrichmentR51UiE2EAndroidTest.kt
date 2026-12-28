@@ -109,6 +109,7 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
             }
             override suspend fun fetchCandidateEvidence(
                 mbid: String, includeRecordings: Boolean, maxReleaseGroups: Int, maxRecordings: Int,
+                preferredTrackTitles: Set<String>,
             ) = ArtistCandidateDiscographyEvidence(
                 mbid,
                 releaseGroups = listOf(
@@ -194,6 +195,7 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
         compose.waitUntil(10_000) {
             coordinator.state.value.status == ArtistEnrichmentSessionStatus.AWAITING_APPROVAL
         }
+        // Verify Catalog A preferred-name chip & cross-tab durability as well (R5.1.1 P1-2 / P1-4).
         compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_proposals_card"))
         compose.onNodeWithTag("artist_batch_proposals_card").assertExists()
         compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_approve_proposals"))
@@ -210,6 +212,13 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
         assertEquals(1, finalSnap.progress.confirmedIdentities)
         assertEquals(0, finalSnap.progress.trackCorroboratedCount)
         assertEquals(0, finalSnap.progress.pageClicks)
+
+        // Confirmed unit + progress remain visible when switching to Descargas tab (P1-2).
+        compose.onNodeWithTag("artist_centre_tab_descargas").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("artist_batch_durable_progress").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("artist_batch_durable_progress").assertExists()
 
         // Cold restart restore offline -> zero network calls, 4 tracks & all 3 fields intact!
         val coldDb = Room.databaseBuilder(context, ArtistEnrichmentCacheDatabase::class.java, dbName)
@@ -239,6 +248,73 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
         } finally {
             coldDb.close()
         }
+    }
+
+    @Test
+    fun identifyAction_switchesToIdentidades_andKeepsProgressAndPreferredNameChipVisible() {
+        val gateway = object : ArtistEnrichmentGateway {
+            override suspend fun findCandidates(localCredit: String) =
+                listOf(ArtistLookupCandidate(mbidA, "a-ha", "Norwegian band", "Group", "Norway"))
+            override suspend fun fetchCandidateEvidence(
+                mbid: String, includeRecordings: Boolean, maxReleaseGroups: Int, maxRecordings: Int,
+                preferredTrackTitles: Set<String>,
+            ) = ArtistCandidateDiscographyEvidence(
+                mbid,
+                releaseGroups = listOf(
+                    ArtistCandidateReleaseEvidence("11111111-1111-4111-8111-111111111111", "Hunting High and Low"),
+                    ArtistCandidateReleaseEvidence("22222222-2222-4222-8222-222222222222", "Stay on These Roads"),
+                ),
+                recordings = listOf(
+                    ArtistCandidateRecordingEvidence("44444444-4444-4444-8444-444444444441", "Take On Me"),
+                    ArtistCandidateRecordingEvidence("44444444-4444-4444-8444-444444444444", "Stay on These Roads"),
+                ),
+            )
+            override suspend fun confirmedProfile(mbid: String) = error("IDENTIFY must not download profiles")
+        }
+        val coordinator = ArtistEnrichmentBatchCoordinator(
+            database = db, selectionStore = store, artworkStore = artworkStore,
+            gatewayProvider = { gateway }, verifySelection = { it },
+            networkPermitted = { true }, storageAvailable = { true },
+        )
+        ArtistEnrichmentBatchCoordinator.setTestingOverride(coordinator)
+
+        val d1 = LocalAlbum(Album("D1", "Hunting High and Low", "a-ha", 1985, 1), listOf(track("A1", "Take On Me", "a-ha", "Hunting High and Low")))
+        val d2 = LocalAlbum(Album("D2", "Stay on These Roads", "A-ha", 1988, 1), listOf(track("A2", "Stay on These Roads", "A-ha", "Stay on These Roads")))
+        val scoped = ArtistScopedCollection(true, listOf(d1, d2), libraryId, LibraryScope.One(libraryId))
+        val epoch = ArtistContextEpoch("root", 1, 1, 1)
+
+        compose.setContent {
+            MichiTheme {
+                ArtistBatchCenterHost(
+                    openRequestId = 1,
+                    onOpenRequestConsumed = {},
+                    scoped = scoped,
+                    memberships = ArtistIdentityMemberships(true, emptyMap()),
+                    epoch = epoch,
+                    contextCurrent = { true },
+                    selectionStore = store,
+                    artworkStore = artworkStore,
+                    libraryNames = mapOf(libraryId to "Mi biblioteca"),
+                    revalidateDestination = { true },
+                    onOpenArtist = { true },
+                )
+            }
+        }
+
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("artist_batch_action_identify").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("artist_batch_action_identify").assertIsEnabled().performClick()
+
+        // Must stay visible INSIDE identidades tab (P1-2) with multi-credit preferred-name chip (P1-4 / E19)!
+        compose.waitUntil(10_000) {
+            coordinator.state.value.status == ArtistEnrichmentSessionStatus.AWAITING_APPROVAL
+        }
+        compose.onNodeWithTag("artist_batch_durable_progress").assertExists()
+        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_proposals_card"))
+        val prop = coordinator.state.value.reliableProposals.single()
+        compose.onNodeWithTag("artist_batch_preferred_${prop.unitId}_1").assertExists().performClick()
+        assertEquals(0, coordinator.state.value.progress.fieldsReady)
     }
 
     private class UiTestArtworkStore(private val dir: File) : ArtistArtworkStore {

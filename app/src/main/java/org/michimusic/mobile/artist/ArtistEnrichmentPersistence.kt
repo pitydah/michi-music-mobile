@@ -311,7 +311,7 @@ class RoomArtistEnrichmentSelectionStore(
         return database.withTransaction {
             scopes.map { scope ->
                 val saved = if (scope.expectedMbid != null) {
-                    if (scope.albumIds.size < 2) null else loadConfirmedDirectPresentation(scope, checkExactResolutions = true)
+                    if (scope.albumIds.isEmpty()) null else loadConfirmedDirectPresentation(scope, checkExactResolutions = true)
                 } else {
                     val loaded = load(scope.libraryId, scope.credit, scope.albumIds)
                     if (loaded == null || loaded.needsConfirmation || loaded.unboundAlbumIds.isNotEmpty()) loaded
@@ -530,7 +530,7 @@ class RoomArtistEnrichmentSelectionStore(
                     identityDao.upsertAliases(aliasesToUpsert)
                 }
 
-                // Bridge into ArtistEnrichmentDao so ArtistBatchConfirmedWorker, Mosaic & Detail see 1 association.
+                // Bridge into ArtistEnrichmentDao so ArtistBatchConfirmedWorker, Mosaic & Detail see coherent associations.
                 val normalizedCredits = cleanCredits.map { normalizedCreditKey(it) }.distinct()
                 val assocIdByNormalizedCredit = linkedMapOf<String, String>()
                 for (normKey in normalizedCredits) {
@@ -547,9 +547,15 @@ class RoomArtistEnrichmentSelectionStore(
                             "Un álbum ya está asociado a otro MBID en el almacén de perfiles.",
                         )
                     }
-                    val assocId = existingBindings.firstOrNull()?.associationId
-                        ?: albumMembershipFingerprint(cleanAlbums)
-                        ?: return@withTransaction BatchIdentityConfirmationResult.Rejected("No se pudo generar clave de asociación.")
+                    val existingAssocIds = existingBindings.map { it.associationId }.distinct()
+                    val assocId = when {
+                        existingAssocIds.size == 1 -> existingAssocIds.single()
+                        existingAssocIds.size > 1 -> return@withTransaction BatchIdentityConfirmationResult.Rejected(
+                            "Existen múltiples asociaciones previas conflictivas para '$normKey'.",
+                        )
+                        else -> albumMembershipFingerprint(cleanAlbums)
+                            ?: return@withTransaction BatchIdentityConfirmationResult.Rejected("No se pudo generar clave de asociación.")
+                    }
                     val existingEnr = dao.get(libraryId, normKey, assocId)
                     if (existingEnr != null && existingEnr.confirmedMbid != canonicalMbid) {
                         return@withTransaction BatchIdentityConfirmationResult.Rejected(
@@ -603,9 +609,11 @@ class RoomArtistEnrichmentSelectionStore(
                     assocIdByNormalizedCredit[normKey] = assocId
                 }
 
+                val primaryAssocId = assocIdByNormalizedCredit[normalizedCreditKey(cleanCredits.first())]
+                    ?: assocIdByNormalizedCredit.values.first()
                 BatchIdentityConfirmationResult.Confirmed(
                     identityId = resolvedIdentityId,
-                    associationId = assocIdByNormalizedCredit.values.first(),
+                    associationId = primaryAssocId,
                     confirmedMbid = canonicalMbid,
                 )
             }

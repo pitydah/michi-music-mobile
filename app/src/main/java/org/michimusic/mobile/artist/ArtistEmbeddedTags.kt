@@ -30,6 +30,7 @@ data class EmbeddedArtistReview(
     val creditedNames: List<String>,
     val albumArtists: List<String>,
     val trackEvidence: List<EmbeddedTrackEvidence> = emptyList(),
+    val readableFiles: Int = inspectedFiles,
 ) {
     /** A unique suggestion still requires the listener's explicit confirmation. */
     val suggestedMbid: String? get() = artistMbids.singleOrNull()

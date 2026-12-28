@@ -101,6 +101,16 @@ interface ArtistArtworkStore {
 
     /** Removes orphan files only; referenced artwork is never deleted by quota enforcement. */
     suspend fun pruneCache(): Long = 0L
+
+    /**
+     * Mirrors an already-verified artwork asset reference onto a secondary alias anchor
+     * (zero duplicate download or disk copy). Never overwrites a manually chosen slot.
+     */
+    suspend fun mirrorVerifiedSelection(
+        sourceAnchor: ArtistIdentityAnchor,
+        targetAnchor: ArtistIdentityAnchor,
+        slot: ArtworkSlot,
+    ): Boolean = false
 }
 
 /** Absolute path is derived at read time; the database only stores a private relative path. */
@@ -475,6 +485,73 @@ class RoomArtistArtworkStore(
 
     override suspend fun counts(): Pair<Int, Int> =
         dao.countArtworkSelections() to dao.countArtworkAssets()
+
+    override suspend fun mirrorVerifiedSelection(
+        sourceAnchor: ArtistIdentityAnchor,
+        targetAnchor: ArtistIdentityAnchor,
+        slot: ArtworkSlot,
+    ): Boolean {
+        if (sourceAnchor.confirmedMbid != targetAnchor.confirmedMbid) return false
+        if (sourceAnchor.libraryId != targetAnchor.libraryId) return false
+        if (sourceAnchor.creditKey == targetAnchor.creditKey &&
+            sourceAnchor.albumGroupKey == targetAnchor.albumGroupKey
+        ) return true
+        return ArtistArtworkWriteGate.guarding {
+            database.withTransaction {
+                // DeepSeek #11: fail closed on foreign MBIDs, verify target durable association,
+                // never overwrite manual slots, and bump library artwork revision atomically.
+                if (dao.countForeignArtworkSelections(
+                        targetAnchor.libraryId, targetAnchor.creditKey,
+                        targetAnchor.albumGroupKey, targetAnchor.confirmedMbid,
+                    ) != 0 || dao.countForeignArtworkLinks(
+                        targetAnchor.libraryId, targetAnchor.creditKey,
+                        targetAnchor.albumGroupKey, targetAnchor.confirmedMbid,
+                    ) != 0
+                ) return@withTransaction false
+                val targetAssoc = dao.getDurableAssociation(
+                    targetAnchor.libraryId, targetAnchor.creditKey, targetAnchor.albumGroupKey,
+                ) ?: return@withTransaction false
+                val targetIdentity = dao.get(
+                    targetAnchor.libraryId, targetAnchor.creditKey, targetAssoc.identityAssociationId,
+                ) ?: return@withTransaction false
+                if (targetIdentity.confirmedMbid != targetAnchor.confirmedMbid) return@withTransaction false
+                val srcRow = dao.artworkSelectionForExactSlot(
+                    sourceAnchor.libraryId, sourceAnchor.creditKey, sourceAnchor.albumGroupKey, slot.name,
+                ) ?: return@withTransaction false
+                if (srcRow.confirmedMbid != targetAnchor.confirmedMbid) return@withTransaction false
+                val srcLink = dao.getArtworkLink(
+                    sourceAnchor.libraryId, sourceAnchor.creditKey, sourceAnchor.albumGroupKey,
+                    slot.name, sourceAnchor.confirmedMbid,
+                ) ?: return@withTransaction false
+                val existing = dao.artworkSelectionForExactSlot(
+                    targetAnchor.libraryId, targetAnchor.creditKey, targetAnchor.albumGroupKey, slot.name,
+                )
+                if (existing?.manuallyChosen == true) return@withTransaction false
+                if (existing != null && existing.confirmedMbid != targetAnchor.confirmedMbid) return@withTransaction false
+                val now = clock()
+                val nextRev = dao.bumpArtworkRevisionAndReturn(targetAnchor.libraryId, now)
+                dao.putArtworkSelection(
+                    srcRow.copy(
+                        libraryId = targetAnchor.libraryId,
+                        creditKey = targetAnchor.creditKey,
+                        albumGroupKey = targetAnchor.albumGroupKey,
+                        manuallyChosen = false,
+                        revision = nextRev,
+                        updatedAtMs = now,
+                    ),
+                )
+                dao.putArtworkLink(
+                    srcLink.copy(
+                        libraryId = targetAnchor.libraryId,
+                        creditKey = targetAnchor.creditKey,
+                        albumGroupKey = targetAnchor.albumGroupKey,
+                        linkedAtMs = now,
+                    ),
+                )
+                true
+            }
+        }
+    }
 
     override suspend fun pruneCache(): Long = withContext(Dispatchers.IO) {
         // Orphan asset rows are removed first; files referenced by any selection are kept.

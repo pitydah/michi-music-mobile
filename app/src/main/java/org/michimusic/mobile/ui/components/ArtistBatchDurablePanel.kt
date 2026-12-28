@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.michimusic.mobile.artist.ArtistEnrichmentCandidateSummary
 import org.michimusic.mobile.artist.ArtistEnrichmentField
 import org.michimusic.mobile.artist.ArtistEnrichmentFieldStatus
 import org.michimusic.mobile.artist.ArtistEnrichmentPermissions
@@ -235,8 +236,10 @@ private fun ProgressRow(label: String, value: String) {
 internal fun ArtistBatchProposalsCard(
     proposals: List<ArtistEnrichmentUnitState>,
     selectedIds: Set<String>,
+    preferredNames: Map<String, String> = emptyMap(),
     enabled: Boolean,
     onToggleSelection: (String, Boolean) -> Unit,
+    onSelectPreferredName: (String, String) -> Unit = { _, _ -> },
     onApproveSelected: () -> Unit,
     onRejectAll: () -> Unit,
     modifier: Modifier = Modifier,
@@ -265,28 +268,54 @@ internal fun ArtistBatchProposalsCard(
         )
         proposals.forEach { unit ->
             val checked = unit.unitId in selectedIds
-            Row(
+            val nameOptions = (listOfNotNull(unit.proposedPreferredName?.takeIf { it.isNotBlank() }) + unit.credits)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            val chosenName = preferredNames[unit.unitId] ?: unit.displayName
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(SurfaceObsidian.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
                     .padding(10.dp)
                     .testTag("artist_batch_proposal_${unit.unitId}"),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Checkbox(
-                    checked = checked,
-                    enabled = enabled,
-                    onCheckedChange = { onToggleSelection(unit.unitId, it) },
-                )
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(unit.displayName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "Créditos: ${unit.credits.joinToString(" · ")} · ${unit.albumIds.size} álbum(es) · ${unit.trackIds.size} pista(s)",
-                        color = TextSecondary,
-                        fontSize = 12.sp,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Checkbox(
+                        checked = checked,
+                        enabled = enabled,
+                        onCheckedChange = { onToggleSelection(unit.unitId, it) },
                     )
-                    Text(unit.explanationEs, color = TertiaryCyan, fontSize = 11.sp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(chosenName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Créditos: ${unit.credits.joinToString(" · ")} · ${unit.albumIds.size} álbum(es) · ${unit.trackIds.size} pista(s)",
+                            color = TextSecondary,
+                            fontSize = 12.sp,
+                        )
+                        Text(unit.explanationEs, color = TertiaryCyan, fontSize = 11.sp)
+                    }
+                }
+                if (nameOptions.size >= 2) {
+                    Text("Nombre preferido:", color = TextSecondary, fontSize = 11.sp)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(nameOptions.withIndex().toList(), key = { "${unit.unitId}_name_${it.index}" }) { (idx, option) ->
+                            FilterChip(
+                                selected = chosenName == option,
+                                enabled = enabled && checked,
+                                onClick = { onSelectPreferredName(unit.unitId, option) },
+                                label = { Text(option, fontSize = 12.sp) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("artist_batch_preferred_${unit.unitId}_$idx"),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -316,14 +345,20 @@ internal fun ArtistBatchUnitResultsSection(
     confirmed: List<ArtistEnrichmentUnitState>,
     exceptions: List<ArtistEnrichmentUnitState>,
     enabled: Boolean,
+    showConfirmed: Boolean = true,
+    showExceptions: Boolean = true,
     onRetryField: (ArtistEnrichmentUnitState, ArtistEnrichmentField) -> Unit,
+    onToggleFieldExcluded: (ArtistEnrichmentUnitState, ArtistEnrichmentField, Boolean) -> Unit = { _, _, _ -> },
+    onOpenArtist: ((ArtistEnrichmentUnitState) -> Unit)? = null,
+    onChooseCandidate: (ArtistEnrichmentUnitState, ArtistEnrichmentCandidateSummary) -> Unit = { _, _ -> },
+    onConfirmLocalOnly: (ArtistEnrichmentUnitState) -> Unit = {},
     onKeepSeparate: (ArtistEnrichmentUnitState) -> Unit,
     onDefer: (ArtistEnrichmentUnitState) -> Unit,
     onDismiss: (ArtistEnrichmentUnitState) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (confirmed.isNotEmpty()) {
+        if (showConfirmed && confirmed.isNotEmpty()) {
             Text(
                 "Perfiles confirmados (${confirmed.size})",
                 color = PureWhite,
@@ -340,26 +375,51 @@ internal fun ArtistBatchUnitResultsSection(
                         .testTag("artist_batch_confirmed_${unit.unitId}"),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    Text(unit.displayName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "${unit.credits.joinToString(" · ")} · ${unit.trackIds.size} pista(s)",
-                        color = TextSecondary,
-                        fontSize = 12.sp,
-                    )
-                    FieldStatusRow("Biografía", unit.bioStatus, unit.bioReason, enabled) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(unit.displayName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                "${unit.credits.joinToString(" · ")} · ${unit.trackIds.size} pista(s)",
+                                color = TextSecondary,
+                                fontSize = 12.sp,
+                            )
+                        }
+                        if (onOpenArtist != null) {
+                            TextButton(
+                                onClick = { onOpenArtist(unit) },
+                                enabled = enabled,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("artist_batch_open_confirmed_${unit.unitId}"),
+                            ) { Text("Abrir ficha", color = TertiaryCyan, fontSize = 12.sp) }
+                        }
+                    }
+                    FieldStatusRow("Biografía", unit.bioStatus, unit.bioReason, enabled, excluded = unit.bioExcludedByUser, allowExcludeToggle = false) {
                         onRetryField(unit, ArtistEnrichmentField.BIOGRAPHY)
                     }
-                    FieldStatusRow("Retrato", unit.portraitStatus, unit.portraitReason, enabled) {
-                        onRetryField(unit, ArtistEnrichmentField.PORTRAIT)
-                    }
-                    FieldStatusRow("Cabecera", unit.heroStatus, unit.heroReason, enabled) {
-                        onRetryField(unit, ArtistEnrichmentField.HERO)
-                    }
+                    FieldStatusRow(
+                        "Retrato",
+                        unit.portraitStatus,
+                        unit.portraitReason,
+                        enabled,
+                        excluded = unit.portraitExcludedByUser,
+                        allowExcludeToggle = true,
+                        onToggleExclude = { onToggleFieldExcluded(unit, ArtistEnrichmentField.PORTRAIT, !unit.portraitExcludedByUser) },
+                        onRetry = { onRetryField(unit, ArtistEnrichmentField.PORTRAIT) },
+                    )
+                    FieldStatusRow(
+                        "Cabecera",
+                        unit.heroStatus,
+                        unit.heroReason,
+                        enabled,
+                        excluded = unit.heroExcludedByUser,
+                        allowExcludeToggle = true,
+                        onToggleExclude = { onToggleFieldExcluded(unit, ArtistEnrichmentField.HERO, !unit.heroExcludedByUser) },
+                        onRetry = { onRetryField(unit, ArtistEnrichmentField.HERO) },
+                    )
                 }
             }
         }
 
-        if (exceptions.isNotEmpty()) {
+        if (showExceptions && exceptions.isNotEmpty()) {
             Text(
                 "Casos por revisar o excepciones (${exceptions.size})",
                 color = PureWhite,
@@ -374,12 +434,51 @@ internal fun ArtistBatchUnitResultsSection(
                         .background(SurfaceContainer, RoundedCornerShape(14.dp))
                         .padding(12.dp)
                         .testTag("artist_batch_exception_${unit.unitId}"),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(unit.displayName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text(classificationLabelEs(unit.classification), color = TertiaryCyan, fontSize = 12.sp)
                     Text(unit.explanationEs, color = TextSecondary, fontSize = 12.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (unit.classification in setOf(
+                            ArtistIdentityResolutionClass.AMBIGUA_CONFLICTO,
+                            ArtistIdentityResolutionClass.PROBABLE,
+                        ) && unit.candidates.isNotEmpty()
+                    ) {
+                        unit.candidates.take(5).forEach { cand ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(SurfaceObsidian.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(cand.name, color = PureWhite, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                    val meta = listOf(cand.type, cand.area, cand.disambiguation).filter { it.isNotBlank() }.joinToString(" · ")
+                                    if (meta.isNotBlank()) Text(meta, color = TextSecondary, fontSize = 11.sp)
+                                }
+                                TextButton(
+                                    onClick = { onChooseCandidate(unit, cand) },
+                                    enabled = enabled,
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("artist_batch_choose_${unit.unitId}_${cand.mbid}"),
+                                ) { Text("Elegir", color = TertiaryCyan, fontSize = 12.sp) }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (unit.classification in setOf(
+                                ArtistIdentityResolutionClass.AMBIGUA_CONFLICTO,
+                                ArtistIdentityResolutionClass.PROBABLE,
+                                ArtistIdentityResolutionClass.SIN_FUENTE,
+                            )
+                        ) {
+                            TextButton(
+                                onClick = { onConfirmLocalOnly(unit) },
+                                enabled = enabled,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("artist_batch_local_only_${unit.unitId}"),
+                            ) { Text("Solo en Michi", color = TertiaryCyan, fontSize = 12.sp) }
+                        }
                         if (unit.classification in setOf(
                                 ArtistIdentityResolutionClass.AMBIGUA_CONFLICTO,
                                 ArtistIdentityResolutionClass.PROBABLE,
@@ -389,7 +488,7 @@ internal fun ArtistBatchUnitResultsSection(
                                 onClick = { onKeepSeparate(unit) },
                                 enabled = enabled,
                                 modifier = Modifier.heightIn(min = 48.dp),
-                            ) { Text("Mantener separados", color = TertiaryCyan, fontSize = 12.sp) }
+                            ) { Text("Separar", color = TertiaryCyan, fontSize = 12.sp) }
                         }
                         TextButton(
                             onClick = { onDefer(unit) },
@@ -414,6 +513,9 @@ private fun FieldStatusRow(
     status: ArtistEnrichmentFieldStatus,
     reason: String?,
     enabled: Boolean,
+    excluded: Boolean = false,
+    allowExcludeToggle: Boolean = false,
+    onToggleExclude: () -> Unit = {},
     onRetry: () -> Unit,
 ) {
     Row(
@@ -431,12 +533,21 @@ private fun FieldStatusRow(
             fontSize = 12.sp,
             modifier = Modifier.weight(1f),
         )
-        if (status == ArtistEnrichmentFieldStatus.ERROR) {
-            TextButton(
-                onClick = onRetry,
-                enabled = enabled,
-                modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text("Reintentar", color = TertiaryCyan, fontSize = 12.sp) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (status == ArtistEnrichmentFieldStatus.ERROR && !excluded) {
+                TextButton(
+                    onClick = onRetry,
+                    enabled = enabled,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Reintentar", color = TertiaryCyan, fontSize = 12.sp) }
+            }
+            if (allowExcludeToggle && status != ArtistEnrichmentFieldStatus.PROTECTED_MANUAL) {
+                TextButton(
+                    onClick = onToggleExclude,
+                    enabled = enabled,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(if (excluded) "Permitir" else "Excluir", color = TextSecondary, fontSize = 11.sp) }
+            }
         }
     }
 }

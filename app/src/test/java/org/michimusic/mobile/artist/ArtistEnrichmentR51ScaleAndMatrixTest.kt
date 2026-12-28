@@ -360,7 +360,7 @@ class ArtistEnrichmentR51ScaleAndMatrixTest {
             return search[localCredit].orEmpty()
         }
 
-        override suspend fun fetchCandidateEvidence(mbid: String, includeRecordings: Boolean, maxReleaseGroups: Int, maxRecordings: Int): ArtistCandidateDiscographyEvidence {
+        override suspend fun fetchCandidateEvidence(mbid: String, includeRecordings: Boolean, maxReleaseGroups: Int, maxRecordings: Int, preferredTrackTitles: Set<String>): ArtistCandidateDiscographyEvidence {
             evidenceCalls += mbid
             return evidence[mbid] ?: ArtistCandidateDiscographyEvidence(mbid)
         }

@@ -119,6 +119,7 @@ data class ArtistBatchSourceContext(
     val sourceReadOnly: Boolean = false,
     val tagReadFailed: Boolean = false,
     val tagsExplicitlyAbsent: Boolean = false,
+    val trackUris: List<String> = emptyList(),
 )
 
 data class ArtistEnrichmentUnitState(

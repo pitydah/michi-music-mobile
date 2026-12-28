@@ -205,3 +205,15 @@ No se declara `100%`, `RELEASE_GO` ni aceptación visual del propietario; este l
   - `AE-R51-WARN-01` (cosmético): 7 warnings de Kotlin `Condition is always 'true'` en `ArtistBatchCenterHost.kt` (líneas 847, 956, 1350, 1368, 1449, 1493, 1708) observables en `0017.log` sin impacto funcional.
   - `E49` (`NOT_RUN`): prueba viva contra proveedores públicos reales (`michiLiveProviders=true`).
   - `E50` (`PENDING_OWNER_DEVICE`): recorrido físico en teléfono personal autorizado.
+
+## Actualización Artist Enrichment R5.1.1 (2026-12-28)
+
+- **Cerrado en software/AVD en `master` (base `d7040220`):**
+  - Resueltos los **6 P0 productivos** (P0-1 truncamiento rival + consultas dirigidas MB, P0-2 `openExactArtist` unificado/homónimo, P0-3 retratos 1-álbum, P0-4 mirroring de arte + `boundAlbumIds` + `albumIdByTrackId`, P0-5 `coordinatorScope` propio, P0-6 propagación real HTTP 429/503 a `PAUSED_QUOTA`).
+  - Resueltos **P1-1 a P1-4** (tags reales hasta 64 URIs con `readableFiles`, progreso/propuestas en las 3 pestañas, chip nombre preferido, elección manual de candidato, «Solo en Michi» fail-closed, «Abrir ficha», toggle `Excluir`/`Permitir`).
+  - Resueltos **16/16 hallazgos** de la auditoría readonly de DeepSeek (`20261228-131755-c41fe0`).
+  - **Cerradas deudas previas:** `AE-R51-LOW-01` (verificación por crédito normalizado en `confirmBatchArtistProfileIdentity`) y `AE-R51-WARN-01` (0 warnings en `ArtistBatchCenterHost.kt` y `AlbumsScreen.kt`).
+  - Validación amplia (`0008.log`): **1.686 suites / 13.051 tests / 0 fail / 0 err / 20 skip opt-in**, lint + 3 flavors debug + 2 `androidTest` compile PASS; API 31 (`0007.log`): **28/28 PASS**.
+- **Pendientes externos vigentes (separados de código):**
+  - `E49` (`NOT_RUN`): prueba viva contra MusicBrainz/Wikidata/Commons (`michiLiveProviders=true`).
+  - `E50` (`PENDING_OWNER_DEVICE`): instalación autorizada y prueba física en el teléfono de Cristian.

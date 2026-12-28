@@ -1340,36 +1340,38 @@ fun AlbumsScreen(
                                 if (unifiedGroups.isEmpty() || (unifiedAliases.isEmpty() && unifiedAlbumBindings.isEmpty())) {
                                     baseEntries
                                 } else {
-                                    val groupsById = unifiedGroups.associateBy { it.identityId }
-                                    val identityByCredit = unifiedAliases.associate { it.creditKey to it.identityId }
-                                    val identityByAlbumCredit = unifiedAlbumBindings.associate {
-                                        (it.albumKey to it.creditKey) to it.identityId
-                                    }
+                                    // DeepSeek #15: reuse ArtistIdentityProjectionMap for ambiguity fail-closed merging.
+                                    val unifiedProj = org.michimusic.mobile.artist.ArtistIdentityProjectionMap.from(
+                                        groups = unifiedGroups,
+                                        aliases = unifiedAliases,
+                                        ownerLibraryId = scoped.identityLibraryId,
+                                        albumBindings = unifiedAlbumBindings,
+                                    )
                                     val merged = mutableListOf<ArtistMosaicEntry>()
                                     val bucketByIdentity = linkedMapOf<String, MutableList<ArtistMosaicEntry>>()
                                     baseEntries.forEach { item ->
                                         val literalKey = item.credit.trim()
-                                        // Prefer homonym-safe album-scoped binding when present (E17).
                                         val albumMatchedIds = item.albumIds
-                                            .mapNotNull { identityByAlbumCredit[it to literalKey] }
+                                            .mapNotNull { unifiedProj.albumCreditToIdentityId[it to literalKey] }
                                             .distinct()
-                                        val id = when {
-                                            albumMatchedIds.size == 1 -> albumMatchedIds.single()
+                                        val group = when {
+                                            albumMatchedIds.size == 1 -> unifiedProj.groupsById[albumMatchedIds.single()]
                                             albumMatchedIds.size > 1 -> null // homonyms on separate albums stay split
-                                            else -> identityByCredit[literalKey]
+                                            literalKey in unifiedProj.ambiguousCreditKeys -> null // fail closed
+                                            else -> unifiedProj.resolveGroup(literalKey)
                                         }
-                                        val group = id?.let { groupsById[it] }
+                                        val id = group?.identityId
                                         // Group both local-only AND externally accredited identities matching MBID (R5.1).
-                                        if (id != null && group != null &&
+                                        if (group != null &&
                                             (item.identityMbid == null || item.identityMbid == group.externalMbid)
                                         ) {
-                                            bucketByIdentity.getOrPut(id) { mutableListOf() }.add(item)
+                                            bucketByIdentity.getOrPut(id!!) { mutableListOf() }.add(item)
                                         } else {
                                             merged.add(item)
                                         }
                                     }
                                     bucketByIdentity.forEach { (id, items) ->
-                                        val group = groupsById.getValue(id)
+                                        val group = unifiedProj.groupsById.getValue(id)
                                         val allAlbumIds = items.flatMap { it.albumIds }.distinct().sorted()
                                         val libId = scoped.identityLibraryId
                                         val mergedScopes = if (libId != null && allAlbumIds.isNotEmpty() && group.externalMbid != null) {
@@ -1453,14 +1455,24 @@ fun AlbumsScreen(
                                         }
                                         if (isAll) {
                                             val allUnifiedId = entryKey?.removePrefix("unified:")?.takeIf { entryKey.startsWith("unified:") }
+                                            val allUnifiedGroup = allUnifiedId?.let { id -> unifiedGroups.firstOrNull { it.identityId == id } }
                                             val allUnifiedAliasKeys = if (allUnifiedId != null) {
-                                                unifiedAliases.filter { it.identityId == allUnifiedId }.map { it.creditKey }.toSet()
+                                                (unifiedAliases.filter { it.identityId == allUnifiedId }.map { it.creditKey } +
+                                                    unifiedAlbumBindings.filter { it.identityId == allUnifiedId }.map { it.creditKey }).toSet()
+                                            } else emptySet()
+                                            val allBoundAlbumIds = if (allUnifiedId != null) {
+                                                unifiedAlbumBindings.filter { it.identityId == allUnifiedId }.map { it.albumKey }.toSet()
                                             } else emptySet()
                                             val candidate = if (allUnifiedId != null && allUnifiedAliasKeys.isNotEmpty()) {
                                                 val matched = presentation.entries.filter {
-                                                    it.libraryId == lib && it.mbid == null && it.credit.trim() in allUnifiedAliasKeys
+                                                    it.libraryId == lib &&
+                                                        (it.mbid == null || (allUnifiedGroup?.externalMbid != null && it.mbid == allUnifiedGroup.externalMbid)) &&
+                                                        it.credit.trim() in allUnifiedAliasKeys
                                                 }
-                                                matched.firstOrNull { it.credit == credit } ?: matched.firstOrNull()
+                                                val albumFiltered = if (allBoundAlbumIds.isNotEmpty()) {
+                                                    matched.filter { entry -> entry.albumIds.any { it in allBoundAlbumIds } }.ifEmpty { matched }
+                                                } else matched
+                                                albumFiltered.firstOrNull { it.credit == credit } ?: albumFiltered.firstOrNull()
                                             } else {
                                                 presentation.entries.singleOrNull {
                                                     it.credit == credit && it.libraryId == lib &&
@@ -1506,14 +1518,24 @@ fun AlbumsScreen(
                                             return false
                                         }
                                         val unifiedId = entryKey?.removePrefix("unified:")?.takeIf { entryKey.startsWith("unified:") }
+                                        val unifiedGroup = unifiedId?.let { id -> unifiedGroups.firstOrNull { it.identityId == id } }
                                         val unifiedAliasKeys = if (unifiedId != null) {
-                                            unifiedAliases.filter { it.identityId == unifiedId }.map { it.creditKey }.toSet()
+                                            (unifiedAliases.filter { it.identityId == unifiedId }.map { it.creditKey } +
+                                                unifiedAlbumBindings.filter { it.identityId == unifiedId }.map { it.creditKey }).toSet()
+                                        } else emptySet()
+                                        val boundAlbumIds = if (unifiedId != null) {
+                                            unifiedAlbumBindings.filter { it.identityId == unifiedId }.map { it.albumKey }.toSet()
                                         } else emptySet()
                                         val candidates = if (unifiedId != null && unifiedAliasKeys.isNotEmpty()) {
                                             val matched = presentation.entries.filter {
-                                                it.libraryId == lib && it.mbid == null && it.credit.trim() in unifiedAliasKeys
+                                                it.libraryId == lib &&
+                                                    (it.mbid == null || (unifiedGroup?.externalMbid != null && it.mbid == unifiedGroup.externalMbid)) &&
+                                                    it.credit.trim() in unifiedAliasKeys
                                             }
-                                            listOfNotNull(matched.firstOrNull { it.credit == credit } ?: matched.firstOrNull())
+                                            val albumFiltered = if (boundAlbumIds.isNotEmpty()) {
+                                                matched.filter { entry -> entry.albumIds.any { it in boundAlbumIds } }.ifEmpty { matched }
+                                            } else matched
+                                            listOfNotNull(albumFiltered.firstOrNull { it.credit == credit } ?: albumFiltered.firstOrNull())
                                         } else {
                                             presentation.entries.filter {
                                                 it.credit == credit && it.libraryId == lib &&

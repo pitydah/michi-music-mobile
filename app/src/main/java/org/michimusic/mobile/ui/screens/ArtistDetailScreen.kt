@@ -331,14 +331,26 @@ fun ArtistDetailScreen(
             !scoped.ready -> emptyList()
             exactMembershipTicketId != null -> exactRoute?.first.orEmpty()
             unifiedDetail != null -> {
+                val boundIds = unifiedDetail.boundAlbumIds
                 val aliasKeys = unifiedDetail.aliasCredits.toSet()
-                val merged = scoped.albums
-                    .filter { entry ->
-                        entry.album.artist.trim() in aliasKeys &&
-                            entry.tracks.all { it.source == TrackSource.LOCAL }
-                    }
-                    .distinctBy { it.album.id }
-                merged.ifEmpty { scoped.albums.filter { it.album.artist == artistCredit } }
+                if (boundIds.isNotEmpty()) {
+                    // DeepSeek #14: restrict unified detail strictly to bound album IDs (homonym-safe).
+                    scoped.albums
+                        .filter { entry ->
+                            entry.album.id in boundIds &&
+                                entry.album.artist.trim() in aliasKeys &&
+                                entry.tracks.all { it.source == TrackSource.LOCAL }
+                        }
+                        .distinctBy { it.album.id }
+                } else {
+                    val merged = scoped.albums
+                        .filter { entry ->
+                            entry.album.artist.trim() in aliasKeys &&
+                                entry.tracks.all { it.source == TrackSource.LOCAL }
+                        }
+                        .distinctBy { it.album.id }
+                    merged.ifEmpty { scoped.albums.filter { it.album.artist == artistCredit } }
+                }
             }
             else -> scoped.albums.filter { it.album.artist == artistCredit }
         }
@@ -486,12 +498,22 @@ fun ArtistDetailScreen(
                     exactMembershipTicketId ?: "literal:$artistCredit", scoped, localAlbums, memberships, presentationEpoch)
                     .presentationScopes(artistCredit)
             libraryId != null && exactMembershipTicketId == null && unifiedDetail != null -> {
-                // Keep one verified scope for the opened literal credit so resolveArtistProfileConsensus
-                // never rejects multiple same-libraryId alias scopes as UNRESOLVED.
-                val anchorAlbums = org.michimusic.mobile.library.artistCompleteLiteralAlbums(scoped)[artistCredit].orEmpty()
-                val anchorIds = anchorAlbums.map { it.album.id }.sorted()
+                // Keep one verified scope spanning all albums of the unified identity (with expectedMbid when
+                // accredited) so biography, portrait and hero resolve consistently from ANY alias (P0-4).
+                val unifiedAlbumIds = localAlbums.map { it.album.id }.distinct().sorted()
+                val anchorIds = if (unifiedAlbumIds.isNotEmpty()) unifiedAlbumIds else {
+                    org.michimusic.mobile.library.artistCompleteLiteralAlbums(scoped)[artistCredit].orEmpty()
+                        .map { it.album.id }.distinct().sorted()
+                }
                 if (anchorIds.isEmpty()) emptyList()
-                else listOf(org.michimusic.mobile.artist.ArtistProfileScope(libraryId, artistCredit, anchorIds))
+                else listOf(
+                    org.michimusic.mobile.artist.ArtistProfileScope(
+                        libraryId = libraryId,
+                        credit = artistCredit,
+                        albumIds = anchorIds,
+                        expectedMbid = unifiedDetail.externalMbid,
+                    ),
+                )
             }
             libraryId != null && exactMembershipTicketId == null && albumIds.isNotEmpty() &&
                 org.michimusic.mobile.library.artistCompleteLiteralAlbums(scoped)[artistCredit]?.let {

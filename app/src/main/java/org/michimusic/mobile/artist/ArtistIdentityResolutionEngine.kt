@@ -299,11 +299,12 @@ object ArtistIdentityResolutionEngine {
             corroborated.size == 1 -> {
                 val winner = corroborated.single()
                 val roleIncompatible = !winner.roleCompatible
-                val strong = !roleIncompatible && !nonMatchingRivalWithHits && !winner.truncated &&
+                val rivalTruncated = scored.any { it !== winner && it.nameMatches && it.truncated }
+                val strong = !roleIncompatible && !nonMatchingRivalWithHits && !rivalTruncated &&
                     winner.matchedAlbums.isNotEmpty() &&
                     (winner.matchedTracks.isNotEmpty() || (localAlbums.size == 1 && winner.matchedAlbums.size == 1 && localTracks.size <= 1))
                 // Also support single-track/album artist without embedded MBID when both album & track match uniquely (E55).
-                val singleTrackExact = !roleIncompatible && !nonMatchingRivalWithHits && !winner.truncated &&
+                val singleTrackExact = !roleIncompatible && !nonMatchingRivalWithHits && !rivalTruncated &&
                     localAlbums.size == 1 && localTracks.size == 1 &&
                     winner.matchedAlbums.size == 1 && winner.matchedTracks.size == 1
                 ArtistIdentityDecision(
@@ -316,7 +317,7 @@ object ArtistIdentityResolutionEngine {
                     matchedAlbums = winner.matchedAlbums,
                     explanationEs = when {
                         roleIncompatible -> "El candidato coincide por título, pero con un rol incompatible; requiere revisión."
-                        winner.truncated -> "La discografía consultada está truncada; requiere revisión manual."
+                        rivalTruncated -> "La discografía de un candidato rival está truncada; requiere revisión manual."
                         strong || singleTrackExact -> "Coincidencia única por nombre y álbum/grabaciones verificadas (sin exigir MBID incrustado)."
                         else -> "Candidato probable por coincidencia parcial; revisa antes de unificar."
                     },

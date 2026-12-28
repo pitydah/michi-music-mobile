@@ -9,7 +9,7 @@ import kotlinx.coroutines.CancellationException
 /** Never opens remote addresses or scans the whole media payload. */
 class LocalArtistTagProbe(private val context: Context) : ArtistTagProbe {
     override suspend fun inspect(localUris: List<String>): EmbeddedArtistReview = withContext(Dispatchers.IO) {
-        val distinctUris = localUris.distinct().filter { runCatching { Uri.parse(it).scheme == "content" }.getOrDefault(false) }.take(24)
+        val distinctUris = localUris.distinct().filter { runCatching { Uri.parse(it).scheme == "content" }.getOrDefault(false) }.take(64)
         val results = distinctUris.mapNotNull { uri ->
             try {
                 context.contentResolver.openInputStream(Uri.parse(uri))?.use { stream ->
@@ -22,9 +22,11 @@ class LocalArtistTagProbe(private val context: Context) : ArtistTagProbe {
                     }
                     EmbeddedTrackEvidence(uri, ArtistEmbeddedTagCodec.parse(buffer.copyOf(total)))
                 }
-            } catch (cancelled: CancellationException) { throw cancelled }
-              catch (_: SecurityException) { null }
-              catch (_: java.io.IOException) { null }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
         }
         EmbeddedArtistReview(
             inspectedFiles = distinctUris.size,
@@ -34,6 +36,7 @@ class LocalArtistTagProbe(private val context: Context) : ArtistTagProbe {
             creditedNames = results.flatMap { it.tags.creditedNames }.distinct(),
             albumArtists = results.flatMap { it.tags.albumArtists }.distinct(),
             trackEvidence = results,
+            readableFiles = results.size,
         )
     }
 }

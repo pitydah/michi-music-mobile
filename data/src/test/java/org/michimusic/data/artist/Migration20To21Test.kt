@@ -52,6 +52,42 @@ class Migration20To21Test {
                 VALUES('lib-a','Local Band','Local Band','id-local',3,1)
                 """.trimIndent(),
             )
+            // Catalog D (E48): shared asset, manual locked portrait, and applied merge journal.
+            execSQL(
+                """
+                INSERT INTO `artist_artwork_asset`
+                    (`assetId`,`confirmedMbid`,`verifiedQid`,`source`,`sourcePageUrl`,`imageUrl`,
+                     `localRelativePath`,`sha256`,`mimeType`,`width`,`height`,`licenseId`,
+                     `licenseUrl`,`attribution`,`evidence`,`downloadedAtMs`)
+                VALUES('asset-shared','$mbid','Q123','COMMONS_P18','https://commons.wikimedia.org/wiki/File:T.jpg',
+                       'https://upload.wikimedia.org/T.jpg','artist-artwork/shared.jpg','0000','image/jpeg',
+                       800,800,'CC BY 4.0','https://creativecommons.org/licenses/by/4.0/','Attr','VERIFIED_QID_REFERENCE',100)
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO `artist_artwork_selection`
+                    (`libraryId`,`creditKey`,`albumGroupKey`,`slot`,`assetId`,`confirmedMbid`,
+                     `focusX`,`focusY`,`manuallyChosen`,`revision`,`updatedAtMs`)
+                VALUES('lib-a','artist-ext','grp-1','ARTIST_THUMB','asset-shared','$mbid',0.5,0.5,1,5,100)
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO `artist_artwork_selection`
+                    (`libraryId`,`creditKey`,`albumGroupKey`,`slot`,`assetId`,`confirmedMbid`,
+                     `focusX`,`focusY`,`manuallyChosen`,`revision`,`updatedAtMs`)
+                VALUES('lib-a','artist-ext-2','grp-2','ARTIST_THUMB','asset-shared','$mbid',0.5,0.5,0,2,100)
+                """.trimIndent(),
+            )
+            execSQL(
+                """
+                INSERT INTO `artist_identity_merge_journal`
+                    (`journalId`,`libraryId`,`targetIdentityId`,`beforeBindingsJson`,`afterBindingsJson`,
+                     `affectedManualSlotsJson`,`catalogueEpoch`,`status`,`createdAtMs`,`undoneAtMs`)
+                VALUES('j-1','lib-a','id-local','[]','[]','[]',1,'APPLIED',100,NULL)
+                """.trimIndent(),
+            )
             close()
         }
 
@@ -68,10 +104,13 @@ class Migration20To21Test {
             .addMigrations(ArtistEnrichmentCacheDatabase.MIGRATION_20_21)
             .build()
         try {
-            // Existing v20 rows survive untouched.
+            // Existing v20 rows survive untouched (including Catalog D manual slot, shared asset & journal).
             assertEquals(mbid, db.artistEnrichmentDao().get("lib-a", "artist-ext", "grp-1")?.confirmedMbid)
             assertEquals("Local Band", db.artistIdentityDao().getGroup("lib-a", "id-local")?.preferredName)
             assertEquals(3, db.artistIdentityDao().getAliases("lib-a").single().occurrenceCount)
+            assertEquals(1, db.artistEnrichmentDao().getArtworkSelections("lib-a", "artist-ext", "grp-1", mbid).count { it.manuallyChosen })
+            assertEquals("asset-shared", db.artistEnrichmentDao().getArtworkSelections("lib-a", "artist-ext-2", "grp-2", mbid).single().assetId)
+            assertEquals("APPLIED", db.artistIdentityDao().getJournalForLibrary("lib-a").single().status)
 
             // Homonyms with identical literal credit in the same library persist via album bindings.
             val g1 = ArtistIdentityGroupRecord(
