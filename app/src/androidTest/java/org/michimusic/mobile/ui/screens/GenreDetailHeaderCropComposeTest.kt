@@ -303,8 +303,10 @@ class GenreDetailHeaderCropComposeTest {
         val results = listOf(320, 360, 390, 411, 480).map { width ->
             // 2.0 density keeps a real 480dp panel inside the 1080px emulator
             // and gives every width the same px-per-dp conversion.
-            panelWidth.intValue = width
-            panelDensity.floatValue = 2f
+            rule.runOnIdle {
+                panelWidth.intValue = width
+                panelDensity.floatValue = 2f
+            }
             rule.waitForIdle()
             rule.onNodeWithTag("genre_detail_header").assertExists()
             measureWidth(width, "1.0")
@@ -319,9 +321,11 @@ class GenreDetailHeaderCropComposeTest {
         val results = mutableListOf<HeaderMetrics>()
         listOf(1.3f, 2.0f).forEach { fontScale ->
             listOf(320, 360, 390, 411, 480).forEach { width ->
-                panelWidth.intValue = width
-                panelDensity.floatValue = 2f
-                panelFontScale.floatValue = fontScale
+                rule.runOnIdle {
+                    panelWidth.intValue = width
+                    panelDensity.floatValue = 2f
+                    panelFontScale.floatValue = fontScale
+                }
                 rule.waitForIdle()
                 results += measureWidth(width, fontScale.toString())
             }
@@ -332,7 +336,9 @@ class GenreDetailHeaderCropComposeTest {
 
     @Test fun mosaicoHeaderNeverGainsAnEditorialMatte() {
         setPanelOnce()
-        panelWidth.intValue = 320
+        rule.runOnIdle {
+            panelWidth.intValue = 320
+        }
         rule.waitForIdle()
         rule.onNodeWithTag("genre_view_selector").performClick()
         rule.waitForIdle()

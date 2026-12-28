@@ -10,6 +10,7 @@ enum class RemoteServerProtocol {
 
 enum class RemotePlayDeliveryKind {
     DIRECT_PLAY_VERIFIED,
+    RECEIVED_FORMAT_CONFIRMED_UNVERIFIED,
     REMUX_LOSSLESS_CONTAINER_CHANGE,
     SERVER_TRANSCODED_DECLARED,
     SERVER_TRANSCODED_SILENT_DETECTED,
@@ -27,6 +28,7 @@ data class RemoteSourceTriangulationInput(
     val httpResponseContentType: String? = null,
     val media3ObservedMime: String? = null,
     val media3ObservedSampleRateHz: Int? = null,
+    val media3ObservedBitDepth: Int? = null,
 )
 
 data class RemoteSourceTruthVerdict(
@@ -38,11 +40,29 @@ data class RemoteSourceTruthVerdict(
 
 object SignalTruthRemoteSourceTriangulator {
     private val losslessTags = setOf("flac", "alac", "wav", "wave", "aiff", "aif", "wv", "wavpack", "ape", "pcm")
-    private val losslessMimes = setOf("audio/flac", "audio/x-flac", "audio/alac", "audio/wav", "audio/x-wav", "audio/aiff", "audio/raw")
+    private val losslessMimes = setOf("audio/flac", "audio/x-flac", "audio/alac", "audio/wav", "audio/x-wav", "audio/aiff", "audio/x-aiff", "audio/raw")
     private val lossyMimes = setOf(
         "audio/mpeg", "audio/mp3", "audio/mp4a-latm", "audio/aac", "audio/mp4",
         "audio/opus", "audio/vorbis", "audio/ogg", "audio/ac3", "audio/eac3",
     )
+
+    private fun canonicalLosslessFamilyFromTag(tag: String?): String? = when (tag?.lowercase()?.trim()) {
+        "flac" -> "flac"
+        "alac" -> "alac"
+        "wav", "wave" -> "wav"
+        "aiff", "aif" -> "aiff"
+        "pcm" -> "raw"
+        else -> null
+    }
+
+    private fun canonicalLosslessFamilyFromMime(mime: String): String? = when (mime) {
+        "audio/flac", "audio/x-flac" -> "flac"
+        "audio/alac" -> "alac"
+        "audio/wav", "audio/x-wav" -> "wav"
+        "audio/aiff", "audio/x-aiff" -> "aiff"
+        "audio/raw" -> "raw"
+        else -> null
+    }
 
     fun evaluate(input: RemoteSourceTriangulationInput): RemoteSourceTruthVerdict {
         if (input.protocol == RemoteServerProtocol.LOCAL_FILE) {
@@ -54,13 +74,18 @@ object SignalTruthRemoteSourceTriangulator {
         val catalogIsLossless = input.catalogFormatTag?.lowercase()?.trim() in losslessTags
         val httpMime = input.httpResponseContentType?.substringBefore(';')?.lowercase()?.trim().orEmpty()
         val media3Mime = input.media3ObservedMime?.lowercase()?.trim().orEmpty()
+        val effectiveMime = media3Mime.ifEmpty { httpMime }
         val observedLossy = media3Mime in lossyMimes || (media3Mime.isEmpty() && httpMime in lossyMimes)
         val observedLossless = media3Mime in losslessMimes || (media3Mime.isEmpty() && httpMime in losslessMimes)
         val jellyfinDirectStream =
             input.protocol == RemoteServerProtocol.JELLYFIN &&
                 input.jellyfinPlayMethod.equals("DirectStream", ignoreCase = true)
+        val jellyfinDirectPlay =
+            input.protocol == RemoteServerProtocol.JELLYFIN &&
+                input.jellyfinPlayMethod.equals("DirectPlay", ignoreCase = true)
         val hasAudioTranscodeReason = input.serverTranscodeReasons.any {
-            it.contains("Audio", ignoreCase = true) || it.contains("Codec", ignoreCase = true)
+            it.contains("Audio", ignoreCase = true) ||
+                (it.contains("Codec", ignoreCase = true) && !it.contains("Video", ignoreCase = true))
         }
         val jellyfinDirectStreamAudioTranscode = jellyfinDirectStream &&
             (!observedLossless || hasAudioTranscodeReason)
@@ -71,7 +96,6 @@ object SignalTruthRemoteSourceTriangulator {
             val declared = input.serverDeclaredDirectPlay == false || jellyfinDirectStreamAudioTranscode
             val kind = if (declared) RemotePlayDeliveryKind.SERVER_TRANSCODED_DECLARED
                 else RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED
-            val effectiveMime = media3Mime.ifEmpty { httpMime }
             return RemoteSourceTruthVerdict(
                 kind, false,
                 "Transcodificado por servidor ($effectiveMime)",
@@ -85,33 +109,68 @@ object SignalTruthRemoteSourceTriangulator {
                 "Protocolo ${input.protocol.name} ($reasonsLabel)",
             )
         }
-        // DeepSeek LOW-8: Distinguish Jellyfin DirectStream lossless container remux from transcode.
-        if (jellyfinDirectStream && observedLossless && !hasAudioTranscodeReason) {
-            return RemoteSourceTruthVerdict(
-                RemotePlayDeliveryKind.REMUX_LOSSLESS_CONTAINER_CHANGE,
-                catalogIsLossless,
-                "Remux sin pérdida en contenedor",
-                "Stream recibido: ${media3Mime.ifEmpty { httpMime }}",
-            )
-        }
-        // DeepSeek MED-4: Only accept explicitly classified lossless/lossy MIMEs as verified delivery.
+        // Validate sample rate, bit depth, and lossless family BEFORE allowing REMUX or DIRECT_PLAY_VERIFIED.
         if (observedLossless || (observedLossy && !catalogIsLossless)) {
-            val downsampled = input.catalogSampleRateHz != null &&
-                input.media3ObservedSampleRateHz != null &&
-                input.media3ObservedSampleRateHz < input.catalogSampleRateHz
-            if (downsampled) {
+            if (input.catalogSampleRateHz != null && input.media3ObservedSampleRateHz != null &&
+                input.media3ObservedSampleRateHz != input.catalogSampleRateHz
+            ) {
+                val isDown = input.media3ObservedSampleRateHz < input.catalogSampleRateHz
+                val headline = if (isDown) "Frecuencia reducida antes del decodificador local"
+                    else "Remuestreo detectado antes del decodificador local"
                 return RemoteSourceTruthVerdict(
                     RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, false,
-                    "Frecuencia reducida antes del decodificador local",
+                    headline,
                     "Catálogo: ${input.catalogSampleRateHz} Hz -> Recibido: ${input.media3ObservedSampleRateHz} Hz",
                 )
             }
-            return RemoteSourceTruthVerdict(
-                RemotePlayDeliveryKind.DIRECT_PLAY_VERIFIED,
-                if (catalogIsLossless) observedLossless else false,
-                "Direct Play verificado en recepción local",
-                "Stream recibido: ${media3Mime.ifEmpty { httpMime }}",
-            )
+            if (catalogIsLossless &&
+                input.catalogBitDepth != null && input.catalogBitDepth > 0 &&
+                input.media3ObservedBitDepth != null && input.media3ObservedBitDepth > 0 &&
+                input.media3ObservedBitDepth < input.catalogBitDepth
+            ) {
+                return RemoteSourceTruthVerdict(
+                    RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, false,
+                    "Integridad no preservada: profundidad reducida",
+                    "Catálogo: ${input.catalogBitDepth} bits -> Recibido: ${input.media3ObservedBitDepth} bits",
+                )
+            }
+            if (catalogIsLossless && observedLossless) {
+                val catalogFamily = canonicalLosslessFamilyFromTag(input.catalogFormatTag)
+                val observedFamily = canonicalLosslessFamilyFromMime(effectiveMime)
+                if (catalogFamily != null && observedFamily != null && catalogFamily != observedFamily) {
+                    return RemoteSourceTruthVerdict(
+                        RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, null,
+                        "Contenedor o códec distinto recibido ($effectiveMime)",
+                        "Catálogo: ${input.catalogFormatTag?.uppercase()} -> Recibido: $effectiveMime (familia lossless distinta)",
+                    )
+                }
+            }
+            // Only treat container remux as lossless when protocol explicitly declares DirectStream AND checks passed.
+            if (jellyfinDirectStream && observedLossless && !hasAudioTranscodeReason) {
+                return RemoteSourceTruthVerdict(
+                    RemotePlayDeliveryKind.REMUX_LOSSLESS_CONTAINER_CHANGE,
+                    catalogIsLossless,
+                    "Remux sin pérdida en contenedor",
+                    "Stream recibido: $effectiveMime",
+                )
+            }
+            val serverConfirmedDirect = input.serverDeclaredDirectPlay == true ||
+                (jellyfinDirectPlay && !hasAudioTranscodeReason)
+            return if (serverConfirmedDirect) {
+                RemoteSourceTruthVerdict(
+                    RemotePlayDeliveryKind.DIRECT_PLAY_VERIFIED,
+                    if (catalogIsLossless) observedLossless else false,
+                    "Direct Play verificado en recepción local",
+                    "Stream recibido: $effectiveMime",
+                )
+            } else {
+                RemoteSourceTruthVerdict(
+                    RemotePlayDeliveryKind.RECEIVED_FORMAT_CONFIRMED_UNVERIFIED,
+                    null,
+                    "Formato recibido confirmado · entrega directa no verificada",
+                    "Recibido: $effectiveMime; mismo formato no demuestra identidad de muestras sin confirmación del servidor",
+                )
+            }
         }
         return RemoteSourceTruthVerdict(
             RemotePlayDeliveryKind.UNVERIFIED_PENDING_STREAM, null,

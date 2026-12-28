@@ -385,6 +385,16 @@ class SignalTruthR41LiveStatesCaptureTest {
             }
             assertTrue("Expected live ExoPlayer frames >= 24000, got ${liveObsState.value.dspStatus.postDspFramesProcessed}",
                 liveObsState.value.dspStatus.postDspFramesProcessed >= fs / 2L)
+            // R45-06: Compute ROI diff specifically on the Neon Flow rail connector region
+            val popupBounds = compose.onNodeWithTag("signal_truth_popup").fetchSemanticsNode().boundsInRoot
+            val railBounds = compose.onNodeWithTag("signal_truth_rail", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            fun cropRail(popupBmp: Bitmap): Bitmap {
+                val left = (railBounds.left - popupBounds.left).toInt().coerceIn(0, popupBmp.width - 1)
+                val top = (railBounds.top - popupBounds.top).toInt().coerceIn(0, popupBmp.height - 1)
+                val width = railBounds.width.toInt().coerceAtLeast(1).coerceAtMost(popupBmp.width - left)
+                val height = railBounds.height.toInt().coerceAtLeast(1).coerceAtMost(popupBmp.height - top)
+                return Bitmap.createBitmap(popupBmp, left, top, width, height)
+            }
             // Capture two live frames while Neon Flow animates with reducedMotion = false
             val bmpT0 = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
             Thread.sleep(280L)
@@ -394,12 +404,12 @@ class SignalTruthR41LiveStatesCaptureTest {
             }
             val bmpT1 = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
             val playingDiff = bitmapDiffPixels(bmpT0, bmpT1)
-            android.util.Log.i("R43_NEON_FLOW", "playingDiff=$playingDiff")
-            assertTrue("Expected Neon Flow to animate (diff > 0) while playing live PCM, got $playingDiff", playingDiff > 0)
+            val railPlayingDiff = bitmapDiffPixels(cropRail(bmpT0), cropRail(bmpT1))
+            android.util.Log.i("R45_NEON_RAIL", "playingPopupDiff=$playingDiff playingRailDiff=$railPlayingDiff")
+            assertTrue("Expected Neon Flow popup to animate (diff > 0), got $playingDiff", playingDiff > 0)
+            assertTrue("Expected Neon Flow rail ROI to animate (diff > 0), got $railPlayingDiff", railPlayingDiff > 0)
 
             // Verify reducedMotion = true keeps output static even while playing live PCM.
-            // Save PNG after all live assertions to avoid disk I/O jitter; refresh observation right
-            // before bmpRm0 and sample within 120 ms so the 500 ms causal gate cannot expire mid-check.
             InstrumentationRegistry.getInstrumentation().runOnMainSync {
                 reducedMotionState.value = true
                 tracker.recompute()
@@ -410,8 +420,10 @@ class SignalTruthR41LiveStatesCaptureTest {
             Thread.sleep(120L)
             val bmpRm1 = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
             val rmDiff = bitmapDiffPixels(bmpRm0, bmpRm1)
-            android.util.Log.i("R43_NEON_FLOW", "reducedMotionDiff=$rmDiff")
-            assertTrue("Expected static Neon Flow under reducedMotion=true (diff == 0), got $rmDiff", rmDiff == 0)
+            val railRmDiff = bitmapDiffPixels(cropRail(bmpRm0), cropRail(bmpRm1))
+            android.util.Log.i("R45_NEON_RAIL", "reducedMotionPopupDiff=$rmDiff reducedMotionRailDiff=$railRmDiff")
+            assertTrue("Expected static Neon Flow popup under reducedMotion=true (diff == 0), got $rmDiff", rmDiff == 0)
+            assertTrue("Expected static Neon Flow rail ROI under reducedMotion=true (diff == 0), got $railRmDiff", railRmDiff == 0)
             // Persist playing capture now that live timing checks have completed.
             run {
                 val dir = File(ctx.getExternalFilesDir("signal_truth_r41_states"), "latest").apply { mkdirs() }
@@ -434,8 +446,10 @@ class SignalTruthR41LiveStatesCaptureTest {
             Thread.sleep(280L)
             val bmpP1 = compose.onNodeWithTag("signal_truth_popup").captureToImage().asAndroidBitmap()
             val pausedDiff = bitmapDiffPixels(bmpP0, bmpP1)
-            android.util.Log.i("R43_NEON_FLOW", "pausedDiff=$pausedDiff")
-            assertTrue("Expected paused Neon Flow to stop (diff == 0), got $pausedDiff", pausedDiff == 0)
+            val railPausedDiff = bitmapDiffPixels(cropRail(bmpP0), cropRail(bmpP1))
+            android.util.Log.i("R45_NEON_RAIL", "pausedPopupDiff=$pausedDiff pausedRailDiff=$railPausedDiff")
+            assertTrue("Expected paused Neon Flow popup to stop (diff == 0), got $pausedDiff", pausedDiff == 0)
+            assertTrue("Expected paused Neon Flow rail ROI to stop (diff == 0), got $railPausedDiff", railPausedDiff == 0)
             save("state_11_live_exoplayer_paused")
         } finally {
             InstrumentationRegistry.getInstrumentation().runOnMainSync { exo?.release() }

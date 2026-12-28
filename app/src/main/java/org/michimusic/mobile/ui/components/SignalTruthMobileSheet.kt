@@ -485,6 +485,7 @@ fun SignalTruthMobileSheet(
     val remoteSourceVerdict = remember(
         destination,
         safeObservation.observedStreamInputMime,
+        safeObservation.sourceFormat,
         safeObservation.decodedFormat,
         safeObservation.decodedObservedAtMs,
         currentTrack,
@@ -495,23 +496,41 @@ fun SignalTruthMobileSheet(
                     protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
                     catalogFormatTag = currentTrack.format.takeIf { it.isNotBlank() },
                     catalogSampleRateHz = currentTrack.sampleRate.takeIf { it > 0 },
-                    catalogBitDepth = null,
+                    catalogBitDepth = safeObservation.sourceFormat?.bitDepth?.takeIf { it > 0 },
                     serverDeclaredDirectPlay = null,
-                    // R4.4 ST-WIRE-01: Real occurrence-bound Media3 input stream MIME (null until observed).
+                    // R4.4/R4.5 ST-WIRE-01: Real occurrence-bound Media3 input stream MIME & decoded depth.
                     media3ObservedMime = safeObservation.observedStreamInputMime,
                     media3ObservedSampleRateHz = safeObservation.decodedFormat
                         ?.takeIf { safeObservation.decodedObservedAtMs > 0L }
                         ?.sampleRate?.takeIf { it > 0 },
+                    media3ObservedBitDepth = safeObservation.decodedFormat
+                        ?.takeIf { safeObservation.decodedObservedAtMs > 0L }
+                        ?.bitDepth?.takeIf { it > 0 },
                 ),
             )
         } else null
     }
-    val fourAxis = remember(safeObservation, graph, spatializerDetail, remoteSourceVerdict) {
+    val halOutputAssessment = remember(destination, safeObservation.sourceFormat?.sampleRate) {
+        if (destination == SignalDestination.LOCAL) {
+            val sr = safeObservation.sourceFormat?.sampleRate ?: 0
+            org.michimusic.player.SignalTruthDapAndAAudioPolicy.assess(
+                sourceSampleRateHz = sr,
+                probe = null, // No native API 34+ AAudio probe wired yet; report honest non-verification.
+            )
+        } else null
+    }
+    val halOutputAssessmentToken = when (halOutputAssessment?.halRateMatchesSource) {
+        true -> "hal_rate_matches_source"
+        false -> "hal_rate_mismatch"
+        null -> if (destination == SignalDestination.LOCAL) "no_api34_probe" else "not_applicable"
+    }
+    val fourAxis = remember(safeObservation, graph, spatializerDetail, remoteSourceVerdict, halOutputAssessment) {
         SignalTruthFourAxisProjector.project(
             observation = safeObservation,
             graph = graph,
             remoteSourceVerdict = remoteSourceVerdict,
             spatializerDetail = spatializerDetail,
+            halAssessmentExplanation = halOutputAssessment?.explanation,
         )
     }
     // Optional source summary or compatible accredited PCM endpoints only (AG-AUD-05).
@@ -942,6 +961,8 @@ fun SignalTruthMobileSheet(
                                     visibleSourceId = currentTrack?.sourceId,
                                     occurrenceBefore = live,
                                     readCurrentOccurrence = { PlayerDependencies.playbackEvidenceOccurrence.value },
+                                    remoteSourceDeliveryKind = remoteSourceVerdict?.deliveryKind?.name,
+                                    halOutputAssessmentToken = halOutputAssessmentToken,
                                 )
                                 report?.takeIf { PlayerDependencies.outputAuthority.value == owner &&
                                     PlayerDependencies.signalTruthTracker === tracker }

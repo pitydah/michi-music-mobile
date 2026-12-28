@@ -10,6 +10,27 @@ import org.michimusic.core.models.SignalTruthRuntimeEvidenceGate
 /** Manual local snapshot. No free-form metadata, identifiers, paths, epochs, raw claims,
  * device names or addresses are serialized. Redaction is defense in depth, not the allowlist. */
 object SignalTruthDiagnosticsExporter {
+    private val allowedObservedMimes = setOf(
+        "audio/flac", "audio/x-flac", "audio/alac", "audio/wav", "audio/x-wav",
+        "audio/aiff", "audio/x-aiff", "audio/raw", "audio/mpeg", "audio/mp3",
+        "audio/mp4a-latm", "audio/aac", "audio/mp4", "audio/opus", "audio/vorbis",
+        "audio/ogg", "audio/ac3", "audio/eac3",
+    )
+    private val allowedRemoteDeliveryKinds = setOf(
+        "DIRECT_PLAY_VERIFIED",
+        "RECEIVED_FORMAT_CONFIRMED_UNVERIFIED",
+        "REMUX_LOSSLESS_CONTAINER_CHANGE",
+        "SERVER_TRANSCODED_DECLARED",
+        "SERVER_TRANSCODED_SILENT_DETECTED",
+        "UNVERIFIED_PENDING_STREAM",
+    )
+    private val allowedHalAssessments = setOf(
+        "no_api34_probe",
+        "hal_rate_matches_source",
+        "hal_rate_mismatch",
+        "not_applicable",
+    )
+
     /**
      * Generates a sanitized local diagnostic snapshot only if the playback occurrence
      * remains strictly identical before and after report generation (discards mid-export changes).
@@ -22,6 +43,8 @@ object SignalTruthDiagnosticsExporter {
         visibleSourceId: String?,
         occurrenceBefore: SignalTruthPlaybackOccurrence,
         readCurrentOccurrence: () -> SignalTruthPlaybackOccurrence,
+        remoteSourceDeliveryKind: String? = null,
+        halOutputAssessmentToken: String? = null,
     ): String? {
         if (!occurrenceBefore.isBound || readCurrentOccurrence() != occurrenceBefore) return null
         val report = createLocalReport(
@@ -31,13 +54,22 @@ object SignalTruthDiagnosticsExporter {
             visibleTrackId = visibleTrackId,
             visibleSourceId = visibleSourceId,
             occurrence = occurrenceBefore,
+            remoteSourceDeliveryKind = remoteSourceDeliveryKind,
+            halOutputAssessmentToken = halOutputAssessmentToken,
         )
         return report.takeIf { readCurrentOccurrence() == occurrenceBefore }
     }
 
-    fun createLocalReport(observation: AudioSignalObservation, nowElapsedMs: Long,
-        visibleQueueEntryId: String?, visibleTrackId: String?, visibleSourceId: String?,
-        occurrence: SignalTruthPlaybackOccurrence): String {
+    fun createLocalReport(
+        observation: AudioSignalObservation,
+        nowElapsedMs: Long,
+        visibleQueueEntryId: String?,
+        visibleTrackId: String?,
+        visibleSourceId: String?,
+        occurrence: SignalTruthPlaybackOccurrence,
+        remoteSourceDeliveryKind: String? = null,
+        halOutputAssessmentToken: String? = null,
+    ): String {
         val safe = SignalTruthRuntimeEvidenceGate.filterForVisibleQueue(observation, nowElapsedMs,
             visibleQueueEntryId, visibleTrackId, visibleSourceId, occurrence)
         val local = safe.evidenceEpoch?.endpointId == "local_phone" && nowElapsedMs >= 0L
@@ -62,8 +94,28 @@ object SignalTruthDiagnosticsExporter {
                 "pcm", "pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le", "audio/raw" -> "PCM"
                 else -> "unknown"
             }
-            return "$codec; $rate Hz; $bits bit; $channels ch"
+            val encodingToken = when (f.pcmEncoding) {
+                2 -> "; PCM16_INT"
+                21 -> "; PCM24_INT"
+                22 -> "; PCM32_INT"
+                4 -> "; PCM_FLOAT32"
+                else -> ""
+            }
+            return "$codec; $rate Hz; $bits bit; $channels ch$encodingToken"
         }
+        val observedMimeToken = if (local &&
+            safe.observedStreamInputMime != null &&
+            safe.observedStreamInputMimeEpoch == safe.mediaEpoch
+        ) {
+            safe.observedStreamInputMime!!.trim().lowercase(java.util.Locale.ROOT)
+                .takeIf { it in allowedObservedMimes } ?: "unknown"
+        } else "unknown"
+        val remoteDeliveryToken = if (local) {
+            remoteSourceDeliveryKind?.trim()?.takeIf { it in allowedRemoteDeliveryKinds } ?: "not_applicable"
+        } else "unknown"
+        val halAssessmentToken = if (local) {
+            halOutputAssessmentToken?.trim()?.takeIf { it in allowedHalAssessments } ?: "no_api34_probe"
+        } else "not_applicable"
         val pcm = observed(SignalTruthEvidenceStage.PCM_PROCESSOR)
         val sink = observed(SignalTruthEvidenceStage.ANDROID_AUDIO_TRACK)
         val effect = observed(SignalTruthEvidenceStage.DSP_APPLIED)
@@ -104,6 +156,9 @@ object SignalTruthDiagnosticsExporter {
             "source_declared=${format(safe.sourceFormat.takeIf { local })}",
             "decoded_observed=${format(safe.decodedFormat.takeIf { pcm })}",
             "audiotrack_input_observed=${format(safe.outputConfig.takeIf { sink })}",
+            "observed_stream_input_mime=$observedMimeToken",
+            "remote_source_delivery=$remoteDeliveryToken",
+            "hal_output_assessment=$halAssessmentToken",
             "android_route_observed=${observed(SignalTruthEvidenceStage.ANDROID_ROUTE)}",
             "replaygain_frames=${frames(effect && dsp.replayGainPcmObserved, dsp.replayGainFramesProcessed)}",
             "peq_frames=${frames(effect && dsp.headphonePeqActive, dsp.headphoneFramesProcessed)}",

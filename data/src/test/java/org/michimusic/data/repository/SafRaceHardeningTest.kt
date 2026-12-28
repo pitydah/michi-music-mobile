@@ -7,7 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -60,7 +60,8 @@ class SafRaceHardeningTest {
     )
 
     @Test
-    fun `suspended non-destructive SAF A write cannot resurrect rows after B commit and A cleanup`() = runTest {
+    fun `suspended non-destructive SAF A write cannot resurrect rows after B commit and A cleanup`() = runBlocking {
+        withTimeout(30_000L) {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val db = newDb(ctx)
         val prefs = MusicRootPreferences(ctx.getSharedPreferences("r24_saf_race_${System.nanoTime()}", Context.MODE_PRIVATE))
@@ -121,10 +122,11 @@ class SafRaceHardeningTest {
         } finally {
             db.close()
         }
+        }
     }
 
     @Test
-    fun `A-B-A rejects stale non-destructive batch from first generation of A`() = runTest {
+    fun `A-B-A rejects stale non-destructive batch from first generation of A`() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val db = newDb(ctx)
         val prefs = MusicRootPreferences(ctx.getSharedPreferences("r24_aba_${System.nanoTime()}", Context.MODE_PRIVATE))
@@ -157,7 +159,7 @@ class SafRaceHardeningTest {
     }
 
     @Test
-    fun `revocation mid-transaction rolls back non-destructive batch and SAF cleanup atomically`() = runTest {
+    fun `revocation mid-transaction rolls back non-destructive batch and SAF cleanup atomically`() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val db = newDb(ctx)
         try {
@@ -239,7 +241,7 @@ class SafRaceHardeningTest {
     }
 
     @Test
-    fun `atomic SAF cleanup preserves LOCAL SYNCED other libraries favorites playlists exclusions identities and is idempotent`() = runTest {
+    fun `atomic SAF cleanup preserves LOCAL SYNCED other libraries favorites playlists exclusions identities and is idempotent`() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val db = newDb(ctx)
         try {
@@ -319,7 +321,7 @@ class SafRaceHardeningTest {
     }
 
     @Test
-    fun `cancellation during cleanup throws CancellationException and leaves DB completely intact`() = runTest {
+    fun `cancellation during cleanup throws CancellationException and leaves DB completely intact`() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val db = newDb(ctx)
         try {
@@ -356,7 +358,7 @@ class SafRaceHardeningTest {
     }
 
     @Test
-    fun `commit-phase revocation after 205 inserts and after SAF deletions rolls back real SQLite mutations`() = runTest {
+    fun `commit-phase revocation after 205 inserts and after SAF deletions rolls back real SQLite mutations`() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val db = newDb(ctx)
         try {
@@ -417,7 +419,7 @@ class SafRaceHardeningTest {
     }
 
     @Test
-    fun `R24_AUD_02 verified empty SAF snapshot prunes only stale SAF memberships and unverified or denied empty fails closed`() = runTest {
+    fun `R24_AUD_02 verified empty SAF snapshot prunes only stale SAF memberships and unverified or denied empty fails closed`() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val db = newDb(ctx)
         try {
@@ -536,7 +538,7 @@ class SafRaceHardeningTest {
     }
 
     @Test
-    fun `R24_AUD_02 indexTree fails closed on EXTRA_ERROR EXTRA_LOADING and blank directory documentId`() = runTest {
+    fun `R24_AUD_02 indexTree fails closed on EXTRA_ERROR EXTRA_LOADING and blank directory documentId`() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val db = newDb(ctx)
         try {

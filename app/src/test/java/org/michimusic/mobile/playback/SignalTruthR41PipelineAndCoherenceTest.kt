@@ -125,7 +125,7 @@ class SignalTruthR41PipelineAndCoherenceTest {
             buildStreamInfo(fs, 2, 16, frames.toLong(), refMd5),
             fromFrameZero = true,
             mediaEpoch = 10L,
-            trackKey = "local:flac-1",
+            trackKey = org.michimusic.player.metrology.SignalTruthTrackKey.encode("local", "flac-1"),
             sessionId = "sess-r41",
             queueEntryId = "q-1",
             periodUidHash = 1,
@@ -242,7 +242,7 @@ class SignalTruthR41PipelineAndCoherenceTest {
             buildStreamInfo(48_000, 2, 16, 480L, refMd5),
             fromFrameZero = true,
             mediaEpoch = 1L,
-            trackKey = "local:A",
+            trackKey = org.michimusic.player.metrology.SignalTruthTrackKey.encode("local", "A"),
             sessionId = "s1",
             queueEntryId = "q1",
             periodUidHash = 1,
@@ -286,24 +286,24 @@ class SignalTruthR41PipelineAndCoherenceTest {
         tracker.onTrackFileMetadata(trackA, null, 1L)
         val genA = verifier.beginTrack(
             buildStreamInfo(48_000, 2, 16, 480L, refMd5), true,
-            mediaEpoch = 1L, trackKey = "local:A", sessionId = "s1", queueEntryId = "q1",
+            mediaEpoch = 1L, trackKey = org.michimusic.player.metrology.SignalTruthTrackKey.encode("local", "A"), sessionId = "s1", queueEntryId = "q1",
             periodUidHash = 1, decoderGeneration = 1L,
         )
         verifier.feedAcceptedPcmContainer(genA, pcmBytes, pcmBytes.size, pcmBytes.size, 1L, C.ENCODING_PCM_16BIT)
         val resA = verifier.finishAtEos(genA)
-        assertEquals("local:A", resA.trackKey)
+        assertEquals(org.michimusic.player.metrology.SignalTruthTrackKey.encode("local", "A"), resA.trackKey)
         tracker.recompute()
         assertEquals(SignalFlacIntegrityStatus.MATCH, tracker.observation.value.flacMd5Status)
 
         // (a) Gapless A -> B race: renderer begins & finishes B with B's producer identity BEFORE main thread transition
         val genB = verifier.beginTrack(
             buildStreamInfo(48_000, 2, 16, 480L, refMd5), true,
-            mediaEpoch = 2L, trackKey = "local:B", sessionId = "s1", queueEntryId = "q2",
+            mediaEpoch = 2L, trackKey = org.michimusic.player.metrology.SignalTruthTrackKey.encode("local", "B"), sessionId = "s1", queueEntryId = "q2",
             periodUidHash = 2, decoderGeneration = 2L,
         )
         verifier.feedAcceptedPcmContainer(genB, pcmBytes, pcmBytes.size, pcmBytes.size, 2L, C.ENCODING_PCM_16BIT)
         val resB = verifier.finishAtEos(genB)
-        assertEquals("local:B", resB.trackKey)
+        assertEquals(org.michimusic.player.metrology.SignalTruthTrackKey.encode("local", "B"), resB.trackKey)
         tracker.onMediaItemTransitionPending("B", 2L, "s1", "q2")
         tracker.onTrackFileMetadata(trackB, null, 2L)
         tracker.recompute()
@@ -408,7 +408,7 @@ class SignalTruthR41PipelineAndCoherenceTest {
         tracker.onTrackFileMetadata(trackA, null, 1L)
         val genUnowned = verifier.beginTrack(
             buildStreamInfo(48_000, 2, 16, 480L, refMd5), true,
-            mediaEpoch = 0L, trackKey = "local:A", sessionId = "s1", queueEntryId = "q1",
+            mediaEpoch = 0L, trackKey = org.michimusic.player.metrology.SignalTruthTrackKey.encode("local", "A"), sessionId = "s1", queueEntryId = "q1",
             periodUidHash = 42, decoderGeneration = 1L,
         )
         verifier.feedAcceptedPcmContainer(genUnowned, pcm, pcm.size, pcm.size, 1L, C.ENCODING_PCM_16BIT)
@@ -419,7 +419,7 @@ class SignalTruthR41PipelineAndCoherenceTest {
         // 2. Properly owned A matches
         val genA1 = verifier.beginTrack(
             buildStreamInfo(48_000, 2, 16, 480L, refMd5), true,
-            mediaEpoch = 1L, trackKey = "local:A", sessionId = "s1", queueEntryId = "q1",
+            mediaEpoch = 1L, trackKey = org.michimusic.player.metrology.SignalTruthTrackKey.encode("local", "A"), sessionId = "s1", queueEntryId = "q1",
             periodUidHash = 42, decoderGeneration = 2L,
         )
         verifier.feedAcceptedPcmContainer(genA1, pcm, pcm.size, pcm.size, 2L, C.ENCODING_PCM_16BIT)
@@ -647,7 +647,7 @@ class SignalTruthR41PipelineAndCoherenceTest {
         tracker.onTrackFileMetadata(trackA, null, 1L)
         val genA1 = verifier.beginTrack(
             buildStreamInfo(48_000, 2, 16, 480L, refMd5), true,
-            mediaEpoch = 1L, trackKey = "local:A", sessionId = "s1", queueEntryId = "q1",
+            mediaEpoch = 1L, trackKey = org.michimusic.player.metrology.SignalTruthTrackKey.encode("local", "A"), sessionId = "s1", queueEntryId = "q1",
             periodUidHash = 101, decoderGeneration = 1L,
         )
         verifier.feedAcceptedPcmContainer(genA1, pcm, pcm.size, pcm.size, 1L, C.ENCODING_PCM_16BIT)
@@ -658,7 +658,7 @@ class SignalTruthR41PipelineAndCoherenceTest {
         // Real gapless lookahead: renderer starts B with epoch=0, session=null BEFORE service publishes B
         val genB = verifier.beginTrack(
             buildStreamInfo(48_000, 2, 16, 480L, refMd5), true,
-            mediaEpoch = 0L, trackKey = "local:B", sessionId = null, queueEntryId = "q2",
+            mediaEpoch = 0L, trackKey = org.michimusic.player.metrology.SignalTruthTrackKey.encode("local", "B"), sessionId = null, queueEntryId = "q2",
             periodUidHash = 202, decoderGeneration = 2L,
         )
         verifier.feedAcceptedPcmContainer(genB, pcm, pcm.size, pcm.size, 2L, C.ENCODING_PCM_16BIT)
@@ -682,13 +682,13 @@ class SignalTruthR41PipelineAndCoherenceTest {
         // Repeat-one lookahead B(2) -> B(3): renderer starts next occurrence unbound with different periodUidHash
         val genBRepeat = verifier.beginTrack(
             buildStreamInfo(48_000, 2, 16, 480L, refMd5), true,
-            mediaEpoch = 0L, trackKey = "local:B", sessionId = null, queueEntryId = "q2",
+            mediaEpoch = 0L, trackKey = org.michimusic.player.metrology.SignalTruthTrackKey.encode("local", "B"), sessionId = null, queueEntryId = "q2",
             periodUidHash = 303, decoderGeneration = 3L,
         )
         verifier.feedAcceptedPcmContainer(genBRepeat, pcm, pcm.size, pcm.size, 3L, C.ENCODING_PCM_16BIT)
         verifier.finishAtEos(genBRepeat)
         // While tracker is STILL at epoch=2, repeat-one lookahead MUST NOT steal epoch=2!
-        assertFalse(verifier.reconcilePendingEpoch(2L, "s1", "q2", "local:B"))
+        assertFalse(verifier.reconcilePendingEpoch(2L, "s1", "q2", org.michimusic.player.metrology.SignalTruthTrackKey.encode("local", "B")))
         tracker.recompute()
         assertEquals(SignalFlacIntegrityStatus.MATCH, tracker.observation.value.flacMd5Status)
         assertEquals(2L, tracker.observation.value.flacMd5MediaEpoch)
@@ -858,7 +858,11 @@ class SignalTruthR41PipelineAndCoherenceTest {
         tracker.onTrackFileMetadata(remoteFlac, null, 10L)
         tracker.setPlaybackActive(true)
         tracker.onPcmFormatDecoded(PcmFormat(48_000, 2, 16, "pcm_s16le"), 10L, 1L)
-        mimeTracker.beginStream("audio/mpeg", 0L, "srv1:rem-1", null, "q-r1", 111)
+        mimeTracker.beginStream(
+            "audio/mpeg", 0L,
+            org.michimusic.player.metrology.SignalTruthTrackKey.encode("srv1", "rem-1"),
+            null, "q-r1", 111,
+        )
         tracker.recompute()
         val obs1 = tracker.observation.value
         assertEquals("audio/mpeg", obs1.observedStreamInputMime)
@@ -887,24 +891,205 @@ class SignalTruthR41PipelineAndCoherenceTest {
         assertNull(tracker.observation.value.observedStreamInputMime)
         assertEquals(0L, tracker.observation.value.observedStreamInputMimeEpoch)
 
-        // Direct Play FLAC observed on rem-2 -> DIRECT_PLAY_VERIFIED
+        // R45-01: Matching FLAC MIME WITHOUT server declaration -> RECEIVED_FORMAT_CONFIRMED_UNVERIFIED
         tracker.onPcmFormatDecoded(PcmFormat(48_000, 2, 24, "pcm_s24le"), 11L, 2L)
-        mimeTracker.beginStream("audio/flac", 11L, "srv1:rem-2", "s-rem", "q-r2", 222)
+        mimeTracker.beginStream(
+            "audio/flac", 11L,
+            org.michimusic.player.metrology.SignalTruthTrackKey.encode("srv1", "rem-2"),
+            "s-rem", "q-r2", 222,
+        )
         tracker.recompute()
         val obs2 = tracker.observation.value
         assertEquals("audio/flac", obs2.observedStreamInputMime)
-        val directVerdict = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+        val unverifiedVerdict = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
             org.michimusic.player.RemoteSourceTriangulationInput(
                 protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
                 catalogFormatTag = remoteFlac2.format,
                 catalogSampleRateHz = remoteFlac2.sampleRate,
-                catalogBitDepth = null,
+                catalogBitDepth = 24,
                 serverDeclaredDirectPlay = null,
                 media3ObservedMime = obs2.observedStreamInputMime,
                 media3ObservedSampleRateHz = obs2.decodedFormat?.sampleRate,
+                media3ObservedBitDepth = obs2.decodedFormat?.bitDepth,
+            ),
+        )
+        assertEquals(
+            org.michimusic.player.RemotePlayDeliveryKind.RECEIVED_FORMAT_CONFIRMED_UNVERIFIED,
+            unverifiedVerdict.deliveryKind,
+        )
+        assertNull(unverifiedVerdict.isLosslessPreservedFromServer)
+
+        // Explicit server confirmation upgrades to DIRECT_PLAY_VERIFIED
+        val directVerdict = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.OPENSUBSONIC_WITH_TRANSCODING_EXT,
+                catalogFormatTag = remoteFlac2.format,
+                catalogSampleRateHz = remoteFlac2.sampleRate,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = true,
+                media3ObservedMime = "audio/flac",
+                media3ObservedSampleRateHz = 48_000,
+                media3ObservedBitDepth = 24,
             ),
         )
         assertEquals(org.michimusic.player.RemotePlayDeliveryKind.DIRECT_PLAY_VERIFIED, directVerdict.deliveryKind)
         assertEquals(true, directVerdict.isLosslessPreservedFromServer)
+    }
+
+    @Test
+    fun r45_remoteTriangulatorDetectsUpsampleBitDepthDropAndLosslessFamilyMismatch() {
+        // 96 kHz -> 192 kHz (upsampling / discrepancy)
+        val up = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.OPENSUBSONIC_WITH_TRANSCODING_EXT,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 96_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = true,
+                media3ObservedMime = "audio/flac",
+                media3ObservedSampleRateHz = 192_000,
+                media3ObservedBitDepth = 24,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, up.deliveryKind)
+        assertEquals(false, up.isLosslessPreservedFromServer)
+
+        // 24/96 -> 16/96 (bit-depth reduction)
+        val depthDrop = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 96_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = null,
+                media3ObservedMime = "audio/flac",
+                media3ObservedSampleRateHz = 96_000,
+                media3ObservedBitDepth = 16,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, depthDrop.deliveryKind)
+        assertEquals(false, depthDrop.isLosslessPreservedFromServer)
+
+        // FLAC -> WAV without Jellyfin DirectStream declaration
+        val familyMismatch = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 48_000,
+                catalogBitDepth = 16,
+                serverDeclaredDirectPlay = null,
+                media3ObservedMime = "audio/wav",
+                media3ObservedSampleRateHz = 48_000,
+                media3ObservedBitDepth = 16,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, familyMismatch.deliveryKind)
+        assertNull(familyMismatch.isLosslessPreservedFromServer)
+
+        // DeepSeek HIGH-1: Jellyfin DirectStream MUST NOT bypass sample-rate / bit-depth / family checks
+        val jfUpsampled = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.JELLYFIN,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 48_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = null,
+                jellyfinPlayMethod = "DirectStream",
+                media3ObservedMime = "audio/flac",
+                media3ObservedSampleRateHz = 96_000,
+                media3ObservedBitDepth = 24,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, jfUpsampled.deliveryKind)
+
+        val jfDepthDrop = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.JELLYFIN,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 48_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = null,
+                jellyfinPlayMethod = "DirectStream",
+                media3ObservedMime = "audio/flac",
+                media3ObservedSampleRateHz = 48_000,
+                media3ObservedBitDepth = 16,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, jfDepthDrop.deliveryKind)
+
+        val jfFamilyMismatch = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.JELLYFIN,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 48_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = null,
+                jellyfinPlayMethod = "DirectStream",
+                media3ObservedMime = "audio/wav",
+                media3ObservedSampleRateHz = 48_000,
+                media3ObservedBitDepth = 24,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, jfFamilyMismatch.deliveryKind)
+
+        // DeepSeek MED-8: VideoCodecNotSupported must NOT trigger audio transcode declaration on DirectStream
+        val jfVideoOnly = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.JELLYFIN,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 48_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = null,
+                jellyfinPlayMethod = "DirectStream",
+                serverTranscodeReasons = listOf("VideoCodecNotSupported"),
+                media3ObservedMime = "audio/flac",
+                media3ObservedSampleRateHz = 48_000,
+                media3ObservedBitDepth = 24,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.REMUX_LOSSLESS_CONTAINER_CHANGE, jfVideoOnly.deliveryKind)
+
+        // DeepSeek LOW-10: audio/x-aiff recognized as lossless family "aiff"
+        val aiffDirect = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.OPENSUBSONIC_WITH_TRANSCODING_EXT,
+                catalogFormatTag = "aiff",
+                catalogSampleRateHz = 48_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = true,
+                media3ObservedMime = "audio/x-aiff",
+                media3ObservedSampleRateHz = 48_000,
+                media3ObservedBitDepth = 24,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.DIRECT_PLAY_VERIFIED, aiffDirect.deliveryKind)
+        assertEquals(true, aiffDirect.isLosslessPreservedFromServer)
+    }
+
+    @Test
+    fun r45_dapAndAAudioPolicyAssessesProbeHonesty() {
+        val noProbe = org.michimusic.player.SignalTruthDapAndAAudioPolicy.assess(96_000, null)
+        assertNull(noProbe.halRateMatchesSource)
+        assertFalse(noProbe.canClaimVerifiedBitPerfect)
+
+        val api33 = org.michimusic.player.SignalTruthDapAndAAudioPolicy.assess(
+            96_000,
+            org.michimusic.player.AAudioHardwareProbeSnapshot(33, true, true, 96_000, "PCM"),
+        )
+        assertNull(api33.halRateMatchesSource)
+
+        val match34 = org.michimusic.player.SignalTruthDapAndAAudioPolicy.assess(
+            96_000,
+            org.michimusic.player.AAudioHardwareProbeSnapshot(34, true, false, 96_000, "PCM"),
+        )
+        assertEquals(true, match34.halRateMatchesSource)
+        assertFalse(match34.canClaimVerifiedBitPerfect)
+
+        val mismatch34 = org.michimusic.player.SignalTruthDapAndAAudioPolicy.assess(
+            96_000,
+            org.michimusic.player.AAudioHardwareProbeSnapshot(34, false, false, 48_000, "PCM"),
+        )
+        assertEquals(false, mismatch34.halRateMatchesSource)
+        assertFalse(mismatch34.canClaimVerifiedBitPerfect)
     }
 }

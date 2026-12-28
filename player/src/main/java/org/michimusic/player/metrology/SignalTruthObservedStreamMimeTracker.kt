@@ -22,12 +22,13 @@ class SignalTruthObservedStreamMimeTracker {
         val sessionId: String?,
         val queueEntryId: String?,
         val periodUidHash: Int,
+        val windowSequenceNumber: Long = -1L,
     )
 
     private val lock = Any()
     private val generation = AtomicLong(0L)
     private val latest = AtomicReference(
-        Snapshot(0L, null, 0L, null, null, null, 0),
+        Snapshot(0L, null, 0L, null, null, null, 0, -1L),
     )
 
     private var activeMime: String? = null
@@ -37,15 +38,46 @@ class SignalTruthObservedStreamMimeTracker {
     private var activeQueueEntryId: String? = null
     private var activePeriodUidHash: Int = 0
     private var activePeriodUidRef: WeakReference<Any>? = null
+    private var activeWindowSeqNum: Long = -1L
 
-    // Survives clear() so repeat-one lookahead cannot adopt the predecessor's mediaEpoch.
+    // Scoped to lastBoundSessionId so repeat-one lookahead cannot steal its predecessor's epoch,
+    // while a brand-new playback session restarting at mediaEpoch=1L is allowed cleanly.
+    private var lastBoundSessionId: String? = null
     private var lastBoundEpoch: Long = 0L
     private var lastBoundPeriodUidHash: Int = 0
     private var lastBoundPeriodUidRef: WeakReference<Any>? = null
+    private var lastBoundWindowSeqNum: Long = -1L
     @Volatile private var pulse: org.michimusic.player.SignalTruthReactivePulse? = null
 
     fun attachPulse(pulse: org.michimusic.player.SignalTruthReactivePulse?) {
         this.pulse = pulse
+    }
+
+    private fun resetBoundCeilingForNewSessionLocked(sessionId: String?) {
+        val normalizedSession = sessionId?.takeIf { it.isNotBlank() } ?: return
+        if (lastBoundSessionId != null && lastBoundSessionId != normalizedSession) {
+            lastBoundEpoch = 0L
+            lastBoundPeriodUidHash = 0
+            lastBoundPeriodUidRef = null
+            lastBoundWindowSeqNum = -1L
+        }
+        lastBoundSessionId = normalizedSession
+    }
+
+    private fun isSamePeriodLocked(
+        windowSeq: Long,
+        periodUidHash: Int,
+        periodUid: Any?,
+    ): Boolean {
+        if (windowSeq >= 0L && lastBoundWindowSeqNum >= 0L && windowSeq != lastBoundWindowSeqNum) {
+            return false
+        }
+        val boundObj = lastBoundPeriodUidRef?.get()
+        return if (periodUid != null && boundObj != null) {
+            boundObj === periodUid
+        } else {
+            periodUidHash != 0 && lastBoundPeriodUidHash != 0 && periodUidHash == lastBoundPeriodUidHash
+        }
     }
 
     fun beginStream(
@@ -56,23 +88,27 @@ class SignalTruthObservedStreamMimeTracker {
         queueEntryId: String?,
         periodUidHash: Int,
         periodUid: Any? = null,
+        windowSequenceNumber: Long = -1L,
     ): Long {
         val gen = synchronized(lock) {
             val g = generation.incrementAndGet()
             val normalized = mimeType?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
+            val normalizedSession = sessionId?.takeIf { it.isNotBlank() }
+            resetBoundCeilingForNewSessionLocked(normalizedSession)
             activeMime = normalized
             activeMediaEpoch = mediaEpoch.coerceAtLeast(0L)
             activeTrackKey = trackKey?.takeIf { it.isNotBlank() }
-            activeSessionId = sessionId?.takeIf { it.isNotBlank() }
+            activeSessionId = normalizedSession
             activeQueueEntryId = queueEntryId?.takeIf { it.isNotBlank() }
             activePeriodUidHash = periodUidHash
             activePeriodUidRef = periodUid?.let { WeakReference(it) }
-            // DeepSeek HIGH-3: Only advance lastBound* when epoch is strictly greater than
-            // the previous maximum bound epoch (never let a lower/stale epoch overwrite it).
+            activeWindowSeqNum = windowSequenceNumber
+            // Only advance lastBound* when epoch is strictly greater than the session's max bound epoch.
             if (activeMediaEpoch > lastBoundEpoch) {
                 lastBoundEpoch = activeMediaEpoch
                 lastBoundPeriodUidHash = activePeriodUidHash
                 lastBoundPeriodUidRef = activePeriodUidRef
+                lastBoundWindowSeqNum = activeWindowSeqNum
             }
             latest.set(
                 Snapshot(
@@ -83,6 +119,7 @@ class SignalTruthObservedStreamMimeTracker {
                     sessionId = activeSessionId,
                     queueEntryId = activeQueueEntryId,
                     periodUidHash = activePeriodUidHash,
+                    windowSequenceNumber = activeWindowSeqNum,
                 ),
             )
             g
@@ -91,17 +128,22 @@ class SignalTruthObservedStreamMimeTracker {
         return gen
     }
 
-    fun isEpochBoundToOtherPeriod(mediaEpoch: Long, periodUidHash: Int, periodUid: Any? = null): Boolean =
+    fun isEpochBoundToOtherPeriod(
+        mediaEpoch: Long,
+        periodUidHash: Int,
+        periodUid: Any? = null,
+        windowSequenceNumber: Long = -1L,
+        sessionId: String? = null,
+    ): Boolean =
         synchronized(lock) {
             if (mediaEpoch <= 0L) return@synchronized false
+            val normalizedSession = sessionId?.takeIf { it.isNotBlank() }
+            if (normalizedSession != null && lastBoundSessionId != null && normalizedSession != lastBoundSessionId) {
+                return@synchronized false
+            }
             if (mediaEpoch < lastBoundEpoch) return@synchronized true
             if (mediaEpoch != lastBoundEpoch) return@synchronized false
-            val boundObj = lastBoundPeriodUidRef?.get()
-            if (periodUid != null && boundObj != null) {
-                boundObj !== periodUid
-            } else {
-                periodUidHash != 0 && lastBoundPeriodUidHash != 0 && periodUidHash != lastBoundPeriodUidHash
-            }
+            !isSamePeriodLocked(windowSequenceNumber, periodUidHash, periodUid)
         }
 
     fun reconcilePendingEpoch(
@@ -120,13 +162,12 @@ class SignalTruthObservedStreamMimeTracker {
             if (activeQueueEntryId != queueEntryId || activeTrackKey != trackKey) {
                 return@synchronized false
             }
-            val boundObj = lastBoundPeriodUidRef?.get()
-            val activeObj = activePeriodUidRef?.get()
-            val samePeriod = if (boundObj != null && activeObj != null) {
-                boundObj === activeObj
-            } else {
-                activePeriodUidHash != 0 && activePeriodUidHash == lastBoundPeriodUidHash
-            }
+            resetBoundCeilingForNewSessionLocked(sessionId)
+            val samePeriod = isSamePeriodLocked(
+                windowSeq = activeWindowSeqNum,
+                periodUidHash = activePeriodUidHash,
+                periodUid = activePeriodUidRef?.get(),
+            )
             val epochAllowed = mediaEpoch > lastBoundEpoch || (mediaEpoch == lastBoundEpoch && samePeriod)
             if (!epochAllowed) return@synchronized false
 
@@ -136,12 +177,14 @@ class SignalTruthObservedStreamMimeTracker {
                 lastBoundEpoch = mediaEpoch
                 lastBoundPeriodUidHash = activePeriodUidHash
                 lastBoundPeriodUidRef = activePeriodUidRef
+                lastBoundWindowSeqNum = activeWindowSeqNum
             }
             val cur = latest.get()
             latest.set(
                 cur.copy(
                     mediaEpoch = activeMediaEpoch,
                     sessionId = activeSessionId,
+                    windowSequenceNumber = activeWindowSeqNum,
                 ),
             )
             true
@@ -160,7 +203,8 @@ class SignalTruthObservedStreamMimeTracker {
             activeQueueEntryId = null
             activePeriodUidHash = 0
             activePeriodUidRef = null
-            latest.set(Snapshot(gen, null, 0L, null, null, null, 0))
+            activeWindowSeqNum = -1L
+            latest.set(Snapshot(gen, null, 0L, null, null, null, 0, -1L))
         }
         pulse?.notifyStateTransition()
     }

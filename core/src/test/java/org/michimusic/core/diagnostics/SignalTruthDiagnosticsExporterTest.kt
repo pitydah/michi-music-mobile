@@ -48,8 +48,11 @@ class SignalTruthDiagnosticsExporterTest {
         val injected="FLAC\nsecret=private-secret\ncontent://private/thing\n00:11:22:33:44:55\n192.168.1.42"
         val bad=fmt.copy(codec=injected); val text=report(all().copy(sourceFormat=bad, decodedFormat=bad, outputConfig=bad))
         for (raw in listOf("private-secret", "content://", "00:11:22:33:44:55", "192.168.1.42", secret, "private-session", "private-queue", "private-transport", "123456789", "claim ")) assertFalse(text.contains(raw))
-        assertTrue(text.contains("source_declared=unknown; 96000 Hz")); assertEquals(23, text.trimEnd().lines().size)
+        assertTrue(text.contains("source_declared=unknown; 96000 Hz")); assertEquals(26, text.trimEnd().lines().size)
         assertTrue(text.contains("epistemic_class=E4_OBSERVED"))
+        assertTrue(text.contains("observed_stream_input_mime=unknown"))
+        assertTrue(text.contains("remote_source_delivery=not_applicable"))
+        assertTrue(text.contains("hal_output_assessment=no_api34_probe"))
         assertTrue(text.contains("post_dsp_loudness_state="))
         assertTrue(text.contains("rtp_receiver_jitter=not_observed_from_mobile"))
         assertTrue(text.contains("flac_md5_status="))
@@ -123,5 +126,49 @@ class SignalTruthDiagnosticsExporterTest {
         val text = report(invalidObs)
         assertTrue(text.contains("post_dsp_sample_peak_dbfs=invalid"))
         assertFalse(text.contains("-120"))
+    }
+
+    @Test fun r45_exportsTypedPcmEncodingObservedMimeAndAllowlistedTokens() {
+        val int32Fmt = SignalFormat("PCM", 32, 96_000, 2, pcmEncoding = 22)
+        val float32Fmt = SignalFormat("PCM", 32, 96_000, 2, pcmEncoding = 4)
+        val o = all().copy(
+            decodedFormat = int32Fmt,
+            outputConfig = float32Fmt,
+            observedStreamInputMime = "audio/flac",
+            observedStreamInputMimeEpoch = 8L,
+        )
+        val text = SignalTruthDiagnosticsExporter.createLocalReport(
+            observation = o,
+            nowElapsedMs = 1100L,
+            visibleQueueEntryId = epoch.queueEntryId,
+            visibleTrackId = secret,
+            visibleSourceId = source,
+            occurrence = occurrence,
+            remoteSourceDeliveryKind = "RECEIVED_FORMAT_CONFIRMED_UNVERIFIED",
+            halOutputAssessmentToken = "no_api34_probe",
+        )
+        assertTrue(text.contains("decoded_observed=PCM; 96000 Hz; 32 bit; 2 ch; PCM32_INT"))
+        assertTrue(text.contains("audiotrack_input_observed=PCM; 96000 Hz; 32 bit; 2 ch; PCM_FLOAT32"))
+        assertTrue(text.contains("observed_stream_input_mime=audio/flac"))
+        assertTrue(text.contains("remote_source_delivery=RECEIVED_FORMAT_CONFIRMED_UNVERIFIED"))
+        assertTrue(text.contains("hal_output_assessment=no_api34_probe"))
+
+        // Non-allowlisted values are rejected strictly.
+        val injected = SignalTruthDiagnosticsExporter.createLocalReport(
+            observation = o.copy(observedStreamInputMime = "audio/x-evil-token=secret"),
+            nowElapsedMs = 1100L,
+            visibleQueueEntryId = epoch.queueEntryId,
+            visibleTrackId = secret,
+            visibleSourceId = source,
+            occurrence = occurrence,
+            remoteSourceDeliveryKind = "ARBITRARY_SECRET",
+            halOutputAssessmentToken = "LEAK_ME",
+        )
+        assertTrue(injected.contains("observed_stream_input_mime=unknown"))
+        assertTrue(injected.contains("remote_source_delivery=not_applicable"))
+        assertTrue(injected.contains("hal_output_assessment=no_api34_probe"))
+        assertFalse(injected.contains("ARBITRARY_SECRET"))
+        assertFalse(injected.contains("LEAK_ME"))
+        assertFalse(injected.contains("x-evil"))
     }
 }

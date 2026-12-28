@@ -44,6 +44,12 @@ class Wave2PostDspPcmObserver(
     private var discontinuous = false
     private var eosCompletedCleanly = false
     private var epochHadAnyActivity = false
+    private var eosFinalizationPending = false
+    private var eosPendingClean = false
+    private var eosPendingDiscontinuous = false
+    private var eosPendingSampleRateHz = 0
+    private var eosPendingTpSnap: SignalTruthTruePeakMeter.Snapshot? = null
+    private var eosPendingLuRef: SignalTruthLoudnessMeter? = null
     private val metrologyResetSeq = AtomicLong(0L)
     private var localMetrologyResetSeq = -1L
     private var latestTruePeakSnap: SignalTruthTruePeakMeter.Snapshot? = null
@@ -84,12 +90,26 @@ class Wave2PostDspPcmObserver(
         pulse?.notifyStateTransition()
     }
 
+    private fun markDiscontinuousIfActiveLocked() {
+        if (observedFrames.get() > 0L || epochHadAnyActivity) {
+            discontinuous = true
+            segmentStartedCleanly = false
+            eosCompletedCleanly = false
+        }
+    }
+
     /** Caller owns evidenceLock; no external callback while holding the lock. */
     private fun resetObservationsLocked() {
         peakMeter.resetEpoch()
         metrologyResetSeq.incrementAndGet()
         latestTruePeakSnap = null
         latestMetrology = MetrologySnapshot()
+        eosFinalizationPending = false
+        eosPendingClean = false
+        eosPendingDiscontinuous = false
+        eosPendingSampleRateHz = 0
+        eosPendingTpSnap = null
+        eosPendingLuRef = null
         observedFrames.set(0L)
         observedAtElapsedMs.set(0L)
         firstPulseEpoch.set(0L)
@@ -98,11 +118,7 @@ class Wave2PostDspPcmObserver(
     }
     override fun invalidateStageEvidence() {
         synchronized(evidenceLock) {
-            if (observedFrames.get() > 0L || epochHadAnyActivity) {
-                discontinuous = true
-                segmentStartedCleanly = false
-                eosCompletedCleanly = false
-            }
+            markDiscontinuousIfActiveLocked()
             mediaEpoch.incrementAndGet()
             resetObservationsLocked()
         }
@@ -112,11 +128,7 @@ class Wave2PostDspPcmObserver(
      * Keep its bytes but do not publish measurements until a pipeline flush. */
     fun suppressRendererBoundaryEvidence() {
         synchronized(evidenceLock) {
-            if (observedFrames.get() > 0L || epochHadAnyActivity) {
-                discontinuous = true
-                segmentStartedCleanly = false
-                eosCompletedCleanly = false
-            }
+            markDiscontinuousIfActiveLocked()
             rendererBoundarySuppressed = true
             mediaEpoch.incrementAndGet()
             resetObservationsLocked()
@@ -154,11 +166,7 @@ class Wave2PostDspPcmObserver(
             C.ENCODING_PCM_16BIT, C.ENCODING_PCM_24BIT,
             C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> {
                 synchronized(evidenceLock) {
-                    if (observedFrames.get() > 0L || epochHadAnyActivity) {
-                        discontinuous = true
-                        segmentStartedCleanly = false
-                        eosCompletedCleanly = false
-                    }
+                    markDiscontinuousIfActiveLocked()
                     val sr = inputAudioFormat.sampleRate
                     val ch = inputAudioFormat.channelCount
                     if (sr >= 8_000 && ch in 1..SignalTruthTruePeakMeter.MAX_CHANNELS) {
@@ -189,25 +197,27 @@ class Wave2PostDspPcmObserver(
     override fun onQueueEndOfStream() {
         val fenceOk = rendererEvidenceFence?.invoke() != false
         if (!fenceOk) return
-        val (tp, lu, epochBefore, resetSeq, isCleanComplete, isDiscontinuousSnap, sampleRateSnap) = synchronized(evidenceLock) {
+        val capture = synchronized(evidenceLock) {
             if (rendererBoundarySuppressed || observedFrames.get() <= 0L) return
             val clean = segmentStartedCleanly && !discontinuous && mixedHistoryFrames == 0L
             EosCapture(truePeakMeter, loudnessMeter, mediaEpoch.get(), metrologyResetSeq.get(), clean, discontinuous, inputAudioFormat.sampleRate)
         }
-        if (tp == null) return
-        if (localMetrologyResetSeq != resetSeq) return
+        val tp = capture.tp ?: return
+        if (localMetrologyResetSeq != capture.resetSeq) return
+        // R45-04: Flush only lightweight True Peak state on the audio thread.
+        // Defer expensive LUFS energy-buffer copy & gated integration to the reader thread.
         tp.flush()
-        val snap = buildMetrologySnapshot(
-            tpSnap = tp.snapshot(),
-            luSnap = lu?.snapshot(),
-            eosClean = isCleanComplete,
-            isDiscontinuous = isDiscontinuousSnap,
-            sampleRateHz = sampleRateSnap,
-        )
+        val tpSnap = tp.snapshot()
         val shouldPulse = synchronized(evidenceLock) {
-            if (!rendererBoundarySuppressed && epochBefore == mediaEpoch.get() && resetSeq == metrologyResetSeq.get()) {
-                eosCompletedCleanly = isCleanComplete
-                latestMetrology = snap
+            if (!rendererBoundarySuppressed && capture.epochBefore == mediaEpoch.get() && capture.resetSeq == metrologyResetSeq.get()) {
+                latestTruePeakSnap = tpSnap
+                eosCompletedCleanly = capture.isCleanComplete
+                eosFinalizationPending = true
+                eosPendingClean = capture.isCleanComplete
+                eosPendingDiscontinuous = capture.isDiscontinuous
+                eosPendingSampleRateHz = capture.sampleRateHz
+                eosPendingTpSnap = tpSnap
+                eosPendingLuRef = capture.lu
                 true
             } else false
         }
@@ -415,8 +425,13 @@ class Wave2PostDspPcmObserver(
 
     override fun currentStageReceipt(): PcmStageReceipt {
         val confirmed = rendererEvidenceFence?.invoke() != false
-        val (valid, epoch, ownerEpoch, measuredFrames, snapshot, obsElapsed, tpSnap, luRef, resetSeqBefore, isDiscontinuous, isEosClean, sr, cachedMetro, shouldRefreshLu) = synchronized(evidenceLock) {
-            if (!confirmed) { mediaEpoch.incrementAndGet(); resetObservationsLocked() }
+        val capture = synchronized(evidenceLock) {
+            if (!confirmed) {
+                // R45-03: Unify indirect fence-failure invalidation with explicit discontinuities.
+                markDiscontinuousIfActiveLocked()
+                mediaEpoch.incrementAndGet()
+                resetObservationsLocked()
+            }
             val ep = mediaEpoch.get()
             val ownEp = playbackMediaEpoch.get()
             val frames = observedFrames.get()
@@ -424,11 +439,12 @@ class Wave2PostDspPcmObserver(
             val obsMs = observedAtElapsedMs.get()
             val isValid = !rendererBoundarySuppressed && mixedHistoryFrames == 0L && frames > 0L && ownEp > 0L && obsMs > 0L
             val now = elapsedClockMs()
-            // DeepSeek HIGH-2: refresh metrology for multichannel >2ch (loudnessMeter == null) too
+            val eosPending = eosFinalizationPending
+            // Refresh metrology for multichannel >2ch (loudnessMeter == null) too
             // so True Peak and coverage never freeze after the first snapshot.
-            val needRefresh = isValid && !eosCompletedCleanly &&
-                (loudnessMeter != null || latestTruePeakSnap != null) &&
-                (lastMetrologyCommitMs == 0L || now - lastMetrologyCommitMs >= METROLOGY_SNAPSHOT_INTERVAL_MS)
+            val needRefresh = isValid && (eosPending || !eosCompletedCleanly) &&
+                (eosPending || loudnessMeter != null || latestTruePeakSnap != null) &&
+                (eosPending || lastMetrologyCommitMs == 0L || now - lastMetrologyCommitMs >= METROLOGY_SNAPSHOT_INTERVAL_MS)
             ReaderCapture(
                 valid = isValid,
                 epoch = ep,
@@ -436,35 +452,55 @@ class Wave2PostDspPcmObserver(
                 measuredFrames = frames,
                 snapshot = peakSnap,
                 obsElapsed = obsMs,
-                tpSnap = latestTruePeakSnap,
-                luRef = loudnessMeter,
+                tpSnap = if (eosPending) eosPendingTpSnap else latestTruePeakSnap,
+                luRef = if (eosPending) eosPendingLuRef else loudnessMeter,
                 resetSeqBefore = metrologyResetSeq.get(),
-                isDiscontinuous = discontinuous,
-                isEosClean = eosCompletedCleanly,
-                sampleRateHz = inputAudioFormat.sampleRate,
+                isDiscontinuous = if (eosPending) eosPendingDiscontinuous else discontinuous,
+                isEosClean = if (eosPending) eosPendingClean else eosCompletedCleanly,
+                sampleRateHz = if (eosPending && eosPendingSampleRateHz > 0) eosPendingSampleRateHz else inputAudioFormat.sampleRate,
                 cachedMetro = latestMetrology,
                 shouldRefreshLu = needRefresh,
+                eosPending = eosPending,
             )
         }
-        // R42-AUD03: Compute LUFS snapshot on the reader thread with evidenceLock released.
+        // R42-AUD03 / R45-04: Compute LUFS snapshot (including EOS finalization) on the reader thread
+        // with evidenceLock released, and reject commits from superseded epochs/resets.
         var resetRaced = false
-        val metro: MetrologySnapshot = if (!valid) {
+        val metro: MetrologySnapshot = if (!capture.valid) {
             MetrologySnapshot()
-        } else if (isEosClean) {
-            cachedMetro
-        } else if (shouldRefreshLu || cachedMetro.coverage == SignalMeasurementCoverage.NONE) {
-            val luSnap = luRef?.snapshot()
+        } else if (capture.isEosClean && !capture.eosPending) {
+            capture.cachedMetro
+        } else if (capture.eosPending || capture.shouldRefreshLu || capture.cachedMetro.coverage == SignalMeasurementCoverage.NONE) {
+            val luSnap = capture.luRef?.snapshot()
             val fresh = buildMetrologySnapshot(
-                tpSnap = tpSnap,
+                tpSnap = capture.tpSnap,
                 luSnap = luSnap,
-                eosClean = false,
-                isDiscontinuous = isDiscontinuous,
-                sampleRateHz = sr,
+                eosClean = capture.isEosClean,
+                isDiscontinuous = capture.isDiscontinuous,
+                sampleRateHz = capture.sampleRateHz,
             )
+            val fenceStillOk = rendererEvidenceFence?.invoke() != false
             val committed = synchronized(evidenceLock) {
-                if (!rendererBoundarySuppressed && resetSeqBefore == metrologyResetSeq.get() && epoch == mediaEpoch.get()) {
+                // Re-verify fence at commit AND forbid a non-EOS reader refresh from overwriting
+                // a finalized EOS snapshot completed by another concurrent reader.
+                val eosAlreadyFinalized = eosCompletedCleanly && !eosFinalizationPending
+                if (!fenceStillOk) {
+                    markDiscontinuousIfActiveLocked()
+                    mediaEpoch.incrementAndGet()
+                    resetObservationsLocked()
+                    false
+                } else if (!rendererBoundarySuppressed &&
+                    capture.resetSeqBefore == metrologyResetSeq.get() &&
+                    capture.epoch == mediaEpoch.get() &&
+                    (capture.eosPending || !eosAlreadyFinalized)
+                ) {
                     latestMetrology = fresh
                     lastMetrologyCommitMs = elapsedClockMs()
+                    if (capture.eosPending) {
+                        eosFinalizationPending = false
+                        eosPendingTpSnap = null
+                        eosPendingLuRef = null
+                    }
                     true
                 } else false
             }
@@ -473,23 +509,23 @@ class Wave2PostDspPcmObserver(
                 MetrologySnapshot()
             }
         } else {
-            cachedMetro
+            capture.cachedMetro
         }
-        val effectiveValid = valid && !resetRaced
+        val effectiveValid = capture.valid && !resetRaced
         return PcmStageReceipt(
             stageId = stageId,
             state = if (effectiveValid) PcmStageState.APPLIED_PCM_OBSERVED else PcmStageState.CONFIGURED_AWAITING_PCM,
-            requestedRevision = epoch,
-            appliedRevision = if (effectiveValid) epoch else -1L,
-            processedFrames = if (effectiveValid) measuredFrames else 0L,
+            requestedRevision = capture.epoch,
+            appliedRevision = if (effectiveValid) capture.epoch else -1L,
+            processedFrames = if (effectiveValid) capture.measuredFrames else 0L,
             // Only non-finite float samples are counted here; integer full scale is not called clipping.
-            clippedSamples = snapshot.clippedSamplesInEpoch,
-            peakSinceLastReadDbfs = snapshot.peakSinceLastReadDbfs,
-            peakSinceEpochDbfs = snapshot.peakSinceEpochDbfs,
-            observedAtElapsedMs = if (effectiveValid) obsElapsed else 0L,
-            mediaEpoch = if (effectiveValid) ownerEpoch else 0L,
-            levelState = if (effectiveValid) snapshot.levelState else SignalLevelState.SIN_DATOS,
-            peakSinceEpochDbfsDouble = if (effectiveValid) snapshot.peakSinceEpochDbfsDouble else null,
+            clippedSamples = capture.snapshot.clippedSamplesInEpoch,
+            peakSinceLastReadDbfs = capture.snapshot.peakSinceLastReadDbfs,
+            peakSinceEpochDbfs = capture.snapshot.peakSinceEpochDbfs,
+            observedAtElapsedMs = if (effectiveValid) capture.obsElapsed else 0L,
+            mediaEpoch = if (effectiveValid) capture.ownerEpoch else 0L,
+            levelState = if (effectiveValid) capture.snapshot.levelState else SignalLevelState.SIN_DATOS,
+            peakSinceEpochDbfsDouble = if (effectiveValid) capture.snapshot.peakSinceEpochDbfsDouble else null,
             truePeakWindowDbtp = if (effectiveValid) metro.truePeakWindowDbtp else null,
             truePeakSegmentDbtp = if (effectiveValid) metro.truePeakSegmentDbtp else null,
             truePeakOversamplingMode = if (effectiveValid) metro.truePeakMode else null,
@@ -517,6 +553,7 @@ class Wave2PostDspPcmObserver(
         val sampleRateHz: Int,
         val cachedMetro: MetrologySnapshot,
         val shouldRefreshLu: Boolean,
+        val eosPending: Boolean,
     )
 
     companion object {

@@ -36,6 +36,7 @@ internal object SignalTruthFourAxisProjector {
         graph: SignalGraphUi,
         remoteSourceVerdict: org.michimusic.player.RemoteSourceTruthVerdict? = null,
         spatializerDetail: String? = null,
+        halAssessmentExplanation: String? = null,
     ): SignalTruthFourAxisSummary {
         fun stage(id: String) = graph.nodes.firstOrNull { it.stableId == id }
         val sourceNode = stage("main:source")
@@ -72,11 +73,19 @@ internal object SignalTruthFourAxisProjector {
         val transcodeSilent = remoteSourceVerdict?.takeIf {
             it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED
         }
+        val receivedFormatUnverified = remoteSourceVerdict?.takeIf {
+            it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.RECEIVED_FORMAT_CONFIRMED_UNVERIFIED
+        }
+        val remuxLossless = remoteSourceVerdict?.takeIf {
+            it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.REMUX_LOSSLESS_CONTAINER_CHANGE
+        }
         val sourceAxis = SignalTruthAxis(
             "Origen",
             when {
                 transcodeSilent != null -> "$sourceText · entrega distinta"
                 transcodeDeclared != null -> "$sourceText · transcodificado declarado"
+                remuxLossless != null -> "$sourceText · remux sin pérdida"
+                receivedFormatUnverified != null -> "$sourceText · formato confirmado"
                 else -> sourceText
             },
             when {
@@ -86,6 +95,9 @@ internal object SignalTruthFourAxisProjector {
             when {
                 transcodeSilent != null -> "Inferencia por formato recibido: ${transcodeSilent.technicalDetail}"
                 transcodeDeclared != null -> "Declarado por el servidor: ${transcodeDeclared.technicalDetail}"
+                remuxLossless != null -> "Remux declarado por protocolo: ${remuxLossless.technicalDetail}"
+                receivedFormatUnverified != null ->
+                    "Formato recibido confirmado (${receivedFormatUnverified.technicalDetail}); entrega directa no verificada sin evidencia del servidor."
                 else -> "El contenedor o los metadatos no demuestran la identidad de los bits decodificados."
             },
         )
@@ -213,7 +225,10 @@ internal object SignalTruthFourAxisProjector {
                     usbfs -> "Salida USBFS observada en el host"
                     else -> "Salida Android sin observación válida"
                 }, if (route || audioTrack || usbfs) SignalEvidenceType.OBSERVED else SignalEvidenceType.UNKNOWN,
-                    "Ni la ruta, AudioTrack ni la finalización de frames del host USBFS certifican el formato o los bits entregados al DAC físico.")
+                    run {
+                        val base = "Ni la ruta, AudioTrack ni la finalización de frames del host USBFS certifican el formato o los bits entregados al DAC físico."
+                        if (!halAssessmentExplanation.isNullOrBlank()) "$base $halAssessmentExplanation" else base
+                    })
             }
         }
         return SignalTruthFourAxisSummary(sourceAxis, processingAxis, conversionAxis, boundaryAxis)

@@ -1146,4 +1146,154 @@ class SignalTruthMetrologyTest {
         assertEquals(0L, tracker.current().mediaEpoch)
         assertTrue(tracker.isEpochBoundToOtherPeriod(10L, System.identityHashCode(p1), p1))
     }
+
+    @Test fun r45_windowSequenceNumberIsolatesIdenticalPeriodUidAndSessionSwitchResetsCeiling() {
+        val sharedUid = Any()
+        val uidHash = System.identityHashCode(sharedUid)
+        val mime = SignalTruthObservedStreamMimeTracker()
+        val md5 = SignalTruthFlacMd5Verifier()
+
+        // Same periodUid object, different windowSequenceNumber -> MUST be treated as distinct occurrence
+        mime.beginStream("audio/flac", 5L, SignalTruthTrackKey.encode("local", "A"), "sess-1", "q1", uidHash, sharedUid, windowSequenceNumber = 100L)
+        assertTrue(mime.isEpochBoundToOtherPeriod(5L, uidHash, sharedUid, windowSequenceNumber = 101L, sessionId = "sess-1"))
+        // DeepSeek HIGH-2: Same windowSequenceNumber, DIFFERENT periodUid -> MUST also be rejected (conjunction!)
+        val otherUid = Any()
+        assertTrue(mime.isEpochBoundToOtherPeriod(5L, System.identityHashCode(otherUid), otherUid, windowSequenceNumber = 100L, sessionId = "sess-1"))
+        assertFalse(mime.isEpochBoundToOtherPeriod(5L, uidHash, sharedUid, windowSequenceNumber = 100L, sessionId = "sess-1"))
+
+        // Brand-new session restarting at mediaEpoch=1L MUST NOT be blocked by sess-1 ceiling
+        assertFalse(mime.isEpochBoundToOtherPeriod(1L, uidHash, sharedUid, windowSequenceNumber = 0L, sessionId = "sess-2"))
+        mime.beginStream("audio/flac", 1L, SignalTruthTrackKey.encode("local", "A"), "sess-2", "q2", uidHash, sharedUid, windowSequenceNumber = 0L)
+        assertEquals(1L, mime.current().mediaEpoch)
+        assertEquals("sess-2", mime.current().sessionId)
+
+        val pcm = ByteArray(256 * 4)
+        val hex = MessageDigest.getInstance("MD5").digest(pcm).joinToString("") { "%02x".format(it) }
+        val g1 = md5.beginTrack(buildStreamInfo(48_000, 2, 16, 256L, hex), true, 5L, SignalTruthTrackKey.encode("local", "A"), "sess-1", "q1", uidHash, 1L, sharedUid, windowSequenceNumber = 100L)
+        md5.feedAcceptedPcmContainer(g1, pcm, pcm.size, pcm.size, 1L, SignalTruthFlacMd5Verifier.PCM_ENCODING_16BIT)
+        md5.finishAtEos(g1)
+        assertTrue(md5.isEpochBoundToOtherPeriod(5L, uidHash, sharedUid, windowSequenceNumber = 101L, sessionId = "sess-1"))
+        assertFalse(md5.isEpochBoundToOtherPeriod(1L, uidHash, sharedUid, windowSequenceNumber = 0L, sessionId = "sess-2"))
+        val g2 = md5.beginTrack(buildStreamInfo(48_000, 2, 16, 256L, hex), true, 1L, SignalTruthTrackKey.encode("local", "A"), "sess-2", "q2", uidHash, 2L, sharedUid, windowSequenceNumber = 0L)
+        assertEquals(1L, md5.currentResult().mediaEpoch)
+        assertEquals("sess-2", md5.currentResult().sessionId)
+        md5.clearAll()
+        assertEquals(SignalTruthFlacMd5Verifier.Status.IDLE, md5.currentResult().status)
+        assertNull(md5.resultForOccurrence(5L, "sess-1", "q1", SignalTruthTrackKey.encode("local", "A")))
+        assertTrue(g2 > g1)
+    }
+
+    @Test fun r45_trackKeyEncodePreventsColonCollision() {
+        val k1 = SignalTruthTrackKey.encode("saf:a", "b")
+        val k2 = SignalTruthTrackKey.encode("saf", "a:b")
+        assertTrue("Injective key must distinguish colon boundaries", k1 != k2)
+        // DeepSeek LOW-9: Length-prefix also distinguishes NUL characters
+        val n1 = SignalTruthTrackKey.encode("a\u0000b", "c")
+        val n2 = SignalTruthTrackKey.encode("a", "b\u0000c")
+        assertTrue("Length-prefixed key must distinguish NUL boundaries", n1 != n2)
+    }
+
+    @Test fun r45_indirectFenceFailureMidSegmentPreventsCompleteCoverageAtEos() {
+        var now = 1_000L
+        var fenceOk = true
+        val observer = org.michimusic.player.Wave2PostDspPcmObserver(elapsedClockMs = { now })
+        observer.attachRendererEvidenceFence { fenceOk }
+        observer.configure(androidx.media3.common.audio.AudioProcessor.AudioFormat(48_000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT))
+        observer.flush()
+        observer.beginMediaEpoch(7L)
+
+        val buf = ByteBuffer.allocate(24_000 * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        repeat(24_000) {
+            buf.putShort(8000)
+            buf.putShort(8000)
+        }
+        buf.flip()
+        observer.queueInput(buf)
+
+        // Indirect fence drop read via currentStageReceipt() must taint discontinuity!
+        fenceOk = false
+        val dropped = observer.currentStageReceipt()
+        assertEquals(org.michimusic.core.models.SignalMeasurementCoverage.NONE, dropped.measurementCoverage)
+
+        // Recover fence, feed more PCM, reach EOS -> MUST NEVER report COMPLETE
+        fenceOk = true
+        now += 100L
+        buf.rewind()
+        observer.queueInput(buf)
+        observer.queueEndOfStream()
+        val afterEos = observer.currentStageReceipt()
+        assertEquals(org.michimusic.core.models.SignalMeasurementCoverage.DISCONTINUOUS, afterEos.measurementCoverage)
+    }
+
+    @Test fun r45_eosDoesNotComputeLufsOnAudioThreadAndFinalizesOnReader() {
+        val now = 2_000L
+        val observer = org.michimusic.player.Wave2PostDspPcmObserver(elapsedClockMs = { now })
+        observer.configure(androidx.media3.common.audio.AudioProcessor.AudioFormat(48_000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT))
+        observer.flush()
+        observer.beginMediaEpoch(9L)
+
+        val framesPerChunk = 4_800 // 100 ms
+        val chunk = ByteBuffer.allocate(framesPerChunk * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until framesPerChunk) {
+            val s = (0.25 * kotlin.math.sin(2.0 * Math.PI * 1000.0 * i / 48_000.0) * 32767.0).toInt().toShort()
+            chunk.putShort(s)
+            chunk.putShort(s)
+        }
+        repeat(10) { // 1 second
+            chunk.rewind()
+            observer.queueInput(chunk)
+        }
+        val eosStartNs = System.nanoTime()
+        observer.queueEndOfStream()
+        val eosUs = (System.nanoTime() - eosStartNs) / 1_000L
+        assertTrue("EOS must stay lightweight off the audio thread (<5000 us), took ${eosUs} us", eosUs < 5_000L)
+        val receipt = observer.currentStageReceipt()
+        assertEquals(org.michimusic.core.models.SignalMeasurementCoverage.COMPLETE, receipt.measurementCoverage)
+        assertEquals(SignalLevelState.VALOR_FINITO, receipt.loudnessLevelState)
+        assertTrue(receipt.integratedLufs != null && receipt.integratedLufs!!.isFinite())
+        // Re-reading after EOS finalization stays COMPLETE without losing the finalized integrated LUFS.
+        val receipt2 = observer.currentStageReceipt()
+        assertEquals(org.michimusic.core.models.SignalMeasurementCoverage.COMPLETE, receipt2.measurementCoverage)
+        assertEquals(receipt.integratedLufs!!, receipt2.integratedLufs!!, 0.0001)
+    }
+
+    @Test fun r45_eosStaleEpochRejectedUnderConcurrentGaplessReset() {
+        val observer = org.michimusic.player.Wave2PostDspPcmObserver()
+        observer.configure(androidx.media3.common.audio.AudioProcessor.AudioFormat(48_000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT))
+        observer.flush()
+        val chunk = ByteBuffer.allocate(4_800 * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        repeat(4_800) { chunk.putShort(4000); chunk.putShort(4000) }
+
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val running = java.util.concurrent.atomic.AtomicBoolean(true)
+        val producer = Thread {
+            try {
+                var ep = 1L
+                repeat(40) {
+                    observer.beginMediaEpoch(ep++)
+                    chunk.rewind()
+                    observer.queueInput(chunk)
+                    observer.queueEndOfStream()
+                }
+            } catch (t: Throwable) { errors.add(t) } finally { running.set(false) }
+        }
+        val reader = Thread {
+            try {
+                while (running.get()) {
+                    val r = observer.currentStageReceipt()
+                    if (r.processedFrames > 0L) {
+                        assertTrue("Observed receipt must carry positive owner epoch", r.mediaEpoch > 0L)
+                        assertTrue("Valid receipt must not report NONE coverage", r.measurementCoverage != org.michimusic.core.models.SignalMeasurementCoverage.NONE)
+                    }
+                }
+            } catch (t: Throwable) { errors.add(t) }
+        }
+        producer.start()
+        reader.start()
+        producer.join(10_000L)
+        reader.join(10_000L)
+        assertFalse("Producer must finish without deadlock", producer.isAlive)
+        assertFalse("Reader must finish without deadlock", reader.isAlive)
+        assertTrue("Unexpected concurrency error: $errors", errors.isEmpty())
+    }
 }

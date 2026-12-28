@@ -148,7 +148,7 @@ class SignalTruthTracker(
         currentFileFacts = null
         currentMetadataTrack = null
         previousFlacTrackKey = if (currentTrackIdentity != null && currentTrackSourceId != null) {
-            "$currentTrackSourceId:$currentTrackIdentity"
+            org.michimusic.player.metrology.SignalTruthTrackKey.encode(currentTrackSourceId!!, currentTrackIdentity!!)
         } else null
         currentTrackIdentity = null
         currentTrackSourceId = null
@@ -219,7 +219,7 @@ class SignalTruthTracker(
         currentFileFacts = null
         currentMetadataTrack = null
         previousFlacTrackKey = if (currentTrackIdentity != null && currentTrackSourceId != null) {
-            "$currentTrackSourceId:$currentTrackIdentity"
+            org.michimusic.player.metrology.SignalTruthTrackKey.encode(currentTrackSourceId!!, currentTrackIdentity!!)
         } else null
         currentTrackIdentity = trackIdentity
         currentTrackSourceId = null // identity becomes known from guarded service metadata
@@ -266,7 +266,7 @@ class SignalTruthTracker(
         currentFileFacts = null
         currentMetadataTrack = null
         previousFlacTrackKey = if (currentTrackIdentity != null && currentTrackSourceId != null) {
-            "$currentTrackSourceId:$currentTrackIdentity"
+            org.michimusic.player.metrology.SignalTruthTrackKey.encode(currentTrackSourceId!!, currentTrackIdentity!!)
         } else null
         currentTrackIdentity = track.id.toString()
         currentTrackSourceId = track.sourceId
@@ -532,7 +532,7 @@ class SignalTruthTracker(
             lc.isNotBlank() && lc != "desconocido" && !lc.contains("flac")
         } == true
         val expectedFlacTrackKey = if (currentTrackIdentity != null && currentTrackSourceId != null) {
-            "$currentTrackSourceId:$currentTrackIdentity"
+            org.michimusic.player.metrology.SignalTruthTrackKey.encode(currentTrackSourceId!!, currentTrackIdentity!!)
         } else null
         // ST-AUD02 (DeepSeek HIGH): Strict producer-owned occurrence binding.
         // Whenever the tracker has a bound occurrence (sessionId + queueEntryId present),
