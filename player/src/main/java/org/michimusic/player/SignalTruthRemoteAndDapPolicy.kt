@@ -48,7 +48,11 @@ data class RemoteSourceTruthVerdict(
 
 object SignalTruthRemoteSourceTriangulator {
     private val losslessTags = setOf("flac", "alac", "wav", "wave", "aiff", "aif", "wv", "wavpack", "ape", "pcm", "raw")
-    private val losslessMimes = setOf("audio/flac", "audio/x-flac", "audio/alac", "audio/wav", "audio/x-wav", "audio/aiff", "audio/x-aiff", "audio/raw")
+    private val losslessMimes = setOf(
+        "audio/flac", "audio/x-flac", "audio/alac", "audio/wav", "audio/x-wav",
+        "audio/aiff", "audio/x-aiff", "audio/raw",
+        "audio/x-wavpack", "audio/wavpack", "audio/x-ape", "audio/ape",
+    )
     private val lossyMimes = setOf(
         "audio/mpeg", "audio/mp3", "audio/mp4a-latm", "audio/aac",
         "audio/opus", "audio/vorbis", "audio/ac3", "audio/eac3",
@@ -72,6 +76,8 @@ object SignalTruthRemoteSourceTriangulator {
         "audio/alac" -> "alac"
         "audio/wav", "audio/x-wav" -> "wav"
         "audio/aiff", "audio/x-aiff" -> "aiff"
+        "audio/x-wavpack", "audio/wavpack" -> "wavpack"
+        "audio/x-ape", "audio/ape" -> "ape"
         "audio/raw" -> "raw"
         else -> null
     }
@@ -98,12 +104,13 @@ object SignalTruthRemoteSourceTriangulator {
         val jellyfinDirectPlay =
             input.protocol == RemoteServerProtocol.JELLYFIN &&
                 input.jellyfinPlayMethod.equals("DirectPlay", ignoreCase = true)
-        val hasAudioTranscodeReason = input.serverTranscodeReasons.any {
-            it.contains("Audio", ignoreCase = true) ||
-                (it.contains("Codec", ignoreCase = true) && !it.contains("Video", ignoreCase = true))
+        val hasAudioTranscodeReason = input.serverTranscodeReasons.any { raw ->
+            val r = raw.trim().lowercase(java.util.Locale.ROOT)
+            r.contains("audio") || r == "directplayerror"
         }
-        val jellyfinDirectStreamAudioTranscode = jellyfinDirectStream &&
-            (!observedLossless || hasAudioTranscodeReason)
+        // R46-AUD01: Only an explicit audio transcode reason declares DirectStream audio transcoding;
+        // missing/ambiguous MIME alone never infers transcoding (lossy-on-lossless is handled explicitly below).
+        val jellyfinDirectStreamAudioTranscode = jellyfinDirectStream && hasAudioTranscodeReason
         val reasonsLabel = input.serverTranscodeReasons.filter { it.isNotBlank() }
             .joinToString(", ").ifBlank { "motivo no declarado por el servidor" }
 
@@ -201,13 +208,13 @@ object SignalTruthRemoteSourceTriangulator {
                     detail,
                 )
             }
-            // Only treat container remux as lossless when protocol explicitly declares DirectStream AND checks passed.
+            // R46-AUD02: Declared remux does not prove sample-for-sample identity without independent verification.
             if (jellyfinDirectStream && observedLossless && !hasAudioTranscodeReason) {
                 return RemoteSourceTruthVerdict(
                     RemotePlayDeliveryKind.REMUX_LOSSLESS_CONTAINER_CHANGE,
-                    catalogIsLossless,
-                    "Remux sin pérdida en contenedor",
-                    "Stream recibido: $effectiveMime",
+                    null,
+                    "Remux declarado sin pérdida en contenedor · identidad de muestras no verificada",
+                    "Stream recibido: $effectiveMime; remux declarado sin verificación independiente de muestras",
                 )
             }
             // R45-AUD04: A server declaration never independently proves sample-for-sample identity.

@@ -68,6 +68,43 @@ class AeroWavyLiveHostMotionTest {
     private fun captureTrack(tag: String): Bitmap =
         compose.onNodeWithTag(tag).captureToImage().asAndroidBitmap()
 
+    /**
+     * Estimates the dominant horizontal crest position (weighted centroid of bright
+     * wave-crest pixels in the upper half of the interior band [12%..40%]) so we prove
+     * actual travelling crest displacement rather than only global pixel churn.
+     */
+    private fun interiorCrestCenterX(bmp: Bitmap): Float {
+        val x0 = (bmp.width * 0.12f).toInt().coerceIn(0, bmp.width - 1)
+        val x1 = (bmp.width * 0.40f).toInt().coerceIn(x0 + 1, bmp.width)
+        val yTop = (bmp.height * 0.15f).toInt().coerceIn(0, bmp.height - 1)
+        val yMid = (bmp.height * 0.50f).toInt().coerceIn(yTop + 1, bmp.height)
+        var weightedX = 0.0
+        var totalWeight = 0.0
+        for (x in x0 until x1) {
+            var bestRowLuma = 0.0
+            var bestY = yMid
+            for (y in yTop until yMid) {
+                val px = bmp.getPixel(x, y)
+                val luma = 0.299 * android.graphics.Color.red(px) +
+                    0.587 * android.graphics.Color.green(px) +
+                    0.114 * android.graphics.Color.blue(px)
+                if (luma > bestRowLuma) {
+                    bestRowLuma = luma
+                    bestY = y
+                }
+            }
+            if (bestRowLuma > 60.0) {
+                // Emphasize columns where the wave reaches highest (smaller y = crest peak).
+                val heightWeight = (yMid - bestY).toDouble().coerceAtLeast(0.0)
+                if (heightWeight > 0.0) {
+                    weightedX += x * heightWeight * heightWeight
+                    totalWeight += heightWeight * heightWeight
+                }
+            }
+        }
+        return if (totalWeight > 0.0) (weightedX / totalWeight).toFloat() else -1f
+    }
+
     @Test
     fun wavyStaticStatesPausedBufferingReducedMotionFreezeInteriorBand() {
         val playingState = mutableStateOf(false)
@@ -203,14 +240,18 @@ class AeroWavyLiveHostMotionTest {
         val pausedDiff = interiorDiff(s0, s1)
         assertEquals("Expected frozen phase when paused", 0, pausedDiff)
 
-        // 2. Playing with animations enabled -> travelling wave phase inside [12%..40%]
+        // 2. Playing with animations enabled -> travelling wave phase & crest shift inside [12%..40%]
         playingState.value = true
         compose.mainClock.advanceTimeBy(64L)
         val p0 = captureTrack("wavy_live_host")
         compose.mainClock.advanceTimeBy(250L)
         val p1 = captureTrack("wavy_live_host")
         val playingDiff = interiorDiff(p0, p1)
+        val crest0 = interiorCrestCenterX(p0)
+        val crest1 = interiorCrestCenterX(p1)
+        val playingCrestShift = if (crest0 >= 0f && crest1 >= 0f) abs(crest1 - crest0) else 0f
         assertTrue("Expected travelling wave phase (diff > 20), got $playingDiff", playingDiff > 20)
+        assertTrue("Expected horizontal crest shift >= 2 px, got $playingCrestShift (c0=$crest0, c1=$crest1)", playingCrestShift >= 2f)
 
         // 3. Buffering while playing -> frozen
         bufferingState.value = true
@@ -241,14 +282,21 @@ class AeroWavyLiveHostMotionTest {
         compose.mainClock.advanceTimeBy(250L)
         val m1 = captureTrack("wavy_live_host")
         val resumedDiff = interiorDiff(m0, m1)
+        val mCrest0 = interiorCrestCenterX(m0)
+        val mCrest1 = interiorCrestCenterX(m1)
+        val resumedCrestShift = if (mCrest0 >= 0f && mCrest1 >= 0f) abs(mCrest1 - mCrest0) else 0f
         assertTrue(
             "Expected travelling wave phase after overlay dismiss (diff > 20), got $resumedDiff",
             resumedDiff > 20,
         )
+        assertTrue(
+            "Expected horizontal crest shift >= 2 px after overlay dismiss, got $resumedCrestShift",
+            resumedCrestShift >= 2f,
+        )
 
         android.util.Log.i(
             "R46_AERO_WAVY",
-            "paused=$pausedDiff playingInteriorDiff=$playingDiff buffering=$bufferingDiff reducedMotion=$reducedDiff resumedInteriorDiff=$resumedDiff",
+            "paused=$pausedDiff playingInteriorDiff=$playingDiff playingCrestShiftPx=$playingCrestShift buffering=$bufferingDiff reducedMotion=$reducedDiff resumedInteriorDiff=$resumedDiff resumedCrestShiftPx=$resumedCrestShift",
         )
     }
 }

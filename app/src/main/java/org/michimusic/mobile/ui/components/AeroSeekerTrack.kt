@@ -36,7 +36,6 @@ import org.michimusic.mobile.ui.theme.AeroSeekerStyle
 import org.michimusic.mobile.ui.theme.MichiAuroraBlue
 import org.michimusic.mobile.ui.theme.MichiAuroraCyan
 import org.michimusic.mobile.ui.theme.MichiAuroraLavender
-import org.michimusic.mobile.ui.theme.aeroWavyMotionAllowed
 
 internal const val AERO_WAVY_PERIOD_MS = 1600L
 
@@ -167,7 +166,26 @@ internal fun AeroSeekerTrack(
         context = context,
         observeSystem = style == AeroSeekerStyle.WAVY && !reducedMotion,
     )
-    val animEnabled = systemAnimEnabled && aeroWavyMotionAllowed(style, playing, reducedMotion, dragging, buffering)
+    // PHYS-AUD02: Single source of truth connecting inhibition diagnosis directly to runtime gating.
+    val inhibitionReason = aeroWavyInhibitionReason(
+        style = style,
+        playing = playing,
+        reducedMotion = reducedMotion,
+        dragging = dragging,
+        buffering = buffering,
+        systemAnimEnabled = systemAnimEnabled,
+    )
+    val animEnabled = inhibitionReason == null
+    LaunchedEffect(style, inhibitionReason) {
+        if (style == AeroSeekerStyle.WAVY) {
+            runCatching {
+                android.util.Log.d(
+                    "AeroWavyMotion",
+                    "active=$animEnabled reason=${inhibitionReason ?: "active"}",
+                )
+            }
+        }
+    }
     LaunchedEffect(animEnabled, lifecycleOwner) {
         if (!animEnabled) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {

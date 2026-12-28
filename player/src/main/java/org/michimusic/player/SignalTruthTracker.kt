@@ -35,12 +35,25 @@ class SignalTruthTracker(
     private val replayGainProcessor: ReplayGainAudioProcessor? = null,
     private val usbDacManager: UsbDacManager? = null,
     private val headphonePeq: HeadphonePeqAudioProcessor? = null,
-    private var headphoneProfileStore: HeadphoneProfileStore? = null,
+    headphoneProfileStore: HeadphoneProfileStore? = null,
     /** Monotonic process clock shared with the UI consumer; injectable for JVM regression tests. */
     private val elapsedClockMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
-    private var crossfeed: org.michimusic.player.wave2.Wave2CrossfeedAudioProcessor? = null,
-    private var postDspPcmObserver: Wave2PostDspPcmObserver? = null,
+    crossfeed: org.michimusic.player.wave2.Wave2CrossfeedAudioProcessor? = null,
+    postDspPcmObserver: Wave2PostDspPcmObserver? = null,
 ) {
+    // PHYS-AUD01: Explicit @Volatile references for service-owned processors attached on the
+    // main thread and potentially observed/recomputed across playback/lifecycle boundaries.
+    @Volatile private var headphoneProfileStore: HeadphoneProfileStore? = headphoneProfileStore
+    @Volatile private var crossfeed: org.michimusic.player.wave2.Wave2CrossfeedAudioProcessor? = crossfeed
+    @Volatile private var postDspPcmObserver: Wave2PostDspPcmObserver? = postDspPcmObserver
+    @Volatile private var attachedServiceSessionId: String? = null
+    private val sessionOwnershipLock = Any()
+    private val httpContentTypeLock = Any()
+    private val pendingHttpContentTypeByUri = LinkedHashMap<String, String>()
+    @Volatile private var observedHttpContentType: String? = null
+    @Volatile private var observedHttpContentTypeEpoch: Long = 0L
+    private val mainRecomputeHandler: android.os.Handler? =
+        runCatching { android.os.Handler(android.os.Looper.getMainLooper()) }.getOrNull()
     private val _observation = MutableStateFlow(AudioSignalObservation())
     val observation: StateFlow<AudioSignalObservation> = _observation.asStateFlow()
 
@@ -51,9 +64,9 @@ class SignalTruthTracker(
     private var currentMetadataTrack: Track? = null
     private var currentTrackIdentity: String? = null
     private var currentTrackSourceId: String? = null
-    private var currentMediaEpoch: Long = 0L
-    private var playbackEvidenceSessionId: String? = null
-    private var playbackOccurrenceId: String? = null
+    @Volatile private var currentMediaEpoch: Long = 0L
+    @Volatile private var playbackEvidenceSessionId: String? = null
+    @Volatile private var playbackOccurrenceId: String? = null
     private var pcmReceiptElapsedMs: Long? = null
     private var pcmReceiptEpoch: Long = 0L
     private var outputReceiptElapsedMs: Long? = null
@@ -79,9 +92,103 @@ class SignalTruthTracker(
     }
 
     /**
-     * PHYS-AUD01: Bind service-owned processors onto the Koin singleton tracker so real
-     * playback always surfaces post-DSP metrology, crossfeed, and headphone profile state.
+     * PHYS-AUD01: Atomically bind service-owned processors onto the Koin singleton tracker
+     * tagged by [sessionId] so an older destroyed service can never detach a newer recreated service.
      */
+    fun attachServiceSession(
+        sessionId: String,
+        pulse: SignalTruthReactivePulse?,
+        headphoneProfileStore: HeadphoneProfileStore?,
+        crossfeed: org.michimusic.player.wave2.Wave2CrossfeedAudioProcessor?,
+        postDspPcmObserver: Wave2PostDspPcmObserver?,
+    ) {
+        synchronized(sessionOwnershipLock) {
+            val switchingSession = attachedServiceSessionId != null && attachedServiceSessionId != sessionId
+            if (switchingSession) {
+                flacMd5Verifier?.attachPulse(null)
+                flacMd5Verifier = null
+                observedStreamMimeTracker?.attachPulse(null)
+                observedStreamMimeTracker = null
+            }
+            attachedServiceSessionId = sessionId
+            signalTruthPulse = pulse
+            this.headphoneProfileStore = headphoneProfileStore
+            this.crossfeed = crossfeed
+            val previousObserver = this.postDspPcmObserver
+            if (previousObserver !== postDspPcmObserver) {
+                previousObserver?.attachSignalTruthPulse(null)
+                this.postDspPcmObserver = postDspPcmObserver
+            }
+            postDspPcmObserver?.attachSignalTruthPulse(pulse)
+            flacMd5Verifier?.attachPulse(pulse)
+            observedStreamMimeTracker?.attachPulse(pulse)
+        }
+        recompute()
+    }
+
+    /** Detach atomically only when [sessionId] still owns the active service attachment. */
+    fun detachServiceSession(sessionId: String) {
+        val owned = synchronized(sessionOwnershipLock) {
+            if (attachedServiceSessionId != sessionId) return@synchronized false
+            attachedServiceSessionId = null
+            postDspPcmObserver?.attachSignalTruthPulse(null)
+            postDspPcmObserver = null
+            crossfeed = null
+            headphoneProfileStore = null
+            flacMd5Verifier?.attachPulse(null)
+            flacMd5Verifier = null
+            observedStreamMimeTracker?.attachPulse(null)
+            observedStreamMimeTracker = null
+            signalTruthPulse = null
+            true
+        }
+        if (owned) clearPlayback(resetInstrumentation = true)
+    }
+
+    fun isOwnedBySession(sessionId: String?): Boolean =
+        !sessionId.isNullOrBlank() && attachedServiceSessionId == sessionId
+
+    fun onPlaybackStoppedIfOwned(sessionId: String?) {
+        val allowed = synchronized(sessionOwnershipLock) {
+            attachedServiceSessionId == null || (!sessionId.isNullOrBlank() && attachedServiceSessionId == sessionId)
+        }
+        if (allowed) onPlaybackStopped()
+    }
+
+    /** R46-AUD04: Record an HTTP Content-Type header keyed by exact stream URI so gapless
+     * prefetch of a subsequent item never overwrites the currently active track's header. */
+    fun onHttpResponseContentTypeObserved(uri: String, contentType: String) {
+        val cleanUri = uri.trim()
+        val cleanMime = contentType.substringBefore(';').trim().lowercase(java.util.Locale.ROOT)
+        if (cleanUri.isEmpty() || cleanMime.isEmpty()) return
+        val matchesActiveTrack: Boolean
+        synchronized(httpContentTypeLock) {
+            val activeEpoch = currentMediaEpoch
+            val activeUri = currentMetadataTrack?.filepath?.trim()
+            matchesActiveTrack = activeEpoch > 0L && activeUri == cleanUri
+            if (matchesActiveTrack) {
+                observedHttpContentType = cleanMime
+                observedHttpContentTypeEpoch = activeEpoch
+                pendingHttpContentTypeByUri.remove(cleanUri)
+            } else {
+                pendingHttpContentTypeByUri.remove(cleanUri)
+                while (pendingHttpContentTypeByUri.size >= 16) {
+                    val eldest = pendingHttpContentTypeByUri.entries.iterator()
+                    if (eldest.hasNext()) { eldest.next(); eldest.remove() } else break
+                }
+                pendingHttpContentTypeByUri[cleanUri] = cleanMime
+            }
+        }
+        if (matchesActiveTrack) {
+            val onMain = runCatching { android.os.Looper.myLooper() == android.os.Looper.getMainLooper() }.getOrDefault(true)
+            if (onMain || mainRecomputeHandler == null) {
+                recompute()
+            } else {
+                mainRecomputeHandler.post { recompute() }
+            }
+        }
+    }
+
     fun attachHeadphoneProfileStore(store: HeadphoneProfileStore?) {
         headphoneProfileStore = store
         recompute()
@@ -180,6 +287,11 @@ class SignalTruthTracker(
         currentMediaEpoch = 0L
         playbackEvidenceSessionId = null
         playbackOccurrenceId = null
+        synchronized(httpContentTypeLock) {
+            observedHttpContentType = null
+            observedHttpContentTypeEpoch = 0L
+            if (resetInstrumentation) pendingHttpContentTypeByUri.clear()
+        }
         pcmReceiptElapsedMs = null
         pcmReceiptEpoch = 0L
         outputReceiptElapsedMs = null
@@ -252,6 +364,10 @@ class SignalTruthTracker(
         // Only service-owned transition callbacks may mint these opaque tokens.
         playbackEvidenceSessionId = playbackSessionId?.takeIf { it.isNotBlank() }
         this.playbackOccurrenceId = playbackOccurrenceId?.takeIf { it.isNotBlank() }
+        synchronized(httpContentTypeLock) {
+            observedHttpContentType = null
+            observedHttpContentTypeEpoch = 0L
+        }
         pcmReceiptElapsedMs = null
         pcmReceiptEpoch = 0L
         outputReceiptElapsedMs = null // a reused sink needs a fresh playback-time sample
@@ -298,6 +414,10 @@ class SignalTruthTracker(
         currentMediaEpoch = 0L
         playbackEvidenceSessionId = null
         playbackOccurrenceId = null
+        synchronized(httpContentTypeLock) {
+            observedHttpContentType = null
+            observedHttpContentTypeEpoch = 0L
+        }
         pcmReceiptElapsedMs = null
         outputReceiptElapsedMs = null
         dspReceiptElapsedMs = null
@@ -340,6 +460,17 @@ class SignalTruthTracker(
         currentTrackSourceId = track.sourceId
         currentMetadataTrack = track
         currentFileFacts = facts
+        synchronized(httpContentTypeLock) {
+            val uri = track.filepath.trim()
+            val pending = if (uri.isNotEmpty() && currentMediaEpoch > 0L) pendingHttpContentTypeByUri.remove(uri) else null
+            if (pending != null) {
+                observedHttpContentType = pending
+                observedHttpContentTypeEpoch = currentMediaEpoch
+            } else if (observedHttpContentTypeEpoch != currentMediaEpoch) {
+                observedHttpContentType = null
+                observedHttpContentTypeEpoch = 0L
+            }
+        }
         val previous = currentSourceFormat
         val codec = previous?.codec?.takeUnless { it.isBlank() || it == "Desconocido" }
             ?: facts?.mimeType ?: track.format
@@ -833,6 +964,15 @@ class SignalTruthTracker(
             observedStreamInputMimeEpoch = if (observedMimeSnap != null) observedMimeSnap.mediaEpoch else 0L,
             observedStreamInputSampleRateHz = observedMimeSnap?.sampleRateHz ?: 0,
             observedStreamInputBitDepth = observedMimeSnap?.bitDepth ?: 0,
+            observedHttpResponseContentType = observedHttpContentType.takeIf {
+                currentMediaEpoch > 0L && observedHttpContentTypeEpoch == currentMediaEpoch &&
+                    currentMetadataTrack?.source == org.michimusic.core.models.TrackSource.STREAMING
+            },
+            observedHttpResponseEpoch = if (currentMediaEpoch > 0L &&
+                observedHttpContentTypeEpoch == currentMediaEpoch &&
+                observedHttpContentType != null &&
+                currentMetadataTrack?.source == org.michimusic.core.models.TrackSource.STREAMING
+            ) currentMediaEpoch else 0L,
         )
     }
 }

@@ -7,7 +7,10 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.ContentDataSource
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.FileDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -30,9 +33,17 @@ import org.michimusic.player.wave2.Wave2NativeLosslessExtractor
  * Ordinary media and untagged CUE continue through the previous factory.
  * A tagged source MUST use the exact path or fail, never silently fall back. */
 @OptIn(UnstableApi::class)
-internal class Wave2CueExactMediaSourceFactory(context: Context) : MediaSource.Factory {
+internal class Wave2CueExactMediaSourceFactory(
+    context: Context,
+    private val onHttpResponseContentType: ((uri: String, contentType: String) -> Unit)? = null,
+) : MediaSource.Factory {
     private val app = context.applicationContext
-    private val stock = DefaultMediaSourceFactory(app, Wave2AiffExtractorsFactory())
+    private val observingDataSourceFactory = DataSource.Factory {
+        val delegate = DefaultDataSource.Factory(app).createDataSource()
+        val cb = onHttpResponseContentType
+        if (cb == null) delegate else HttpContentTypeObservingDataSource(delegate, cb)
+    }
+    private val stock = DefaultMediaSourceFactory(observingDataSourceFactory, Wave2AiffExtractorsFactory())
     private var drm: DrmSessionManagerProvider? = null
     private var errors: LoadErrorHandlingPolicy? = null
     override fun setDrmSessionManagerProvider(provider: DrmSessionManagerProvider): MediaSource.Factory = apply {
@@ -95,4 +106,37 @@ internal class Wave2CueExactMediaSourceFactory(context: Context) : MediaSource.F
         // All exact tags must enter the causal admission path, never generic raw PCM.
         fun isExact(item: MediaItem?): Boolean = enabled() && Wave2CueSessionFactory.exactPcmTag(item) != null
     }
+}
+
+/** R46-AUD04: Lightweight read-only DataSource wrapper capturing HTTP Content-Type per URI. */
+@OptIn(UnstableApi::class)
+internal class HttpContentTypeObservingDataSource(
+    private val delegate: DataSource,
+    private val onHttpResponseContentType: (uri: String, contentType: String) -> Unit,
+) : DataSource {
+    override fun addTransferListener(transferListener: TransferListener) =
+        delegate.addTransferListener(transferListener)
+
+    override fun open(dataSpec: DataSpec): Long {
+        val length = delegate.open(dataSpec)
+        val scheme = dataSpec.uri.scheme?.lowercase(java.util.Locale.ROOT)
+        if (scheme == "http" || scheme == "https") {
+            val contentType = delegate.responseHeaders.entries
+                .firstOrNull { it.key.equals("Content-Type", ignoreCase = true) }
+                ?.value?.firstOrNull { !it.isNullOrBlank() }
+            if (!contentType.isNullOrBlank()) {
+                onHttpResponseContentType(dataSpec.uri.toString(), contentType)
+            }
+        }
+        return length
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+        delegate.read(buffer, offset, length)
+
+    override fun getUri() = delegate.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> = delegate.responseHeaders
+
+    override fun close() = delegate.close()
 }

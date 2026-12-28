@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -485,8 +487,11 @@ fun SignalTruthMobileSheet(
     val remoteSourceVerdict = remember(
         destination,
         safeObservation.observedStreamInputMime,
+        safeObservation.observedStreamInputMimeEpoch,
         safeObservation.observedStreamInputSampleRateHz,
         safeObservation.observedStreamInputBitDepth,
+        safeObservation.observedHttpResponseContentType,
+        safeObservation.observedHttpResponseEpoch,
         safeObservation.sourceFormat,
         safeObservation.decodedFormat,
         safeObservation.decodedObservedAtMs,
@@ -991,6 +996,7 @@ internal fun evaluateRemoteSourceForObservation(
             catalogSampleRateHz = currentTrack.sampleRate.takeIf { it > 0 },
             catalogBitDepth = safeObservation.sourceFormat?.bitDepth?.takeIf { it > 0 },
             serverDeclaredDirectPlay = null,
+            httpResponseContentType = safeObservation.observedHttpResponseContentType,
             media3ObservedMime = safeObservation.observedStreamInputMime,
             media3ObservedSampleRateHz = safeObservation.decodedFormat
                 ?.takeIf { safeObservation.decodedObservedAtMs > 0L }
@@ -1290,6 +1296,21 @@ private fun SignalGraphList(
         } else null
     }
     val scrollState = rememberScrollState(initial = initialScrollPosition)
+    val replayGainDrawerBringIntoView = remember { BringIntoViewRequester() }
+    val replayGainStageBringIntoView = remember { BringIntoViewRequester() }
+    var previousExpandedStageId by remember(destination) { mutableStateOf(expandedStageId) }
+    LaunchedEffect(expandedStageId, destination) {
+        if (destination == SignalDestination.LOCAL) {
+            if (expandedStageId == "main:replaygain" && previousExpandedStageId != "main:replaygain") {
+                androidx.compose.runtime.withFrameNanos { }
+                replayGainDrawerBringIntoView.bringIntoView()
+            } else if (previousExpandedStageId == "main:replaygain" && expandedStageId != "main:replaygain") {
+                androidx.compose.runtime.withFrameNanos { }
+                replayGainStageBringIntoView.bringIntoView()
+            }
+        }
+        previousExpandedStageId = expandedStageId
+    }
     LaunchedEffect(modeControlsOpen) {
         if (modeControlsOpen && scrollState.value > 0) {
             if (prefs.reducedMotion) scrollState.scrollTo(0) else scrollState.animateScrollTo(0)
@@ -1463,7 +1484,9 @@ private fun SignalGraphList(
                                 glyphSize = glyphSize,
                                 destinationAction = destinationStageId != null &&
                                     stage.stableId == destinationStageId,
-                                nodeModifier = Modifier.onGloballyPositioned { coordinates ->
+                                nodeModifier = (if (stage.stableId == "main:replaygain") {
+                                    Modifier.bringIntoViewRequester(replayGainStageBringIntoView)
+                                } else Modifier).onGloballyPositioned { coordinates ->
                                     val center = coordinates.positionInRoot() +
                                         Offset(coordinates.size.width / 2f, coordinates.size.height / 2f) -
                                         rootOrigin
@@ -1487,6 +1510,7 @@ private fun SignalGraphList(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp, bottom = 4.dp)
+                    .bringIntoViewRequester(replayGainDrawerBringIntoView)
                     .clip(RoundedCornerShape(14.dp))
                     .then(
                         if (prefs.highContrast) {
@@ -1508,22 +1532,38 @@ private fun SignalGraphList(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Editor de ReplayGain",
-                        color = if (prefs.highContrast) PureWhite else MichiAuroraCyan,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        text = "Cerrar",
-                        color = if (prefs.highContrast) PureWhite else Color(0xFFD8E2ED),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Editor de ReplayGain",
+                            color = if (prefs.highContrast) PureWhite else MichiAuroraCyan,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "Vinculado a la etapa ReplayGain",
+                            color = if (prefs.highContrast) PureWhite else Color(0xFFD8E2ED),
+                            fontSize = 11.sp,
+                        )
+                    }
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .widthIn(min = 48.dp)
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .semantics(mergeDescendants = true) {
+                                contentDescription = "Cerrar editor de ReplayGain"
+                            }
                             .clickable(role = Role.Button, onClick = { onExpand("main:replaygain") })
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                    )
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "Cerrar",
+                            color = if (prefs.highContrast) PureWhite else Color(0xFFD8E2ED),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
                 }
                 SignalTruthReplayGainControls()
             }

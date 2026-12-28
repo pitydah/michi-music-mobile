@@ -101,10 +101,13 @@ class MichiPlaybackService : MediaLibraryService() {
                 crossfeed = crossfeed,
                 postDspPcmObserver = postDspPcmObserver,
             ).also { PlayerDependencies.signalTruthTracker = it }
-            truthTracker.attachSignalTruthPulse(signalTruthPcmPulse)
-            truthTracker.attachHeadphoneProfileStore(headphoneStore)
-            truthTracker.attachCrossfeed(crossfeed)
-            truthTracker.attachPostDspPcmObserver(postDspPcmObserver)
+            truthTracker.attachServiceSession(
+                sessionId = evidenceServiceSessionId,
+                pulse = signalTruthPcmPulse,
+                headphoneProfileStore = headphoneStore,
+                crossfeed = crossfeed,
+                postDspPcmObserver = postDspPcmObserver,
+            )
 
             // New post-DSP PCM observations wake the existing Signal Truth tracker without starving bursts.
             serviceScope.launch {
@@ -781,12 +784,15 @@ class MichiPlaybackService : MediaLibraryService() {
         } catch (e: Exception) {
             UI9LocalQueueTransport.detach(this)
             Wave2ExclusiveLabAccess.unbind(evidenceServiceSessionId)
+            val stillOwner = PlayerDependencies.signalTruthTracker?.isOwnedBySession(evidenceServiceSessionId) == true
             PlayerDependencies.unregisterLocalDsp(evidenceServiceSessionId)
             PlayerDependencies.headphonePeqProcessor?.clearRendererEvidenceFenceIfOwned(evidenceServiceSessionId)
+            PlayerDependencies.clearPlaybackEvidenceOccurrenceIfOwned(evidenceServiceSessionId)
+            PlayerDependencies.signalTruthTracker?.detachServiceSession(evidenceServiceSessionId)
             android.util.Log.e("MichiPlaybackService", "No se pudo iniciar servicio de audio", e)
             mediaLibrarySession?.release()
             mediaLibrarySession = null
-            playerController?.release()
+            playerController?.release(ownerSessionId = evidenceServiceSessionId, releaseSharedAudioEffects = stillOwner)
             playerController = null
             player = null
             stopSelf() // fail closed instead of keeping a broken service visible
@@ -813,28 +819,24 @@ class MichiPlaybackService : MediaLibraryService() {
         mediaLibrarySession?.release()
         mediaLibrarySession = null
         sessionQueuePlayer = null
-        playerController?.release()
-        Wave2ExclusiveLabAccess.unbind(evidenceServiceSessionId)
+        val controller = playerController
         playerController = null
         player = null
-        PlayerDependencies.audioEffects?.isBypassedByHeadphoneProfile = false
-        PlayerDependencies.crossfeedProcessor?.setEnabled(false, 0.15, Wave2CrossfeedAudioProcessor.RouteGate { false })
-        PlayerDependencies.crossfeedProcessor = null
+        val stillOwner = PlayerDependencies.signalTruthTracker?.isOwnedBySession(evidenceServiceSessionId) == true
+        controller?.release(ownerSessionId = evidenceServiceSessionId, releaseSharedAudioEffects = stillOwner)
+        Wave2ExclusiveLabAccess.unbind(evidenceServiceSessionId)
+        if (stillOwner) {
+            PlayerDependencies.audioEffects?.isBypassedByHeadphoneProfile = false
+            PlayerDependencies.crossfeedProcessor?.setEnabled(false, 0.15, Wave2CrossfeedAudioProcessor.RouteGate { false })
+            PlayerDependencies.crossfeedProcessor = null
+            PlayerDependencies.stopPcmStreaming()
+            PlayerDependencies.rtpPcmAudioTap = null
+        }
         PlayerDependencies.unregisterLocalDsp(evidenceServiceSessionId)
         PlayerDependencies.headphonePeqProcessor?.clearRendererEvidenceFenceIfOwned(evidenceServiceSessionId)
         PlayerDependencies.clearPlaybackEvidenceOccurrenceIfOwned(evidenceServiceSessionId)
-        PlayerDependencies.stopPcmStreaming()
-        PlayerDependencies.rtpPcmAudioTap = null
-        PlayerDependencies.signalTruthTracker?.let { tracker ->
-            tracker.attachPostDspPcmObserver(null)
-            tracker.attachCrossfeed(null)
-            tracker.attachHeadphoneProfileStore(null)
-            tracker.attachFlacMd5Verifier(null)
-            tracker.attachObservedStreamMimeTracker(null)
-            tracker.attachSignalTruthPulse(null)
-            tracker.clearPlayback(resetInstrumentation = true)
-        }
-        PlayerDependencies.replayGainProcessor?.onSongChanged(null)
+        PlayerDependencies.signalTruthTracker?.detachServiceSession(evidenceServiceSessionId)
+        PlayerDependencies.replayGainProcessor?.takeIf { stillOwner }?.onSongChanged(null)
         super.onDestroy()
     }
 

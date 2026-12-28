@@ -834,7 +834,7 @@ class SignalTruthR41PipelineAndCoherenceTest {
             org.michimusic.player.RemotePlayDeliveryKind.REMUX_LOSSLESS_CONTAINER_CHANGE,
             remux.deliveryKind,
         )
-        assertEquals(true, remux.isLosslessPreservedFromServer)
+        assertNull(remux.isLosslessPreservedFromServer)
     }
 
     // R4.4 ST-WIRE-01 E2E: Occurrence-bound observed stream input MIME detects silent server
@@ -1264,5 +1264,253 @@ class SignalTruthR41PipelineAndCoherenceTest {
         )
         assertEquals("UNVERIFIED_PENDING_STREAM", remoteKind)
         assertEquals("no_api34_probe", halToken)
+    }
+
+    // R4.7 / PHYS-AUD01: A stale destroyed MichiPlaybackService must never detach a newer recreated one.
+    @Test
+    fun r47_staleServiceDetachCannotClearNewerRecreatedService() {
+        clockMs = 60_000L
+        val tracker = SignalTruthTracker(elapsedClockMs = { clockMs })
+        val obsOld = Wave2PostDspPcmObserver(elapsedClockMs = { clockMs })
+        val obsNew = Wave2PostDspPcmObserver(elapsedClockMs = { clockMs })
+
+        tracker.attachServiceSession("svc-old", null, null, null, obsOld)
+        tracker.attachServiceSession("svc-new", null, null, null, obsNew)
+
+        obsNew.configure(androidx.media3.common.audio.AudioProcessor.AudioFormat(44_100, 2, C.ENCODING_PCM_16BIT))
+        obsNew.flush()
+        val track = Track(
+            id = "t-recreate", title = "Recreate", artist = "Art", album = "Alb",
+            format = "mp3", bitrate = 320, sampleRate = 44_100, channels = 2,
+            filepath = "/music/recreate.mp3", sourceId = "local",
+        )
+        tracker.onMediaItemTransitionPending("t-recreate", 88L, "svc-new", "q-88")
+        tracker.onTrackFileMetadata(track, null, 88L)
+        tracker.setPlaybackActive(true)
+        obsNew.beginMediaEpoch(88L)
+        tracker.onPcmFormatDecoded(PcmFormat(44_100, 2, 16, "pcm_s16le"), 88L, 1L)
+        tracker.onAudioTrackInitialized(44_100, 2, C.ENCODING_PCM_16BIT, 1L)
+        tracker.onAudioTrackPlaybackSample(1L)
+        obsNew.queueInput(ByteBuffer.wrap(generateStereoSinePcm16(44_100, 22_050, -12.0)))
+
+        // Stale detach and stale controller stop MUST be ignored.
+        tracker.detachServiceSession("svc-old")
+        tracker.onPlaybackStoppedIfOwned("svc-old")
+        tracker.recompute()
+        assertTrue(
+            "Stale service detach/stop must NOT clear live recreated service metrology",
+            tracker.observation.value.dspStatus.postDspPcmObserved,
+        )
+        assertTrue(tracker.isOwnedBySession("svc-new"))
+        assertFalse(tracker.isOwnedBySession("svc-old"))
+
+        // Matching owner detach MUST cleanly release and clear.
+        tracker.detachServiceSession("svc-new")
+        assertFalse(tracker.observation.value.dspStatus.postDspPcmObserved)
+        assertEquals(0L, tracker.observation.value.mediaEpoch)
+    }
+
+    // R4.7 / R46-AUD01 (DeepSeek MED): SubtitleCodecNotSupported must NOT trigger audio transcode.
+    @Test
+    fun r47_jellyfinSubtitleCodecReasonDoesNotTriggerAudioTranscode() {
+        val verdict = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.JELLYFIN,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 48_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = null,
+                jellyfinPlayMethod = "DirectStream",
+                serverTranscodeReasons = listOf("SubtitleCodecNotSupported"),
+                media3ObservedMime = "audio/flac",
+                encodedInputSampleRateHz = 48_000,
+                encodedInputBitDepth = 24,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.REMUX_LOSSLESS_CONTAINER_CHANGE, verdict.deliveryKind)
+        assertNull(verdict.isLosslessPreservedFromServer)
+    }
+
+    // R4.7 / R46-AUD01: Jellyfin DirectStream with missing/ambiguous MIME never infers audio transcode.
+    @Test
+    fun r47_jellyfinDirectStreamAbsentOrAmbiguousMimeDoesNotClaimTranscode() {
+        val absent = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.JELLYFIN,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 48_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = null,
+                jellyfinPlayMethod = "DirectStream",
+                httpResponseContentType = null,
+                media3ObservedMime = null,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.UNVERIFIED_PENDING_STREAM, absent.deliveryKind)
+        assertNull(absent.isLosslessPreservedFromServer)
+
+        val ambiguous = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.JELLYFIN,
+                catalogFormatTag = "alac",
+                catalogSampleRateHz = 48_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = null,
+                jellyfinPlayMethod = "DirectStream",
+                httpResponseContentType = "audio/mp4",
+                media3ObservedMime = null,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.UNVERIFIED_PENDING_STREAM, ambiguous.deliveryKind)
+
+        val silentLossy = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.JELLYFIN,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 48_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = null,
+                jellyfinPlayMethod = "DirectStream",
+                media3ObservedMime = "audio/mpeg",
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, silentLossy.deliveryKind)
+        assertEquals(false, silentLossy.isLosslessPreservedFromServer)
+
+        val declaredLossy = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.JELLYFIN,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 48_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = null,
+                jellyfinPlayMethod = "DirectStream",
+                serverTranscodeReasons = listOf("AudioCodecNotSupported"),
+                media3ObservedMime = "audio/mpeg",
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_DECLARED, declaredLossy.deliveryKind)
+        assertEquals(false, declaredLossy.isLosslessPreservedFromServer)
+    }
+
+    // R4.7 / R46-AUD02: Declared remux must return null preservation (unverified sample identity).
+    @Test
+    fun r47_jellyfinRemuxReturnsNullLosslessPreservation() {
+        val remux = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.JELLYFIN,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 48_000,
+                catalogBitDepth = 24,
+                serverDeclaredDirectPlay = null,
+                jellyfinPlayMethod = "DirectStream",
+                media3ObservedMime = "audio/flac",
+                encodedInputSampleRateHz = 48_000,
+                encodedInputBitDepth = 24,
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.REMUX_LOSSLESS_CONTAINER_CHANGE, remux.deliveryKind)
+        assertNull("Remux declaration alone cannot assert sample-for-sample preservation", remux.isLosslessPreservedFromServer)
+    }
+
+    // R4.7 / R46-AUD03: WavPack and APE MIMEs are classified consistently with their catalog tags.
+    @Test
+    fun r47_wavpackAndApeMimesClassifiedSymmetrically() {
+        val wvOk = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
+                catalogFormatTag = "wv",
+                catalogSampleRateHz = 44_100,
+                catalogBitDepth = 16,
+                serverDeclaredDirectPlay = null,
+                media3ObservedMime = "audio/x-wavpack",
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.RECEIVED_FORMAT_CONFIRMED_UNVERIFIED, wvOk.deliveryKind)
+
+        val apeOk = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
+                catalogFormatTag = "ape",
+                catalogSampleRateHz = 44_100,
+                catalogBitDepth = 16,
+                serverDeclaredDirectPlay = null,
+                media3ObservedMime = "audio/x-ape",
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.RECEIVED_FORMAT_CONFIRMED_UNVERIFIED, apeOk.deliveryKind)
+
+        val flacAsWavpack = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
+                catalogFormatTag = "flac",
+                catalogSampleRateHz = 44_100,
+                catalogBitDepth = 16,
+                serverDeclaredDirectPlay = null,
+                media3ObservedMime = "audio/x-wavpack",
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, flacAsWavpack.deliveryKind)
+
+        val wvTranscoded = org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+            org.michimusic.player.RemoteSourceTriangulationInput(
+                protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
+                catalogFormatTag = "wavpack",
+                catalogSampleRateHz = 44_100,
+                catalogBitDepth = 16,
+                serverDeclaredDirectPlay = null,
+                media3ObservedMime = "audio/mpeg",
+            ),
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, wvTranscoded.deliveryKind)
+        assertEquals(false, wvTranscoded.isLosslessPreservedFromServer)
+    }
+
+    // R4.7 / R46-AUD04: HTTP Content-Type is epoch-bound, isolated per URI across prefetch, and fed to UI policy.
+    @Test
+    fun r47_httpContentTypeIsEpochBoundAndIsolatedAcrossGaplessPrefetch() {
+        clockMs = 70_000L
+        val tracker = SignalTruthTracker(elapsedClockMs = { clockMs })
+        val trackA = Track(
+            id = "http-a", title = "A", artist = "Art", album = "Alb",
+            format = "flac", bitrate = 1411, sampleRate = 48_000, channels = 2,
+            filepath = "https://srv/a.flac", source = TrackSource.STREAMING, sourceId = "srv1",
+        )
+        val trackB = Track(
+            id = "http-b", title = "B", artist = "Art", album = "Alb",
+            format = "mp3", bitrate = 320, sampleRate = 44_100, channels = 2,
+            filepath = "https://srv/b.mp3", source = TrackSource.STREAMING, sourceId = "srv1",
+        )
+        tracker.onMediaItemTransitionPending("http-a", 91L, "svc-http", "q-91")
+        tracker.onTrackFileMetadata(trackA, null, 91L)
+        tracker.onHttpResponseContentTypeObserved("https://srv/a.flac", "audio/flac; charset=binary")
+        // Prefetch of Track B MUST NOT overwrite active Track A's observed HTTP header.
+        tracker.onHttpResponseContentTypeObserved("https://srv/b.mp3", "audio/mpeg")
+
+        val obsA = tracker.observation.value
+        assertEquals("audio/flac", obsA.observedHttpResponseContentType)
+        assertEquals(91L, obsA.observedHttpResponseEpoch)
+
+        val verdictA = org.michimusic.mobile.ui.components.evaluateRemoteSourceForObservation(
+            safeObservation = obsA,
+            destination = org.michimusic.mobile.playback.SignalDestination.LOCAL,
+            currentTrack = trackA,
+        )
+        assertEquals(org.michimusic.player.RemotePlayDeliveryKind.RECEIVED_FORMAT_CONFIRMED_UNVERIFIED, verdictA?.deliveryKind)
+
+        // Transitioning to Track B immediately binds B's prefetched Content-Type to epoch 92.
+        tracker.onMediaItemTransitionPending("http-b", 92L, "svc-http", "q-92")
+        tracker.onTrackFileMetadata(trackB, null, 92L)
+        val obsB = tracker.observation.value
+        assertEquals("audio/mpeg", obsB.observedHttpResponseContentType)
+        assertEquals(92L, obsB.observedHttpResponseEpoch)
+
+        // Stale epoch HTTP Content-Type is stripped by SignalTruthRuntimeEvidenceGate.
+        val staleGated = org.michimusic.core.models.SignalTruthRuntimeEvidenceGate.filterForPresentation(
+            obsB.copy(observedHttpResponseEpoch = 91L),
+            nowElapsedMs = clockMs,
+        )
+        assertNull(staleGated.observedHttpResponseContentType)
+        assertEquals(0L, staleGated.observedHttpResponseEpoch)
     }
 }

@@ -73,6 +73,8 @@ object SignalTruthRuntimeEvidenceGate {
                     flacMd5ExpectedSamples = 0L,
                     flacMd5MediaEpoch = 0L,
                     lastPcmAdvanceElapsedMs = 0L,
+                    observedHttpResponseContentType = null,
+                    observedHttpResponseEpoch = 0L,
                     epistemicClass = if (ownedSource) SignalTruthEpistemicClass.E1_DECLARED else SignalTruthEpistemicClass.E9_UNKNOWN,
                 ), nowElapsedMs,
             )
@@ -158,6 +160,12 @@ object SignalTruthRuntimeEvidenceGate {
         val safeObservedMime = if (mimeEpochOk) {
             observation.observedStreamInputMime?.trim()?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
         } else null
+        val httpMimeEpochOk = observation.mediaEpoch > 0L &&
+            observation.observedHttpResponseEpoch == observation.mediaEpoch
+        val safeHttpMime = if (httpMimeEpochOk) {
+            observation.observedHttpResponseContentType?.substringBefore(';')?.trim()
+                ?.lowercase(java.util.Locale.ROOT)?.takeIf { it.isNotEmpty() }
+        } else null
         val safeLastAdvance = if ((pcm || postDsp) &&
             SignalTruthEvidencePolicy.isActivityFresh(observation.lastPcmAdvanceElapsedMs, nowElapsedMs)
         ) observation.lastPcmAdvanceElapsedMs else 0L
@@ -222,6 +230,8 @@ object SignalTruthRuntimeEvidenceGate {
                 observation.observedStreamInputSampleRateHz else 0,
             observedStreamInputBitDepth = if (safeObservedMime != null && observation.observedStreamInputBitDepth > 0)
                 observation.observedStreamInputBitDepth else 0,
+            observedHttpResponseContentType = safeHttpMime,
+            observedHttpResponseEpoch = if (safeHttpMime != null) observation.observedHttpResponseEpoch else 0L,
         )
     }
 }

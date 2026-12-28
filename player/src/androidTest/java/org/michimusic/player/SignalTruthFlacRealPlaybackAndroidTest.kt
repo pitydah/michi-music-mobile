@@ -674,7 +674,13 @@ class SignalTruthFlacRealPlaybackAndroidTest {
         httpThread.start()
 
         val prevOccurrence = PlayerDependencies.playbackEvidenceOccurrence.value
-        data class HttpResult(val mime: String?, val inRate: Int, val inBits: Int, val verdict: RemoteSourceTruthVerdict)
+        data class HttpResult(
+            val mime: String?,
+            val httpContentType: String?,
+            val inRate: Int,
+            val inBits: Int,
+            val verdict: RemoteSourceTruthVerdict,
+        )
         fun playRemote(path: String, epoch: Long, queueId: String, catalogFormat: String = "flac"): HttpResult {
             val observer = Wave2PostDspPcmObserver(elapsedClockMs = { SystemClock.elapsedRealtime() })
             val tracker = SignalTruthTracker(
@@ -685,6 +691,7 @@ class SignalTruthFlacRealPlaybackAndroidTest {
             var err: Throwable? = null
             var playerRef: ExoPlayer? = null
             var observedMime: String? = null
+            var observedHttpMime: String? = null
             var observedInRate = 0
             var observedInBits = 0
             val url = "http://127.0.0.1:$port$path"
@@ -716,7 +723,16 @@ class SignalTruthFlacRealPlaybackAndroidTest {
                                 },
                             )
                         }
-                        val player = ExoPlayer.Builder(ctx, rf).build()
+                        val player = ExoPlayer.Builder(ctx, rf)
+                            .setMediaSourceFactory(
+                                Wave2CueExactMediaSourceFactory(
+                                    context = ctx,
+                                    onHttpResponseContentType = { uri, ct ->
+                                        tracker.onHttpResponseContentTypeObserved(uri, ct)
+                                    },
+                                ),
+                            )
+                            .build()
                         playerRef = player
                         PlayerDependencies.publishPlaybackEvidenceOccurrence(
                             SignalTruthPlaybackOccurrence("e2e-http", epoch, queueId, track.id, track.sourceId),
@@ -734,6 +750,7 @@ class SignalTruthFlacRealPlaybackAndroidTest {
                                     tracker.recompute()
                                     val obs = tracker.observation.value
                                     observedMime = obs.observedStreamInputMime
+                                    observedHttpMime = obs.observedHttpResponseContentType
                                     observedInRate = obs.observedStreamInputSampleRateHz
                                     observedInBits = obs.observedStreamInputBitDepth
                                     ended.countDown()
@@ -764,6 +781,7 @@ class SignalTruthFlacRealPlaybackAndroidTest {
                         catalogSampleRateHz = 48_000,
                         catalogBitDepth = 16,
                         serverDeclaredDirectPlay = null,
+                        httpResponseContentType = observedHttpMime,
                         media3ObservedMime = observedMime,
                         media3ObservedSampleRateHz = 48_000,
                         media3ObservedBitDepth = 16,
@@ -771,7 +789,7 @@ class SignalTruthFlacRealPlaybackAndroidTest {
                         encodedInputBitDepth = observedInBits.takeIf { it > 0 },
                     ),
                 )
-                return HttpResult(observedMime, observedInRate, observedInBits, verdict)
+                return HttpResult(observedMime, observedHttpMime, observedInRate, observedInBits, verdict)
             } finally {
                 val rel = CountDownLatch(1)
                 mainHandler.post { playerRef?.release(); rel.countDown() }
@@ -782,6 +800,7 @@ class SignalTruthFlacRealPlaybackAndroidTest {
         try {
             val resFlac = playRemote("/stream.flac", 401L, "q-http-1", catalogFormat = "flac")
             assertEquals("audio/flac", resFlac.mime)
+            assertEquals("audio/flac", resFlac.httpContentType)
             assertEquals(48_000, resFlac.inRate)
             assertEquals(16, resFlac.inBits)
             assertEquals(RemotePlayDeliveryKind.RECEIVED_FORMAT_CONFIRMED_UNVERIFIED, resFlac.verdict.deliveryKind)

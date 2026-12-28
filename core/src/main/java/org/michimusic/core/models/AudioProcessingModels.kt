@@ -170,6 +170,9 @@ data class AudioSignalObservation(
     /** R4.6 encoded input stream properties (0 = unknown), strictly separate from decodedFormat. */
     val observedStreamInputSampleRateHz: Int = 0,
     val observedStreamInputBitDepth: Int = 0,
+    /** R4.7 HTTP Content-Type header observed for the active stream URI and media epoch. */
+    val observedHttpResponseContentType: String? = null,
+    val observedHttpResponseEpoch: Long = 0L,
 )
 
 @Serializable

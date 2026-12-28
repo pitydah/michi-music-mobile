@@ -332,7 +332,14 @@ class PlayerController(
     }
 
     private val player: ExoPlayer = ExoPlayer.Builder(context, renderersFactory)
-        .setMediaSourceFactory(Wave2CueExactMediaSourceFactory(context))
+        .setMediaSourceFactory(
+            Wave2CueExactMediaSourceFactory(
+                context = context,
+                onHttpResponseContentType = { uri, contentType ->
+                    signalTruthTracker?.onHttpResponseContentTypeObserved(uri, contentType)
+                },
+            ),
+        )
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -3004,7 +3011,7 @@ class PlayerController(
         if (playing && stillCurrent) signalTruthTracker?.onAudioTrackPlaybackSample(candidate.generation)
     }
 
-    fun release() {
+    fun release(ownerSessionId: String? = null, releaseSharedAudioEffects: Boolean = true) {
         sensitiveRecoveryTransactions.cancelAll { SensitiveRecoveryTerminal.Revoked(it) }
         cancelUsbAlbumContinuation()
         cancelDecoderProbe()
@@ -3021,7 +3028,7 @@ class PlayerController(
         Wave2ManualStallUiHint.detach(manualStallRetryGate)
         nextQueueGeneration()
         artworkScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
-        signalTruthTracker?.onPlaybackStopped()
+        signalTruthTracker?.onPlaybackStoppedIfOwned(ownerSessionId)
         stopPositionUpdates()
         // A previous PlayerController may release after a successor installed its
         // disconnect safety callback. Only clear the listener we registered.
@@ -3034,7 +3041,7 @@ class PlayerController(
         }
         controllerJob.cancel()
         player.release()
-        audioEffects?.release()
+        if (releaseSharedAudioEffects) audioEffects?.release()
     }
 
     private companion object {
