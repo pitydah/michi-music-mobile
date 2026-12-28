@@ -281,7 +281,7 @@ object AeroAudioOutputPresentation {
             AeroRouteEvidenceLevel.REQUESTED_PENDING ->
                 "SALIDA SELECCIONADA" to "Solicitando salida…"
             AeroRouteEvidenceLevel.DISCONNECTED_RECOVERY ->
-                "DAC USB DESCONECTADO" to "Tu reproducción está en pausa."
+                "DAC USB DESCONECTADO" to "Reproducción pausada de forma segura · canción y posición conservadas"
             AeroRouteEvidenceLevel.UNAVAILABLE ->
                 "SALIDA NO CONFIRMADA" to "No hay una salida disponible. Conecta un dispositivo o revisa la conexión"
             AeroRouteEvidenceLevel.DETECTED_UNCONFIRMED ->
@@ -300,10 +300,11 @@ object AeroAudioOutputPresentation {
                 if (it.kind == AeroRouteKind.SPEAKER) "este teléfono" else it.displayName
             }
             val canContinue = targetOption != null && !stagedMissing
+            // PHYS-AUD06: Avoid repeating "Tu reproducción está en pausa." under the hero status text.
             val detailText = when {
                 stagedMissing -> "El destino seleccionado ya no está disponible. Elige otra salida."
                 targetOption == null -> "No hay una salida de audio disponible. Conecta un dispositivo o revisa la conexión."
-                else -> "Tu reproducción está en pausa."
+                else -> ""
             }
             val ctaLabel = when {
                 stagedMissing -> "Elige otra salida"

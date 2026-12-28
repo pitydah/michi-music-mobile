@@ -56,6 +56,8 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
     private final java.util.Map<Long, String> pendingStreamMimeByOffset = new java.util.HashMap<>();
     private final java.util.Map<Long, org.michimusic.player.Wave2PeriodGainRegistry.Key> pendingStreamPeriodKeyByOffset = new java.util.HashMap<>();
     private final java.util.Map<Long, Long> pendingStreamWindowSeqByOffset = new java.util.HashMap<>();
+    private final java.util.Map<Long, Integer> pendingStreamRateByOffset = new java.util.HashMap<>();
+    private final java.util.Map<Long, Integer> pendingStreamBitsByOffset = new java.util.HashMap<>();
     private long activeFlacStreamOffsetUs = Long.MIN_VALUE;
     private boolean activeFlacNativeProjected = false;
     private boolean flacDecodedAnyBuffer = false;
@@ -121,7 +123,10 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
                 String observedMime = pendingStreamMimeByOffset.remove(offsetUs);
                 org.michimusic.player.Wave2PeriodGainRegistry.Key streamPeriodKey = pendingStreamPeriodKeyByOffset.remove(offsetUs);
                 pendingStreamWindowSeqByOffset.remove(offsetUs);
-                updateObservedStreamMime(observedMime, streamPeriodKey, peekWindowSeq, occ);
+                Integer rBox = pendingStreamRateByOffset.remove(offsetUs);
+                Integer bBox = pendingStreamBitsByOffset.remove(offsetUs);
+                updateObservedStreamMime(observedMime, streamPeriodKey, peekWindowSeq, occ,
+                        rBox != null ? rBox : 0, bBox != null ? bBox : 0);
                 return;
             }
         }
@@ -145,6 +150,8 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         String observedMime = pendingStreamMimeByOffset.remove(offsetUs);
         org.michimusic.player.Wave2PeriodGainRegistry.Key streamPeriodKey = pendingStreamPeriodKeyByOffset.remove(offsetUs);
         Long streamWindowSeqBox = pendingStreamWindowSeqByOffset.remove(offsetUs);
+        Integer streamRateBox = pendingStreamRateByOffset.remove(offsetUs);
+        Integer streamBitsBox = pendingStreamBitsByOffset.remove(offsetUs);
         if (streamPeriodKey == null) streamPeriodKey = periodKey;
         long flacWindowSeq = flacWindowSeqBox != null ? flacWindowSeqBox : -1L;
         long streamWindowSeq = streamWindowSeqBox != null ? streamWindowSeqBox : flacWindowSeq;
@@ -152,7 +159,9 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
 
         org.michimusic.core.models.SignalTruthPlaybackOccurrence occ =
                 org.michimusic.player.PlayerDependencies.INSTANCE.getPlaybackEvidenceOccurrence().getValue();
-        updateObservedStreamMime(observedMime, streamPeriodKey, streamWindowSeq, occ);
+        updateObservedStreamMime(observedMime, streamPeriodKey, streamWindowSeq, occ,
+                streamRateBox != null ? streamRateBox : 0,
+                streamBitsBox != null ? streamBitsBox : 0);
 
         long producerEpoch = 0L;
         String producerSession = null;
@@ -224,7 +233,9 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
             @Nullable String observedMime,
             @Nullable org.michimusic.player.Wave2PeriodGainRegistry.Key streamPeriodKey,
             long streamWindowSeq,
-            @Nullable org.michimusic.core.models.SignalTruthPlaybackOccurrence occ) {
+            @Nullable org.michimusic.core.models.SignalTruthPlaybackOccurrence occ,
+            int inputSampleRateHz,
+            int inputBitDepth) {
         long mimeEpoch = 0L;
         String mimeSession = null;
         String mimeEntry = streamPeriodKey != null ? streamPeriodKey.getEntry() : null;
@@ -245,7 +256,7 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         }
         observedStreamMimeTracker.beginStream(
                 observedMime, mimeEpoch, mimeTrackKey, mimeSession, mimeEntry,
-                mimeUidHash, mimeUidObj, streamWindowSeq);
+                mimeUidHash, mimeUidObj, streamWindowSeq, inputSampleRateHz, inputBitDepth);
     }
 
     public Wave2PrecisionCodecAudioRenderer(Context context, MediaCodecSelector selector,
@@ -286,13 +297,38 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
             }
         }
         if (observedMime != null && periodKey != null) {
+            int encodedRate = (declared != null && declared.sampleRate > 0) ? declared.sampleRate : 0;
+            int encodedBits = 0;
+            if (flacStreamInfo != null) {
+                org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.StreamInfo parsed =
+                        org.michimusic.player.metrology.SignalTruthFlacMd5Verifier.Companion.parseStreamInfo(flacStreamInfo);
+                if (parsed != null) {
+                    if (encodedRate <= 0 && parsed.getSampleRateHz() > 0) encodedRate = parsed.getSampleRateHz();
+                    encodedBits = parsed.getBitsPerSample();
+                }
+            } else if (declared != null && (MimeTypes.AUDIO_RAW.equals(declared.sampleMimeType)
+                    || MimeTypes.AUDIO_WAV.equals(declared.sampleMimeType)
+                    || "audio/aiff".equals(declared.sampleMimeType)
+                    || "audio/x-aiff".equals(declared.sampleMimeType))) {
+                switch (declared.pcmEncoding) {
+                    case C.ENCODING_PCM_16BIT: encodedBits = 16; break;
+                    case C.ENCODING_PCM_24BIT: encodedBits = 24; break;
+                    case C.ENCODING_PCM_32BIT:
+                    case C.ENCODING_PCM_FLOAT: encodedBits = 32; break;
+                    default: encodedBits = 0;
+                }
+            }
             pendingStreamMimeByOffset.put(offsetUs, observedMime);
             pendingStreamPeriodKeyByOffset.put(offsetUs, periodKey);
             pendingStreamWindowSeqByOffset.put(offsetUs, periodId.windowSequenceNumber);
+            pendingStreamRateByOffset.put(offsetUs, encodedRate);
+            pendingStreamBitsByOffset.put(offsetUs, encodedBits);
         } else {
             pendingStreamMimeByOffset.remove(offsetUs);
             pendingStreamPeriodKeyByOffset.remove(offsetUs);
             pendingStreamWindowSeqByOffset.remove(offsetUs);
+            pendingStreamRateByOffset.remove(offsetUs);
+            pendingStreamBitsByOffset.remove(offsetUs);
         }
         if (flacStreamInfo != null) {
             pendingFlacStreamInfoByOffset.put(offsetUs, flacStreamInfo);
@@ -566,6 +602,8 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         pendingStreamMimeByOffset.keySet().removeIf(stale);
         pendingStreamPeriodKeyByOffset.keySet().removeIf(stale);
         pendingStreamWindowSeqByOffset.keySet().removeIf(stale);
+        pendingStreamRateByOffset.keySet().removeIf(stale);
+        pendingStreamBitsByOffset.keySet().removeIf(stale);
     }
 
     @Override protected void onReset() {
@@ -581,6 +619,8 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         pendingStreamMimeByOffset.clear();
         pendingStreamPeriodKeyByOffset.clear();
         pendingStreamWindowSeqByOffset.clear();
+        pendingStreamRateByOffset.clear();
+        pendingStreamBitsByOffset.clear();
         activeFlacStreamOffsetUs = Long.MIN_VALUE;
         activeFlacNativeProjected = false;
         flacDecodedAnyBuffer = false;
@@ -612,6 +652,8 @@ public final class Wave2PrecisionCodecAudioRenderer extends MediaCodecAudioRende
         pendingStreamMimeByOffset.clear();
         pendingStreamPeriodKeyByOffset.clear();
         pendingStreamWindowSeqByOffset.clear();
+        pendingStreamRateByOffset.clear();
+        pendingStreamBitsByOffset.clear();
         activeFlacStreamOffsetUs = Long.MIN_VALUE;
         activeFlacNativeProjected = false;
         flacDecodedAnyBuffer = false;

@@ -18,7 +18,9 @@ object SignalTruthDiagnosticsExporter {
     )
     private val allowedRemoteDeliveryKinds = setOf(
         "DIRECT_PLAY_VERIFIED",
+        "SERVER_DECLARED_DIRECT_PLAY",
         "RECEIVED_FORMAT_CONFIRMED_UNVERIFIED",
+        "LOCAL_OR_UNATTRIBUTED_DISCREPANCY",
         "REMUX_LOSSLESS_CONTAINER_CHANGE",
         "SERVER_TRANSCODED_DECLARED",
         "SERVER_TRANSCODED_SILENT_DETECTED",

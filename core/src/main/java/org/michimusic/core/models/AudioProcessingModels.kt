@@ -167,6 +167,9 @@ data class AudioSignalObservation(
     /** R4.4 occurrence-bound Media3 input stream MIME observed by Wave2PrecisionCodecAudioRenderer. */
     val observedStreamInputMime: String? = null,
     val observedStreamInputMimeEpoch: Long = 0L,
+    /** R4.6 encoded input stream properties (0 = unknown), strictly separate from decodedFormat. */
+    val observedStreamInputSampleRateHz: Int = 0,
+    val observedStreamInputBitDepth: Int = 0,
 )
 
 @Serializable

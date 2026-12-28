@@ -76,6 +76,12 @@ internal object SignalTruthFourAxisProjector {
         val receivedFormatUnverified = remoteSourceVerdict?.takeIf {
             it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.RECEIVED_FORMAT_CONFIRMED_UNVERIFIED
         }
+        val serverDeclaredDirect = remoteSourceVerdict?.takeIf {
+            it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.SERVER_DECLARED_DIRECT_PLAY
+        }
+        val localOrUnattributed = remoteSourceVerdict?.takeIf {
+            it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.LOCAL_OR_UNATTRIBUTED_DISCREPANCY
+        }
         val remuxLossless = remoteSourceVerdict?.takeIf {
             it.deliveryKind == org.michimusic.player.RemotePlayDeliveryKind.REMUX_LOSSLESS_CONTAINER_CHANGE
         }
@@ -84,7 +90,9 @@ internal object SignalTruthFourAxisProjector {
             when {
                 transcodeSilent != null -> "$sourceText · entrega distinta"
                 transcodeDeclared != null -> "$sourceText · transcodificado declarado"
+                localOrUnattributed != null -> "$sourceText · discrepancia no atribuida"
                 remuxLossless != null -> "$sourceText · remux sin pérdida"
+                serverDeclaredDirect != null -> "$sourceText · direct play declarado"
                 receivedFormatUnverified != null -> "$sourceText · formato confirmado"
                 else -> sourceText
             },
@@ -93,9 +101,12 @@ internal object SignalTruthFourAxisProjector {
                 else -> SignalEvidenceType.UNKNOWN
             },
             when {
-                transcodeSilent != null -> "Inferencia por formato recibido: ${transcodeSilent.technicalDetail}"
+                transcodeSilent != null -> "Inferencia por entrada recibida: ${transcodeSilent.technicalDetail}"
                 transcodeDeclared != null -> "Declarado por el servidor: ${transcodeDeclared.technicalDetail}"
+                localOrUnattributed != null -> "Causa no atribuida al servidor: ${localOrUnattributed.technicalDetail}"
                 remuxLossless != null -> "Remux declarado por protocolo: ${remuxLossless.technicalDetail}"
+                serverDeclaredDirect != null ->
+                    "Direct Play declarado por servidor (${serverDeclaredDirect.technicalDetail}); no prueba identidad independiente de muestras."
                 receivedFormatUnverified != null ->
                     "Formato recibido confirmado (${receivedFormatUnverified.technicalDetail}); entrega directa no verificada sin evidencia del servidor."
                 else -> "El contenedor o los metadatos no demuestran la identidad de los bits decodificados."

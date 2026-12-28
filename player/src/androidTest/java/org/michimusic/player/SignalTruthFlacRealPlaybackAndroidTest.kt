@@ -674,7 +674,8 @@ class SignalTruthFlacRealPlaybackAndroidTest {
         httpThread.start()
 
         val prevOccurrence = PlayerDependencies.playbackEvidenceOccurrence.value
-        fun playRemote(path: String, epoch: Long, queueId: String): Pair<String?, RemoteSourceTruthVerdict> {
+        data class HttpResult(val mime: String?, val inRate: Int, val inBits: Int, val verdict: RemoteSourceTruthVerdict)
+        fun playRemote(path: String, epoch: Long, queueId: String, catalogFormat: String = "flac"): HttpResult {
             val observer = Wave2PostDspPcmObserver(elapsedClockMs = { SystemClock.elapsedRealtime() })
             val tracker = SignalTruthTracker(
                 elapsedClockMs = { SystemClock.elapsedRealtime() },
@@ -684,10 +685,12 @@ class SignalTruthFlacRealPlaybackAndroidTest {
             var err: Throwable? = null
             var playerRef: ExoPlayer? = null
             var observedMime: String? = null
+            var observedInRate = 0
+            var observedInBits = 0
             val url = "http://127.0.0.1:$port$path"
             val track = Track(
                 id = "http-$epoch", title = "HTTP", artist = "Test", album = "R45",
-                format = "flac", bitrate = 1411, sampleRate = 48_000, channels = 2,
+                format = catalogFormat, bitrate = 1411, sampleRate = 48_000, channels = 2,
                 filepath = url, source = TrackSource.STREAMING, sourceId = "http-srv",
             )
             val extras = android.os.Bundle().apply {
@@ -729,7 +732,10 @@ class SignalTruthFlacRealPlaybackAndroidTest {
                             override fun onPlaybackStateChanged(playbackState: Int) {
                                 if (playbackState == Player.STATE_ENDED) {
                                     tracker.recompute()
-                                    observedMime = tracker.observation.value.observedStreamInputMime
+                                    val obs = tracker.observation.value
+                                    observedMime = obs.observedStreamInputMime
+                                    observedInRate = obs.observedStreamInputSampleRateHz
+                                    observedInBits = obs.observedStreamInputBitDepth
                                     ended.countDown()
                                 }
                             }
@@ -754,16 +760,18 @@ class SignalTruthFlacRealPlaybackAndroidTest {
                 val verdict = SignalTruthRemoteSourceTriangulator.evaluate(
                     RemoteSourceTriangulationInput(
                         protocol = RemoteServerProtocol.UNKNOWN_REMOTE,
-                        catalogFormatTag = "flac",
+                        catalogFormatTag = catalogFormat,
                         catalogSampleRateHz = 48_000,
                         catalogBitDepth = 16,
                         serverDeclaredDirectPlay = null,
                         media3ObservedMime = observedMime,
                         media3ObservedSampleRateHz = 48_000,
                         media3ObservedBitDepth = 16,
+                        encodedInputSampleRateHz = observedInRate.takeIf { it > 0 },
+                        encodedInputBitDepth = observedInBits.takeIf { it > 0 },
                     ),
                 )
-                return observedMime to verdict
+                return HttpResult(observedMime, observedInRate, observedInBits, verdict)
             } finally {
                 val rel = CountDownLatch(1)
                 mainHandler.post { playerRef?.release(); rel.countDown() }
@@ -772,13 +780,21 @@ class SignalTruthFlacRealPlaybackAndroidTest {
         }
 
         try {
-            val (mimeFlac, verdictFlac) = playRemote("/stream.flac", 401L, "q-http-1")
-            assertEquals("audio/flac", mimeFlac)
-            assertEquals(RemotePlayDeliveryKind.RECEIVED_FORMAT_CONFIRMED_UNVERIFIED, verdictFlac.deliveryKind)
+            val resFlac = playRemote("/stream.flac", 401L, "q-http-1", catalogFormat = "flac")
+            assertEquals("audio/flac", resFlac.mime)
+            assertEquals(48_000, resFlac.inRate)
+            assertEquals(16, resFlac.inBits)
+            assertEquals(RemotePlayDeliveryKind.RECEIVED_FORMAT_CONFIRMED_UNVERIFIED, resFlac.verdict.deliveryKind)
 
-            val (mimeWav, verdictWav) = playRemote("/substituted", 402L, "q-http-2")
-            assertEquals("audio/raw", mimeWav)
-            assertEquals(RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, verdictWav.deliveryKind)
+            // R45-AUD03: FLAC catalog observing raw PCM stays unattributed (never blames server blindly)
+            val resFlacAsWav = playRemote("/substituted", 402L, "q-http-2", catalogFormat = "flac")
+            assertEquals("audio/raw", resFlacAsWav.mime)
+            assertEquals(RemotePlayDeliveryKind.LOCAL_OR_UNATTRIBUTED_DISCREPANCY, resFlacAsWav.verdict.deliveryKind)
+
+            // R45-AUD03: WAV catalog observing raw PCM is compatible with PCM extraction
+            val resWavOk = playRemote("/substituted", 403L, "q-http-3", catalogFormat = "wav")
+            assertEquals("audio/raw", resWavOk.mime)
+            assertEquals(RemotePlayDeliveryKind.RECEIVED_FORMAT_CONFIRMED_UNVERIFIED, resWavOk.verdict.deliveryKind)
         } finally {
             serve.set(false)
             try { server.close() } catch (_: Throwable) {}

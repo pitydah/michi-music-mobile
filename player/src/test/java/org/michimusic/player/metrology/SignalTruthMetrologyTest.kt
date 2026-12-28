@@ -1296,4 +1296,55 @@ class SignalTruthMetrologyTest {
         assertFalse("Reader must finish without deadlock", reader.isAlive)
         assertTrue("Unexpected concurrency error: $errors", errors.isEmpty())
     }
+
+    // R45-AUD01: Delayed non-EOS reader MUST NOT overwrite a finalized DISCONTINUOUS EOS snapshot.
+    @Test fun r46_discontinuousFinalizedEosCannotBeOverwrittenByDelayedNonEosReader() {
+        var now = 5_000L
+        val observer = org.michimusic.player.Wave2PostDspPcmObserver(elapsedClockMs = { now })
+        observer.configure(androidx.media3.common.audio.AudioProcessor.AudioFormat(48_000, 2, androidx.media3.common.C.ENCODING_PCM_16BIT))
+        observer.flush()
+        observer.beginMediaEpoch(21L)
+
+        val chunk = ByteBuffer.allocate(24_000 * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        repeat(24_000) { chunk.putShort(8000); chunk.putShort(8000) }
+        chunk.flip()
+        observer.queueInput(chunk)
+        // Induce discontinuity mid-segment without resetting epoch
+        observer.invalidateStageEvidence()
+        chunk.rewind()
+        observer.queueInput(chunk)
+
+        val nonEosPaused = java.util.concurrent.CountDownLatch(1)
+        val releaseNonEos = java.util.concurrent.CountDownLatch(1)
+        val delayedResult = java.util.concurrent.atomic.AtomicReference<org.michimusic.player.PcmStageReceipt>()
+
+        observer.onBeforeReaderCommitForTest = { eosPending ->
+            if (!eosPending) {
+                nonEosPaused.countDown()
+                releaseNonEos.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
+        val delayedThread = Thread {
+            delayedResult.set(observer.currentStageReceipt())
+        }
+        delayedThread.start()
+        assertTrue("Delayed non-EOS reader must pause before commit", nonEosPaused.await(5, java.util.concurrent.TimeUnit.SECONDS))
+
+        // Finalize discontinuous EOS while delayed non-EOS reader is suspended
+        now += 300L
+        observer.queueEndOfStream()
+        val finalized = observer.currentStageReceipt()
+        assertEquals(org.michimusic.core.models.SignalMeasurementCoverage.DISCONTINUOUS, finalized.measurementCoverage)
+
+        // Release stale non-EOS reader; it MUST NOT overwrite the finalized DISCONTINUOUS snapshot
+        releaseNonEos.countDown()
+        delayedThread.join(5_000L)
+        assertFalse("Delayed reader must exit cleanly", delayedThread.isAlive)
+        assertEquals(
+            org.michimusic.core.models.SignalMeasurementCoverage.NONE,
+            delayedResult.get().measurementCoverage,
+        )
+        val after = observer.currentStageReceipt()
+        assertEquals(org.michimusic.core.models.SignalMeasurementCoverage.DISCONTINUOUS, after.measurementCoverage)
+    }
 }

@@ -460,10 +460,12 @@ fun Wave2SignalTruthBackendSection(
                 value = usbStatusLabel,
             )
             Text(
-                if (isLocal)
-                    "Configuración no acredita una medición física de la señal."
-                else
-                    "La reproducción remota no admite seleccionar un motor USB del teléfono.",
+                when {
+                    !isLocal -> "La reproducción remota no admite seleccionar un motor USB del teléfono."
+                    usbSnapshot.status == Wave2UsbExclusiveUiControls.Status.DISTRIBUTION_BLOCKED ->
+                        "USB Exclusive está desactivado por política de compilación hasta certificación física (no indica fallo del DAC). Configuración no acredita una medición física de la señal."
+                    else -> "Configuración no acredita una medición física de la señal."
+                },
                 color = noteColor,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,

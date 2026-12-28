@@ -10,7 +10,9 @@ enum class RemoteServerProtocol {
 
 enum class RemotePlayDeliveryKind {
     DIRECT_PLAY_VERIFIED,
+    SERVER_DECLARED_DIRECT_PLAY,
     RECEIVED_FORMAT_CONFIRMED_UNVERIFIED,
+    LOCAL_OR_UNATTRIBUTED_DISCREPANCY,
     REMUX_LOSSLESS_CONTAINER_CHANGE,
     SERVER_TRANSCODED_DECLARED,
     SERVER_TRANSCODED_SILENT_DETECTED,
@@ -27,8 +29,14 @@ data class RemoteSourceTriangulationInput(
     val serverTranscodeReasons: List<String> = emptyList(),
     val httpResponseContentType: String? = null,
     val media3ObservedMime: String? = null,
+    /** Decoded PCM sample rate observed locally (NOT encoded input). */
     val media3ObservedSampleRateHz: Int? = null,
+    /** Decoded PCM bit depth observed locally (NOT encoded input). */
     val media3ObservedBitDepth: Int? = null,
+    /** Encoded input stream sample rate when known from source format/header (null = unknown). */
+    val encodedInputSampleRateHz: Int? = null,
+    /** Encoded input stream bit depth when known from STREAMINFO/header/raw PCM (null = unknown). */
+    val encodedInputBitDepth: Int? = null,
 )
 
 data class RemoteSourceTruthVerdict(
@@ -39,19 +47,23 @@ data class RemoteSourceTruthVerdict(
 )
 
 object SignalTruthRemoteSourceTriangulator {
-    private val losslessTags = setOf("flac", "alac", "wav", "wave", "aiff", "aif", "wv", "wavpack", "ape", "pcm")
+    private val losslessTags = setOf("flac", "alac", "wav", "wave", "aiff", "aif", "wv", "wavpack", "ape", "pcm", "raw")
     private val losslessMimes = setOf("audio/flac", "audio/x-flac", "audio/alac", "audio/wav", "audio/x-wav", "audio/aiff", "audio/x-aiff", "audio/raw")
     private val lossyMimes = setOf(
-        "audio/mpeg", "audio/mp3", "audio/mp4a-latm", "audio/aac", "audio/mp4",
-        "audio/opus", "audio/vorbis", "audio/ogg", "audio/ac3", "audio/eac3",
+        "audio/mpeg", "audio/mp3", "audio/mp4a-latm", "audio/aac",
+        "audio/opus", "audio/vorbis", "audio/ac3", "audio/eac3",
     )
+    /** Containers whose MIME alone does not determine codec or losslessness (e.g. ALAC in mp4, FLAC in ogg). */
+    private val ambiguousContainerMimes = setOf("audio/mp4", "audio/ogg", "video/mp4", "application/ogg")
 
     private fun canonicalLosslessFamilyFromTag(tag: String?): String? = when (tag?.lowercase()?.trim()) {
         "flac" -> "flac"
         "alac" -> "alac"
         "wav", "wave" -> "wav"
         "aiff", "aif" -> "aiff"
-        "pcm" -> "raw"
+        "wv", "wavpack" -> "wavpack"
+        "ape" -> "ape"
+        "pcm", "raw" -> "raw"
         else -> null
     }
 
@@ -71,10 +83,13 @@ object SignalTruthRemoteSourceTriangulator {
                 "Archivo local", "Lectura directa sin servidor intermedio",
             )
         }
+        val catalogFamily = canonicalLosslessFamilyFromTag(input.catalogFormatTag)
         val catalogIsLossless = input.catalogFormatTag?.lowercase()?.trim() in losslessTags
         val httpMime = input.httpResponseContentType?.substringBefore(';')?.lowercase()?.trim().orEmpty()
         val media3Mime = input.media3ObservedMime?.lowercase()?.trim().orEmpty()
         val effectiveMime = media3Mime.ifEmpty { httpMime }
+        val isAmbiguousContainer = media3Mime in ambiguousContainerMimes ||
+            (media3Mime.isEmpty() && httpMime in ambiguousContainerMimes)
         val observedLossy = media3Mime in lossyMimes || (media3Mime.isEmpty() && httpMime in lossyMimes)
         val observedLossless = media3Mime in losslessMimes || (media3Mime.isEmpty() && httpMime in losslessMimes)
         val jellyfinDirectStream =
@@ -109,34 +124,51 @@ object SignalTruthRemoteSourceTriangulator {
                 "Protocolo ${input.protocol.name} ($reasonsLabel)",
             )
         }
-        // Validate sample rate, bit depth, and lossless family BEFORE allowing REMUX or DIRECT_PLAY_VERIFIED.
+        // R45-AUD03: Never classify ambiguous container MIMEs (mp4/ogg) as lossy or verified direct play.
+        if (isAmbiguousContainer) {
+            return RemoteSourceTruthVerdict(
+                RemotePlayDeliveryKind.UNVERIFIED_PENDING_STREAM, null,
+                "Contenedor ambiguo ($effectiveMime); esperando códec de audio real",
+                "El MIME del contenedor no determina por sí solo si el audio es lossless o con pérdida",
+            )
+        }
+        // Validate encoded input first (causal server attribution), then compare decoded PCM separately.
         if (observedLossless || (observedLossy && !catalogIsLossless)) {
-            if (input.catalogSampleRateHz != null && input.media3ObservedSampleRateHz != null &&
-                input.media3ObservedSampleRateHz != input.catalogSampleRateHz
+            val observedFamily = canonicalLosslessFamilyFromMime(effectiveMime)
+            // R45-AUD03: WAV/AIFF -> audio/raw is compatible with PCM extraction, NOT a transcode.
+            val rawCompatibleWithCatalog = observedFamily == "raw" && catalogFamily in setOf("wav", "aiff", "raw")
+            if (catalogIsLossless && observedFamily == "raw" && !rawCompatibleWithCatalog) {
+                return RemoteSourceTruthVerdict(
+                    RemotePlayDeliveryKind.LOCAL_OR_UNATTRIBUTED_DISCREPANCY, null,
+                    "Flujo PCM raw recibido; origen de decodificación no atribuido al servidor",
+                    "Catálogo: ${input.catalogFormatTag?.uppercase()} -> Observado: audio/raw (requiere evidencia de origen del PCM)",
+                )
+            }
+            if (input.catalogSampleRateHz != null && input.encodedInputSampleRateHz != null &&
+                input.encodedInputSampleRateHz > 0 &&
+                input.encodedInputSampleRateHz != input.catalogSampleRateHz
             ) {
-                val isDown = input.media3ObservedSampleRateHz < input.catalogSampleRateHz
+                val isDown = input.encodedInputSampleRateHz < input.catalogSampleRateHz
                 val headline = if (isDown) "Frecuencia reducida antes del decodificador local"
                     else "Remuestreo detectado antes del decodificador local"
                 return RemoteSourceTruthVerdict(
                     RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, false,
                     headline,
-                    "Catálogo: ${input.catalogSampleRateHz} Hz -> Recibido: ${input.media3ObservedSampleRateHz} Hz",
+                    "Catálogo: ${input.catalogSampleRateHz} Hz -> Entrada codificada: ${input.encodedInputSampleRateHz} Hz",
                 )
             }
             if (catalogIsLossless &&
                 input.catalogBitDepth != null && input.catalogBitDepth > 0 &&
-                input.media3ObservedBitDepth != null && input.media3ObservedBitDepth > 0 &&
-                input.media3ObservedBitDepth < input.catalogBitDepth
+                input.encodedInputBitDepth != null && input.encodedInputBitDepth > 0 &&
+                input.encodedInputBitDepth < input.catalogBitDepth
             ) {
                 return RemoteSourceTruthVerdict(
                     RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, false,
-                    "Integridad no preservada: profundidad reducida",
-                    "Catálogo: ${input.catalogBitDepth} bits -> Recibido: ${input.media3ObservedBitDepth} bits",
+                    "Integridad no preservada: profundidad reducida en entrada",
+                    "Catálogo: ${input.catalogBitDepth} bits -> Entrada codificada: ${input.encodedInputBitDepth} bits",
                 )
             }
-            if (catalogIsLossless && observedLossless) {
-                val catalogFamily = canonicalLosslessFamilyFromTag(input.catalogFormatTag)
-                val observedFamily = canonicalLosslessFamilyFromMime(effectiveMime)
+            if (catalogIsLossless && observedLossless && !rawCompatibleWithCatalog) {
                 if (catalogFamily != null && observedFamily != null && catalogFamily != observedFamily) {
                     return RemoteSourceTruthVerdict(
                         RemotePlayDeliveryKind.SERVER_TRANSCODED_SILENT_DETECTED, null,
@@ -144,6 +176,30 @@ object SignalTruthRemoteSourceTriangulator {
                         "Catálogo: ${input.catalogFormatTag?.uppercase()} -> Recibido: $effectiveMime (familia lossless distinta)",
                     )
                 }
+            }
+            // R45-AUD02: Decoded PCM mismatches MUST NOT blame the server when encoded input matches or is unknown.
+            val decodedRateMismatch = input.catalogSampleRateHz != null &&
+                input.media3ObservedSampleRateHz != null &&
+                input.media3ObservedSampleRateHz > 0 &&
+                input.media3ObservedSampleRateHz != input.catalogSampleRateHz
+            val decodedDepthDrop = catalogIsLossless &&
+                input.catalogBitDepth != null && input.catalogBitDepth > 0 &&
+                input.media3ObservedBitDepth != null && input.media3ObservedBitDepth > 0 &&
+                input.media3ObservedBitDepth < input.catalogBitDepth
+            if (decodedRateMismatch || decodedDepthDrop) {
+                val detail = buildString {
+                    if (decodedRateMismatch) append("Catálogo: ${input.catalogSampleRateHz} Hz -> PCM decodificado: ${input.media3ObservedSampleRateHz} Hz")
+                    if (decodedRateMismatch && decodedDepthDrop) append(" · ")
+                    if (decodedDepthDrop) append("Catálogo: ${input.catalogBitDepth} bits -> PCM decodificado: ${input.media3ObservedBitDepth} bits")
+                    if (input.encodedInputBitDepth == null && input.encodedInputSampleRateHz == null) {
+                        append(" (entrada codificada sin propiedades verificadas)")
+                    }
+                }
+                return RemoteSourceTruthVerdict(
+                    RemotePlayDeliveryKind.LOCAL_OR_UNATTRIBUTED_DISCREPANCY, null,
+                    "Discrepancia local o de causa no atribuida",
+                    detail,
+                )
             }
             // Only treat container remux as lossless when protocol explicitly declares DirectStream AND checks passed.
             if (jellyfinDirectStream && observedLossless && !hasAudioTranscodeReason) {
@@ -154,14 +210,15 @@ object SignalTruthRemoteSourceTriangulator {
                     "Stream recibido: $effectiveMime",
                 )
             }
+            // R45-AUD04: A server declaration never independently proves sample-for-sample identity.
             val serverConfirmedDirect = input.serverDeclaredDirectPlay == true ||
                 (jellyfinDirectPlay && !hasAudioTranscodeReason)
             return if (serverConfirmedDirect) {
                 RemoteSourceTruthVerdict(
-                    RemotePlayDeliveryKind.DIRECT_PLAY_VERIFIED,
-                    if (catalogIsLossless) observedLossless else false,
-                    "Direct Play verificado en recepción local",
-                    "Stream recibido: $effectiveMime",
+                    RemotePlayDeliveryKind.SERVER_DECLARED_DIRECT_PLAY,
+                    null,
+                    "Direct Play declarado por servidor · identidad de muestras no verificada",
+                    "Recibido: $effectiveMime; confirmación del servidor sin verificación independiente de muestras",
                 )
             } else {
                 RemoteSourceTruthVerdict(
@@ -195,12 +252,18 @@ data class DapAndAAudioOutputAssessment(
 )
 
 object SignalTruthDapAndAAudioPolicy {
-    fun assess(sourceSampleRateHz: Int, probe: AAudioHardwareProbeSnapshot?): DapAndAAudioOutputAssessment {
+    fun assess(
+        sourceSampleRateHz: Int,
+        probe: AAudioHardwareProbeSnapshot?,
+        audioTrackObservedRateHz: Int? = null,
+    ): DapAndAAudioOutputAssessment {
         if (probe == null || probe.apiLevel < 34 || probe.hardwareSampleRateHz == null || probe.hardwareSampleRateHz <= 0) {
-            return DapAndAAudioOutputAssessment(
-                null, false,
-                "Tasa nativa entregada a Android; bypass OEM de DAP o ausencia de SRC HAL no verificables sin sonda API 34+.",
-            )
+            val explanation = if (audioTrackObservedRateHz != null && audioTrackObservedRateHz > 0) {
+                "Tasa observada en entrada de AudioTrack ($audioTrackObservedRateHz Hz); bypass OEM de DAP o ausencia de SRC HAL no verificables sin sonda API 34+."
+            } else {
+                "Entrada de AudioTrack no observada; tasa HAL y bypass OEM no comprobados sin sonda API 34+."
+            }
+            return DapAndAAudioOutputAssessment(null, false, explanation)
         }
         val matches = probe.hardwareSampleRateHz == sourceSampleRateHz
         return if (matches) {

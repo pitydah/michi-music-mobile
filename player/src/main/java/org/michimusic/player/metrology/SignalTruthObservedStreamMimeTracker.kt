@@ -23,12 +23,14 @@ class SignalTruthObservedStreamMimeTracker {
         val queueEntryId: String?,
         val periodUidHash: Int,
         val windowSequenceNumber: Long = -1L,
+        val sampleRateHz: Int = 0,
+        val bitDepth: Int = 0,
     )
 
     private val lock = Any()
     private val generation = AtomicLong(0L)
     private val latest = AtomicReference(
-        Snapshot(0L, null, 0L, null, null, null, 0, -1L),
+        Snapshot(0L, null, 0L, null, null, null, 0, -1L, 0, 0),
     )
 
     private var activeMime: String? = null
@@ -39,6 +41,8 @@ class SignalTruthObservedStreamMimeTracker {
     private var activePeriodUidHash: Int = 0
     private var activePeriodUidRef: WeakReference<Any>? = null
     private var activeWindowSeqNum: Long = -1L
+    private var activeSampleRateHz: Int = 0
+    private var activeBitDepth: Int = 0
 
     // Scoped to lastBoundSessionId so repeat-one lookahead cannot steal its predecessor's epoch,
     // while a brand-new playback session restarting at mediaEpoch=1L is allowed cleanly.
@@ -89,6 +93,8 @@ class SignalTruthObservedStreamMimeTracker {
         periodUidHash: Int,
         periodUid: Any? = null,
         windowSequenceNumber: Long = -1L,
+        sampleRateHz: Int = 0,
+        bitDepth: Int = 0,
     ): Long {
         val gen = synchronized(lock) {
             val g = generation.incrementAndGet()
@@ -103,6 +109,8 @@ class SignalTruthObservedStreamMimeTracker {
             activePeriodUidHash = periodUidHash
             activePeriodUidRef = periodUid?.let { WeakReference(it) }
             activeWindowSeqNum = windowSequenceNumber
+            activeSampleRateHz = sampleRateHz.coerceAtLeast(0)
+            activeBitDepth = bitDepth.coerceAtLeast(0)
             // Only advance lastBound* when epoch is strictly greater than the session's max bound epoch.
             if (activeMediaEpoch > lastBoundEpoch) {
                 lastBoundEpoch = activeMediaEpoch
@@ -120,6 +128,8 @@ class SignalTruthObservedStreamMimeTracker {
                     queueEntryId = activeQueueEntryId,
                     periodUidHash = activePeriodUidHash,
                     windowSequenceNumber = activeWindowSeqNum,
+                    sampleRateHz = activeSampleRateHz,
+                    bitDepth = activeBitDepth,
                 ),
             )
             g
@@ -204,7 +214,9 @@ class SignalTruthObservedStreamMimeTracker {
             activePeriodUidHash = 0
             activePeriodUidRef = null
             activeWindowSeqNum = -1L
-            latest.set(Snapshot(gen, null, 0L, null, null, null, 0, -1L))
+            activeSampleRateHz = 0
+            activeBitDepth = 0
+            latest.set(Snapshot(gen, null, 0L, null, null, null, 0, -1L, 0, 0))
         }
         pulse?.notifyStateTransition()
     }

@@ -218,6 +218,10 @@ object SignalTruthRuntimeEvidenceGate {
             epistemicClass = computedEpistemic,
             observedStreamInputMime = safeObservedMime,
             observedStreamInputMimeEpoch = if (safeObservedMime != null) observation.observedStreamInputMimeEpoch else 0L,
+            observedStreamInputSampleRateHz = if (safeObservedMime != null && observation.observedStreamInputSampleRateHz > 0)
+                observation.observedStreamInputSampleRateHz else 0,
+            observedStreamInputBitDepth = if (safeObservedMime != null && observation.observedStreamInputBitDepth > 0)
+                observation.observedStreamInputBitDepth else 0,
         )
     }
 }

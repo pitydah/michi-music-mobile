@@ -34,6 +34,7 @@ val playerModule = module {
             replayGainProcessor = get(),
             usbDacManager = get(),
             headphonePeq = get(),
+            headphoneProfileStore = get(),
         )
     }
     single {

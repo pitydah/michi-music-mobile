@@ -485,44 +485,27 @@ fun SignalTruthMobileSheet(
     val remoteSourceVerdict = remember(
         destination,
         safeObservation.observedStreamInputMime,
+        safeObservation.observedStreamInputSampleRateHz,
+        safeObservation.observedStreamInputBitDepth,
         safeObservation.sourceFormat,
         safeObservation.decodedFormat,
         safeObservation.decodedObservedAtMs,
         currentTrack,
     ) {
-        if (destination != SignalDestination.REMOTE_HOST && currentTrack?.source == org.michimusic.core.models.TrackSource.STREAMING) {
-            org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
-                org.michimusic.player.RemoteSourceTriangulationInput(
-                    protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
-                    catalogFormatTag = currentTrack.format.takeIf { it.isNotBlank() },
-                    catalogSampleRateHz = currentTrack.sampleRate.takeIf { it > 0 },
-                    catalogBitDepth = safeObservation.sourceFormat?.bitDepth?.takeIf { it > 0 },
-                    serverDeclaredDirectPlay = null,
-                    // R4.4/R4.5 ST-WIRE-01: Real occurrence-bound Media3 input stream MIME & decoded depth.
-                    media3ObservedMime = safeObservation.observedStreamInputMime,
-                    media3ObservedSampleRateHz = safeObservation.decodedFormat
-                        ?.takeIf { safeObservation.decodedObservedAtMs > 0L }
-                        ?.sampleRate?.takeIf { it > 0 },
-                    media3ObservedBitDepth = safeObservation.decodedFormat
-                        ?.takeIf { safeObservation.decodedObservedAtMs > 0L }
-                        ?.bitDepth?.takeIf { it > 0 },
-                ),
-            )
-        } else null
+        evaluateRemoteSourceForObservation(safeObservation, destination, currentTrack)
     }
-    val halOutputAssessment = remember(destination, safeObservation.sourceFormat?.sampleRate) {
+    val audioTrackObservedRateHz = safeObservation.outputConfig
+        ?.takeIf { safeObservation.outputObservedAtMs > 0L }
+        ?.sampleRate?.takeIf { it > 0 }
+    val halOutputAssessment = remember(destination, safeObservation.sourceFormat?.sampleRate, audioTrackObservedRateHz) {
         if (destination == SignalDestination.LOCAL) {
             val sr = safeObservation.sourceFormat?.sampleRate ?: 0
             org.michimusic.player.SignalTruthDapAndAAudioPolicy.assess(
                 sourceSampleRateHz = sr,
                 probe = null, // No native API 34+ AAudio probe wired yet; report honest non-verification.
+                audioTrackObservedRateHz = audioTrackObservedRateHz,
             )
         } else null
-    }
-    val halOutputAssessmentToken = when (halOutputAssessment?.halRateMatchesSource) {
-        true -> "hal_rate_matches_source"
-        false -> "hal_rate_mismatch"
-        null -> if (destination == SignalDestination.LOCAL) "no_api34_probe" else "not_applicable"
     }
     val fourAxis = remember(safeObservation, graph, spatializerDetail, remoteSourceVerdict, halOutputAssessment) {
         SignalTruthFourAxisProjector.project(
@@ -953,6 +936,20 @@ fun SignalTruthMobileSheet(
                             } else {
                                 val snapshot = tracker.observation.value
                                 val liveNowMs = android.os.SystemClock.elapsedRealtime()
+                                // R45-AUD05: Compute export tokens from the SAME gated snapshot used by the exporter.
+                                val gatedSnapshot = org.michimusic.core.models.SignalTruthRuntimeEvidenceGate.filterForVisibleQueue(
+                                    observation = snapshot,
+                                    nowElapsedMs = liveNowMs,
+                                    visibleQueueEntryId = queueEntryId,
+                                    visibleTrackId = currentTrack?.id,
+                                    visibleSourceId = currentTrack?.sourceId,
+                                    liveOccurrence = live,
+                                )
+                                val (exportRemoteKind, exportHalToken) = deriveExportTokensForSnapshot(
+                                    safeSnapshot = gatedSnapshot,
+                                    destination = destination,
+                                    currentTrack = currentTrack,
+                                )
                                 val report = org.michimusic.core.diagnostics.SignalTruthDiagnosticsExporter.createLocalReportIfStable(
                                     observation = snapshot,
                                     nowElapsedMs = liveNowMs,
@@ -961,8 +958,8 @@ fun SignalTruthMobileSheet(
                                     visibleSourceId = currentTrack?.sourceId,
                                     occurrenceBefore = live,
                                     readCurrentOccurrence = { PlayerDependencies.playbackEvidenceOccurrence.value },
-                                    remoteSourceDeliveryKind = remoteSourceVerdict?.deliveryKind?.name,
-                                    halOutputAssessmentToken = halOutputAssessmentToken,
+                                    remoteSourceDeliveryKind = exportRemoteKind,
+                                    halOutputAssessmentToken = exportHalToken,
                                 )
                                 report?.takeIf { PlayerDependencies.outputAuthority.value == owner &&
                                     PlayerDependencies.signalTruthTracker === tracker }
@@ -976,6 +973,60 @@ fun SignalTruthMobileSheet(
         }
         }
     }
+}
+
+/** R45-AUD02/03/04: Shared remote triangulation helper separating encoded input from decoded PCM. */
+internal fun evaluateRemoteSourceForObservation(
+    safeObservation: AudioSignalObservation,
+    destination: SignalDestination,
+    currentTrack: Track?,
+): org.michimusic.player.RemoteSourceTruthVerdict? {
+    if (destination == SignalDestination.REMOTE_HOST ||
+        currentTrack?.source != org.michimusic.core.models.TrackSource.STREAMING
+    ) return null
+    return org.michimusic.player.SignalTruthRemoteSourceTriangulator.evaluate(
+        org.michimusic.player.RemoteSourceTriangulationInput(
+            protocol = org.michimusic.player.RemoteServerProtocol.UNKNOWN_REMOTE,
+            catalogFormatTag = currentTrack.format.takeIf { it.isNotBlank() },
+            catalogSampleRateHz = currentTrack.sampleRate.takeIf { it > 0 },
+            catalogBitDepth = safeObservation.sourceFormat?.bitDepth?.takeIf { it > 0 },
+            serverDeclaredDirectPlay = null,
+            media3ObservedMime = safeObservation.observedStreamInputMime,
+            media3ObservedSampleRateHz = safeObservation.decodedFormat
+                ?.takeIf { safeObservation.decodedObservedAtMs > 0L }
+                ?.sampleRate?.takeIf { it > 0 },
+            media3ObservedBitDepth = safeObservation.decodedFormat
+                ?.takeIf { safeObservation.decodedObservedAtMs > 0L }
+                ?.bitDepth?.takeIf { it > 0 },
+            encodedInputSampleRateHz = safeObservation.observedStreamInputSampleRateHz.takeIf { it > 0 },
+            encodedInputBitDepth = safeObservation.observedStreamInputBitDepth.takeIf { it > 0 },
+        ),
+    )
+}
+
+/** R45-AUD05: Derives exporter tokens from the SAME validated snapshot being serialized. */
+internal fun deriveExportTokensForSnapshot(
+    safeSnapshot: AudioSignalObservation,
+    destination: SignalDestination,
+    currentTrack: Track?,
+): Pair<String?, String> {
+    val remoteKind = evaluateRemoteSourceForObservation(safeSnapshot, destination, currentTrack)?.deliveryKind?.name
+    val halToken = if (destination == SignalDestination.LOCAL) {
+        val observedOutRate = safeSnapshot.outputConfig
+            ?.takeIf { safeSnapshot.outputObservedAtMs > 0L }
+            ?.sampleRate?.takeIf { it > 0 }
+        val assessment = org.michimusic.player.SignalTruthDapAndAAudioPolicy.assess(
+            sourceSampleRateHz = safeSnapshot.sourceFormat?.sampleRate ?: 0,
+            probe = null,
+            audioTrackObservedRateHz = observedOutRate,
+        )
+        when (assessment.halRateMatchesSource) {
+            true -> "hal_rate_matches_source"
+            false -> "hal_rate_mismatch"
+            null -> "no_api34_probe"
+        }
+    } else "not_applicable"
+    return remoteKind to halToken
 }
 
 /** Disclosure row matching R1.5 §17.6–17.7 and MICHI_SIGNAL_TRUTH_AERO_MAQUETA.html. */
@@ -1429,6 +1480,54 @@ private fun SignalGraphList(
                 }
             }
         }
+        // PHYS-AUD05: Render the ReplayGain editor outside signal_truth_rail so opening it
+        // never stretches the vertical neon connector across the signal chain.
+        if (expandedStageId == "main:replaygain" && destination == SignalDestination.LOCAL) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 4.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .then(
+                        if (prefs.highContrast) {
+                            Modifier
+                                .background(SurfaceObsidian)
+                                .border(1.dp, PureWhite, RoundedCornerShape(14.dp))
+                        } else {
+                            Modifier
+                                .background(Color(0xF02B343E))
+                                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(14.dp))
+                        },
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .testTag("signal_truth_replaygain_drawer"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Editor de ReplayGain",
+                        color = if (prefs.highContrast) PureWhite else MichiAuroraCyan,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "Cerrar",
+                        color = if (prefs.highContrast) PureWhite else Color(0xFFD8E2ED),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(role = Role.Button, onClick = { onExpand("main:replaygain") })
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
+                SignalTruthReplayGainControls()
+            }
+        }
         if (destination == SignalDestination.LOCAL && destinationStageId == null) {
             Column(
                 modifier = Modifier.fillMaxWidth()
@@ -1743,7 +1842,10 @@ private fun SignalGraphStage(
                         color = contextColor, fontSize = 12.sp, lineHeight = 16.sp,
                     )
                 }
-                if (stage.action != SignalStageAction.NONE && stage.action != SignalStageAction.OPEN_EQ) {
+                if (stage.action != SignalStageAction.NONE &&
+                    stage.action != SignalStageAction.OPEN_EQ &&
+                    stage.stableId != "main:replaygain"
+                ) {
                     SignalStageEditor(stage.action, onOpenEqualizer, onOpenOutputRoutes, usbManager, routeStatus)
                 }
             }

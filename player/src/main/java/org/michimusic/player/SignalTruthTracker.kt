@@ -35,11 +35,11 @@ class SignalTruthTracker(
     private val replayGainProcessor: ReplayGainAudioProcessor? = null,
     private val usbDacManager: UsbDacManager? = null,
     private val headphonePeq: HeadphonePeqAudioProcessor? = null,
-    private val headphoneProfileStore: HeadphoneProfileStore? = null,
+    private var headphoneProfileStore: HeadphoneProfileStore? = null,
     /** Monotonic process clock shared with the UI consumer; injectable for JVM regression tests. */
     private val elapsedClockMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
-    private val crossfeed: org.michimusic.player.wave2.Wave2CrossfeedAudioProcessor? = null,
-    private val postDspPcmObserver: Wave2PostDspPcmObserver? = null,
+    private var crossfeed: org.michimusic.player.wave2.Wave2CrossfeedAudioProcessor? = null,
+    private var postDspPcmObserver: Wave2PostDspPcmObserver? = null,
 ) {
     private val _observation = MutableStateFlow(AudioSignalObservation())
     val observation: StateFlow<AudioSignalObservation> = _observation.asStateFlow()
@@ -75,6 +75,30 @@ class SignalTruthTracker(
         signalTruthPulse = pulse
         flacMd5Verifier?.attachPulse(pulse)
         observedStreamMimeTracker?.attachPulse(pulse)
+        postDspPcmObserver?.attachSignalTruthPulse(pulse)
+    }
+
+    /**
+     * PHYS-AUD01: Bind service-owned processors onto the Koin singleton tracker so real
+     * playback always surfaces post-DSP metrology, crossfeed, and headphone profile state.
+     */
+    fun attachHeadphoneProfileStore(store: HeadphoneProfileStore?) {
+        headphoneProfileStore = store
+        recompute()
+    }
+
+    fun attachCrossfeed(processor: org.michimusic.player.wave2.Wave2CrossfeedAudioProcessor?) {
+        crossfeed = processor
+        recompute()
+    }
+
+    fun attachPostDspPcmObserver(observer: Wave2PostDspPcmObserver?) {
+        if (postDspPcmObserver !== observer) {
+            postDspPcmObserver?.attachSignalTruthPulse(null)
+            postDspPcmObserver = observer
+            observer?.attachSignalTruthPulse(signalTruthPulse)
+        }
+        recompute()
     }
 
     fun attachFlacMd5Verifier(verifier: SignalTruthFlacMd5Verifier?) {
@@ -98,6 +122,7 @@ class SignalTruthTracker(
     private var trackGeneration = 0L
     private var routeGeneration = 0L
     private var lastRouteFingerprint: String? = null
+    @Volatile private var lastPostDspRejectReason: String? = null
     private var instrumentationAvailable = true
     /** A fallback renderer/sink lacks the instrumentation path for its entire lifetime.
      * A transient ambiguous AudioTrack callback must only degrade the current track.
@@ -470,6 +495,34 @@ class SignalTruthTracker(
                     now - receipt.observedAtElapsedMs < 3_000L
             }
         } else null
+        if (playbackActive && (replayGainProcessor?.currentRenderProcessedFrames() ?: 0L) > 0L && postDspReceipt == null) {
+            val reason = when {
+                postDspPcmObserver == null -> "observer_null"
+                !instrumentationAvailable -> "instrumentation_unavailable"
+                currentMediaEpoch <= 0L -> "media_epoch_zero"
+                pcmReceiptEpoch != currentMediaEpoch -> "pcm_epoch_mismatch"
+                playbackEvidenceSessionId.isNullOrBlank() || playbackOccurrenceId.isNullOrBlank() -> "occurrence_unbound"
+                currentTrackIdentity == null || currentTrackSourceId == null -> "track_identity_missing"
+                else -> {
+                    val raw = postDspPcmObserver?.currentStageReceipt()
+                    val now = elapsedClockMs()
+                    when {
+                        raw == null -> "receipt_null"
+                        raw.mediaEpoch != currentMediaEpoch -> "receipt_epoch_mismatch"
+                        !raw.hasMeasuredWindow -> "no_measured_window"
+                        !raw.peakSinceEpochDbfs.isFinite() -> "peak_nonfinite"
+                        raw.observedAtElapsedMs !in 1L..now || now - raw.observedAtElapsedMs >= 3_000L -> "stale_timestamp"
+                        else -> "unknown"
+                    }
+                }
+            }
+            if (reason != lastPostDspRejectReason) {
+                lastPostDspRejectReason = reason
+                runCatching { android.util.Log.d("SignalTruthPostDsp", "post_dsp_missing=$reason") }
+            }
+        } else if (postDspReceipt != null) {
+            lastPostDspRejectReason = null
+        }
         // ST-AUD05: DSP receipt timestamp comes strictly from producer-emitted monotonic timestamps,
         // never rejuvenated with elapsedClockMs() at read time.
         val nowForDsp = elapsedClockMs()
@@ -778,6 +831,8 @@ class SignalTruthTracker(
             },
             observedStreamInputMime = observedMimeSnap?.mimeType,
             observedStreamInputMimeEpoch = if (observedMimeSnap != null) observedMimeSnap.mediaEpoch else 0L,
+            observedStreamInputSampleRateHz = observedMimeSnap?.sampleRateHz ?: 0,
+            observedStreamInputBitDepth = observedMimeSnap?.bitDepth ?: 0,
         )
     }
 }

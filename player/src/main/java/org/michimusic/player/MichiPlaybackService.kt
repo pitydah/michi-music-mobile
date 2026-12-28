@@ -65,7 +65,7 @@ class MichiPlaybackService : MediaLibraryService() {
             // Explicit source peak-independent ceiling: never boost pre-RTP/PEQ above unity.
             replayGainProcessor.setUpstreamUnityProtection(true)
             val replayGainDao = PlayerDependencies.replayGainDao
-            val headphoneStore = PlayerDependencies.headphoneProfileStore ?: HeadphoneProfileStore(this).also {
+            val headphoneStore = PlayerDependencies.headphoneProfileStore ?: HeadphoneProfileStore(applicationContext).also {
                 PlayerDependencies.headphoneProfileStore = it
             }
             val headphonePeq = PlayerDependencies.headphonePeqProcessor ?: HeadphonePeqAudioProcessor().also {
@@ -102,6 +102,9 @@ class MichiPlaybackService : MediaLibraryService() {
                 postDspPcmObserver = postDspPcmObserver,
             ).also { PlayerDependencies.signalTruthTracker = it }
             truthTracker.attachSignalTruthPulse(signalTruthPcmPulse)
+            truthTracker.attachHeadphoneProfileStore(headphoneStore)
+            truthTracker.attachCrossfeed(crossfeed)
+            truthTracker.attachPostDspPcmObserver(postDspPcmObserver)
 
             // New post-DSP PCM observations wake the existing Signal Truth tracker without starving bursts.
             serviceScope.launch {
@@ -822,7 +825,15 @@ class MichiPlaybackService : MediaLibraryService() {
         PlayerDependencies.clearPlaybackEvidenceOccurrenceIfOwned(evidenceServiceSessionId)
         PlayerDependencies.stopPcmStreaming()
         PlayerDependencies.rtpPcmAudioTap = null
-        PlayerDependencies.signalTruthTracker?.clearPlayback(resetInstrumentation = true)
+        PlayerDependencies.signalTruthTracker?.let { tracker ->
+            tracker.attachPostDspPcmObserver(null)
+            tracker.attachCrossfeed(null)
+            tracker.attachHeadphoneProfileStore(null)
+            tracker.attachFlacMd5Verifier(null)
+            tracker.attachObservedStreamMimeTracker(null)
+            tracker.attachSignalTruthPulse(null)
+            tracker.clearPlayback(resetInstrumentation = true)
+        }
         PlayerDependencies.replayGainProcessor?.onSongChanged(null)
         super.onDestroy()
     }

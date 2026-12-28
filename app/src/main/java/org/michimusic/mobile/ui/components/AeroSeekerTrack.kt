@@ -62,11 +62,33 @@ private fun aeroWavySystemAnimationsEnabled(context: android.content.Context): B
     return scaleOk && animatorsOk
 }
 
+internal fun aeroWavyInhibitionReason(
+    style: AeroSeekerStyle,
+    playing: Boolean,
+    reducedMotion: Boolean,
+    dragging: Boolean,
+    buffering: Boolean,
+    systemAnimEnabled: Boolean,
+): String? = when {
+    style != AeroSeekerStyle.WAVY -> "style_not_wavy"
+    reducedMotion -> "reduced_motion"
+    !systemAnimEnabled -> "system_animators_disabled"
+    dragging -> "dragging"
+    buffering -> "buffering"
+    !playing -> "paused"
+    else -> null
+}
+
 @Composable
-private fun rememberAeroWavySystemAnimationsEnabled(context: android.content.Context): Boolean {
+private fun rememberAeroWavySystemAnimationsEnabled(
+    context: android.content.Context,
+    observeSystem: Boolean,
+): Boolean {
+    if (!observeSystem) return false
     val appContext = remember(context) { context.applicationContext }
+    val lifecycleOwner = LocalLifecycleOwner.current
     var enabled by remember(appContext) { mutableStateOf(aeroWavySystemAnimationsEnabled(appContext)) }
-    DisposableEffect(appContext) {
+    DisposableEffect(appContext, lifecycleOwner) {
         val observer = object : android.database.ContentObserver(
             android.os.Handler(android.os.Looper.getMainLooper()),
         ) {
@@ -84,11 +106,32 @@ private fun rememberAeroWavySystemAnimationsEnabled(context: android.content.Con
             )
             true
         }.getOrDefault(false)
-        if (registered) {
-            enabled = aeroWavySystemAnimationsEnabled(appContext)
+        // PHYS-AUD02: Re-read ValueAnimator.areAnimatorsEnabled() when power-save changes or UI resumes.
+        val powerSaveReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(ctx: android.content.Context?, intent: android.content.Intent?) {
+                enabled = aeroWavySystemAnimationsEnabled(appContext)
+            }
         }
+        val receiverRegistered = runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                appContext,
+                powerSaveReceiver,
+                android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            true
+        }.getOrDefault(false)
+        val lifecycleObserver = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                enabled = aeroWavySystemAnimationsEnabled(appContext)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+        enabled = aeroWavySystemAnimationsEnabled(appContext)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             if (registered) runCatching { appContext.contentResolver.unregisterContentObserver(observer) }
+            if (receiverRegistered) runCatching { appContext.unregisterReceiver(powerSaveReceiver) }
         }
     }
     return enabled
@@ -120,7 +163,10 @@ internal fun AeroSeekerTrack(
     val activeBrush = remember {
         Brush.horizontalGradient(listOf(MichiAuroraBlue, MichiAuroraCyan, MichiAuroraLavender))
     }
-    val systemAnimEnabled = rememberAeroWavySystemAnimationsEnabled(context)
+    val systemAnimEnabled = rememberAeroWavySystemAnimationsEnabled(
+        context = context,
+        observeSystem = style == AeroSeekerStyle.WAVY && !reducedMotion,
+    )
     val animEnabled = systemAnimEnabled && aeroWavyMotionAllowed(style, playing, reducedMotion, dragging, buffering)
     LaunchedEffect(animEnabled, lifecycleOwner) {
         if (!animEnabled) return@LaunchedEffect

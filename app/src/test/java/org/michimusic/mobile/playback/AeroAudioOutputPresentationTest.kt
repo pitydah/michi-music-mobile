@@ -129,6 +129,7 @@ class AeroAudioOutputPresentationTest {
         )
         assertEquals(AeroRouteEvidenceLevel.DISCONNECTED_RECOVERY, state.evidenceLevel)
         assertNotNull(state.recovery)
+        assertEquals("", state.recovery?.detail)
         assertEquals("Continuar en este teléfono", state.recovery?.continueLabel)
         assertEquals("DAC desconectado · Pausa", state.miniPlayerRouteLabel)
         assertNull(state.mixer)
