@@ -78,7 +78,8 @@ class ArtistEnrichmentR514LocalMergeTest {
             database = db, selectionStore = store, artworkStore = artworkStore, clock = { nowMs },
         )
         val snap = coord.startSession("one:lib-m", ArtistEnrichmentRunMode.UNIFY, unifyPermissions(), unifySources())
-        assertEquals(1, snap.reliableProposals.size)
+        assertEquals(0, snap.reliableProposals.size)
+        assertEquals(1, snap.localVariantProposals.size)
         coord.cancelSession(snap.sessionId!!)
         assertTrue(db.artistIdentityDao().getGroups("lib-m").isEmpty())
         assertTrue(db.artistIdentityDao().getJournalForLibrary("lib-m").isEmpty())
@@ -97,7 +98,7 @@ class ArtistEnrichmentR514LocalMergeTest {
             },
         )
         val s1 = coord1.startSession("one:lib-m", ArtistEnrichmentRunMode.UNIFY, unifyPermissions(), unifySources())
-        val propId = s1.reliableProposals.single().unitId
+        val propId = s1.localVariantProposals.single().unitId
         val failed = runCatching { coord1.approveProposals(s1.sessionId!!, setOf(propId)) }
         assertTrue(failed.isFailure)
         assertTrue(db.artistIdentityDao().getGroups("lib-m").isEmpty())
@@ -126,7 +127,7 @@ class ArtistEnrichmentR514LocalMergeTest {
             },
         )
         val s1 = coord.startSession("one:lib-m", ArtistEnrichmentRunMode.UNIFY, unifyPermissions(), unifySources())
-        val propId = s1.reliableProposals.single().unitId
+        val propId = s1.localVariantProposals.single().unitId
         val failure = runCatching { coord.approveProposals(s1.sessionId!!, setOf(propId)) }
         assertTrue(failure.isFailure)
 
@@ -160,7 +161,7 @@ class ArtistEnrichmentR514LocalMergeTest {
         )
         val s1 = coord.startSession("one:lib-m", ArtistEnrichmentRunMode.UNIFY, unifyPermissions(), unifySources())
         sid = s1.sessionId!!
-        val propId = s1.reliableProposals.single().unitId
+        val propId = s1.localVariantProposals.single().unitId
         coord.approveProposals(sid, setOf(propId))
         // Aborted inside single transaction — no orphaned group/journal survives!
         assertTrue(db.artistIdentityDao().getGroups("lib-m").isEmpty())
@@ -173,7 +174,7 @@ class ArtistEnrichmentR514LocalMergeTest {
             database = db, selectionStore = store, artworkStore = artworkStore, clock = { nowMs },
         )
         val s1 = coord.startSession("one:lib-m", ArtistEnrichmentRunMode.UNIFY, unifyPermissions(), unifySources())
-        val propId = s1.reliableProposals.single().unitId
+        val propId = s1.localVariantProposals.single().unitId
         coord.approveProposals(s1.sessionId!!, setOf(propId))
         repeat(3) {
             coord.restoreSession("one:lib-m")
@@ -190,7 +191,7 @@ class ArtistEnrichmentR514LocalMergeTest {
         )
         // Part A: Induced CAS conflict (concurrent alias revision bump) must NOT undo or clear mergeJournalId/APPLIED!
         val sCas = coord.startSession("one:lib-m-cas", ArtistEnrichmentRunMode.UNIFY, unifyPermissions(), unifySources("lib-m-cas"))
-        val casPropId = sCas.reliableProposals.single().unitId
+        val casPropId = sCas.localVariantProposals.single().unitId
         val casApplied = coord.approveProposals(sCas.sessionId!!, setOf(casPropId)).units.single()
         val casJournalId = casApplied.mergeJournalId!!
         val aliases = db.artistIdentityDao().getAliases("lib-m-cas")
@@ -206,7 +207,7 @@ class ArtistEnrichmentR514LocalMergeTest {
 
         // Part B: Normal undo succeeds, clears mergeJournalId & APPLIED, and second undo reports Conflict.
         val s1 = coord.startSession("one:lib-m", ArtistEnrichmentRunMode.UNIFY, unifyPermissions(), unifySources())
-        val propId = s1.reliableProposals.single().unitId
+        val propId = s1.localVariantProposals.single().unitId
         val appliedSnap = coord.approveProposals(s1.sessionId!!, setOf(propId))
         val appliedUnit = appliedSnap.units.single()
         assertNotNull(appliedUnit.mergeJournalId)
@@ -227,7 +228,7 @@ class ArtistEnrichmentR514LocalMergeTest {
             database = db, selectionStore = store, artworkStore = artworkStore, clock = { nowMs },
         )
         val s1 = coord.startSession("one:lib-m", ArtistEnrichmentRunMode.UNIFY, unifyPermissions(), unifySources())
-        val propId = s1.reliableProposals.single().unitId
+        val propId = s1.localVariantProposals.single().unitId
         coord.approveProposals(s1.sessionId!!, setOf(propId))
 
         // User independently edits album binding a2 to a different owner after the merge.
@@ -270,7 +271,7 @@ class ArtistEnrichmentR514LocalMergeTest {
             database = db, selectionStore = store, artworkStore = artworkStore, clock = { nowMs },
         )
         val s1 = coord.startSession("one:lib-m", ArtistEnrichmentRunMode.UNIFY, unifyPermissions(), unifySources())
-        val propId = s1.reliableProposals.single().unitId
+        val propId = s1.localVariantProposals.single().unitId
         // Set portrait excluded via context key before merging.
         coord.setFieldExcludedByUser(s1.sessionId!!, propId, ArtistEnrichmentField.PORTRAIT, true)
         val beforeExcl = db.artistEnrichmentSessionDao().getActiveFieldExclusions("lib-m")
@@ -300,7 +301,7 @@ class ArtistEnrichmentR514LocalMergeTest {
         coord.cancelSession(s1.sessionId!!)
         val s2After = coord.restoreSession("one:lib-m2")
         assertEquals(ArtistEnrichmentSessionStatus.AWAITING_APPROVAL, s2After.status)
-        val prop2 = s2After.reliableProposals.single().unitId
+        val prop2 = s2After.localVariantProposals.single().unitId
         val applied2 = coord.approveProposals(s2.sessionId!!, setOf(prop2))
         assertEquals(ArtistEnrichmentSessionStatus.COMPLETED, applied2.status)
         assertEquals(ArtistEnrichmentUnitApproval.APPLIED, applied2.units.single().approvalState)
@@ -340,7 +341,7 @@ class ArtistEnrichmentR514LocalMergeTest {
             database = db, selectionStore = store, artworkStore = artworkStore, clock = { nowMs },
         )
         val s1 = coord.startSession("one:lib-m13", ArtistEnrichmentRunMode.UNIFY, unifyPermissions(), unifySources("lib-m13"))
-        val propId = s1.reliableProposals.single().unitId
+        val propId = s1.localVariantProposals.single().unitId
         val applied = coord.approveProposals(s1.sessionId!!, setOf(propId)).units.single()
         val originalJournalId = applied.mergeJournalId!!
 
@@ -366,7 +367,7 @@ class ArtistEnrichmentR514LocalMergeTest {
         // DeepSeek P1 counterexample: mismatched localMergeOperationId while pointing to another APPLIED journal
         // must NOT stay APPLIED or allow undoing the wrong journal.
         val sOther = coord.startSession("one:lib-m13b", ArtistEnrichmentRunMode.UNIFY, unifyPermissions(), unifySources("lib-m13b"))
-        val pOther = sOther.reliableProposals.single().unitId
+        val pOther = sOther.localVariantProposals.single().unitId
         val aOther = coord.approveProposals(sOther.sessionId!!, setOf(pOther)).units.single()
         val rawOther = db.artistEnrichmentSessionDao().getUnit(sOther.sessionId!!, pOther)!!
         val tampered = rawOther.localEvidenceJson.replace(

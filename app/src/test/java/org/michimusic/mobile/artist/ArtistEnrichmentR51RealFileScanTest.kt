@@ -177,6 +177,7 @@ class ArtistEnrichmentR51RealFileScanTest {
                 embeddedReleaseMbids = embeddedA.releaseMbids,
                 hasVerifiedLocalOwner = true, sourceReadOnly = false,
                 trackUris = listOf(fileA.absolutePath),
+                allTracksIndividuallyCorroborated = true,
             ),
             ArtistBatchSourceContext(
                 libraryId = null, literalCredit = "Unowned Legacy",

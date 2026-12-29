@@ -188,8 +188,9 @@ class ArtistEnrichmentR514QuotaTest {
         )
         assertEquals(0, calls.get())
         assertEquals(ArtistEnrichmentSessionStatus.AWAITING_APPROVAL, snap.status)
-        assertEquals(1, snap.reliableProposals.size)
-        val approved = coord.approveProposals(snap.sessionId!!, setOf(snap.reliableProposals.single().unitId))
+        assertEquals(0, snap.reliableProposals.size)
+        assertEquals(1, snap.localVariantProposals.size)
+        val approved = coord.approveProposals(snap.sessionId!!, setOf(snap.localVariantProposals.single().unitId))
         assertEquals(0, calls.get())
         assertEquals(ArtistEnrichmentSessionStatus.COMPLETED, approved.status)
     }

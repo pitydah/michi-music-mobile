@@ -851,3 +851,19 @@ APK 1050, 1048, 1042 and 1033 remain archived. Residual non-blocking interoperab
 - **Higiene de APKs y checks estáticos:** `app-normal-debug.apk` (`277,870,528B`), `app-fdroid-debug.apk` (`273,255,806B`), `app-playstore-debug.apk` (`273,255,790B`) → **0** entradas `r514_scanner_lab`; `app/src/main` → **0** coincidencias; `git diff --check` OK; `data/schemas/` diff **0 líneas**; `check_settings_architecture.py` PASS.
 - **Matriz detallada:** `docs/development/ARTIST_ENRICHMENT_R5_1_4_E01_E66_MATRIX.md`.
 - **CI exacta 9/9 del SHA final:** se valida sobre `origin/master` tras el push de R5.1.4.
+
+## Evidencia Artist Enrichment R5.1.5 Edition 4 (2026-12-29)
+
+- **Workflow `gradle-run`:** `55925151994d05baf2eb399c45630941` (finalizado con `finish`, eliminando solo logs propiedad del wrapper).
+- **Auditorías DeepSeek readonly:**
+  - `#1` `20261229-131339-e36dc3` (`deepseek/deepseek-flash`, `$0.042130`, `changed_files: none`): diseño Fase F0.
+  - `#2` `20261229-134715-d4d08e` (`deepseek/deepseek-flash`, `$0.038980`, `changed_files: none`): 5 hallazgos P1/P2 accionables, todos corregidos y revalidados.
+- **Maqueta y verificador A:** `probar_maqueta_ae.cjs` PASS (33 visitas, 221 checks, 21 estados, 284 acciones, 439 salidas); `verificar_recorrido_ae.py --autoprueba` PASS (18 mutaciones rechazadas).
+- **Instrumentación API 31 (`SciR3Api31`, `ro.kernel.qemu=1`, detenido limpiamente):**
+  - `normalDebug`: `ArtistBatchCenterHostTest` 1/1 (`2.565s`), `ArtistEnrichmentR51UiE2EAndroidTest` 4/4 (`10.392s`), `ArtistRoomInterbaseIntegrationTest` 9/9 (`1.029s`), `ArtistEnrichmentR514ScannerLabAndroidTest` 1/1 (`0.554s`), `ArtistEnrichmentR513ProcessKillAndroidTest` 2/2 2-PID, `ArtistEnrichmentR514ProcessKillLocalMergeAndroidTest` 2/2 2-PID + barrera `T14`, `ArtistEnrichmentR515JourneyAndroidTest` 2/2 (PID `21122 → 21219`, `verificar_recorrido_ae.py` exit `0`).
+  - `fdroidDebug`: `ArtistEnrichmentR51UiE2EAndroidTest` 4/4 (`10.572s`), `ArtistEnrichmentR515JourneyAndroidTest` 2/2 (PID `21476 → 21567`, `verificar_recorrido_ae.py` exit `0`).
+  - **`E49` live E2E (`michiLiveProviders=true`):** MusicBrainz devolvió HTTP 429 real → `PAUSED_QUOTA` (`PENDING_EXTERNAL_PROVIDER`, sin falsos verdes).
+- **Validación amplia final (`0014.log`, `2498.644s`, `exit_status=0`):** `:data` **181/1166**, `:core` **132/1190**, `:app:normal` **694/5414** (10 skip), `:app:fdroid` **694/5414** (10 skip) — **total 1.701 suites / 13.184 tests / 0 fail / 0 err / 20 opt-in skip**; `lintNormalDebug`, `assemble{Normal,Fdroid,Playstore}Debug` y `compile{Normal,Fdroid}DebugAndroidTestKotlin` **PASS**.
+- **Higiene de APKs y checks estáticos:** `app-normal-debug.apk` (`280,832,020B`, `sha256=7f01b5b894b25bf6789a72ea4f3858f5e49b73dcaeab5feff7f7264eca504d6c`), `app-fdroid-debug.apk` (`280,832,612B`, `sha256=ffeb0ee94afe487df21a3646a88634586e63678d58cdeeb9a260bf4349b62516`), `app-playstore-debug.apk` (`273,698,882B`, `sha256=1c08fca1c4b1c0a6d2c8e56028be88ab4b7a91cd65b6d2480480f2ea1cfeea95`) → **0** fixtures `r514_scanner_lab`/`r515_`; `MAIN_SRC_FIXTURE_HITS=0`; `SCHEMA_DIFF_LINES=0`; `git diff --check` OK; `check_settings_architecture.py` PASS.
+- **Matriz detallada:** `docs/development/ARTIST_ENRICHMENT_R5_1_5_E01_E66_MATRIX.md`.
+- **CI exacta 9/9 del SHA final:** se valida sobre `origin/master` tras el push de R5.1.5.

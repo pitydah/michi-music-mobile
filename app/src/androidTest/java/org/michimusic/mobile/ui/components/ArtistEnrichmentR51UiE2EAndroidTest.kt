@@ -95,6 +95,9 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
     @After
     fun teardown() {
         ArtistEnrichmentBatchCoordinator.setTestingOverride(null)
+        // Allow any in-flight restoreSession/IO read started by the Compose host to drain
+        // before closing this test's isolated SQLite connection pool.
+        Thread.sleep(500L)
         db.close()
         context.deleteDatabase(dbName)
         dir.deleteRecursively()
@@ -175,6 +178,7 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
         )
         val epoch = ArtistContextEpoch("root", 1, 1, 1)
 
+        val openedReceipts = mutableListOf<String>()
         compose.setContent {
             MichiTheme {
                 ArtistBatchCenterHost(
@@ -188,7 +192,10 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
                     artworkStore = artworkStore,
                     libraryNames = mapOf(libraryId to "Mi biblioteca"),
                     revalidateDestination = { true },
-                    onOpenArtist = { true },
+                    onOpenArtist = { receipt ->
+                        openedReceipts += receipt.credit
+                        false // keep dialog open in isolated host test to verify UI15.b selection unchanged
+                    },
                 )
             }
         }
@@ -199,14 +206,28 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
         }
         compose.onNodeWithTag("artist_batch_primary_cta").assertIsEnabled().performClick()
 
-        // Wait for durable session to reach AWAITING_APPROVAL, then scroll to the collective proposal card!
+        // Wait for durable session to reach AWAITING_APPROVAL, then open Revisar tab!
         compose.waitUntil(10_000) {
             coordinator.state.value.status == ArtistEnrichmentSessionStatus.AWAITING_APPROVAL
         }
-        // Verify Catalog A preferred-name chip & cross-tab durability as well (R5.1.1 P1-2 / P1-4).
+        compose.onNodeWithTag("artist_centre_tab_revisar").performClick()
+        compose.waitForIdle()
+        // R5.1.5 R02: Proposal MUST start unselected! Toggle it via row semantics (UI15.b).
+        val proposal = coordinator.state.value.reliableProposals.single()
+        assertTrue(compose.onAllNodesWithTag("artist_batch_approve_proposals").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_proposals_card"))
         compose.onNodeWithTag("artist_batch_proposals_card").assertExists()
-        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_approve_proposals"))
+        // Tap avatar button (sibling) -> opens artist ficha callback and MUST NOT toggle selection!
+        compose.onNodeWithTag("ae_proposal_avatar_${proposal.unitId}").performClick()
+        compose.waitForIdle()
+        assertTrue("Avatar tap must dispatch onOpenArtist", openedReceipts.isNotEmpty())
+        assertTrue(
+            "Avatar tap must NEVER toggle proposal selection (UI15.b)",
+            compose.onAllNodesWithTag("artist_batch_approve_proposals").fetchSemanticsNodes().isEmpty(),
+        )
+        // Now toggle the sibling toggleable row area once -> fixed bottom CTA appears.
+        compose.onNodeWithTag("ae_proposal_toggle_${proposal.unitId}").performClick()
+        compose.waitForIdle()
         compose.onNodeWithTag("artist_batch_approve_proposals").assertIsEnabled().performClick()
 
         // Wait for completion and verify exact persisted state.
@@ -221,11 +242,12 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
         assertEquals(0, finalSnap.progress.trackCorroboratedCount)
         assertEquals(0, finalSnap.progress.pageClicks)
 
-        // Confirmed unit + progress remain visible when switching to Descargas tab (P1-2).
-        compose.onNodeWithTag("artist_centre_tab_descargas").performClick()
+        // Confirmed unit card visible in Resultados tab (R5.1.5 3-tab model).
+        val confirmedUnit = finalSnap.confirmedUnits.single()
+        compose.onNodeWithTag("artist_centre_tab_resultados").performClick()
         compose.waitForIdle()
-        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_durable_progress"))
-        compose.onNodeWithTag("artist_batch_durable_progress").assertExists()
+        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_confirmed_${confirmedUnit.unitId}"))
+        compose.onNodeWithTag("artist_batch_confirmed_${confirmedUnit.unitId}").assertExists()
 
         // Cold restart restore offline -> zero network calls, 4 tracks & all 3 fields intact!
         val coldDb = Room.databaseBuilder(context, ArtistEnrichmentCacheDatabase::class.java, dbName)
@@ -293,6 +315,7 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
         val scoped = ArtistScopedCollection(true, listOf(d1, d2), libraryId, LibraryScope.One(libraryId))
         val epoch = ArtistContextEpoch("root", 1, 1, 1)
 
+        val openedReceipts = mutableListOf<String>()
         compose.setContent {
             MichiTheme {
                 ArtistBatchCenterHost(
@@ -306,23 +329,36 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
                     artworkStore = artworkStore,
                     libraryNames = mapOf(libraryId to "Mi biblioteca"),
                     revalidateDestination = { true },
-                    onOpenArtist = { true },
+                    onOpenArtist = { receipt ->
+                        openedReceipts += receipt.credit
+                        false // keep dialog open in isolated host test to verify UI15.b selection unchanged
+                    },
                 )
             }
         }
 
         compose.waitUntil(10_000) {
-            compose.onAllNodesWithTag("artist_batch_action_identify").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithTag("ae_options_button").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithTag("artist_batch_action_identify").assertIsEnabled().performClick()
+        compose.onNodeWithTag("ae_options_button").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("artist_batch_run_mode_IDENTIFY").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("artist_batch_run_mode_IDENTIFY").performClick()
+        compose.onNodeWithTag("ae_options_back").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("artist_batch_primary_cta").assertIsEnabled().performClick()
 
-        // Must stay visible INSIDE identidades tab (P1-2) with multi-credit preferred-name chip (P1-4 / E19)!
+        // Open Revisar tab and select the proposal to verify preferred-name chip (R5.1.5 §3.2 D).
         compose.waitUntil(10_000) {
             coordinator.state.value.status == ArtistEnrichmentSessionStatus.AWAITING_APPROVAL
         }
-        compose.onNodeWithTag("artist_batch_durable_progress").assertExists()
+        compose.onNodeWithTag("artist_centre_tab_revisar").performClick()
+        compose.waitForIdle()
         compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_proposals_card"))
         val prop = coordinator.state.value.reliableProposals.single()
+        compose.onNodeWithTag("ae_proposal_toggle_${prop.unitId}").performClick()
+        compose.waitForIdle()
         compose.onNodeWithTag("artist_batch_preferred_${prop.unitId}_1").assertExists().performClick()
         assertEquals(0, coordinator.state.value.progress.fieldsReady)
     }
@@ -378,6 +414,7 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
             coordinator.resumeSession(started.sessionId!!, renewConsentIfExpired = false, expectedScopeKey = "one:$libraryId", expectedCatalogRevision = 1L, expectedSelectionEpoch = 1L)
         }
 
+        val openedReceipts = mutableListOf<String>()
         compose.setContent {
             MichiTheme {
                 ArtistBatchCenterHost(
@@ -391,7 +428,10 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
                     artworkStore = artworkStore,
                     libraryNames = mapOf(libraryId to "Mi biblioteca"),
                     revalidateDestination = { true },
-                    onOpenArtist = { true },
+                    onOpenArtist = { receipt ->
+                        openedReceipts += receipt.credit
+                        false // keep dialog open in isolated host test to verify UI15.b selection unchanged
+                    },
                 )
             }
         }
@@ -405,7 +445,7 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
 
         // Toggling Biography ON must trigger broadening warning and disable renewal until explicit opt-in checkbox is checked.
         compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_perm_bio"))
-        compose.onNodeWithTag("artist_batch_perm_bio").onChildren().filterToOne(isToggleable()).performClick()
+        compose.onNodeWithTag("artist_batch_perm_bio").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_durable_broaden_warning"))
         compose.onNodeWithTag("artist_batch_durable_broaden_warning").assertExists()
@@ -419,7 +459,7 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
 
         // Toggle Biography back OFF and renew with the original restricted scope.
         compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_perm_bio"))
-        compose.onNodeWithTag("artist_batch_perm_bio").onChildren().filterToOne(isToggleable()).performClick()
+        compose.onNodeWithTag("artist_batch_perm_bio").performClick()
         compose.waitForIdle()
         compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_durable_renew_consent"))
         compose.onNodeWithTag("artist_batch_durable_renew_consent").assertIsEnabled().performClick()
@@ -434,7 +474,7 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
     @Test
     fun r514_q14_and_x12_quotaBannerAndAmbiguousLegacyExclusionCardUi() {
         val mbidB = "000003ea-0000-4000-8000-0000000003ea"
-        val now = 1_760_000_000_000L
+        val now = System.currentTimeMillis()
         val quota = org.michimusic.mobile.artist.RoomArtistProviderQuotaAuthority(
             db.artistBulkProviderLeaseDao(),
             clock = { now },
@@ -489,6 +529,7 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
             )
         }
 
+        val openedReceipts = mutableListOf<String>()
         compose.setContent {
             MichiTheme {
                 ArtistBatchCenterHost(
@@ -502,19 +543,30 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
                     artworkStore = artworkStore,
                     libraryNames = mapOf(libraryId to "Mi biblioteca"),
                     revalidateDestination = { true },
-                    onOpenArtist = { true },
+                    onOpenArtist = { receipt ->
+                        openedReceipts += receipt.credit
+                        false // keep dialog open in isolated host test to verify UI15.b selection unchanged
+                    },
                 )
             }
         }
 
-        // Q14: Quota status banner visible & local Unificar action stays enabled.
+        // Q14 / T07: Quota status banner visible in Resumen & primary CTA opens honest wait dialog without calling network.
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag("artist_batch_quota_status").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithTag("artist_batch_quota_status").assertExists()
-        compose.onNodeWithTag("artist_batch_action_unify").assertIsEnabled()
+        compose.onNodeWithTag("artist_batch_primary_cta").assertIsEnabled().performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("ae_quota_wait_dialog").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("ae_quota_wait_dialog").assertExists()
+        compose.onNodeWithTag("ae_quota_wait_check_now").performClick()
+        compose.waitForIdle()
 
-        // X12: Discreet legacy exclusion review card visible and resolves strictly to the chosen unit.
+        // X12: Discreet legacy exclusion review card lives inside Revisar tab and resolves strictly to the chosen unit.
+        compose.onNodeWithTag("artist_centre_tab_revisar").performClick()
+        compose.waitForIdle()
         compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_legacy_exclusions_card"))
         compose.onNodeWithTag("artist_batch_legacy_exclusions_card").assertExists()
         compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_legacy_dismiss_0"))

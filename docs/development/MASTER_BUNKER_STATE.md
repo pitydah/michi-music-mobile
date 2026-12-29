@@ -449,3 +449,26 @@ Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original
 - `AE_R5_1_PHYSICAL_PHONE_E50=PENDING_PHYSICAL_VALIDATION` (sin instalación no autorizada en teléfono personal).
 - `E47=PARTIAL` (`PASS_AVD` controlado; validación física en `E50`).
 - `ST_VISUAL_GO=PENDING_OWNER`, `RELEASE_GO=NO_GO`.
+
+## Actualización Artist Enrichment R5.1.5 Edition 4 (2026-12-29)
+
+### Base y alcance
+- Base auditada: `3ae930b55720a5ad7a568b9124a3de3f1a799d45` en `master` (CI `52442607138` **9/9 `success`**; Modo Búnker absoluto; Room `ArtistEnrichmentCacheDatabase` **v22** con **0 líneas** de diff en `data/schemas/`; Mega Wave, Signal Truth, Michi Atlas, DAC, MiniPlayer/NowPlaying, Aero Wavy, `MichiDatabase` y Xiaomi `26dfb91d` intactos).
+- **Correcciones `R01`–`R12` + UX modular R5.1.5:**
+  - Nuevos componentes Compose modulares (`ArtistEnrichmentUiState.kt`, `ArtistEnrichmentAvatar.kt`, `ArtistEnrichmentCompareScreen.kt`, `ArtistEnrichmentOptionsScreen.kt`, `ArtistEnrichmentCentrePanels.kt`), plurales en `strings.xml`, fila `Completar artistas` en `AlbumsScreen.kt` y retiro de 409 líneas de pestañas heredadas muertas en `ArtistBatchCenterHost.kt` + diálogo honesto `ae_quota_wait_dialog` (`VIEW_QUOTA_WAIT` sin llamadas de red prematuras) + `KpiCard` simétrico.
+  - `ArtistProviderQuotaAuthority.kt` (`MAX_EXPLICIT_RETRY_AFTER_MS = 3_600_000L`, `DEFAULT_QUOTA_FALLBACK_MS = 15_000L`, `DEFAULT_503_FALLBACK_MS = 300_000L`), init off-main en `MichiApp.kt`, re-chequeo por iteración de retry y propagación en `ArtworkHttp`/`ArtworkDownloader`.
+  - `ArtistEnrichmentBatchModels.kt` (`allowSendTitlesForDisambiguation = false`, `allTracksIndividuallyCorroborated`, `isLocalVariantProposal`, `isExceptionForReview` tipado excluyendo `BLOQUEADA`/`ERROR_TEMPORAL`), `ArtistIdentityResolutionEngine.kt` (`!winnerTruncated`, `allTracksIndividuallyCorroborated`), `ArtistVariantTrackCorroboration.kt` (preserva umbral `24`), `ArtistResultNavigation.kt` (`artistCrossPageDestinationReceipt` estricto multipágina) y `ArtistVariantSeparationStore.kt` (`@Deprecated` en favor de veto Room).
+  - `ArtistEnrichmentBatchCoordinator.kt`: `startSession(..., forceNew)`, `retrySingleDiscoveryUnit`, `PAUSED_NETWORK` ante `ERROR_TEMPORAL`, `PropagatedExclusionUndoSnapshot`, barrera `onLocalMergeInsideTransaction` (`T14`), rechazo de intercambio de MBID confirmado, avance monotónico de `updatedAtMs` en `setFieldExcludedByUser` (`T09`) y evidencia contemporánea estricta en `reconcileLegacyCreditExclusions` (`T18–T19`).
+
+### Auditoría y validación
+- **DeepSeek readonly:** `#1` `20261229-131339-e36dc3` (`$0.042130`, Fase F0); `#2` `20261229-134715-d4d08e` (`$0.038980`, diff final — **5 hallazgos P1/P2 accionables corregidos**).
+- **Maqueta interactiva y verificador A:** `probar_maqueta_ae.cjs` **PASS** (33/221/21/284/439); `verificar_recorrido_ae.py --autoprueba` **PASS** (18 mutaciones rechazadas); `verificar_recorrido_ae.py --observado` **EXIT 0** en `normalDebug` (`PID 21122 → 21219`) y `fdroidDebug` (`PID 21476 → 21567`).
+- **API 31 (`SciR3Api31`, detenido limpiamente):** `normalDebug` (`BatchCenterHostTest` 1/1, `R51UiE2EAndroidTest` 4/4, `RoomInterbaseIntegrationTest` 9/9, `R514ScannerLabAndroidTest` 1/1, `R513ProcessKill` 2/2 2-PID, `R514ProcessKillLocalMerge` 2/2 2-PID + `T14`, `R515Journey` 2/2 2-PID); `fdroidDebug` (`R51UiE2EAndroidTest` 4/4, `R515Journey` 2/2 2-PID); `E49` `R514LiveE2EAndroidTest` recibió HTTP 429 real de MusicBrainz → `PAUSED_QUOTA` honesto (`PENDING_EXTERNAL_PROVIDER`).
+- **Validación amplia final (`55925151994d05baf2eb399c45630941`, `0014.log`, `exit_status=0`, `2498.644s`):** `:data` **181/1166**, `:core` **132/1190**, `:app:normal` **694/5414** (10 skip), `:app:fdroid` **694/5414** (10 skip) — **total 1.701 suites / 13.184 tests / 0 fail / 0 err / 20 opt-in skip**; `lintNormalDebug`, `assemble{Normal,Fdroid,Playstore}Debug` (0 fixtures) y `compile{Normal,Fdroid}DebugAndroidTestKotlin` **PASS**; `check_settings_architecture.py` y `git diff --check` **PASS**; `gradle_run.py finish` completado (eliminó solo logs propiedad del wrapper).
+
+### Veredictos honestos separados
+- `AE_R5_1_5_SOFTWARE_GO`: sujeto a CI 9/9 exacta del SHA final en `master`.
+- `AE_R5_1_5_AVD_API31=PASS_AVD` (Normal + F-Droid; `verificar_recorrido_ae.py` exit `0`).
+- `AE_R5_1_LIVE_PROVIDER_E49=PENDING_EXTERNAL_PROVIDER` (HTTP 429 real de MusicBrainz en esta ventana → `PAUSED_QUOTA`; verde previo en R5.1.4 `3ae930b5`).
+- `AE_R5_1_PHYSICAL_PHONE_E50=PENDING_PHYSICAL_VALIDATION`, `E47=PARTIAL` (Xiaomi `26dfb91d` intacto).
+- `ST_VISUAL_GO=PENDING_OWNER`, `RELEASE_GO=NO_GO`.

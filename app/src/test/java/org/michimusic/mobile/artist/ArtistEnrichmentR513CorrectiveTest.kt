@@ -406,7 +406,7 @@ class ArtistEnrichmentR513CorrectiveTest {
             ArtistBatchSourceContext("lib-u4", "A-ha", listOf("d2"), setOf("Scoundrel"), listOf("t2"), setOf("Cry Wolf")),
         )
         val unified = coord.startSession("one:lib-u4", ArtistEnrichmentRunMode.UNIFY, ArtistEnrichmentPermissions(), sources)
-        val prop = unified.reliableProposals.single()
+        val prop = unified.localVariantProposals.single()
         val applied = coord.approveProposals(unified.sessionId!!, setOf(prop.unitId), mapOf(prop.unitId to "a-ha"))
         val unit = applied.confirmedUnits.single()
 
@@ -498,6 +498,7 @@ class ArtistEnrichmentR513CorrectiveTest {
             listOf(
                 ArtistBatchSourceContext("lib-q", "Third", listOf("a3"), setOf("A3"), listOf("t3"), setOf("T3"), embeddedArtistMbids = setOf(id3)),
             ),
+            forceNew = true,
         )
         assertTrue(s2.reliableProposals.isNotEmpty())
         val s2Paused = coord.approveProposals(s2.sessionId!!, s2.reliableProposals.map { it.unitId }.toSet())

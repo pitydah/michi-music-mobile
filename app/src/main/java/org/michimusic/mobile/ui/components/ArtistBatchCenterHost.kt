@@ -12,18 +12,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,6 +67,8 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import org.michimusic.mobile.artist.buildRealArtistBatchSources
+import org.michimusic.mobile.artist.artistCrossPageDestinationReceipt
+import org.michimusic.mobile.artist.ArtistVariantHint
 import org.michimusic.mobile.artist.ArtistBatchHistory
 import org.michimusic.mobile.artist.ArtistBatchSourceContext
 import org.michimusic.mobile.artist.ArtistEnrichmentBatchCoordinator
@@ -180,6 +190,10 @@ internal fun ArtistBatchCenterHost(
     revalidateDestination: suspend (ArtistDestinationReceipt) -> Boolean,
     onOpenArtist: (ArtistDestinationReceipt) -> Boolean,
     variantCount: Int = 0,
+    variantHints: List<ArtistVariantHint> = emptyList(),
+    variantAlbumLabels: Map<String, String> = emptyMap(),
+    openCompareRequestId: Int = 0,
+    onOpenCompareRequestConsumed: () -> Unit = {},
     onOpenVariants: (() -> Unit)? = null,
     musicDatabase: MichiDatabase? = null,
     sourceAlbums: List<LocalAlbum>? = null,
@@ -979,6 +993,16 @@ internal fun ArtistBatchCenterHost(
         val pendingCoverage = remember(plan, result) { plan?.let { artistAuditPending(it, result) } }
         val visible = remember(displayResult, filter, query, libraryNames) { artistAuditVisibleRows(displayResult, filter, query, libraryNames) }
         var centreTab by rememberSaveable { mutableStateOf("resumen") }
+        var showOptionsScreen by rememberSaveable { mutableStateOf(false) }
+        var showSavedDecisions by rememberSaveable { mutableStateOf(false) }
+        var showQuotaWaitDialog by rememberSaveable { mutableStateOf(false) }
+        var compareUnitId by rememberSaveable { mutableStateOf<String?>(null) }
+        var compareVariantIndex by rememberSaveable { mutableStateOf(-1) }
+        val activeTab = when (centreTab) {
+            "revisar", "identidades" -> ArtistEnrichmentTab.REVISAR
+            "resultados", "descargas" -> ArtistEnrichmentTab.RESULTADOS
+            else -> ArtistEnrichmentTab.RESUMEN
+        }
         val activeLibraryId = scoped.identityLibraryId
         val identityDb = remember(context) {
             runCatching { org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(context) }.getOrNull()
@@ -1000,8 +1024,13 @@ internal fun ArtistBatchCenterHost(
         var pendingMergePreview by remember(activeLibraryId, epoch.catalogueRevision) { mutableStateOf<org.michimusic.mobile.artist.ArtistMergePreview?>(null) }
         var mergeBusy by remember(activeLibraryId) { mutableStateOf(false) }
         var identityRefresh by remember(activeLibraryId) { mutableStateOf(0) }
-        LaunchedEffect(centreTab, activeLibraryId, identityDao, identityRefresh) {
-            if (centreTab == "identidades" && identityDao != null && !activeLibraryId.isNullOrBlank()) {
+        LaunchedEffect(activeTab, showSavedDecisions, activeLibraryId, identityDao, identityRefresh) {
+            if ((activeTab == ArtistEnrichmentTab.REVISAR ||
+                    activeTab == ArtistEnrichmentTab.RESULTADOS ||
+                    showSavedDecisions) &&
+                identityDao != null &&
+                !activeLibraryId.isNullOrBlank()
+            ) {
                 val (groups, aliases, journals) = withContext(Dispatchers.IO) {
                     runCatching {
                         Triple(
@@ -1045,320 +1074,536 @@ internal fun ArtistBatchCenterHost(
                     .sortedByDescending { group -> group.sumOf { it.occurrenceCount } }
             }
         }
-        Column(Modifier.fillMaxSize().background(SurfaceObsidian)
-            .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing)
-            .padding(16.dp).testTag("artist_batch_center"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = ::closeOrCancel, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (busy) "Cancelar" else "Volver", color = TertiaryCyan)
+        val durableCoordinator = remember(context) { ArtistEnrichmentBatchCoordinator.from(context) }
+        val durableSnapshot by durableCoordinator.state.collectAsStateWithLifecycle()
+        var selectedRunMode by rememberSaveable { mutableStateOf(ArtistEnrichmentRunMode.INTELLIGENT) }
+        var durablePermissions by remember { mutableStateOf(ArtistEnrichmentPermissions()) }
+        // R5.1.5 R02: Initial proposal selection MUST start EMPTY; never auto-select all and never wipe
+        // valid user selections when the proposal list refreshes.
+        var selectedProposalIds by rememberSaveable(durableSnapshot.sessionId) {
+            mutableStateOf<Set<String>>(emptySet())
+        }
+        var preferredNamesByUnit by remember(durableSnapshot.sessionId) {
+            mutableStateOf<Map<String, String>>(emptyMap())
+        }
+        val durableScopeKey = remember(plan, scoped.identityLibraryId) {
+            plan?.stamp?.scope ?: scoped.identityLibraryId?.let { "one:$it" } ?: "all"
+        }
+        val scopeDisplayLabel = plan?.stamp?.scope?.let {
+            if (it == "all") "Todas las bibliotecas"
+            else it.removePrefix("one:").let { id -> libraryNames[id] } ?: "Biblioteca seleccionada"
+        } ?: "Biblioteca seleccionada"
+        LaunchedEffect(opened, durableScopeKey) {
+            if (opened && !durableCoordinator.state.value.isBusy) {
+                durableCoordinator.restoreSession(durableScopeKey)
+            }
+        }
+        LaunchedEffect(openCompareRequestId) {
+            if (openCompareRequestId > 0 && variantHints.isNotEmpty()) {
+                onOpenCompareRequestConsumed()
+                if (variantHints.size == 1) {
+                    compareVariantIndex = 0
+                } else {
+                    centreTab = ArtistEnrichmentTab.REVISAR.id
                 }
-                Column(Modifier.weight(1f)) {
-                    Text("Artist Enrichment", color = PureWhite, fontFamily = InterFontFamily,
-                        fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    val scopeLabel = plan?.stamp?.scope
-                    Text(if (scopeLabel == "all") "Todas las bibliotecas" else
-                        scopeLabel?.removePrefix("one:")?.let { libraryNames[it] } ?: "Biblioteca seleccionada",
-                        color = TextSecondary, fontSize = 12.sp, maxLines = 1)
-                }
+                opened = true
             }
-            // Annex C R4.2 / F05: unified 3-tab Aero Enrichment Centre sharing one runner/state.
-            // Annex C R4.2 / F05 & R5.1: durable coordinator bound to the real scope.
-            val durableCoordinator = remember(context) { ArtistEnrichmentBatchCoordinator.from(context) }
-            val durableSnapshot by durableCoordinator.state.collectAsStateWithLifecycle()
-            var selectedRunMode by rememberSaveable { mutableStateOf(ArtistEnrichmentRunMode.INTELLIGENT) }
-            var durablePermissions by remember { mutableStateOf(ArtistEnrichmentPermissions()) }
-            var selectedProposalIds by remember(durableSnapshot.sessionId, durableSnapshot.reliableProposals) {
-                mutableStateOf(durableSnapshot.reliableProposals.map { it.unitId }.toSet())
+        }
+        // R513-01: Restore persisted session permissions so renewing consent never defaults back to all-true.
+        LaunchedEffect(durableSnapshot.sessionId, durableSnapshot.permissions) {
+            if (durableSnapshot.sessionId != null) {
+                durablePermissions = durableSnapshot.permissions
             }
-            var preferredNamesByUnit by remember(durableSnapshot.sessionId, durableSnapshot.reliableProposals) {
-                mutableStateOf<Map<String, String>>(emptyMap())
-            }
-            val durableScopeKey = remember(plan, scoped.identityLibraryId) {
-                plan?.stamp?.scope ?: scoped.identityLibraryId?.let { "one:$it" } ?: "all"
-            }
-            LaunchedEffect(opened, durableScopeKey) {
-                if (opened && !durableCoordinator.state.value.isBusy) {
-                    durableCoordinator.restoreSession(durableScopeKey)
-                }
-            }
-            // R513-01: Restore persisted session permissions so renewing consent never defaults back to all-true.
-            LaunchedEffect(durableSnapshot.sessionId, durableSnapshot.permissions) {
-                if (durableSnapshot.sessionId != null) {
-                    durablePermissions = durableSnapshot.permissions
-                }
-            }
-            fun launchDurableRun(runMode: ArtistEnrichmentRunMode) {
-                if (plan == null || !valid || durableSnapshot.isBusy) return
-                selectedRunMode = runMode
-                val sources = buildRealArtistBatchSources(plan, pages, scoped)
-                durableCoordinator.launchStartSession(
-                    scopeKey = durableScopeKey,
-                    mode = runMode,
-                    permissions = durablePermissions,
-                    sources = sources,
-                    catalogueRevision = epoch.catalogueRevision,
-                    selectionEpoch = epoch.selectionEpoch,
-                )
-            }
-            fun openConfirmedUnitArtist(unit: org.michimusic.mobile.artist.ArtistEnrichmentUnitState) {
-                val activePlan = plan ?: return
-                val receipt = activePlan.tasks.firstOrNull { task ->
-                    task.key.libraryId == unit.libraryId && task.key.credit in unit.credits
-                }?.receipt ?: return
-                openResult(receipt)
-            }
+        }
+        // R5.1.5 R02: Keep user selections strictly intersected with current eligible proposals.
+        LaunchedEffect(durableSnapshot.reliableProposals) {
+            val validIds = durableSnapshot.reliableProposals.map { it.unitId }.toSet()
+            selectedProposalIds = selectedProposalIds.intersect(validIds)
+        }
+        val uiProjection = remember(
+            durableSnapshot,
+            selectedRunMode,
+            durablePermissions,
+            variantHints,
+            plan,
+        ) {
+            projectArtistEnrichmentUi(
+                snapshot = durableSnapshot,
+                mode = selectedRunMode,
+                permissions = durablePermissions,
+                variantHints = variantHints,
+                hasCatalogueTasks = plan?.tasks?.isNotEmpty() == true,
+            )
+        }
+        fun launchDurableRun(runMode: ArtistEnrichmentRunMode, forceNew: Boolean = false) {
+            if (plan == null || !valid || durableSnapshot.isBusy) return
+            selectedRunMode = runMode
+            val sources = buildRealArtistBatchSources(plan, pages, scoped)
+            durableCoordinator.launchStartSession(
+                scopeKey = durableScopeKey,
+                mode = runMode,
+                permissions = durablePermissions,
+                sources = sources,
+                catalogueRevision = epoch.catalogueRevision,
+                selectionEpoch = epoch.selectionEpoch,
+                forceNew = forceNew,
+            )
+        }
+        // R5.1.5 R03 (Case N): Resolve strictly across ALL batch pages; never fall back to an ambiguous page-local match.
+        fun openUnitArtist(unit: org.michimusic.mobile.artist.ArtistEnrichmentUnitState) {
+            val allPages = pages.ifEmpty { listOfNotNull(plan) }
+            val receipt = artistCrossPageDestinationReceipt(allPages, unit.libraryId, unit.credits) ?: return
+            openResult(receipt)
+        }
+        fun openLiteralCreditFicha(libraryId: String?, credit: String) {
+            val allPages = pages.ifEmpty { listOfNotNull(plan) }
+            val receipt = artistCrossPageDestinationReceipt(allPages, libraryId, listOf(credit)) ?: return
+            openResult(receipt)
+        }
 
-            Row(
-                Modifier.fillMaxWidth().testTag("artist_centre_tabs"),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                listOf(
-                    "resumen" to "Resumen",
-                    "identidades" to "Identidades",
-                    "descargas" to "Descargas",
-                ).forEach { (tabId, tabLabel) ->
-                    AeroSegmentedChoice(
-                        label = tabLabel,
-                        selected = centreTab == tabId,
-                        onClick = { centreTab = tabId },
-                        treatment = AeroSegmentTreatment.Filter,
-                        testTag = "artist_centre_tab_$tabId",
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+        Scaffold(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(SurfaceObsidian)
+                .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing)
+                .testTag("artist_batch_center"),
+            containerColor = SurfaceObsidian,
+            topBar = {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = ::closeOrCancel, modifier = Modifier.size(48.dp).testTag("ae_top_back")) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = if (busy) "Cancelar" else "Volver", tint = PureWhite)
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "Artist Enrichment",
+                                color = PureWhite,
+                                fontFamily = InterFontFamily,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                            )
+                        }
+                        if (activeTab == ArtistEnrichmentTab.RESUMEN) {
+                            IconButton(
+                                onClick = { showOptionsScreen = true },
+                                modifier = Modifier.size(48.dp).testTag("ae_options_button"),
+                            ) {
+                                Icon(Icons.Outlined.Tune, contentDescription = "Opciones de análisis", tint = PureWhite)
+                            }
+                        }
+                    }
+                    ArtistEnrichmentTabBar(
+                        activeTab = activeTab,
+                        decisionBadgeCount = uiProjection.decisionCount,
+                        onSelectTab = { centreTab = it.id },
                     )
                 }
-            }
-            // R5.1 primary CTA: drives the full durable enrichment workflow end-to-end.
-            if (centreTab == "resumen") {
-                val scopeCredits = plan?.tasks?.size ?: 0
-                val scopeAlbums = scoped.albums.size
-                val scopeTracks = scoped.albums.sumOf { it.tracks.size }
-                if (scopeCredits > 0 || scopeAlbums > 0) {
-                    Text(
-                        "Alcance seleccionado: $scopeCredits créditos · $scopeAlbums álbumes · $scopeTracks pistas",
-                        color = TextSecondary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.testTag("artist_batch_scope_summary"),
-                    )
-                }
-                Button(
-                    onClick = { launchDurableRun(selectedRunMode) },
-                    enabled = valid && !busy && !durableSnapshot.isBusy && !historyBusy && plan?.tasks?.isNotEmpty() == true,
-                    colors = ButtonDefaults.buttonColors(containerColor = org.michimusic.mobile.ui.theme.PrimaryPinkContainer, contentColor = SurfaceObsidian),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).testTag("artist_batch_primary_cta"),
-                ) {
-                    Text(
-                        if (durableSnapshot.isBusy || busy) "Enriquecimiento en curso…" else "Identificar y enriquecer biblioteca",
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        onClick = {
-                            launchDurableRun(ArtistEnrichmentRunMode.IDENTIFY)
-                            centreTab = "identidades"
-                        },
-                        enabled = valid && !durableSnapshot.isBusy && plan?.tasks?.isNotEmpty() == true,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("artist_batch_action_identify"),
-                    ) {
-                        Text("Identificar", color = TertiaryCyan, fontSize = 13.sp)
+            },
+            bottomBar = {
+                when (activeTab) {
+                    ArtistEnrichmentTab.RESUMEN -> {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(SurfaceObsidian)
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                        ) {
+                            Button(
+                                onClick = {
+                                    when (uiProjection.primaryAction) {
+                                        ArtistEnrichmentPrimaryActionKind.START_ANALYSIS -> launchDurableRun(selectedRunMode)
+                                        ArtistEnrichmentPrimaryActionKind.START_IDENTIFY_ONLY -> launchDurableRun(ArtistEnrichmentRunMode.IDENTIFY)
+                                        ArtistEnrichmentPrimaryActionKind.START_NEW_AFTER_CANCEL -> launchDurableRun(selectedRunMode, forceNew = true)
+                                        ArtistEnrichmentPrimaryActionKind.VIEW_RESULTS -> centreTab = ArtistEnrichmentTab.RESULTADOS.id
+                                        ArtistEnrichmentPrimaryActionKind.RETRY_FAILED_DISCOVERY -> {
+                                            val sid = durableSnapshot.sessionId ?: return@Button
+                                            val target = uiProjection.retryableDiscoveryUnits.firstOrNull() ?: return@Button
+                                            durableCoordinator.launchRetrySingleDiscoveryUnit(sid, target.unitId)
+                                        }
+                                        ArtistEnrichmentPrimaryActionKind.RESUME_PENDING -> {
+                                            val sid = durableSnapshot.sessionId ?: return@Button
+                                            durableCoordinator.launchResumeSession(
+                                                sessionId = sid,
+                                                renewConsentIfExpired = false,
+                                                expectedScopeKey = durableScopeKey,
+                                                expectedCatalogRevision = epoch.catalogueRevision,
+                                                expectedSelectionEpoch = epoch.selectionEpoch,
+                                            )
+                                        }
+                                        ArtistEnrichmentPrimaryActionKind.RENEW_CONSENT -> {
+                                            showOptionsScreen = true
+                                        }
+                                        ArtistEnrichmentPrimaryActionKind.VIEW_QUOTA_WAIT -> {
+                                            // R5.1.5 T07/Q11: Show informational wait dialog; zero premature network calls!
+                                            showQuotaWaitDialog = true
+                                        }
+                                        else -> Unit
+                                    }
+                                },
+                                enabled = valid && !busy && uiProjection.primaryActionEnabled && !historyBusy,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = org.michimusic.mobile.ui.theme.PrimaryPinkContainer,
+                                    contentColor = SurfaceObsidian,
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("artist_batch_primary_cta"),
+                            ) {
+                                Text(uiProjection.primaryActionLabelEs, fontFamily = InterFontFamily, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
-                    TextButton(
-                        onClick = {
-                            launchDurableRun(ArtistEnrichmentRunMode.UNIFY)
-                            centreTab = "identidades"
-                        },
-                        enabled = valid && !durableSnapshot.isBusy && plan?.tasks?.isNotEmpty() == true,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("artist_batch_action_unify"),
-                    ) {
-                        Text("Unificar", color = TertiaryCyan, fontSize = 13.sp)
-                    }
-                    TextButton(
-                        onClick = {
-                            launchDurableRun(ArtistEnrichmentRunMode.DOWNLOAD)
-                            centreTab = "descargas"
-                        },
-                        enabled = valid && !durableSnapshot.isBusy && plan?.tasks?.isNotEmpty() == true,
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("artist_batch_action_download"),
-                    ) {
-                        Text("Descargar", color = TertiaryCyan, fontSize = 13.sp)
-                    }
-                }
-            }
-            LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("artist_batch_center_list"), contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // P1-2: keep durable progress visible across ALL 3 tabs so tapping Identificar/Unificar/Descargar
-                // never hides the live run behind legacy sections.
-                if (durableSnapshot.status != ArtistEnrichmentSessionStatus.IDLE) {
-                    item {
-                        ArtistBatchDurableProgressCard(
-                            snapshot = durableSnapshot,
-                            requestedPermissions = durablePermissions,
-                            onResume = {
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
-                                durableCoordinator.launchResumeSession(
-                                    sessionId = id,
-                                    renewConsentIfExpired = false,
-                                    expectedScopeKey = durableScopeKey,
-                                    expectedCatalogRevision = epoch.catalogueRevision,
-                                    expectedSelectionEpoch = epoch.selectionEpoch,
-                                )
-                            },
-                            onRenewConsent = { allowBroadening ->
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
-                                durableCoordinator.launchRenewConsentAndResumeSession(
-                                    sessionId = id,
-                                    permissions = durablePermissions,
-                                    expectedScopeKey = durableScopeKey,
-                                    expectedCatalogRevision = epoch.catalogueRevision,
-                                    expectedSelectionEpoch = epoch.selectionEpoch,
-                                    allowBroadening = allowBroadening,
-                                )
-                            },
-                            onCancel = {
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
-                                durableCoordinator.launchCancelSession(id)
-                            },
-                        )
-                    }
-                }
-                if (durableSnapshot.pendingLegacyExclusions.isNotEmpty() && durableSnapshot.sessionId != null) {
-                    item {
-                        val activeSid = durableSnapshot.sessionId ?: return@item
-                        ArtistBatchLegacyExclusionsCard(
-                            pendingExclusions = durableSnapshot.pendingLegacyExclusions,
-                            candidateUnits = durableSnapshot.units,
-                            enabled = !durableSnapshot.isBusy && !busy,
-                            onApplyToUnit = { excl, target ->
-                                durableCoordinator.launchResolveLegacyExclusion(
-                                    libraryId = excl.libraryId,
-                                    legacyTargetKey = excl.targetKey,
-                                    field = excl.field,
-                                    targetUnitId = target.unitId,
-                                    sessionId = activeSid,
-                                )
-                            },
-                            onDismiss = { excl ->
-                                durableCoordinator.launchDismissLegacyExclusion(
-                                    libraryId = excl.libraryId,
-                                    legacyTargetKey = excl.targetKey,
-                                    field = excl.field,
-                                    sessionId = activeSid,
-                                )
-                            },
-                        )
-                    }
-                }
-                if ((centreTab == "resumen" || centreTab == "identidades") && durableSnapshot.reliableProposals.isNotEmpty()) {
-                    item {
-                        ArtistBatchProposalsCard(
-                            proposals = durableSnapshot.reliableProposals,
-                            selectedIds = selectedProposalIds,
-                            preferredNames = preferredNamesByUnit,
-                            enabled = !durableSnapshot.isBusy && !busy,
-                            onToggleSelection = { id, checked ->
-                                selectedProposalIds = if (checked) selectedProposalIds + id else selectedProposalIds - id
-                            },
-                            onSelectPreferredName = { id, name ->
-                                preferredNamesByUnit = preferredNamesByUnit + (id to name)
-                            },
-                            onApproveSelected = {
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchProposalsCard
-                                durableCoordinator.launchApproveProposals(
-                                    sessionId = id,
-                                    approvedUnitIds = selectedProposalIds,
-                                    preferredNames = preferredNamesByUnit,
-                                    expectedCatalogRevision = epoch.catalogueRevision,
-                                    expectedSelectionEpoch = epoch.selectionEpoch,
-                                    expectedScopeKey = durableScopeKey,
+                    ArtistEnrichmentTab.REVISAR -> {
+                        if (selectedProposalIds.isNotEmpty() && durableSnapshot.sessionId != null) {
+                            val confirmText = if (selectedRunMode == ArtistEnrichmentRunMode.IDENTIFY) {
+                                "Confirmar ${selectedProposalIds.size}"
+                            } else {
+                                "Confirmar ${selectedProposalIds.size} y completar"
+                            }
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(SurfaceObsidian)
+                                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val id = durableSnapshot.sessionId ?: return@Button
+                                        durableCoordinator.launchApproveProposals(
+                                            sessionId = id,
+                                            approvedUnitIds = selectedProposalIds,
+                                            preferredNames = preferredNamesByUnit,
+                                            expectedCatalogRevision = epoch.catalogueRevision,
+                                            expectedSelectionEpoch = epoch.selectionEpoch,
+                                            expectedScopeKey = durableScopeKey,
+                                        ) {
+                                            selectedProposalIds = emptySet()
+                                            identityRefresh++
+                                        }
+                                    },
+                                    enabled = !durableSnapshot.isBusy && !busy,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = org.michimusic.mobile.ui.theme.PrimaryPinkContainer,
+                                        contentColor = SurfaceObsidian,
+                                    ),
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("artist_batch_approve_proposals"),
                                 ) {
-                                    identityRefresh++
+                                    Text(confirmText, fontFamily = InterFontFamily, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                                 }
-                            },
-                            onRejectAll = {
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchProposalsCard
-                                durableCoordinator.launchRejectAllPendingProposals(id)
-                            },
-                        )
+                            }
+                        }
+                    }
+                    ArtistEnrichmentTab.RESULTADOS -> {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(SurfaceObsidian)
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                        ) {
+                            Button(
+                                onClick = { showSavedDecisions = true },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = org.michimusic.mobile.ui.theme.PrimaryPinkContainer,
+                                    contentColor = SurfaceObsidian,
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).testTag("ae_results_saved_decisions"),
+                            ) {
+                                Text("Ver decisiones guardadas", fontFamily = InterFontFamily, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
-                val showConfirmedHere = (centreTab == "resumen" || centreTab == "descargas" ||
-                    (centreTab == "identidades" && durableSnapshot.confirmedUnits.any { it.mergeJournalId != null })) &&
-                    durableSnapshot.confirmedUnits.isNotEmpty()
-                val showExceptionsHere = (centreTab == "resumen" || centreTab == "identidades") && durableSnapshot.reviewUnits.isNotEmpty()
-                if (showConfirmedHere || showExceptionsHere) {
-                    item {
-                        ArtistBatchUnitResultsSection(
-                            confirmed = durableSnapshot.confirmedUnits,
-                            exceptions = durableSnapshot.reviewUnits,
-                            enabled = !durableSnapshot.isBusy && !busy,
-                            showConfirmed = showConfirmedHere,
-                            showExceptions = showExceptionsHere,
-                            onRetryField = { unit, field ->
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
-                                durableCoordinator.launchRetryField(id, unit.unitId, field)
-                            },
-                            onToggleFieldExcluded = { unit, field, excluded ->
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
-                                durableCoordinator.launchSetFieldExcluded(id, unit.unitId, field, excluded)
-                            },
-                            onOpenArtist = ::openConfirmedUnitArtist,
-                            onUndoLocalMerge = { unit ->
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
-                                durableCoordinator.launchUndoLocalMerge(id, unit.unitId) {
-                                    identityRefresh++
+            },
+        ) { innerPadding ->
+            LazyColumn(
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .testTag("artist_batch_center_list"),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (activeTab == ArtistEnrichmentTab.RESUMEN) {
+                    val scopeCredits = pages.sumOf { it.tasks.size }.takeIf { it > 0 } ?: (plan?.tasks?.size ?: 0)
+                    val scopeAlbums = scoped.albums.size
+                    val scopeTracks = scoped.albums.sumOf { it.tracks.size }
+                    item(key = "resumen_header") {
+                        ArtistEnrichmentResumenHeaderCard(
+                            scopeTitle = scopeDisplayLabel,
+                            snapshot = durableSnapshot,
+                            projection = uiProjection,
+                            totalCredits = scopeCredits,
+                            totalAlbums = scopeAlbums,
+                            totalTracks = scopeTracks,
+                        )
+                    }
+                    if (durableSnapshot.status == ArtistEnrichmentSessionStatus.IDLE ||
+                        durableSnapshot.status == ArtistEnrichmentSessionStatus.CANCELLED
+                    ) {
+                        item(key = "resumen_fields") {
+                            ArtistEnrichmentFieldsSelectorCard(
+                                mode = selectedRunMode,
+                                permissions = durablePermissions,
+                                enabled = !durableSnapshot.isBusy && !busy,
+                                onPermissionsChange = { durablePermissions = it },
+                            )
+                        }
+                        item(key = "resumen_privacy") {
+                            ArtistEnrichmentPrivacyNote()
+                        }
+                    } else {
+                        item(key = "resumen_status_cards") {
+                            ArtistEnrichmentStatusSummaryCards(
+                                snapshot = durableSnapshot,
+                                projection = uiProjection,
+                                onOpenReview = { centreTab = ArtistEnrichmentTab.REVISAR.id },
+                            )
+                        }
+                        if (durableSnapshot.requiresConsentRenewal ||
+                            durableSnapshot.requiresScopeReapproval ||
+                            durableSnapshot.foreignLibraryRejected
+                        ) {
+                            item(key = "resumen_consent_card") {
+                                ArtistBatchDurableProgressCard(
+                                    snapshot = durableSnapshot,
+                                    requestedPermissions = durablePermissions,
+                                    onResume = {
+                                        val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
+                                        durableCoordinator.launchResumeSession(
+                                            sessionId = id,
+                                            renewConsentIfExpired = false,
+                                            expectedScopeKey = durableScopeKey,
+                                            expectedCatalogRevision = epoch.catalogueRevision,
+                                            expectedSelectionEpoch = epoch.selectionEpoch,
+                                        )
+                                    },
+                                    onRenewConsent = { allowBroadening ->
+                                        val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
+                                        durableCoordinator.launchRenewConsentAndResumeSession(
+                                            sessionId = id,
+                                            permissions = durablePermissions,
+                                            expectedScopeKey = durableScopeKey,
+                                            expectedCatalogRevision = epoch.catalogueRevision,
+                                            expectedSelectionEpoch = epoch.selectionEpoch,
+                                            allowBroadening = allowBroadening,
+                                        )
+                                    },
+                                    onCancel = {
+                                        val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
+                                        durableCoordinator.launchCancelSession(id)
+                                    },
+                                )
+                            }
+                            if (durableSnapshot.requiresConsentRenewal) {
+                                item(key = "resumen_renewal_fields") {
+                                    ArtistEnrichmentFieldsSelectorCard(
+                                        mode = selectedRunMode,
+                                        permissions = durablePermissions,
+                                        enabled = !durableSnapshot.isBusy && !busy,
+                                        onPermissionsChange = { durablePermissions = it },
+                                    )
                                 }
-                            },
-                            onChooseCandidate = { unit, cand ->
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
-                                durableCoordinator.launchConfirmManualCandidate(id, unit.unitId, cand.mbid, cand.name) {
-                                    identityRefresh++
-                                }
-                            },
-                            onConfirmLocalOnly = { unit ->
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
-                                durableCoordinator.launchConfirmLocalOnly(id, unit.unitId) {
-                                    identityRefresh++
-                                }
-                            },
-                            onKeepSeparate = { unit ->
-                                val libId = unit.libraryId ?: return@ArtistBatchUnitResultsSection
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
-                                val left = unit.credits.firstOrNull().orEmpty()
-                                val right = unit.credits.getOrNull(1)
-                                    ?: unit.candidates.firstOrNull { !it.name.equals(left, ignoreCase = false) }?.mbid
-                                    ?: unit.proposedMbid
-                                    ?: return@ArtistBatchUnitResultsSection
-                                durableCoordinator.launchKeepSeparate(
-                                    libraryId = libId,
+                            }
+                        }
+                        if (durableSnapshot.isBusy) {
+                            item(key = "resumen_cancel_active") {
+                                TextButton(
+                                    onClick = {
+                                        durableSnapshot.sessionId?.let { durableCoordinator.launchCancelSession(it) }
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("artist_batch_durable_cancel"),
+                                ) { Text("Cancelar análisis", color = TertiaryCyan) }
+                            }
+                        }
+                    }
+                }
+                if (activeTab == ArtistEnrichmentTab.REVISAR) {
+                    if (uiProjection.decisionCount == 0 && uiProjection.deferredDecisions.isEmpty()) {
+                        item(key = "revisar_empty") {
+                            Column(
+                                Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text("Nada por revisar ahora", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (uiProjection.isWaitingQuota) {
+                                        "No hay decisiones pendientes. Las consultas en espera se retomarán cuando vuelva el proveedor."
+                                    } else {
+                                        "Aquí aparecerán las propuestas fiables y las comparaciones que requieran tu decisión."
+                                    },
+                                    color = TextSecondary,
+                                    fontSize = 14.sp,
+                                )
+                            }
+                        }
+                    }
+                    if (uiProjection.reliableProposals.isNotEmpty()) {
+                        item(key = "revisar_proposals") {
+                            ArtistEnrichmentReliableProposalsSection(
+                                proposals = uiProjection.reliableProposals,
+                                selectedIds = selectedProposalIds,
+                                preferredNames = preferredNamesByUnit,
+                                enabled = !durableSnapshot.isBusy && !busy,
+                                onToggleSelection = { id, checked ->
+                                    selectedProposalIds = if (checked) selectedProposalIds + id else selectedProposalIds - id
+                                },
+                                onSelectAll = {
+                                    selectedProposalIds = uiProjection.reliableProposals.map { it.unitId }.toSet()
+                                },
+                                onClearSelection = { selectedProposalIds = emptySet() },
+                                onOpenArtistFicha = ::openUnitArtist,
+                                onSelectPreferredName = { id, name ->
+                                    preferredNamesByUnit = preferredNamesByUnit + (id to name)
+                                },
+                            )
+                        }
+                    }
+                    if (uiProjection.localVariantProposals.isNotEmpty() || uiProjection.reviewDecisions.isNotEmpty() ||
+                        (durableSnapshot.sessionId == null && variantHints.isNotEmpty())
+                    ) {
+                        item(key = "revisar_need_review_title") {
+                            Text("Necesitan tu revisión", color = PureWhite, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        items(uiProjection.localVariantProposals, key = { "lvar:${it.unitId}" }) { unit ->
+                            val left = unit.credits.firstOrNull() ?: unit.displayName
+                            val right = unit.credits.getOrNull(1) ?: ""
+                            if (right.isNotEmpty()) {
+                                ArtistEnrichmentPairReviewRow(
                                     leftCredit = left,
                                     rightCredit = right,
-                                    leftAlbumScope = unit.albumIds.sorted().joinToString(","),
-                                    sessionId = id,
-                                    unitId = unit.unitId,
+                                    subtitle = "Variantes locales sin conexión",
+                                    tag = "ae_review_local_${unit.unitId}",
+                                    onOpenLeftAvatar = { openLiteralCreditFicha(unit.libraryId, left) },
+                                    onOpenRightAvatar = { openLiteralCreditFicha(unit.libraryId, right) },
+                                    onOpenCompare = { compareUnitId = unit.unitId },
                                 )
-                            },
-                            onDefer = { unit ->
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
-                                durableCoordinator.launchDeferUnit(id, unit.unitId)
-                            },
-                            onDismiss = { unit ->
-                                val id = durableSnapshot.sessionId ?: return@ArtistBatchUnitResultsSection
-                                durableCoordinator.launchDismissUnit(id, unit.unitId)
-                            },
+                            }
+                        }
+                        items(uiProjection.reviewDecisions, key = { "rdec:${it.unitId}" }) { unit ->
+                            val left = unit.credits.firstOrNull() ?: unit.displayName
+                            val right = unit.credits.getOrNull(1)
+                            if (right != null) {
+                                ArtistEnrichmentPairReviewRow(
+                                    leftCredit = left,
+                                    rightCredit = right,
+                                    subtitle = unit.explanationEs,
+                                    tag = "ae_review_pair_${unit.unitId}",
+                                    onOpenLeftAvatar = { openLiteralCreditFicha(unit.libraryId, left) },
+                                    onOpenRightAvatar = { openLiteralCreditFicha(unit.libraryId, right) },
+                                    onOpenCompare = { compareUnitId = unit.unitId },
+                                )
+                            } else {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .background(SurfaceContainer)
+                                        .padding(12.dp)
+                                        .testTag("artist_batch_exception_${unit.unitId}"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    ArtistEnrichmentAvatarButton(
+                                        displayName = unit.displayName,
+                                        accessibilityLabel = "Abrir ficha de ${unit.displayName}",
+                                        onOpenArtist = { openUnitArtist(unit) },
+                                        visualSize = 48.dp,
+                                    )
+                                    Column(Modifier.weight(1f)) {
+                                        Text(unit.displayName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(unit.explanationEs, color = TextSecondary, fontSize = 12.sp, maxLines = 2)
+                                    }
+                                    TextButton(onClick = { compareUnitId = unit.unitId }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                        Text("Comparar", color = TertiaryCyan, fontSize = 13.sp)
+                                    }
+                                }
+                            }
+                        }
+                        if (durableSnapshot.sessionId == null) {
+                            items(variantHints.withIndex().toList(), key = { "vhint:${it.index}" }) { (vIdx, hint) ->
+                                val left = hint.credits.firstOrNull().orEmpty()
+                                val right = hint.credits.getOrNull(1).orEmpty()
+                                if (right.isNotEmpty()) {
+                                    ArtistEnrichmentPairReviewRow(
+                                        leftCredit = left,
+                                        rightCredit = right,
+                                        subtitle = "Posible coincidencia",
+                                        tag = "ae_review_hint_$vIdx",
+                                        onOpenLeftAvatar = { openLiteralCreditFicha(hint.libraryId, left) },
+                                        onOpenRightAvatar = { openLiteralCreditFicha(hint.libraryId, right) },
+                                        onOpenCompare = { compareVariantIndex = vIdx },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (durableSnapshot.pendingLegacyExclusions.isNotEmpty() && durableSnapshot.sessionId != null) {
+                        item(key = "revisar_legacy_excl") {
+                            val activeSid = durableSnapshot.sessionId ?: return@item
+                            ArtistBatchLegacyExclusionsCard(
+                                pendingExclusions = durableSnapshot.pendingLegacyExclusions,
+                                candidateUnits = durableSnapshot.units,
+                                enabled = !durableSnapshot.isBusy && !busy,
+                                onApplyToUnit = { excl, target ->
+                                    durableCoordinator.launchResolveLegacyExclusion(
+                                        libraryId = excl.libraryId,
+                                        legacyTargetKey = excl.targetKey,
+                                        field = excl.field,
+                                        targetUnitId = target.unitId,
+                                        sessionId = activeSid,
+                                    )
+                                },
+                                onDismiss = { excl ->
+                                    durableCoordinator.launchDismissLegacyExclusion(
+                                        libraryId = excl.libraryId,
+                                        legacyTargetKey = excl.targetKey,
+                                        field = excl.field,
+                                        sessionId = activeSid,
+                                    )
+                                },
+                            )
+                        }
+                    }
+                    if (uiProjection.deferredDecisions.isNotEmpty()) {
+                        item(key = "revisar_deferred_title") {
+                            Text("Para después (${uiProjection.deferredDecisions.size})", color = TextSecondary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                        items(uiProjection.deferredDecisions, key = { "def:${it.unitId}" }) { unit ->
+                            Row(
+                                Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                ArtistEnrichmentAvatarButton(
+                                    displayName = unit.displayName,
+                                    accessibilityLabel = "Abrir ficha de ${unit.displayName}",
+                                    onOpenArtist = { openUnitArtist(unit) },
+                                    visualSize = 48.dp,
+                                )
+                                Text(unit.displayName, color = PureWhite, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                                TextButton(onClick = { compareUnitId = unit.unitId }, modifier = Modifier.heightIn(min = 48.dp)) {
+                                    Text("Retomar", color = TertiaryCyan, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (activeTab == ArtistEnrichmentTab.RESULTADOS) {
+                    item(key = "resultados_main") {
+                        ArtistEnrichmentResultadosSection(
+                            snapshot = durableSnapshot,
+                            results = uiProjection.confirmedResults,
+                            featuredHeroPath = null,
+                            onOpenResult = ::openUnitArtist,
                         )
                     }
                 }
-                if (centreTab == "resumen") {
-                item {
-                    ArtistBatchDurableControlsCard(
-                        mode = selectedRunMode,
-                        permissions = durablePermissions,
-                        enabled = !durableSnapshot.isBusy && !busy,
-                        onSelectMode = { selectedRunMode = it },
-                        onPermissionsChange = { durablePermissions = it },
-                    )
-                }
+                if (activeTab == ArtistEnrichmentTab.RESUMEN) {
                 item {
                     Column(Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1599,414 +1844,7 @@ internal fun ArtistBatchCenterHost(
                         modifier = Modifier.heightIn(min = 48.dp)) { Text("Eliminar historial de descargas ilegible", color = TertiaryCyan) }
                 }
                 } // end centreTab == "resumen"
-                if (centreTab == "identidades") {
-                    if (!activeLibraryId.isNullOrBlank() && identityCoordinator != null && discoverableVariantGroups.isNotEmpty()) {
-                        item {
-                            Column(
-                                Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp)
-                                    .testTag("artist_identity_variants_section"),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text("Variantes detectadas para unificar", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    "Se conservan las etiquetas originales y todas las pistas. La unificación es local y reversible hasta acreditar un MBID externo.",
-                                    color = TextSecondary, fontSize = 12.sp,
-                                )
-                                Button(
-                                    onClick = {
-                                        if (mergeBusy) return@Button
-                                        mergeBusy = true
-                                        val startedEpoch = liveEpoch.catalogueRevision
-                                        scope.launch {
-                                            try {
-                                                var appliedCount = 0
-                                                var skippedCount = 0
-                                                withContext(Dispatchers.IO) {
-                                                    discoverableVariantGroups.forEach { credits ->
-                                                        if (!liveContext() || liveEpoch.catalogueRevision != startedEpoch) {
-                                                            skippedCount++
-                                                            return@forEach
-                                                        }
-                                                        val preferred = credits.first().literalCredit
-                                                        val creditKeys = credits.map { it.creditKey }.toSet()
-                                                        val matchingTracks = liveScoped.albums.flatMap { album ->
-                                                            album.tracks.filter {
-                                                                it.artist.trim().ifBlank { album.album.artist.trim() } in creditKeys
-                                                            }.map { album.album.title to it }
-                                                        }
-                                                        val decision = org.michimusic.mobile.artist.ArtistIdentityResolutionEngine.classify(
-                                                            org.michimusic.mobile.artist.ArtistLocalEvidenceInput(
-                                                                libraryId = activeLibraryId,
-                                                                literalCredit = preferred,
-                                                                albumTitles = matchingTracks.map { it.first }.filter { it.isNotBlank() }.toSet(),
-                                                                trackTitles = matchingTracks.map { it.second.title }.filter { it.isNotBlank() }.toSet(),
-                                                                trackDurationsMs = matchingTracks.map { it.second.duration },
-                                                                embeddedArtistMbids = emptySet(),
-                                                                embeddedRecordingMbids = emptySet(),
-                                                                embeddedReleaseMbids = emptySet(),
-                                                                hasVerifiedLocalOwner = true,
-                                                            ),
-                                                            candidates = emptyList(),
-                                                        )
-                                                        if (decision.resolutionClass == org.michimusic.mobile.artist.ArtistIdentityResolutionClass.AMBIGUA_CONFLICTO ||
-                                                            decision.resolutionClass == org.michimusic.mobile.artist.ArtistIdentityResolutionClass.BLOQUEADA
-                                                        ) {
-                                                            skippedCount++
-                                                            return@forEach
-                                                        }
-                                                        val existingGroupId = identityAliases
-                                                            .filter { it.creditKey in creditKeys }
-                                                            .map { it.identityId }
-                                                            .distinct()
-                                                            .singleOrNull()
-                                                        val preview = identityCoordinator.buildPreview(
-                                                            libraryId = activeLibraryId,
-                                                            preferredName = preferred,
-                                                            credits = credits,
-                                                            accreditation = null,
-                                                            existingTargetIdentityId = existingGroupId,
-                                                            catalogueEpoch = startedEpoch,
-                                                        )
-                                                        if (preview != null && liveContext() &&
-                                                            identityCoordinator.commitMerge(preview, liveEpoch.catalogueRevision) is org.michimusic.mobile.artist.ArtistMergeCommitResult.Applied
-                                                        ) {
-                                                            appliedCount++
-                                                        } else {
-                                                            skippedCount++
-                                                        }
-                                                    }
-                                                }
-                                                identityUndoNotice = "Unificación por lote: $appliedCount grupo(s) unificado(s)" +
-                                                    (if (skippedCount > 0) ", $skippedCount omitido(s) para revisión." else ".")
-                                                identityRefresh++
-                                            } finally {
-                                                mergeBusy = false
-                                            }
-                                        }
-                                    },
-                                    enabled = !mergeBusy,
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                        .testTag("artist_identity_batch_merge"),
-                                    colors = ButtonDefaults.buttonColors(containerColor = TertiaryCyan, contentColor = SurfaceObsidian),
-                                ) {
-                                    Text("Unificar ${discoverableVariantGroups.size} grupo(s) locales")
-                                }
-                                discoverableVariantGroups.forEach { credits ->
-                                    val preferred = credits.first().literalCredit
-                                    val totalTracks = credits.sumOf { it.occurrenceCount }
-                                    Column(
-                                        Modifier.fillMaxWidth().background(SurfaceObsidian.copy(alpha = 0.55f), RoundedCornerShape(12.dp)).padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(credits.joinToString(" · ") { "${it.literalCredit} (${it.occurrenceCount})" },
-                                            color = PureWhite, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                        Text("$totalTracks pista(s) conservadas · solo local, reversible",
-                                            color = TextSecondary, fontSize = 12.sp)
-                                        TextButton(
-                                            onClick = {
-                                                scope.launch {
-                                                    pendingMergePreview = withContext(Dispatchers.IO) {
-                                                        identityCoordinator.buildPreview(
-                                                            libraryId = activeLibraryId,
-                                                            preferredName = preferred,
-                                                            credits = credits,
-                                                            accreditation = null,
-                                                            catalogueEpoch = epoch.catalogueRevision,
-                                                        )
-                                                    }
-                                                }
-                                            },
-                                            modifier = Modifier.heightIn(min = 48.dp)
-                                                .testTag("artist_identity_preview_${preferred}"),
-                                        ) {
-                                            Text("Revisar y unificar", color = TertiaryCyan)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    item {
-                        Column(
-                            Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp)
-                                .testTag("artist_identity_merges_section"),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text("Identidades unificadas", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "Las unificaciones locales o confirmadas son reversibles sin modificar archivos, etiquetas ni listas.",
-                                color = TextSecondary, fontSize = 12.sp,
-                            )
-                            identityUndoNotice?.let { Text(it, color = TertiaryCyan, fontSize = 12.sp) }
-                            if (activeLibraryId.isNullOrBlank()) {
-                                Text("Selecciona una biblioteca concreta para revisar identidades unificadas.", color = TextSecondary, fontSize = 13.sp)
-                            } else if (identityGroups.isEmpty()) {
-                                Text("Aún no hay identidades unificadas registradas en esta biblioteca.", color = TextSecondary, fontSize = 13.sp)
-                            } else {
-                                identityGroups.forEach { group ->
-                                    val activeJournal = identityJournals.firstOrNull { it.targetIdentityId == group.identityId }
-                                    Column(
-                                        Modifier.fillMaxWidth().background(SurfaceObsidian.copy(alpha = 0.55f), RoundedCornerShape(12.dp)).padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(group.preferredName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                        Text(
-                                            if (group.externalMbid != null) "Identidad verificada · MBID ${group.externalMbid}"
-                                            else "Unificación local reversible (sin MBID externo)",
-                                            color = TextSecondary, fontSize = 12.sp,
-                                        )
-                                        if (activeJournal != null && identityCoordinator != null) {
-                                            TextButton(
-                                                onClick = {
-                                                    scope.launch {
-                                                        val undoResult = withContext(Dispatchers.IO) {
-                                                            identityCoordinator.undoMerge(activeJournal.journalId)
-                                                        }
-                                                        identityUndoNotice = when (undoResult) {
-                                                            is org.michimusic.mobile.artist.ArtistUndoResult.Undone -> buildString {
-                                                                append("Unificación deshecha (${undoResult.restoredCredits} créditos restaurados).")
-                                                                if (undoResult.preservedManualEdits > 0) {
-                                                                    append(" ${undoResult.preservedManualEdits} edición(es) manual(es) conservada(s).")
-                                                                }
-                                                                if (undoResult.manualSlotAuditLimited) {
-                                                                    append(" Auditoría de arte limitada.")
-                                                                }
-                                                            }
-                                                            is org.michimusic.mobile.artist.ArtistUndoResult.Conflict ->
-                                                                undoResult.reasonEs
-                                                        }
-                                                        identityRefresh++
-                                                    }
-                                                },
-                                                modifier = Modifier.heightIn(min = 48.dp).testTag("artist_identity_undo_${group.identityId}"),
-                                            ) {
-                                                Text("Deshacer unificación", color = TertiaryCyan)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                if (valid && result.phase == ArtistBatchPhase.FINISHED) {
-                    val nextPage = artistResearchPage(plan, result, research)
-                    val retryPage = artistResearchRetry(plan, result, research)
-                    if (nextPage != null || retryPage != null || research.rows.isNotEmpty()) item {
-                        Column(Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Investigar identidades pendientes", color = PureWhite, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                            Text("MusicBrainz · Solo se enviarán los nombres de los artistas. No se subirá audio, rutas ni álbumes; no se guardarán identidades o fotografías.", color = TextSecondary, fontSize = 13.sp)
-                            if (research.rows.isNotEmpty()) {
-                                Text("${research.processed} de ${research.total} contextos incluidos en consultas", color = TextSecondary)
-                                LinearProgressIndicator(progress = { research.processed.toFloat() / research.total },
-                                    modifier = Modifier.fillMaxWidth(), color = TertiaryCyan)
-                            }
-                            if (researching) Text("Consultando candidatos…", color = TertiaryCyan)
-                            if (!busy && !historyBusy && nextPage != null) {
-                                Text("${nextPage.remaining} contextos todavía no consultados.", color = TextSecondary)
-                                Button(onClick = { startResearch(false) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                                    .testTag("artist_batch_research_start"), colors = ButtonDefaults.buttonColors(containerColor = TertiaryCyan, contentColor = SurfaceObsidian)) {
-                                    Text("Consultar ${nextPage.plan.tasks.size} contextos en MusicBrainz")
-                                }
-                            }
-                            if (!busy && !historyBusy && retryPage != null) TextButton(onClick = { startResearch(true) },
-                                modifier = Modifier.heightIn(min = 48.dp).testTag("artist_batch_research_retry")) {
-                                Text("Reintentar ${retryPage.plan.tasks.size} consultas", color = TertiaryCyan)
-                            }
-                        }
-                    }
-                    items(research.rows, key = { row -> "research:${row.key.credit.length}:${row.key.credit}:${row.key.libraryId.orEmpty()}" }) { row ->
-                        Column(Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(row.key.credit, color = PureWhite, fontWeight = FontWeight.Medium, fontSize = 16.sp)
-                            Text(row.key.libraryId?.let { libraryNames[it] ?: "Biblioteca registrada" }.orEmpty(), color = TextSecondary, fontSize = 13.sp)
-                            Text(when (row.reason) {
-                                "RESEARCH_CANDIDATES" -> "Candidatos para revisión · sin confirmar"
-                                "RESEARCH_NO_CANDIDATES" -> "Sin candidatos en esta consulta"
-                                "RESEARCH_PROVIDER_ERROR" -> "No se pudo consultar MusicBrainz"
-                                "RESEARCH_NETWORK_UNAVAILABLE" -> "Conexión no disponible; reintento explícito necesario"
-                                "RESEARCH_IDENTITY_CHANGED", "RESEARCH_MEMBERSHIP_CHANGED" -> "La pertenencia o identidad cambió; vuelve a comprobar"
-                                else -> when (row.status) {
-                                    ArtistBatchRowStatus.QUEUED -> "Pendiente"
-                                    ArtistBatchRowStatus.ACTIVE -> "Consultando"
-                                    ArtistBatchRowStatus.NOT_EXECUTED -> "No ejecutado"
-                                    else -> "Requiere revisión"
-                                }
-                            }, color = TextSecondary, fontSize = 13.sp)
-                            if (!busy && !historyBusy && foreground() && retryPage != null &&
-                                row.status in setOf(ArtistBatchRowStatus.FAILED, ArtistBatchRowStatus.NOT_EXECUTED) && row.candidates == null) {
-                                TextButton(onClick = { startResearch(true, row.key) }, modifier = Modifier.heightIn(min = 48.dp)
-                                    .testTag("artist_batch_research_retry_row")) { Text("Reintentar solo esta consulta", color = TertiaryCyan) }
-                            }
-                            row.candidates?.candidates.orEmpty().forEach { candidate ->
-                                Text(candidate.name, color = TertiaryCyan, fontWeight = FontWeight.Medium)
-                                val description = listOf(candidate.type, candidate.area, candidate.disambiguation).filter { it.isNotBlank() }.joinToString(" · ")
-                                if (description.isNotBlank()) Text(description, color = TextSecondary, fontSize = 12.sp)
-                                Text("MusicBrainz: ${candidate.mbid}", color = TextSecondary, fontSize = 11.sp)
-                                if (sourceAlbums != null && musicRepository != null) TextButton(onClick = {
-                                    startSingleReview(row, candidate.mbid)
-                                }, enabled = valid && !busy && !historyBusy && foreground(), modifier = Modifier.heightIn(min = 48.dp)
-                                    .testTag("artist_batch_candidate_corroborate_${candidate.mbid}")) {
-                                    Text("Corroborar este candidato", color = TertiaryCyan)
-                                }
-                            }
-                            if (row.candidates?.candidates?.isNotEmpty() == true && sourceAlbums != null && musicRepository != null)
-                                Text("La corroboración lee las etiquetas de hasta 24 pistas locales y envía a MusicBrainz sus identificadores de artista, grabación y edición. No envía audio ni confirma identidad.", color = TextSecondary, fontSize = 12.sp)
-                            singleReview?.takeIf { it.request.receipt.credit == row.key.credit && it.request.receipt.destination.libraryId == row.key.libraryId }?.let { reviewed ->
-                                Text("Evidencia del candidato ${reviewed.request.mbid}", color = PureWhite, fontWeight = FontWeight.SemiBold)
-                                Text("${reviewed.report.rows.count { it.status == ArtistVariantTrackStatus.CORROBORATED_FOR_REVIEW }} de ${reviewed.report.rows.size} pistas corroboradas", color = TextSecondary)
-                                reviewed.report.rows.groupingBy { it.status }.eachCount().forEach { (status, count) ->
-                                    Text("$count · " + when(status) {
-                                        ArtistVariantTrackStatus.CORROBORATED_FOR_REVIEW -> "Corroboradas para revisión"
-                                        ArtistVariantTrackStatus.MISSING_TAGS -> "Faltan identificadores"
-                                        ArtistVariantTrackStatus.CONFLICT -> "Evidencia conflictiva"
-                                        ArtistVariantTrackStatus.PROVIDER_BLOCKED -> "Proveedor no corroboró"
-                                        ArtistVariantTrackStatus.FAILED -> "Error de consulta"
-                                    }, color = TextSecondary, fontSize = 12.sp)
-                                }
-                                if (reviewed.proposal != null) {
-                                    Text("Destino: ${libraryNames[reviewed.proposal.libraryId] ?: "Biblioteca registrada"} · ${reviewed.proposal.albumIds.size} álbumes. No se sustituirán asociaciones ni fotografías.", color = TextSecondary)
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(checked = singleReviewConsent, enabled = ArtistIndividualConfirmationRelease.certified && !busy,
-                                            onCheckedChange = { singleReviewConsent = it }, modifier = Modifier.testTag("artist_batch_candidate_identity_consent"))
-                                        Text("Confirmo esta identidad para estos álbumes", color = PureWhite)
-                                    }
-                                    Button(onClick = { confirmSingleReview() }, enabled = ArtistIndividualConfirmationRelease.certified && singleReviewConsent && !busy,
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("artist_batch_candidate_confirm")) { Text("Confirmar identidad") }
-                                    if (!ArtistIndividualConfirmationRelease.certified) Text("Confirmación individual pendiente de certificación transaccional.", color = TextSecondary, fontSize = 12.sp)
-                                } else Text("No hay una propuesta completa. Revisa la ficha sin reutilizar esta evidencia como permiso.", color = TextSecondary)
-                                TextButton(onClick = { clearSingleReview() }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Cerrar evidencia", color = TertiaryCyan) }
-                            }
-                            val receipt = plan.tasks.singleOrNull { it.key == row.key }?.receipt
-                            if (!busy && !historyBusy && receipt != null && row.candidates?.candidates?.isNotEmpty() == true) TextButton(onClick = {
-                                openResult(receipt)
-                            }, modifier = Modifier.heightIn(min = 48.dp).testTag("artist_batch_research_open")) {
-                                Text(if (receipt.plan.destinations.size > 1) "Abrir ficha común para revisar" else "Abrir ficha para confirmar", color = TertiaryCyan)
-                            }
-                        }
-                    }
-                }
-                if (variantCount > 0 && onOpenVariants != null) item {
-                    Column(Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Identidades y variantes", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text("$variantCount grupos de coincidencias del catálogo. La similitud de nombre no confirma una identidad.",
-                            color = TextSecondary, fontSize = 13.sp)
-                        TextButton(onClick = {
-                            if (!busy && !historyBusy && liveContext()) { closeOrCancel(); onOpenVariants() }
-                        }, enabled = !busy && !historyBusy && liveContext(), modifier = Modifier.heightIn(min = 48.dp)
-                            .testTag("artist_batch_open_variants")) { Text("Comparar variantes", color = TertiaryCyan) }
-                    }
-                }
-                } // end centreTab == "identidades"
-                if (centreTab == "descargas") {
-                item {
-                    val controls = artistDownloadControls(plan, result, download, downloadOptions, valid,
-                        !busy && !historyBusy && foreground(), pageIndex in auditRequiredPages,
-                        ArtistBatchDownloadRelease.certified && musicDatabase != null, ArtistBatchDownloadRelease.certified && networkPermitted(),
-                        downloadSeriesOptions[pageIndex])
-                    val editableOptions = !busy && !historyBusy && download.rows.isEmpty()
-                    Column(Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Completar artistas", color = PureWhite, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Solo identidades confirmadas · perfiles de MusicBrainz y fotografías de Wikimedia Commons. No se envían archivos musicales.", color = TextSecondary, fontSize = 13.sp)
-                        for ((mode, label) in listOf(ArtistBatchMode.INTELLIGENT to "Inteligente", ArtistBatchMode.COMPLETE to "Completo", ArtistBatchMode.REPAIR to "Reparación")) {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(selected = downloadOptions.mode == mode, enabled = editableOptions,
-                                    onClick = { downloadOptions = downloadOptions.withMode(mode) }, modifier = Modifier.testTag("artist_batch_mode_${mode.name}"))
-                                Column {
-                                    Text(label, color = PureWhite, fontSize = 14.sp)
-                                    Text(when (mode) {
-                                        ArtistBatchMode.INTELLIGENT -> "Completar faltantes y actualizar perfiles caducados; respetar ausencias ya comprobadas."
-                                        ArtistBatchMode.COMPLETE -> "Revalidar los campos seleccionados."
-                                        ArtistBatchMode.REPAIR -> "Recuperar perfiles fallidos y recursos dañados, sin reemplazar los manuales."
-                                    }, color = TextSecondary, fontSize = 12.sp)
-                                }
-                            }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = downloadOptions.profiles, enabled = editableOptions, onCheckedChange = { downloadOptions = downloadOptions.withProfiles(it) })
-                            Text("Perfiles y biografías", color = PureWhite)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = downloadOptions.artwork, enabled = editableOptions, onCheckedChange = { downloadOptions = downloadOptions.copy(artwork = it) })
-                            Text("Retratos y portadas", color = PureWhite)
-                        }
-                        if (downloadOptions.mode == ArtistBatchMode.COMPLETE && downloadOptions.profiles) Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = downloadOptions.force, enabled = editableOptions, onCheckedChange = { downloadOptions = downloadOptions.withForce(it) })
-                            Text("Actualizar perfiles vigentes", color = PureWhite)
-                        }
-                        if (download.rows.isNotEmpty()) Text("Modo y campos de esta serie fijos. Realiza una comprobación completa nueva para cambiarlos.", color = TextSecondary, fontSize = 13.sp)
-                        Text("Se exige una conexión validada y no medida. Las selecciones manuales permanecen protegidas.", color = TextSecondary, fontSize = 13.sp)
-                        controls.next?.let { Text("${it.remaining} contextos elegibles aún no incluidos en descargas.", color = TextSecondary) }
-                        Button(onClick = { startDownload(false) }, enabled = controls.canStart && controls.next != null,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("artist_batch_download_start"),
-                            colors = ButtonDefaults.buttonColors(containerColor = TertiaryCyan, contentColor = SurfaceObsidian)) {
-                            Text(controls.next?.let { "Completar ${it.plan.tasks.size} contextos" } ?: "Completar artistas")
-                        }
-                        if (controls.retry != null) TextButton(onClick = { startDownload(true) }, enabled = controls.canStart,
-                            modifier = Modifier.heightIn(min = 48.dp)) { Text("Reintentar ${controls.retry.plan.tasks.size} contextos") }
-                        if (!ArtistBatchDownloadRelease.certified) Text("Descargas deshabilitadas hasta certificar la escritura en ambas bases de datos.", color = TextSecondary, fontSize = 13.sp)
-                        else if (controls.needsAudit) Text("Realiza una comprobación completa nueva antes de continuar.", color = TextSecondary)
-                        if (download.rows.isNotEmpty()) {
-                            Text("${download.processed} de ${download.total} contextos incluidos en descargas", color = TextSecondary)
-                            LinearProgressIndicator(progress = { download.processed.toFloat() / download.total }, modifier = Modifier.fillMaxWidth(), color = TertiaryCyan)
-                        }
-                    }
-                }
-                val verifiedBlock = postDownloadCoverage.takeIf { valid && !busy }
-                if (verifiedBlock != null) item {
-                    val checked = verifiedBlock.totals
-                    Column(Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(12.dp)
-                        .testTag("artist_batch_post_download_coverage"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Bloques descargados · comprobación posterior", color = PureWhite, fontWeight = FontWeight.SemiBold)
-                        Text("${checked.complete} completos · ${checked.partial} parciales · ${checked.review + checked.failed} por verificar", color = TextSecondary)
-                        Text("Biografías ${checked.biographies}/${checked.total} · Retratos ${checked.portraits}/${checked.total} · Portadas ${checked.covers}/${checked.total}", color = TextSecondary, fontSize = 12.sp)
-                        Text("Lecturas locales al terminar cada bloque de esta página; no son cobertura actual de toda la biblioteca ni permiso de descarga.", color = TextSecondary, fontSize = 12.sp)
-                    }
-                }
-                val checkedRows = verifiedBlock?.rows.orEmpty().associateBy { it.key }
-                val retryControls = artistDownloadControls(plan, result, download, downloadOptions, valid && liveContext(),
-                    !busy && !historyBusy && foreground(), pageIndex in auditRequiredPages,
-                    ArtistBatchDownloadRelease.certified && musicDatabase != null,
-                    ArtistBatchDownloadRelease.certified && networkPermitted(), downloadSeriesOptions[pageIndex])
-                items(download.rows, key = { row -> "download:${row.key.credit.length}:${row.key.credit}:${row.key.libraryId.orEmpty()}" }) { row ->
-                    Column(Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(12.dp)) {
-                        Text(row.key.credit, color = PureWhite, fontSize = 16.sp)
-                        Text(row.key.libraryId?.let { libraryNames[it] ?: "Biblioteca registrada" }.orEmpty(), color = TextSecondary, fontSize = 13.sp)
-                        Text(when (row.status) {
-                            ArtistBatchRowStatus.QUEUED -> "Pendiente"
-                            ArtistBatchRowStatus.ACTIVE -> "Procesando"
-                            ArtistBatchRowStatus.COMPLETE -> "Completo · verificado"
-                            ArtistBatchRowStatus.PARTIAL -> "Parcial · quedan campos pendientes"
-                            ArtistBatchRowStatus.REVIEW -> "Requiere revisión"
-                            ArtistBatchRowStatus.FAILED -> "Error · comprobar estado guardado"
-                            ArtistBatchRowStatus.SKIPPED -> "Omitido · sin cambios necesarios"
-                            ArtistBatchRowStatus.NOT_EXECUTED -> "No ejecutado · comprobar nuevamente"
-                        }, color = TextSecondary)
-                        artistAuditReason(row.reason)?.let { Text(it, color = TextSecondary, fontSize = 12.sp) }
-                        checkedRows[row.key]?.let { checked ->
-                            val c = checked.coverage
-                            Text(if (c?.identity == true) "Guardado al comprobar: biografía ${if (c.biography) "sí" else "no"} · retrato ${if (c.thumb) "sí" else "no"} · portada ${if (c.hero) "sí" else "no"}"
-                                else "Cobertura posterior no verificada", color = TextSecondary, fontSize = 12.sp)
-                        }
-                        if (retryControls.canStart && retryControls.retry != null && row.retryableDownload() &&
-                            artistBatchRetryFields(row.reason).permitted(downloadOptions.grants())) {
-                            TextButton(onClick = { startDownload(true, row.key) }, modifier = Modifier.heightIn(min = 48.dp)
-                                .testTag("artist_batch_download_retry_row")) { Text("Reintentar solo este artista", color = TertiaryCyan) }
-                        }
-                        val receipt = plan?.tasks?.singleOrNull { it.key == row.key }?.receipt
-                        if (receipt != null && valid && !busy && !historyBusy && foreground() &&
-                            row.status in setOf(ArtistBatchRowStatus.COMPLETE, ArtistBatchRowStatus.PARTIAL,
-                                ArtistBatchRowStatus.REVIEW, ArtistBatchRowStatus.FAILED)) {
-                            TextButton(onClick = { openResult(receipt) }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                Text(if (receipt.plan.destinations.size > 1) "Abrir ficha común (Todas)" else "Abrir ficha", color = TertiaryCyan)
-                            }
-                        }
-                    }
-                }
-                } // end centreTab == "descargas"
-                if (centreTab == "resumen") {
+                if (activeTab == ArtistEnrichmentTab.RESUMEN) {
                 if (result.rows.isNotEmpty()) item {
                     Text("Resultados de la comprobación", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     OutlinedTextField(value = query, onValueChange = { query = it.take(120) }, singleLine = true,
@@ -2106,6 +1944,329 @@ internal fun ArtistBatchCenterHost(
                         TextButton(onClick = { pendingMergePreview = null }) { Text("Cancelar") }
                     },
                 )
+            }
+            if (showQuotaWaitDialog) {
+                val nowMs = System.currentTimeMillis()
+                val retryAtMs = durableSnapshot.quotaRetryAtMs
+                val providerLabel = durableSnapshot.activeQuotaProviderEs ?: "Proveedor externo"
+                val sameDay = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.getDefault()).let { fmt ->
+                    retryAtMs > 0L && fmt.format(java.util.Date(nowMs)) == fmt.format(java.util.Date(retryAtMs))
+                }
+                val formattedRetry = if (retryAtMs > nowMs) {
+                    val pattern = if (sameDay) "HH:mm" else "d MMM, HH:mm"
+                    java.text.SimpleDateFormat(pattern, java.util.Locale.forLanguageTag("es")).format(java.util.Date(retryAtMs))
+                } else {
+                    "ahora"
+                }
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { showQuotaWaitDialog = false },
+                    modifier = Modifier.testTag("ae_quota_wait_dialog"),
+                    title = { Text("$providerLabel en espera") },
+                    text = {
+                        Text(
+                            if (retryAtMs > nowMs) {
+                                "No se enviarán nuevas consultas hasta $formattedRetry. Tu progreso y las decisiones revisadas siguen guardados."
+                            } else {
+                                "La espera de $providerLabel ya venció. Puedes comprobar y continuar únicamente las consultas pendientes."
+                            },
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                showQuotaWaitDialog = false
+                                val checkNowMs = System.currentTimeMillis()
+                                val sid = durableSnapshot.sessionId
+                                if (sid != null && checkNowMs >= durableSnapshot.quotaRetryAtMs) {
+                                    durableCoordinator.launchResumeSession(
+                                        sessionId = sid,
+                                        renewConsentIfExpired = false,
+                                        expectedScopeKey = durableScopeKey,
+                                        expectedCatalogRevision = epoch.catalogueRevision,
+                                        expectedSelectionEpoch = epoch.selectionEpoch,
+                                    )
+                                } else {
+                                    scope.launch { durableCoordinator.restoreSession(durableScopeKey) }
+                                }
+                            },
+                            modifier = Modifier.testTag("ae_quota_wait_check_now"),
+                        ) { Text("Comprobar ahora", color = TertiaryCyan) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showQuotaWaitDialog = false }) { Text("Cerrar") }
+                    },
+                )
+            }
+            if (showOptionsScreen) {
+                ArtistEnrichmentOptionsScreen(
+                    selectedMode = selectedRunMode,
+                    permissions = durablePermissions,
+                    scopeLabel = scopeDisplayLabel,
+                    canStartNewReview = valid && !busy && !durableSnapshot.isBusy && plan?.tasks?.isNotEmpty() == true,
+                    enabled = !durableSnapshot.isBusy && !busy,
+                    onSelectMode = { selectedRunMode = it },
+                    onPermissionsChange = { durablePermissions = it },
+                    onRequestNewReview = {
+                        showOptionsScreen = false
+                        launchDurableRun(selectedRunMode, forceNew = true)
+                    },
+                    onBack = { showOptionsScreen = false },
+                )
+            }
+            val activeCompareUnit = compareUnitId?.let { id ->
+                durableSnapshot.units.firstOrNull { it.unitId == id }
+            }
+            val activeCompareHint = compareVariantIndex.takeIf { it >= 0 }?.let { variantHints.getOrNull(it) }
+            if (activeCompareUnit != null || activeCompareHint != null) {
+                val targetLibraryId = activeCompareUnit?.libraryId ?: activeCompareHint?.libraryId ?: activeLibraryId
+                val literalCredits = (activeCompareUnit?.credits ?: activeCompareHint?.credits).orEmpty().distinct()
+                val compareItems = remember(literalCredits, scoped.albums, variantAlbumLabels) {
+                    literalCredits.map { credit ->
+                        val matchingAlbums = scoped.albums.filter { album ->
+                            album.album.artist.trim() == credit ||
+                                album.tracks.any { it.artist.trim() == credit }
+                        }
+                        val matchingTracks = matchingAlbums.flatMap { album ->
+                            album.tracks.filter {
+                                it.artist.trim().ifBlank { album.album.artist.trim() } == credit
+                            }
+                        }
+                        val titles = matchingAlbums
+                            .map { variantAlbumLabels[it.album.id] ?: it.album.title }
+                            .filter { it.isNotBlank() }
+                            .distinct()
+                        ArtistCompareCreditItem(
+                            credit = credit,
+                            albumCount = matchingAlbums.size,
+                            trackCount = matchingTracks.size,
+                            verifiedTrackCount = matchingTracks.count { it.title.isNotBlank() },
+                            albumTitles = titles,
+                            localImagePath = null,
+                        )
+                    }
+                }
+                val sharedTitles = remember(compareItems) {
+                    if (compareItems.size < 2) emptyList()
+                    else compareItems.map { it.albumTitles.toSet() }
+                        .reduce { acc, set -> acc.intersect(set) }
+                        .toList()
+                }
+                val compareCandidates = activeCompareUnit?.candidates.orEmpty()
+                val canConfirmLocal = literalCredits.size >= 2 &&
+                    !targetLibraryId.isNullOrBlank() &&
+                    (activeCompareUnit != null || identityCoordinator != null)
+                val activeSid = durableSnapshot.sessionId
+                ArtistEnrichmentCompareScreen(
+                    credits = compareItems,
+                    sharedAlbumTitles = sharedTitles,
+                    candidates = compareCandidates,
+                    canConfirmLocalOnly = canConfirmLocal,
+                    busy = durableSnapshot.isBusy || mergeBusy,
+                    errorEs = identityUndoNotice,
+                    onBack = {
+                        compareUnitId = null
+                        compareVariantIndex = -1
+                    },
+                    onOpenCreditFicha = { item ->
+                        openLiteralCreditFicha(targetLibraryId, item.credit)
+                    },
+                    onOpenCreditAlbums = { _ -> },
+                    onSearchCandidates = {
+                        if (activeSid != null && activeCompareUnit != null) {
+                            durableCoordinator.launchRetrySingleDiscoveryUnit(activeSid, activeCompareUnit.unitId)
+                        }
+                    },
+                    onConfirmCandidate = { candidate, preferred ->
+                        if (activeSid != null && activeCompareUnit != null) {
+                            durableCoordinator.launchConfirmManualCandidate(
+                                sessionId = activeSid,
+                                unitId = activeCompareUnit.unitId,
+                                candidateMbid = candidate.mbid,
+                                preferredName = preferred,
+                            ) {
+                                identityRefresh++
+                                compareUnitId = null
+                                compareVariantIndex = -1
+                            }
+                        }
+                    },
+                    onConfirmLocalOnly = { preferred ->
+                        if (activeSid != null && activeCompareUnit != null) {
+                            durableCoordinator.launchConfirmLocalOnly(
+                                sessionId = activeSid,
+                                unitId = activeCompareUnit.unitId,
+                                preferredName = preferred,
+                            ) {
+                                identityRefresh++
+                                compareUnitId = null
+                                compareVariantIndex = -1
+                            }
+                        } else if (!targetLibraryId.isNullOrBlank() && identityCoordinator != null && literalCredits.size >= 2) {
+                            val inputs = compareItems.map {
+                                org.michimusic.mobile.artist.ArtistMergeCreditInput(it.credit, it.trackCount.coerceAtLeast(1))
+                            }
+                            scope.launch {
+                                val preview = withContext(Dispatchers.IO) {
+                                    identityCoordinator.buildPreview(
+                                        libraryId = targetLibraryId,
+                                        preferredName = preferred,
+                                        credits = inputs,
+                                        accreditation = null,
+                                        catalogueEpoch = epoch.catalogueRevision,
+                                    )
+                                }
+                                if (preview != null) {
+                                    pendingMergePreview = preview
+                                    compareUnitId = null
+                                    compareVariantIndex = -1
+                                }
+                            }
+                        }
+                    },
+                    onKeepSeparate = {
+                        if (!targetLibraryId.isNullOrBlank() && literalCredits.size >= 2) {
+                            // R5.1.5 §6.1: Always veto the two real paired literal credits, never candidate MBID.
+                            durableCoordinator.launchKeepSeparate(
+                                libraryId = targetLibraryId,
+                                leftCredit = literalCredits[0],
+                                rightCredit = literalCredits[1],
+                                sessionId = activeSid,
+                                unitId = activeCompareUnit?.unitId,
+                            )
+                            identityRefresh++
+                            compareUnitId = null
+                            compareVariantIndex = -1
+                        }
+                    },
+                    onDefer = {
+                        if (activeSid != null && activeCompareUnit != null) {
+                            durableCoordinator.launchDeferUnit(activeSid, activeCompareUnit.unitId)
+                        }
+                        compareUnitId = null
+                        compareVariantIndex = -1
+                    },
+                    onDismissSuggestion = {
+                        if (activeSid != null && activeCompareUnit != null) {
+                            durableCoordinator.launchDismissUnit(activeSid, activeCompareUnit.unitId)
+                        }
+                        compareUnitId = null
+                        compareVariantIndex = -1
+                    },
+                )
+            }
+            if (showSavedDecisions) {
+                Dialog(
+                    onDismissRequest = { showSavedDecisions = false },
+                    properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+                ) {
+                    Scaffold(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(SurfaceObsidian)
+                            .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.safeDrawing)
+                            .testTag("ae_saved_decisions_screen"),
+                        containerColor = SurfaceObsidian,
+                        topBar = {
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                IconButton(
+                                    onClick = { showSavedDecisions = false },
+                                    modifier = Modifier.size(48.dp).testTag("ae_saved_decisions_back"),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver", tint = PureWhite)
+                                }
+                                Text(
+                                    "Decisiones guardadas",
+                                    color = PureWhite,
+                                    fontFamily = InterFontFamily,
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        },
+                    ) { savedPadding ->
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize().padding(savedPadding),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            item(key = "saved_merges_section") {
+                                Column(
+                                    Modifier.fillMaxWidth().background(SurfaceContainer, RoundedCornerShape(16.dp)).padding(16.dp)
+                                        .testTag("artist_identity_merges_section"),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text("Identidades unificadas", color = PureWhite, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        "Las unificaciones locales o confirmadas son reversibles sin modificar archivos, etiquetas ni listas.",
+                                        color = TextSecondary, fontSize = 12.sp,
+                                    )
+                                    identityUndoNotice?.let { Text(it, color = TertiaryCyan, fontSize = 12.sp) }
+                                    if (activeLibraryId.isNullOrBlank()) {
+                                        Text("Selecciona una biblioteca concreta para revisar identidades unificadas.", color = TextSecondary, fontSize = 13.sp)
+                                    } else if (identityGroups.isEmpty()) {
+                                        Text("Aún no hay identidades unificadas registradas en esta biblioteca.", color = TextSecondary, fontSize = 13.sp)
+                                    } else {
+                                        identityGroups.forEach { group ->
+                                            val activeJournal = identityJournals.firstOrNull { it.targetIdentityId == group.identityId }
+                                            val linkedUnit = activeJournal?.let { j ->
+                                                durableSnapshot.units.firstOrNull { it.mergeJournalId == j.journalId }
+                                            }
+                                            Column(
+                                                Modifier.fillMaxWidth().background(SurfaceObsidian.copy(alpha = 0.55f), RoundedCornerShape(12.dp)).padding(12.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            ) {
+                                                Text(group.preferredName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                                Text(
+                                                    if (group.externalMbid != null) "Identidad verificada · MBID ${group.externalMbid}"
+                                                    else "Unificación local reversible (sin MBID externo)",
+                                                    color = TextSecondary, fontSize = 12.sp,
+                                                )
+                                                if (activeJournal != null) {
+                                                    TextButton(
+                                                        onClick = {
+                                                            val activeSid = durableSnapshot.sessionId
+                                                            if (activeSid != null && linkedUnit != null) {
+                                                                durableCoordinator.launchUndoLocalMerge(activeSid, linkedUnit.unitId) { undoResult ->
+                                                                    identityUndoNotice = when (undoResult) {
+                                                                        is org.michimusic.mobile.artist.ArtistUndoResult.Undone ->
+                                                                            "Unificación deshecha (${undoResult.restoredCredits} créditos restaurados)."
+                                                                        is org.michimusic.mobile.artist.ArtistUndoResult.Conflict ->
+                                                                            undoResult.reasonEs
+                                                                    }
+                                                                    identityRefresh++
+                                                                }
+                                                            } else if (identityCoordinator != null) {
+                                                                scope.launch {
+                                                                    val undoResult = withContext(Dispatchers.IO) {
+                                                                        identityCoordinator.undoMerge(activeJournal.journalId)
+                                                                    }
+                                                                    identityUndoNotice = when (undoResult) {
+                                                                        is org.michimusic.mobile.artist.ArtistUndoResult.Undone ->
+                                                                            "Unificación deshecha (${undoResult.restoredCredits} créditos restaurados)."
+                                                                        is org.michimusic.mobile.artist.ArtistUndoResult.Conflict ->
+                                                                            undoResult.reasonEs
+                                                                    }
+                                                                    identityRefresh++
+                                                                }
+                                                            }
+                                                        },
+                                                        modifier = Modifier.heightIn(min = 48.dp).testTag("artist_identity_undo_${group.identityId}"),
+                                                    ) {
+                                                        Text("Deshacer unificación", color = TertiaryCyan)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

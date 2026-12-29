@@ -46,7 +46,7 @@ internal class ArtistVariantTrackCorroboration(private val gateway: ArtistEnrich
     ): ArtistVariantTrackReport {
         val mbid = requireNotNull(canonicalArtistMbid(selectedCandidate))
         require(consent && offeredCandidates.any { canonicalArtistMbid(it) == mbid })
-        require(expected.size in 1..24 && inputs.size == expected.size)
+        require(expected.size in 1..MAX_VARIANT_TRACK_REVIEW_SIZE && inputs.size == expected.size)
         require(inputs.map { it.occurrence }.toSet() == expected.keys &&
             inputs.all { it.occurrence.isValid() && it.literalCredit.isNotBlank() && expected[it.occurrence] == it.literalCredit })
         suspend fun checkpoint() {
@@ -100,5 +100,10 @@ internal class ArtistVariantTrackCorroboration(private val gateway: ArtistEnrich
         }
         checkpoint()
         return ArtistVariantTrackReport(mbid, rows.toList(), calls)
+    }
+
+    companion object {
+        /** R5.1.5 R08: Preserves the canonical verifier budget (24 tracks per review request). */
+        const val MAX_VARIANT_TRACK_REVIEW_SIZE: Int = 24
     }
 }

@@ -34,10 +34,10 @@ enum class ArtistEnrichmentRunMode(val labelEs: String, val descriptionEs: Strin
     ),
 }
 
-/** Independent per-capability permissions (R5.1 E37, E51). */
+/** Independent per-capability permissions (R5.1 E37, E51, R5.1.5 R09). */
 data class ArtistEnrichmentPermissions(
     val allowIdentifyPending: Boolean = true,
-    val allowSendTitlesForDisambiguation: Boolean = true,
+    val allowSendTitlesForDisambiguation: Boolean = false,
     val allowBiography: Boolean = true,
     val allowPortrait: Boolean = true,
     val allowHero: Boolean = true,
@@ -115,6 +115,8 @@ data class ArtistBatchSourceContext(
     val embeddedArtistMbids: Set<String> = emptySet(),
     val embeddedRecordingMbids: Set<String> = emptySet(),
     val embeddedReleaseMbids: Set<String> = emptySet(),
+    /** True ONLY when every track in this credit independently carries artist+recording+release MBIDs (R5.1.5 R08). */
+    val allTracksIndividuallyCorroborated: Boolean = false,
     val hasVerifiedLocalOwner: Boolean = true,
     val sourceReadOnly: Boolean = false,
     val tagReadFailed: Boolean = false,
@@ -150,27 +152,47 @@ data class ArtistEnrichmentUnitState(
     val explanationEs: String,
     val updatedAtMs: Long,
     val mergeJournalId: String? = null,
+    val retryableDiscoveryError: Boolean = false,
+    val deferredDiscovery: Boolean = false,
+    val sourceReadOnly: Boolean = false,
+    val hasVerifiedLocalOwner: Boolean = true,
+    val retryableErrorKind: String? = null,
 ) {
+    /** External corroborated proposals eligible for collective approval (R5.1.5 R07: excludes LOCAL_ONLY). */
     val isReliableProposal: Boolean
         get() = unitKind in setOf(ArtistEnrichmentUnitKind.GROUP_PROPOSAL, ArtistEnrichmentUnitKind.SINGLE_CREDIT) &&
             classification == ArtistIdentityResolutionClass.ALTA_CONFIANZA &&
             approvalState == ArtistEnrichmentUnitApproval.PENDING &&
-            (proposedMbid != null ||
-                (unitKind == ArtistEnrichmentUnitKind.GROUP_PROPOSAL &&
-                    evidenceLevel == ArtistIdentityEvidenceLevel.LOCAL_ONLY))
+            proposedMbid != null
 
+    /** Local-only variant grouping proposal reviewed individually outside collective external batch (R5.1.5 R07). */
+    val isLocalVariantProposal: Boolean
+        get() = unitKind == ArtistEnrichmentUnitKind.GROUP_PROPOSAL &&
+            classification == ArtistIdentityResolutionClass.ALTA_CONFIANZA &&
+            approvalState == ArtistEnrichmentUnitApproval.PENDING &&
+            proposedMbid == null &&
+            evidenceLevel == ArtistIdentityEvidenceLevel.LOCAL_ONLY
+
+    /** True human identity decisions needing review (excludes queue/read-only BLOQUEADA and retryable ERROR_TEMPORAL, R5.1.5 R04; keeps SIN_FUENTE for R5.1 reviewUnits contract while UI filters it out of decision badges). */
     val isExceptionForReview: Boolean
         get() = classification in setOf(
             ArtistIdentityResolutionClass.PROBABLE,
             ArtistIdentityResolutionClass.AMBIGUA_CONFLICTO,
             ArtistIdentityResolutionClass.SIN_FUENTE,
-            ArtistIdentityResolutionClass.BLOQUEADA,
-            ArtistIdentityResolutionClass.ERROR_TEMPORAL,
         ) && approvalState in setOf(
             ArtistEnrichmentUnitApproval.PENDING,
-            ArtistEnrichmentUnitApproval.DEFERRED,
             ArtistEnrichmentUnitApproval.NOT_APPLICABLE,
         )
+
+    /** Deferred identity cases shown in "Para después" (kept out of active review counter, R5.1.5 §6.1). */
+    val isDeferredDecision: Boolean
+        get() = approvalState == ArtistEnrichmentUnitApproval.DEFERRED
+
+    /** Retryable discovery/network failure (shown in Resumen with single-unit retry, never as a human identity choice, R5.1.5 R05). */
+    val isRetryableDiscovery: Boolean
+        get() = retryableDiscoveryError ||
+            (classification == ArtistIdentityResolutionClass.ERROR_TEMPORAL &&
+                approvalState != ArtistEnrichmentUnitApproval.DISMISSED)
 
     val allRequestedFieldsReady: Boolean
         get() = listOf(bioStatus, portraitStatus, heroStatus)
@@ -192,11 +214,14 @@ data class ArtistEnrichmentProgressSummary(
     val confirmedIdentities: Int = 0,
     val pendingProposals: Int = 0,
     val pendingProposalCredits: Int = 0,
+    val pendingLocalVariants: Int = 0,
     val ambiguousCount: Int = 0,
     val probableCount: Int = 0,
     val noMatchCount: Int = 0,
     val blockedCount: Int = 0,
     val researchErrorCount: Int = 0,
+    val retryableDiscoveryCount: Int = 0,
+    val decisionCount: Int = 0,
     val localOnlyCount: Int = 0,
     val fieldsReady: Int = 0,
     val fieldsAbsent: Int = 0,
@@ -223,6 +248,9 @@ data class ArtistEnrichmentProgressSummary(
                     it.approvalState == ArtistEnrichmentUnitApproval.APPLIED
             }
             val proposals = units.filter { it.isReliableProposal }
+            val localVariants = units.filter { it.isLocalVariantProposal }
+            val reviewDecisions = units.filter { it.isExceptionForReview }
+            val retryableDiscoveries = units.count { it.isRetryableDiscovery && !it.deferredDiscovery }
             val allFields = confirmed.flatMap { listOf(it.bioStatus, it.portraitStatus, it.heroStatus) }
                 .filter { it != ArtistEnrichmentFieldStatus.NOT_REQUESTED && it != ArtistEnrichmentFieldStatus.EXCLUDED }
             val ready = allFields.count {
@@ -237,11 +265,14 @@ data class ArtistEnrichmentProgressSummary(
                 confirmedIdentities = confirmed.size,
                 pendingProposals = proposals.size,
                 pendingProposalCredits = proposals.sumOf { it.credits.size },
+                pendingLocalVariants = localVariants.size,
                 ambiguousCount = units.count { it.classification == ArtistIdentityResolutionClass.AMBIGUA_CONFLICTO },
                 probableCount = units.count { it.classification == ArtistIdentityResolutionClass.PROBABLE },
                 noMatchCount = units.count { it.classification == ArtistIdentityResolutionClass.SIN_FUENTE },
                 blockedCount = units.count { it.classification == ArtistIdentityResolutionClass.BLOQUEADA },
                 researchErrorCount = units.count { it.classification == ArtistIdentityResolutionClass.ERROR_TEMPORAL },
+                retryableDiscoveryCount = retryableDiscoveries,
+                decisionCount = proposals.size + localVariants.size + reviewDecisions.size,
                 localOnlyCount = units.count { it.classification == ArtistIdentityResolutionClass.SOLO_LOCAL },
                 fieldsReady = ready,
                 fieldsAbsent = allFields.count { it == ArtistEnrichmentFieldStatus.ABSENT },
@@ -293,7 +324,10 @@ data class ArtistEnrichmentSessionSnapshot(
     val pendingLegacyExclusions: List<ArtistLegacyFieldExclusionReview> = emptyList(),
 ) {
     val reliableProposals: List<ArtistEnrichmentUnitState> get() = units.filter { it.isReliableProposal }
+    val localVariantProposals: List<ArtistEnrichmentUnitState> get() = units.filter { it.isLocalVariantProposal }
     val reviewUnits: List<ArtistEnrichmentUnitState> get() = units.filter { it.isExceptionForReview }
+    val deferredUnits: List<ArtistEnrichmentUnitState> get() = units.filter { it.isDeferredDecision }
+    val retryableDiscoveryUnits: List<ArtistEnrichmentUnitState> get() = units.filter { it.isRetryableDiscovery }
     val confirmedUnits: List<ArtistEnrichmentUnitState>
         get() = units.filter {
             it.classification == ArtistIdentityResolutionClass.RESUELTA ||

@@ -23,12 +23,10 @@ object ArtistArtworkService {
     }
 
     private fun build(context: Context): ArtistArtworkCoordinator {
-        val quota = org.michimusic.mobile.artist.RoomArtistProviderQuotaAuthority(
-            org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(context).artistBulkProviderLeaseDao(),
-        )
-        if (org.michimusic.mobile.artist.ArtistEnrichmentService.quotaAuthority == null) {
-            org.michimusic.mobile.artist.ArtistEnrichmentService.quotaAuthority = quota
-        }
+        val quota = org.michimusic.mobile.artist.ArtistEnrichmentService.quotaAuthority
+            ?: org.michimusic.mobile.artist.RoomArtistProviderQuotaAuthority(
+                org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(context).artistBulkProviderLeaseDao(),
+            ).also { org.michimusic.mobile.artist.ArtistEnrichmentService.quotaAuthority = it }
         val http = ArtworkHttp(quotaAuthorityProvider = { quota })
         val wikidata = WikidataArtworkLookup(http)
         val commons = CommonsImageInfo(http)

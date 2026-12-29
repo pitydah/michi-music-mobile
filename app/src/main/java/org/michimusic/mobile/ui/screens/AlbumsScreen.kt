@@ -43,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -101,7 +102,6 @@ import org.michimusic.mobile.artist.ArtistEnrichmentPersistence
 import org.michimusic.mobile.artist.ArtistMembershipOccurrence
 import org.michimusic.mobile.artist.planArtistMemberships
 import org.michimusic.mobile.ui.components.ArtistMosaicEntry
-import org.michimusic.mobile.ui.components.ArtistVariantNotice
 import org.michimusic.mobile.artist.artwork.ArtistArtworkPersistence
 import org.michimusic.mobile.ui.components.ArtistMosaicGrid
 import org.michimusic.mobile.ui.components.MichiCardDeck
@@ -119,6 +119,7 @@ import org.michimusic.mobile.ui.theme.GlassBorderHigh
 import org.michimusic.mobile.ui.theme.GlassBorderLow
 import org.michimusic.mobile.ui.theme.GlassFillHigh
 import org.michimusic.mobile.ui.theme.GlassFillLow
+import org.michimusic.mobile.ui.theme.InterFontFamily
 import org.michimusic.mobile.ui.theme.LocalVisualPreferences
 import org.michimusic.mobile.ui.theme.MichiShapes
 import org.michimusic.mobile.ui.theme.MichiSpacing
@@ -127,6 +128,7 @@ import org.michimusic.mobile.ui.theme.OnSurfaceVariant
 import org.michimusic.mobile.ui.theme.PrimaryPink
 import org.michimusic.mobile.ui.theme.PrimaryPinkContainer
 import org.michimusic.mobile.ui.theme.PureWhite
+import org.michimusic.mobile.ui.theme.SurfaceContainer
 import org.michimusic.mobile.ui.theme.SurfaceObsidian
 import org.michimusic.mobile.ui.theme.TertiaryCyan
 import org.michimusic.mobile.ui.theme.TextMuted
@@ -1581,6 +1583,11 @@ fun AlbumsScreen(
                                         }
                                         return false
                                     }
+                                    val variantAlbumLabels = remember(scoped.albums) {
+                                        scoped.albums.groupBy { it.album.id }.mapNotNull { (id, groups) ->
+                                            groups.singleOrNull()?.let { id to it.album.title }
+                                        }.toMap()
+                                    }
                                     var artistVariantOpenRequest by remember(presentationEpoch, presentation.variantHints) { mutableIntStateOf(0) }
                                     org.michimusic.mobile.ui.components.ArtistBatchCenterHost(
                                         openRequestId = artistBulkOpenRequest,
@@ -1617,58 +1624,67 @@ fun AlbumsScreen(
                                             key != null && openExactArtist(receipt.credit, key)
                                         },
                                         variantCount = presentation.variantHints.size,
+                                        variantHints = presentation.variantHints,
+                                        variantAlbumLabels = variantAlbumLabels,
+                                        openCompareRequestId = artistVariantOpenRequest,
+                                        onOpenCompareRequestConsumed = { artistVariantOpenRequest = 0 },
                                         onOpenVariants = { artistVariantOpenRequest++ },
                                         musicDatabase = database,
                                         sourceAlbums = albums,
                                         musicRepository = musicLibraryRepo,
                                     )
-                                    if (presentation.variantHints.isNotEmpty()) {
-                                        ArtistVariantNotice(
-                                            hints = presentation.variantHints,
-                                            openRequestId = artistVariantOpenRequest,
-                                            onOpenRequestConsumed = { artistVariantOpenRequest = 0 },
-                                            onReviewIdentity = onNavigateToArtistReview,
-                                            rows = verifiedRows,
-                                            localAlbumsForReview = scoped.albums,
-                                            confirmationContext = org.michimusic.mobile.ui.components.ArtistVariantConfirmationContext(
-                                                database, musicLibraryRepo, albums, availableLibraries.associate { it.id to it.name },
-                                                { org.michimusic.mobile.library.planArtistBatchCatalogue(scoped, multiMemberships, presentationEpoch) },
-                                                identityStore,
-                                            ),
-                                            albumLabels = remember(scoped.albums) {
-                                                scoped.albums.groupBy { it.album.id }.mapNotNull { (id, groups) ->
-                                                    groups.singleOrNull()?.let { id to it.album.title }
-                                                }.toMap()
-                                            },
-                                            rootSource = proofRoot.sourceId,
-                                            rootEpoch = proofRoot.epoch,
-                                            scopeKey = (activeScope as? org.michimusic.core.models.LibraryScope.One)
-                                                ?.let { "one:${it.libraryId}" } ?: "all",
-                                            reviewGeneration = proofRevision to observedSelectionEpoch,
-                                            contextCurrent = {
-                                                val liveSnap = libraryScopeStore.currentSnapshot()
-                                                liveSnap.authorizedScope() == activeScope &&
-                                                    liveSnap.selectionEpoch == observedSelectionEpoch &&
-                                                    rootAuthority.currentReviewStamp() == proofRoot &&
-                                                    rootAuthority.revision.value == proofRevision &&
-                                                    proofRoot == artistProjectionRoot && proofRevision == artistProjectionRevision
-                                            },
-                                            contextualEntryAvailable = { choice ->
-                                                presentation.variantHints.any { choice in it.reviewChoices } &&
-                                                    org.michimusic.mobile.artist.artistReviewEntryKey(choice, presentation.entries, verifiedRows) != null
-                                            },
-                                            onOpenContextual = { choice ->
-                                                val key = org.michimusic.mobile.artist.artistReviewEntryKey(choice, presentation.entries, verifiedRows)
-                                                val admitted = key?.takeIf {
-                                                    presentation.variantHints.any { hint -> choice in hint.reviewChoices }
+                                    // R5.1.5 E4 UI01/UI02: Single clean entry row above artist grid opening the centre or comparator.
+                                    if (scopedAlbums.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 20.dp, vertical = 6.dp)
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .background(SurfaceContainer)
+                                                .clickable { artistBulkOpenRequest += 1 }
+                                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                                                .testTag("library_artist_bulk_enrichment_row"),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.LibraryMusic,
+                                                contentDescription = null,
+                                                tint = TertiaryCyan,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                            Column(Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Completar artistas",
+                                                    color = PureWhite,
+                                                    fontFamily = InterFontFamily,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                )
+                                                Text(
+                                                    text = "Biografías, retratos e identidades",
+                                                    color = TextSecondary,
+                                                    fontSize = 12.sp,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                            if (presentation.variantHints.isNotEmpty()) {
+                                                val reviewLabel = if (presentation.variantHints.size == 1) {
+                                                    "Revisar 1 coincidencia"
+                                                } else {
+                                                    "Revisar ${presentation.variantHints.size} coincidencias"
                                                 }
-                                                if (admitted == null) {
-                                                    variantReviewWarning = "La pertenencia cambió; vuelve a revisar esta variante."
-                                                    false
-                                                } else openExactArtist(choice.credit, admitted)
-                                            },
-                                            modifier = Modifier.padding(start = 20.dp, end = 20.dp),
-                                        )
+                                                TextButton(
+                                                    onClick = { artistVariantOpenRequest += 1 },
+                                                    modifier = Modifier
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("library_artist_compare_variants_btn"),
+                                                ) {
+                                                    Text(reviewLabel, color = TertiaryCyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                                }
+                                            }
+                                        }
                                     }
                                     variantReviewWarning?.let { warning ->
                                         Text(warning, color = TextSecondary,

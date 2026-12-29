@@ -159,7 +159,7 @@ class ArtistBatchCenterHostTest {
             assertEquals("e05-session-00", page.entries.first().sessionId)
         }
         scrollTo("artist_batch_legacy_receipts_query")
-        compose.onNodeWithText("Volver").performClick()
+        compose.onNodeWithTag("ae_top_back").performClick()
         compose.onNodeWithTag("artist_batch_center").assertDoesNotExist()
     }
 

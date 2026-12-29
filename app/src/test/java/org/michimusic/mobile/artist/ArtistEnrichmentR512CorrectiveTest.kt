@@ -172,8 +172,9 @@ class ArtistEnrichmentR512CorrectiveTest {
         val unified = coord.startSession("one:lib-u", ArtistEnrichmentRunMode.UNIFY, ArtistEnrichmentPermissions(), sources)
         assertEquals(0, netCalls)
         assertEquals(ArtistEnrichmentSessionStatus.AWAITING_APPROVAL, unified.status)
-        assertEquals(1, unified.reliableProposals.size)
-        val prop = unified.reliableProposals.single()
+        assertEquals(0, unified.reliableProposals.size)
+        assertEquals(1, unified.localVariantProposals.size)
+        val prop = unified.localVariantProposals.single()
         assertEquals(ArtistIdentityEvidenceLevel.LOCAL_ONLY, prop.evidenceLevel)
         assertNull(prop.proposedMbid)
         assertEquals(listOf("a-ha", "A-ha"), prop.credits)
@@ -660,7 +661,7 @@ class ArtistEnrichmentR512CorrectiveTest {
             ArtistBatchSourceContext("lib-e24", "Bjork", listOf("b2"), setOf("Post"), listOf("bt2"), setOf("Hyperballad")),
         )
         val unified = coord.startSession("one:lib-e24", ArtistEnrichmentRunMode.UNIFY, ArtistEnrichmentPermissions(), sources)
-        val prop = unified.reliableProposals.single()
+        val prop = unified.localVariantProposals.single()
         val applied = coord.approveProposals(unified.sessionId!!, setOf(prop.unitId), mapOf(prop.unitId to "Björk"))
         val unit = applied.confirmedUnits.single()
 

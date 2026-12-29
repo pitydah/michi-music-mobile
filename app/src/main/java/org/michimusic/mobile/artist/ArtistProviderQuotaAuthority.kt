@@ -55,9 +55,16 @@ sealed class ArtistProviderQuotaScope(val key: String, val displayNameEs: String
     }
 }
 
-/** Upper bound for a durable provider cooldown window (separate from 5s inline retry backoff). */
-internal const val MAX_DURABLE_QUOTA_WINDOW_MS: Long = 300_000L
+/**
+ * Upper bounds for provider cooldowns:
+ * - Explicit valid `Retry-After` headers (e.g. 900s or 1h HTTP-date) are respected up to 1 hour (T01/T02).
+ * - Conservative fallback caps apply only when `Retry-After` is missing/invalid/elapsed.
+ */
+internal const val MAX_EXPLICIT_RETRY_AFTER_MS: Long = 3_600_000L
+internal const val MAX_DURABLE_QUOTA_WINDOW_MS: Long = MAX_EXPLICIT_RETRY_AFTER_MS
+internal const val MAX_FALLBACK_QUOTA_WINDOW_MS: Long = 300_000L
 internal const val DEFAULT_QUOTA_FALLBACK_MS: Long = 15_000L
+internal const val DEFAULT_503_FALLBACK_MS: Long = 300_000L
 internal const val MIN_QUOTA_WINDOW_MS: Long = 1_000L
 
 private val RFC_850_FORMATTER: DateTimeFormatter =
@@ -88,7 +95,7 @@ private fun parseHttpDateEpochMs(text: String): Long? {
 fun parseExplicitRetryAfterMs(
     raw: String?,
     nowMs: Long,
-    maxDelayMs: Long = MAX_DURABLE_QUOTA_WINDOW_MS,
+    maxDelayMs: Long = MAX_EXPLICIT_RETRY_AFTER_MS,
 ): Long? {
     val text = raw?.trim().orEmpty()
     if (text.isEmpty()) return null
@@ -104,18 +111,22 @@ fun parseExplicitRetryAfterMs(
 }
 
 /**
- * R514-AUD01: Overflow-safe RFC 9110 `Retry-After` parser using the caller's injectable clock.
+ * R514-AUD01 / R5.1.5 T01–T02: Overflow-safe RFC 9110 `Retry-After` parser using the caller's injectable clock.
  * Supports delta-seconds plus all RFC 9110 §5.6.7 HTTP-date formats (IMF-fixdate/RFC 1123,
- * obsolete RFC 850, and ANSI C asctime). Invalid, negative, missing, or already-elapsed dates
- * fall back conservatively to [fallbackMs] (bounded to [[MIN_QUOTA_WINDOW_MS], [maxDelayMs]]).
+ * obsolete RFC 850, and ANSI C asctime). Explicit valid waits up to [MAX_EXPLICIT_RETRY_AFTER_MS]
+ * (e.g. 900s / 3600s) are preserved without clipping to 300s. Invalid, negative, missing, or
+ * already-elapsed dates fall back conservatively to [fallbackMs] (bounded to [MAX_FALLBACK_QUOTA_WINDOW_MS]).
  */
 fun parseDurableRetryAfterMs(
     raw: String?,
     nowMs: Long,
-    maxDelayMs: Long = MAX_DURABLE_QUOTA_WINDOW_MS,
+    maxDelayMs: Long = MAX_EXPLICIT_RETRY_AFTER_MS,
     fallbackMs: Long = DEFAULT_QUOTA_FALLBACK_MS,
 ): Long {
-    val safeFallback = fallbackMs.coerceIn(MIN_QUOTA_WINDOW_MS, maxDelayMs.coerceAtLeast(MIN_QUOTA_WINDOW_MS))
+    val safeFallback = fallbackMs.coerceIn(
+        MIN_QUOTA_WINDOW_MS,
+        MAX_FALLBACK_QUOTA_WINDOW_MS.coerceAtMost(maxDelayMs.coerceAtLeast(MIN_QUOTA_WINDOW_MS)),
+    )
     val explicit = parseExplicitRetryAfterMs(raw, nowMs, maxDelayMs) ?: return safeFallback
     return if (explicit <= 0L) safeFallback else explicit.coerceIn(MIN_QUOTA_WINDOW_MS, maxDelayMs)
 }
@@ -138,7 +149,7 @@ class RoomArtistProviderQuotaAuthority(
     override suspend fun recordQuota(scope: ArtistProviderQuotaScope, retryAfterMs: Long): Long {
         val now = clock()
         if (now <= 0L) return 0L
-        val bounded = retryAfterMs.coerceIn(MIN_QUOTA_WINDOW_MS, MAX_DURABLE_QUOTA_WINDOW_MS)
+        val bounded = retryAfterMs.coerceIn(MIN_QUOTA_WINDOW_MS, MAX_EXPLICIT_RETRY_AFTER_MS)
         val retryAt = if (now > Long.MAX_VALUE - bounded) Long.MAX_VALUE else now + bounded
         return dao.recordQuotaFloor(scope.key, retryAt, now)
     }
@@ -165,7 +176,7 @@ class RoomArtistProviderQuotaAuthority(
         // Backward wall-clock jump guard (AUD01 / Q07): preserve remaining cooldown window instead of bypassing.
         if (nowMs < updatedAtMs) {
             if (nextEligibleMs <= updatedAtMs) return 0L
-            val remaining = (nextEligibleMs - updatedAtMs).coerceIn(MIN_QUOTA_WINDOW_MS, MAX_DURABLE_QUOTA_WINDOW_MS)
+            val remaining = (nextEligibleMs - updatedAtMs).coerceIn(MIN_QUOTA_WINDOW_MS, MAX_EXPLICIT_RETRY_AFTER_MS)
             return if (nowMs > Long.MAX_VALUE - remaining) Long.MAX_VALUE else nowMs + remaining
         }
         return if (nextEligibleMs > nowMs) nextEligibleMs else 0L

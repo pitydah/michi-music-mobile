@@ -730,18 +730,20 @@ class ArtistEnrichmentRepository(
         val host = url.toHttpUrlOrNull()?.host
         val scope = ArtistProviderQuotaScope.forHost(host)
         val authority = quotaAuthorityProvider()
-        val activeUntil = authority?.activeCooldownUntil(scope) ?: 0L
-        val nowCheck = clock()
-        if (activeUntil > nowCheck) {
-            throw ArtistProviderQuotaException(
-                retryAfterMs = (activeUntil - nowCheck).coerceAtLeast(MIN_QUOTA_WINDOW_MS),
-                providerScopeKey = scope.key,
-                providerHost = host,
-                statusCode = 429,
-            )
-        }
         var retries = 0
         while (true) {
+            // R5.1.5 T04 / T07: Re-check durable cooldown on EVERY attempt (including retries)
+            // without calling recordQuota on local denials.
+            val activeUntil = authority?.activeCooldownUntil(scope) ?: 0L
+            val nowCheck = clock()
+            if (activeUntil > nowCheck) {
+                throw ArtistProviderQuotaException(
+                    retryAfterMs = (activeUntil - nowCheck).coerceAtLeast(MIN_QUOTA_WINDOW_MS),
+                    providerScopeKey = scope.key,
+                    providerHost = host,
+                    statusCode = 429,
+                )
+            }
             // Guard EVERY MusicBrainz attempt, including 429/503 retries. Non-MB providers
             // retain their existing behavior; no new dispatch path is introduced.
             beforeAttempt()
@@ -749,7 +751,7 @@ class ArtistEnrichmentRepository(
                 return readJsonOnce(url)
             } catch (e: ProviderHttpException) {
                 if (e.status != 429 && e.status != 503) throw e
-                val durableWait = e.durableRetryAfterMs.coerceIn(MIN_QUOTA_WINDOW_MS, MAX_DURABLE_QUOTA_WINDOW_MS)
+                val durableWait = e.durableRetryAfterMs.coerceIn(MIN_QUOTA_WINDOW_MS, MAX_EXPLICIT_RETRY_AFTER_MS)
                 val exceedsInlineRetryWindow = e.explicitRetryAfterMs != null && e.explicitRetryAfterMs > MAX_RETRY_AFTER_MS
                 if (retries >= 2 || exceedsInlineRetryWindow) {
                     authority?.recordQuota(scope, durableWait)
@@ -809,11 +811,13 @@ class ArtistEnrichmentRepository(
                     val result = response.use {
                         if (!it.isSuccessful) {
                             val rawRetry = it.header("Retry-After")
+                            val now = clock()
+                            val fallback = if (it.code == 503) DEFAULT_503_FALLBACK_MS else DEFAULT_QUOTA_FALLBACK_MS
                             throw ProviderHttpException(
                                 status = it.code,
                                 retryAfterMs = retryAfterDelayMs(rawRetry),
-                                durableRetryAfterMs = parseDurableRetryAfterMs(rawRetry, clock()),
-                                explicitRetryAfterMs = parseExplicitRetryAfterMs(rawRetry, clock()),
+                                durableRetryAfterMs = parseDurableRetryAfterMs(rawRetry, now, MAX_EXPLICIT_RETRY_AFTER_MS, fallback),
+                                explicitRetryAfterMs = parseExplicitRetryAfterMs(rawRetry, now, MAX_EXPLICIT_RETRY_AFTER_MS),
                                 host = endpoint.host,
                             )
                         }

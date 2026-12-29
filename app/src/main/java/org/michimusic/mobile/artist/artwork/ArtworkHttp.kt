@@ -14,8 +14,9 @@ import okhttp3.Response
 import org.michimusic.mobile.artist.ArtistEnrichmentService
 import org.michimusic.mobile.artist.ArtistProviderQuotaAuthority
 import org.michimusic.mobile.artist.ArtistProviderQuotaScope
+import org.michimusic.mobile.artist.DEFAULT_503_FALLBACK_MS
 import org.michimusic.mobile.artist.DEFAULT_QUOTA_FALLBACK_MS
-import org.michimusic.mobile.artist.MAX_DURABLE_QUOTA_WINDOW_MS
+import org.michimusic.mobile.artist.MAX_EXPLICIT_RETRY_AFTER_MS
 import org.michimusic.mobile.artist.MAX_RETRY_AFTER_MS
 import org.michimusic.mobile.artist.MIN_QUOTA_WINDOW_MS
 import org.michimusic.mobile.artist.parseDurableRetryAfterMs
@@ -94,33 +95,35 @@ class ArtworkHttp(
         val host = url.toHttpUrlOrNull()?.host
         val scope = ArtistProviderQuotaScope.forHost(host)
         val authority = quotaAuthorityProvider()
-        val activeUntil = authority?.activeCooldownUntil(scope) ?: 0L
-        val nowCheck = clock()
-        if (activeUntil > nowCheck) {
-            throw ArtworkHttpException(
-                status = 429,
-                retryAfterMs = (activeUntil - nowCheck).coerceAtLeast(MIN_QUOTA_WINDOW_MS),
-                message = "Proveedor en espera por cuota (${scope.displayNameEs})",
-                providerHost = host,
-            )
-        }
-        return readWithRetry(scope, authority) {
+        return readWithRetry(scope, host, authority) {
             readOnce(url, allowedHosts, maxBytes, headers, validate)
         }
     }
 
     private suspend fun readWithRetry(
         scope: ArtistProviderQuotaScope,
+        host: String?,
         authority: ArtistProviderQuotaAuthority?,
         block: suspend () -> ByteArray,
     ): ByteArray {
         var retries = 0
         while (true) {
+            // R5.1.5 T04 / T07: Check durable cooldown before EVERY attempt, including retries.
+            val activeUntil = authority?.activeCooldownUntil(scope) ?: 0L
+            val nowCheck = clock()
+            if (activeUntil > nowCheck) {
+                throw ArtworkHttpException(
+                    status = 429,
+                    retryAfterMs = (activeUntil - nowCheck).coerceAtLeast(MIN_QUOTA_WINDOW_MS),
+                    message = "Proveedor en espera por cuota (${scope.displayNameEs})",
+                    providerHost = host,
+                )
+            }
             try {
                 return block()
             } catch (error: ArtworkHttpException) {
                 if (error.status != 429 && error.status != 503) throw error
-                val durableWait = error.retryAfterMs.coerceIn(MIN_QUOTA_WINDOW_MS, MAX_DURABLE_QUOTA_WINDOW_MS)
+                val durableWait = error.retryAfterMs.coerceIn(MIN_QUOTA_WINDOW_MS, MAX_EXPLICIT_RETRY_AFTER_MS)
                 val exceedsInlineRetryWindow = error.explicitRetryAfterMs != null && error.explicitRetryAfterMs > MAX_RETRY_AFTER_MS
                 if (retries >= 2 || exceedsInlineRetryWindow) {
                     authority?.recordQuota(scope, durableWait)
@@ -165,16 +168,17 @@ class ArtworkHttp(
                         if (!it.isSuccessful) {
                             val rawRetry = it.header("Retry-After")
                             val now = clock()
+                            val fallback = if (it.code == 503) DEFAULT_503_FALLBACK_MS else DEFAULT_QUOTA_FALLBACK_MS
                             throw ArtworkHttpException(
                                 status = it.code,
                                 retryAfterMs = if (it.code == 429 || it.code == 503) {
-                                    parseDurableRetryAfterMs(rawRetry, now)
+                                    parseDurableRetryAfterMs(rawRetry, now, MAX_EXPLICIT_RETRY_AFTER_MS, fallback)
                                 } else {
                                     retryAfterDelayMs(rawRetry)
                                 },
                                 providerHost = endpoint.host,
                                 explicitRetryAfterMs = if (it.code == 429 || it.code == 503) {
-                                    parseExplicitRetryAfterMs(rawRetry, now)
+                                    parseExplicitRetryAfterMs(rawRetry, now, MAX_EXPLICIT_RETRY_AFTER_MS)
                                 } else {
                                     null
                                 },

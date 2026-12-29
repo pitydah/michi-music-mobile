@@ -15,8 +15,12 @@ import okhttp3.Response
 import org.michimusic.mobile.artist.ArtistEnrichmentService
 import org.michimusic.mobile.artist.ArtistProviderQuotaAuthority
 import org.michimusic.mobile.artist.ArtistProviderQuotaScope
+import org.michimusic.mobile.artist.DEFAULT_503_FALLBACK_MS
+import org.michimusic.mobile.artist.DEFAULT_QUOTA_FALLBACK_MS
+import org.michimusic.mobile.artist.MAX_EXPLICIT_RETRY_AFTER_MS
 import org.michimusic.mobile.artist.MIN_QUOTA_WINDOW_MS
 import org.michimusic.mobile.artist.parseDurableRetryAfterMs
+import org.michimusic.mobile.artist.parseExplicitRetryAfterMs
 import org.michimusic.mobile.network.MICHI_HTTP_USER_AGENT
 import java.io.File
 import java.io.FileOutputStream
@@ -79,12 +83,18 @@ class ArtworkDownloader(
             val response = execute(endpoint)
             response.use {
                 if (!it.isSuccessful) {
+                    val rawRetry = it.header("Retry-After")
+                    val now = clock()
+                    val explicitWait = if (it.code == 429 || it.code == 503) {
+                        parseExplicitRetryAfterMs(rawRetry, now, MAX_EXPLICIT_RETRY_AFTER_MS)
+                    } else null
                     val waitMs = if (it.code == 429 || it.code == 503) {
-                        parseDurableRetryAfterMs(it.header("Retry-After"), clock()).also { w ->
+                        val fallback = if (it.code == 503) DEFAULT_503_FALLBACK_MS else DEFAULT_QUOTA_FALLBACK_MS
+                        parseDurableRetryAfterMs(rawRetry, now, MAX_EXPLICIT_RETRY_AFTER_MS, fallback).also { w ->
                             authority?.recordQuota(scope, w)
                         }
                     } else 0L
-                    throw ArtworkHttpException(it.code, waitMs, providerHost = endpoint.host)
+                    throw ArtworkHttpException(it.code, waitMs, providerHost = endpoint.host, explicitRetryAfterMs = explicitWait)
                 }
                 if (it.request.url.host != endpoint.host || it.request.url.scheme != "https") {
                     throw ArtworkCacheException("Redirección de imagen no autorizada")

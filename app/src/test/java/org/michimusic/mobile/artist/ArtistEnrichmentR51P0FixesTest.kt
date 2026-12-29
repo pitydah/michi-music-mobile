@@ -108,7 +108,8 @@ class ArtistEnrichmentR51P0FixesTest {
             hasVerifiedLocalOwner = true,
         )
 
-        // Sole winner with >100 recordings (truncated = true) MUST classify ALTA_CONFIANZA!
+        // R5.1.5 R07: Winner whose discography is truncated MUST downgrade to PROBABLE for human review
+        // (never auto-promote to collective ALTA_CONFIANZA approval).
         val soleWinner = ArtistExternalCandidateInput(
             mbid = mbidWinner,
             name = "a-ha",
@@ -117,10 +118,11 @@ class ArtistEnrichmentR51P0FixesTest {
             evidenceTruncated = true,
         )
         val decisionOk = ArtistIdentityResolutionEngine.classify(local, listOf(soleWinner))
-        assertEquals(ArtistIdentityResolutionClass.ALTA_CONFIANZA, decisionOk.resolutionClass)
+        assertEquals(ArtistIdentityResolutionClass.PROBABLE, decisionOk.resolutionClass)
         assertEquals(ArtistIdentityEvidenceLevel.ARTIST_PROFILE_RESOLVED, decisionOk.evidenceLevel)
+        assertTrue(decisionOk.explanationEs.contains("truncada", ignoreCase = true))
 
-        // Competing same-name rival whose discography was truncated MUST downgrade to PROBABLE!
+        // Competing same-name rival whose discography was truncated also stays PROBABLE!
         val truncatedRival = ArtistExternalCandidateInput(
             mbid = mbidRival,
             name = "a-ha",
@@ -130,7 +132,7 @@ class ArtistEnrichmentR51P0FixesTest {
         )
         val decisionDowngraded = ArtistIdentityResolutionEngine.classify(local, listOf(soleWinner, truncatedRival))
         assertEquals(ArtistIdentityResolutionClass.PROBABLE, decisionDowngraded.resolutionClass)
-        assertTrue(decisionDowngraded.explanationEs.contains("rival", ignoreCase = true))
+        assertTrue(decisionDowngraded.explanationEs.contains("truncada", ignoreCase = true))
     }
 
     @Test

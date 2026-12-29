@@ -250,3 +250,15 @@ No se declara `100%`, `RELEASE_GO` ni aceptación visual del propietario; este l
 - **Pendientes externos vigentes (separados de código):**
   - `E47` (`PARTIAL`): layout y controles verificados en AVD; falta validación física con escala tipográfica real y TalkBack.
   - `E50` (`PENDING_PHYSICAL_VALIDATION`): instalación autorizada y prueba física en el teléfono de Cristian.
+
+## Actualización Artist Enrichment R5.1.5 Edition 4 (2026-12-29)
+
+- **Cerrado en software/AVD en `master` (base `3ae930b5`, cierre de `R01`–`R11`, Room v22 sin bump):**
+  - Reemplazado centro heredado de pestañas solapadas por 3 destinos canónicos (`Resumen` / `Revisar` / `Resultados`), `CompareScreen`, `OptionsScreen`, `Decisiones guardadas`, diálogo `ae_quota_wait_dialog` sin red prematura y retiro de 409 líneas muertas en `ArtistBatchCenterHost.kt`.
+  - Resueltos `R02`–`R10` (`allowSendTitlesForDisambiguation = false`, `!winnerTruncated`, `isLocalVariantProposal`, `allTracksIndividuallyCorroborated`, umbral `24` preservado, `retrySingleDiscoveryUnit`, `artistCrossPageDestinationReceipt` multipágina, barrera `T14`) + los **5 hallazgos P1/P2 de DeepSeek readonly #2** (`20261229-134715-d4d08e`).
+  - Validación amplia final (`0014.log`): **1.701 suites / 13.184 tests / 0 fail / 0 err / 20 opt-in skip**, lint + 3 APKs debug (0 fixtures) + 2 `androidTest` compile **PASS**.
+  - AVD `SciR3Api31` (API 31): `normalDebug` y `fdroidDebug` **PASS**, `verificar_recorrido_ae.py --observado` exit **`0`** en ambas variantes.
+- **Pendientes externos / físicos vigentes (separados de código):**
+  - `E49` (`L01–L03`, `PENDING_EXTERNAL_PROVIDER` en esta ejecución): MusicBrainz devolvió HTTP 429 real → `PAUSED_QUOTA` honesto; re-ejecutar `-e michiLiveProviders true` cuando pase la ventana de cuota (último verde en `3ae930b5`).
+  - `E47` (`PARTIAL`): validado en AVD API 31; falta escala tipográfica/TalkBack físico.
+  - `E50` (`PENDING_PHYSICAL_VALIDATION`): instalación autorizada y prueba física en el Xiaomi de Cristian (no tocado).

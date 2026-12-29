@@ -61,6 +61,7 @@ class ArtistEnrichmentR514ProcessKillLocalMergeAndroidTest {
         try {
             val store = RoomArtistEnrichmentSelectionStore(db)
             val artStore = RoomArtistArtworkStore(db, context)
+            val txBarrierHit = java.util.concurrent.atomic.AtomicBoolean(false)
             val coord = ArtistEnrichmentBatchCoordinator(
                 database = db,
                 selectionStore = store,
@@ -68,7 +69,16 @@ class ArtistEnrichmentR514ProcessKillLocalMergeAndroidTest {
                 afterLocalMergeBeforeBookkeeping = {
                     throw IOException("M06 simulated crash inside merge tx before bookkeeping")
                 },
-            )
+            ).also { c ->
+                // R5.1.5 T14: Verify barrier executes strictly inside the open Room local-merge transaction.
+                c.onLocalMergeInsideTransaction = {
+                    assertTrue(
+                        "T14 barrier must run inside an active Room transaction",
+                        db.inTransaction(),
+                    )
+                    txBarrierHit.set(true)
+                }
+            }
             val perms = ArtistEnrichmentPermissions(
                 allowIdentifyPending = false,
                 allowSendTitlesForDisambiguation = false,
@@ -86,10 +96,11 @@ class ArtistEnrichmentR514ProcessKillLocalMergeAndroidTest {
                 ),
             )
             val sid = snap.sessionId!!
-            val propId = snap.reliableProposals.single().unitId
+            val propId = snap.localVariantProposals.single().unitId
 
             val crash = runCatching { coord.approveProposals(sid, setOf(propId)) }
             assertTrue("Expected simulated crash before bookkeeping", crash.isFailure)
+            assertTrue("T14 inside-transaction barrier MUST have executed before abort", txBarrierHit.get())
 
             // Single-transaction guarantee: zero orphaned group or journal survived!
             assertTrue(db.artistIdentityDao().getGroups(libId).isEmpty())

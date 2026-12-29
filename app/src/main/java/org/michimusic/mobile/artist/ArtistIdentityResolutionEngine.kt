@@ -54,6 +54,8 @@ data class ArtistLocalEvidenceInput(
     val tagReadFailed: Boolean = false,
     val tagsExplicitlyAbsent: Boolean = false,
     val sourceReadOnly: Boolean = false,
+    /** R5.1.5 R08: True ONLY when every track carries its own coherent artist+recording+release MBIDs. */
+    val allTracksIndividuallyCorroborated: Boolean = false,
 )
 
 data class ArtistExternalCandidateInput(
@@ -158,10 +160,9 @@ object ArtistIdentityResolutionEngine {
         // 3. Previously confirmed external identity remains resolved.
         val confirmed = local.existingConfirmedMbid?.trim()?.takeIf { it.isNotEmpty() }
         if (confirmed != null) {
-            val strongTrack = local.embeddedArtistMbids.size == 1 &&
-                local.embeddedArtistMbids.single().equals(confirmed, ignoreCase = true) &&
-                local.embeddedRecordingMbids.isNotEmpty() &&
-                local.embeddedReleaseMbids.isNotEmpty()
+            val strongTrack = local.allTracksIndividuallyCorroborated &&
+                local.embeddedArtistMbids.size == 1 &&
+                local.embeddedArtistMbids.single().equals(confirmed, ignoreCase = true)
             return ArtistIdentityDecision(
                 resolutionClass = ArtistIdentityResolutionClass.RESUELTA,
                 evidenceLevel = if (strongTrack) ArtistIdentityEvidenceLevel.TRACK_CORROBORATED
@@ -244,7 +245,7 @@ object ArtistIdentityResolutionEngine {
         if (strongEmbeddedMbid != null) {
             val match = candidates.singleOrNull { it.mbid.equals(strongEmbeddedMbid, ignoreCase = true) }
             if (match != null) {
-                val trackProof = local.embeddedRecordingMbids.isNotEmpty() && local.embeddedReleaseMbids.isNotEmpty()
+                val trackProof = local.allTracksIndividuallyCorroborated
                 return ArtistIdentityDecision(
                     resolutionClass = ArtistIdentityResolutionClass.ALTA_CONFIANZA,
                     evidenceLevel = if (trackProof) ArtistIdentityEvidenceLevel.TRACK_CORROBORATED
@@ -300,11 +301,12 @@ object ArtistIdentityResolutionEngine {
                 val winner = corroborated.single()
                 val roleIncompatible = !winner.roleCompatible
                 val rivalTruncated = scored.any { it !== winner && it.nameMatches && it.truncated }
-                val strong = !roleIncompatible && !nonMatchingRivalWithHits && !rivalTruncated &&
-                    winner.matchedAlbums.isNotEmpty() &&
-                    (winner.matchedTracks.isNotEmpty() || (localAlbums.size == 1 && winner.matchedAlbums.size == 1 && localTracks.size <= 1))
+                // R5.1.5 R07: Winner truncation OR single-track with 0 matched recordings can NEVER promote to ALTA_CONFIANZA.
+                val winnerTruncated = winner.truncated
+                val strong = !roleIncompatible && !nonMatchingRivalWithHits && !rivalTruncated && !winnerTruncated &&
+                    winner.matchedAlbums.isNotEmpty() && winner.matchedTracks.isNotEmpty()
                 // Also support single-track/album artist without embedded MBID when both album & track match uniquely (E55).
-                val singleTrackExact = !roleIncompatible && !nonMatchingRivalWithHits && !rivalTruncated &&
+                val singleTrackExact = !roleIncompatible && !nonMatchingRivalWithHits && !rivalTruncated && !winnerTruncated &&
                     localAlbums.size == 1 && localTracks.size == 1 &&
                     winner.matchedAlbums.size == 1 && winner.matchedTracks.size == 1
                 ArtistIdentityDecision(
@@ -317,6 +319,7 @@ object ArtistIdentityResolutionEngine {
                     matchedAlbums = winner.matchedAlbums,
                     explanationEs = when {
                         roleIncompatible -> "El candidato coincide por título, pero con un rol incompatible; requiere revisión."
+                        winnerTruncated -> "La discografía del candidato está truncada; requiere revisión manual."
                         rivalTruncated -> "La discografía de un candidato rival está truncada; requiere revisión manual."
                         strong || singleTrackExact -> "Coincidencia única por nombre y álbum/grabaciones verificadas (sin exigir MBID incrustado)."
                         else -> "Candidato probable por coincidencia parcial; revisa antes de unificar."

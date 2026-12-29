@@ -78,3 +78,32 @@ internal fun artistReviewEntryKey(choice: ArtistVariantReviewChoice,
         entries.count { (it.presentationKey ?: it.credit) == key && it.libraryId == choice.libraryId } != 1) return null
     return key
 }
+
+/**
+ * R5.1.5 R03 (Case N): Lightweight cross-page destination resolver covering ALL batch pages
+ * instead of only the active `plan.tasks` slice. Rejects ambiguous duplicates strictly.
+ */
+internal fun artistCrossPageDestinationReceipt(
+    pages: List<ArtistBatchPlan>,
+    libraryId: String?,
+    credits: List<String>,
+): ArtistDestinationReceipt? {
+    val cleanCredits = credits.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    if (cleanCredits.isEmpty()) return null
+    val matches = pages.asSequence()
+        .flatMap { it.tasks.asSequence() }
+        .filter { task ->
+            task.key.libraryId == libraryId && task.key.credit.trim() in cleanCredits && task.receipt != null
+        }
+        .mapNotNull { it.receipt }
+        .distinctBy { it.destination }
+        .toList()
+    // For single credit, require exact single destination; for unified multi-credit group,
+    // reject duplicates for any literal credit and cross-owner mismatches before choosing deterministically.
+    if (cleanCredits.size == 1) return matches.singleOrNull()
+    val distinctOwners = matches.map { it.destination.libraryId }.distinct()
+    if (distinctOwners.size != 1) return null
+    val duplicatesByCredit = matches.groupBy { it.credit.trim() }.any { it.value.size > 1 }
+    if (duplicatesByCredit) return null
+    return matches.minByOrNull { it.credit }
+}

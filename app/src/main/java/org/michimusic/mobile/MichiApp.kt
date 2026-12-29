@@ -68,6 +68,27 @@ class MichiApp : Application() {
         startVisualPreferencesLoad()
         startIdentityResolution()
         startLegacyTokenMigration()
+        startArtistQuotaAuthorityInit()
+    }
+
+    /**
+     * R5.1.5 T03: Eagerly initialize the durable Artist Enrichment provider quota authority off-main
+     * so cold entry from artist detail or variant comparison never runs with a null authority.
+     */
+    private fun startArtistQuotaAuthorityInit() {
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching {
+                val service = org.michimusic.mobile.artist.ArtistEnrichmentService
+                if (service.quotaAuthority == null) {
+                    val dao = org.michimusic.mobile.artist.ArtistEnrichmentPersistence
+                        .database(this@MichiApp)
+                        .artistBulkProviderLeaseDao()
+                    service.quotaAuthority = org.michimusic.mobile.artist.RoomArtistProviderQuotaAuthority(dao)
+                }
+            }.onFailure {
+                Log.w("MichiApp", "No se pudo inicializar la autoridad de cuotas de artistas")
+            }
+        }
     }
 
     /** Opening EncryptedSharedPreferences touches the Keystore; migrate old

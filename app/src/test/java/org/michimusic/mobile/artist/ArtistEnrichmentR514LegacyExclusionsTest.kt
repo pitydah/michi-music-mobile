@@ -99,10 +99,11 @@ class ArtistEnrichmentR514LegacyExclusionsTest {
             ArtistEnrichmentPermissions(allowIdentifyPending = false, allowBiography = false, allowPortrait = false, allowHero = false),
             listOf(ArtistBatchSourceContext("lib-x2", "UniqueBand", listOf("a1"), setOf("Alb"), listOf("t1"), setOf("Trk"))),
         )
-        // Insert historical bare credit: exclusion row AFTER single session exists for UniqueBand.
+        // Insert bare credit: exclusion row contemporary to the existing single session for UniqueBand
+        // (matching R5.1.5 AUD03 / T18–T19: a legacy exclusion strictly older than the first unit stays pending).
         db.artistEnrichmentSessionDao().upsertFieldExclusions(
             listOf(
-                ArtistEnrichmentFieldExclusionRecord("lib-x2", "credit:uniqueband", "HERO", true, nowMs - 100L, true),
+                ArtistEnrichmentFieldExclusionRecord("lib-x2", "credit:uniqueband", "HERO", true, nowMs, true),
             ),
         )
         val restored = coord.restoreSession("one:lib-x2")
@@ -285,7 +286,7 @@ class ArtistEnrichmentR514LegacyExclusionsTest {
                 ArtistBatchSourceContext("lib-x10", "Café Tacvba", listOf("a2"), setOf("Avalancha"), listOf("t2"), setOf("Chilanga")),
             ),
         )
-        val propId = s1.reliableProposals.single().unitId
+        val propId = s1.localVariantProposals.single().unitId
         // Pre-merge ctx: exclusion on PORTRAIT.
         coord.setFieldExcludedByUser(s1.sessionId!!, propId, ArtistEnrichmentField.PORTRAIT, true)
         nowMs += 500L

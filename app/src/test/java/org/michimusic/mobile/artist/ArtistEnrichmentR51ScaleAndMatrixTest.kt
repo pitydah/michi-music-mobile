@@ -329,7 +329,8 @@ class ArtistEnrichmentR51ScaleAndMatrixTest {
         assertTrue(gw.searchCalls.isEmpty())
 
         coord.startSession("one:lib-m", ArtistEnrichmentRunMode.IDENTIFY, ArtistEnrichmentPermissions(allowSendTitlesForDisambiguation = false), src)
-        assertTrue(gw.evidenceCalls.isEmpty())
+        // R5.1.5 R09: Public MBID discography lookup is allowed ONLY with empty preferredTrackTitles (zero local titles sent).
+        assertTrue(gw.evidenceCalls.isEmpty() || gw.preferredTitlesSent.all { it.isEmpty() })
         assertTrue(gw.profileCalls.isEmpty())
 
         // E30 & E63: Network unavailable pauses cleanly; storage full pauses cleanly.
@@ -367,6 +368,7 @@ class ArtistEnrichmentR51ScaleAndMatrixTest {
         val quotaSearch = mutableMapOf<String, Long>()
         val searchCalls = mutableListOf<String>()
         val evidenceCalls = mutableListOf<String>()
+        val preferredTitlesSent = mutableListOf<Set<String>>()
         val profileCalls = mutableListOf<String>()
 
         override suspend fun findCandidates(localCredit: String): List<ArtistLookupCandidate> {
@@ -377,6 +379,7 @@ class ArtistEnrichmentR51ScaleAndMatrixTest {
 
         override suspend fun fetchCandidateEvidence(mbid: String, includeRecordings: Boolean, maxReleaseGroups: Int, maxRecordings: Int, preferredTrackTitles: Set<String>): ArtistCandidateDiscographyEvidence {
             evidenceCalls += mbid
+            preferredTitlesSent += preferredTrackTitles
             return evidence[mbid] ?: ArtistCandidateDiscographyEvidence(mbid)
         }
 
