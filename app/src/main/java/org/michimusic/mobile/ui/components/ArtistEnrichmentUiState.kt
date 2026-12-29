@@ -24,6 +24,7 @@ internal enum class ArtistEnrichmentPrimaryActionKind {
     VIEW_QUOTA_WAIT,
     RESUME_PENDING,
     RETRY_FAILED_DISCOVERY,
+    REVIEW_DECISIONS,
     RENEW_CONSENT,
     REVIEW_SCOPE_CHANGE,
     RUNNING,
@@ -92,7 +93,8 @@ internal fun projectArtistEnrichmentUi(
         ArtistEnrichmentSessionStatus.CONTEXT_INVALIDATED,
     )
     val completed = snapshot.status == ArtistEnrichmentSessionStatus.COMPLETED &&
-        reliable.isEmpty() && localVariants.isEmpty() && retryable.isEmpty()
+        reliable.isEmpty() && localVariants.isEmpty() && reviewDecisions.isEmpty() &&
+        snapshot.pendingLegacyExclusions.isEmpty() && retryable.isEmpty()
 
     val legacyCount = snapshot.pendingLegacyExclusions.size
     val variantDecisionCount = if (snapshot.sessionId == null) variantHints.size else 0
@@ -157,6 +159,19 @@ internal fun projectArtistEnrichmentUi(
             ArtistEnrichmentPrimaryActionKind.START_NEW_AFTER_CANCEL,
             "Iniciar nueva revisión",
             hasCatalogueTasks,
+        )
+        snapshot.status == ArtistEnrichmentSessionStatus.AWAITING_APPROVAL && decisionCount == 0 && snapshot.sessionId != null -> Triple(
+            ArtistEnrichmentPrimaryActionKind.RESUME_PENDING,
+            "Continuar pendientes",
+            true,
+        )
+        decisionCount > 0 && snapshot.sessionId != null && snapshot.status in setOf(
+            ArtistEnrichmentSessionStatus.AWAITING_APPROVAL,
+            ArtistEnrichmentSessionStatus.COMPLETED,
+        ) -> Triple(
+            ArtistEnrichmentPrimaryActionKind.REVIEW_DECISIONS,
+            if (decisionCount == 1) "Revisar 1 decisión" else "Revisar $decisionCount decisiones",
+            true,
         )
         completed -> Triple(
             ArtistEnrichmentPrimaryActionKind.VIEW_RESULTS,

@@ -1078,6 +1078,22 @@ fun ArtistDetailScreen(
                                     }
                                 }
                             }
+                        } else if (!exactRouteBlocked && !exactRouteLoading &&
+                            profileStatus != ArtistProfileStatus.CONFLICT &&
+                            !profileReadError &&
+                            effectiveProfile != null
+                        ) {
+                            // Read-only biography matches the verified hero/portrait already shown above;
+                            // never grants write/edit authority on exact-membership tickets.
+                            item("artist_bio_readonly") {
+                                ArtistBiographySection(
+                                    artistCredit = artistCredit,
+                                    profile = effectiveProfile,
+                                    isStale = effectiveStale,
+                                    portrait = effectivePortrait,
+                                    artwork = effectiveHeroArtwork,
+                                )
+                            }
                         }
                     }
                 }

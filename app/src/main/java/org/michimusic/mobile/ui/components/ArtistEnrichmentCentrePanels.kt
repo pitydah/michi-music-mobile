@@ -7,8 +7,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,8 +18,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -547,6 +551,7 @@ internal fun ArtistEnrichmentReliableProposalsSection(
     onClearSelection: () -> Unit,
     onOpenArtistFicha: (ArtistEnrichmentUnitState) -> Unit,
     onSelectPreferredName: (String, String) -> Unit,
+    portraitPathForUnit: (ArtistEnrichmentUnitState) -> String? = { null },
     modifier: Modifier = Modifier,
 ) {
     if (proposals.isEmpty()) return
@@ -605,6 +610,7 @@ internal fun ArtistEnrichmentReliableProposalsSection(
                             accessibilityLabel = "Abrir ficha provisional de $chosenName",
                             onOpenArtist = { onOpenArtistFicha(unit) },
                             visualSize = 48.dp,
+                            localImagePath = portraitPathForUnit(unit),
                             testTag = "ae_proposal_avatar_${unit.unitId}",
                         )
                         // Sibling toggleable block (text + Checkbox with onCheckedChange = null).
@@ -674,6 +680,8 @@ internal fun ArtistEnrichmentPairReviewRow(
     onOpenLeftAvatar: () -> Unit,
     onOpenRightAvatar: () -> Unit,
     onOpenCompare: () -> Unit,
+    leftImagePath: String? = null,
+    rightImagePath: String? = null,
     modifier: Modifier = Modifier,
 ) {
     Row(
@@ -694,6 +702,7 @@ internal fun ArtistEnrichmentPairReviewRow(
                 accessibilityLabel = "Abrir ficha de $leftCredit",
                 onOpenArtist = onOpenLeftAvatar,
                 visualSize = 48.dp,
+                localImagePath = leftImagePath,
                 testTag = "${tag}_avatar_left",
             )
             ArtistEnrichmentAvatarButton(
@@ -701,6 +710,7 @@ internal fun ArtistEnrichmentPairReviewRow(
                 accessibilityLabel = "Abrir ficha de $rightCredit",
                 onOpenArtist = onOpenRightAvatar,
                 visualSize = 48.dp,
+                localImagePath = rightImagePath,
                 testTag = "${tag}_avatar_right",
             )
         }
@@ -722,12 +732,169 @@ internal fun ArtistEnrichmentPairReviewRow(
     }
 }
 
+/**
+ * R5.1.5 E4 D06: Virtualized LazyColumn items for Resultados so 600+ artist catalogues
+ * scroll smoothly without inflating all rows inside one monolithic Column item.
+ */
+internal fun LazyListScope.artistEnrichmentResultadosItems(
+    snapshot: ArtistEnrichmentSessionSnapshot,
+    results: List<ArtistEnrichmentUnitState>,
+    featuredUnitId: String?,
+    featuredHeroPath: String?,
+    portraitPathForUnit: (ArtistEnrichmentUnitState) -> String?,
+    onOpenResult: (ArtistEnrichmentUnitState) -> Unit,
+) {
+    val featured = results.firstOrNull {
+        (featuredUnitId != null && it.unitId == featuredUnitId) && !featuredHeroPath.isNullOrBlank()
+    }
+    val others = if (featured != null) results.filterNot { it.unitId == featured.unitId } else results
+
+    item(key = "res_status_header") {
+        val statusLabel = if (snapshot.status == ArtistEnrichmentSessionStatus.COMPLETED) {
+            "Revisión terminada"
+        } else "Resultados disponibles"
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = GreenOk, modifier = Modifier.size(18.dp))
+            Text(statusLabel, color = TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+
+    if (featured != null && !featuredHeroPath.isNullOrBlank()) {
+        item(key = "res_featured_${featured.unitId}") {
+            val bitmap = remember(featuredHeroPath) {
+                runCatching {
+                    val f = File(featuredHeroPath)
+                    if (f.isFile && f.length() > 0L) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+                }.getOrNull()
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(184.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(AeroGraphite)
+                    .border(1.dp, AeroHairline, RoundedCornerShape(24.dp))
+                    .clickable { onOpenResult(featured) }
+                    .testTag("artist_batch_confirmed_${featured.unitId}"),
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, SurfaceObsidian.copy(alpha = 0.88f)))),
+                )
+                Column(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = GreenOk, modifier = Modifier.size(14.dp))
+                        Text("Identidad confirmada", color = GreenOk, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Text(featured.displayName, color = PureWhite, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(resultFieldsSummaryEs(featured), color = TextSecondary, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+
+    item(key = "res_kpis") {
+        val confirmedExternal = results.count { it.proposedMbid != null }
+        val confirmedLocal = results.count { it.proposedMbid == null && it.approvalState == ArtistEnrichmentUnitApproval.APPLIED }
+        Row(
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            KpiCard(
+                value = (if (confirmedExternal > 0) confirmedExternal else results.size).toString(),
+                label = if (confirmedExternal > 0 || confirmedLocal == 0) "Identidades confirmadas" else "Agrupaciones locales",
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+            KpiCard(
+                value = snapshot.progress.fieldsReady.toString(),
+                label = "Campos disponibles",
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+            )
+        }
+    }
+
+    if (others.isNotEmpty()) {
+        item(key = "res_others_heading") {
+            Text(
+                if (featured != null) "Otros artistas" else "Artistas",
+                color = PureWhite,
+                fontFamily = InterFontFamily,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
+        itemsIndexed(others, key = { _, u -> "res_row_${u.unitId}" }) { idx, unit ->
+            val shape = when {
+                others.size == 1 -> RoundedCornerShape(20.dp)
+                idx == 0 -> RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                idx == others.lastIndex -> RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp)
+                else -> RoundedCornerShape(0.dp)
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(AeroGraphite)
+                    .border(
+                        width = if (others.size == 1) 1.dp else 0.5.dp,
+                        color = AeroHairline,
+                        shape = shape,
+                    ),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 68.dp)
+                        .clickable { onOpenResult(unit) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("artist_batch_confirmed_${unit.unitId}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ArtistEnrichmentAvatarButton(
+                        displayName = unit.displayName,
+                        accessibilityLabel = "",
+                        onOpenArtist = {},
+                        visualSize = 48.dp,
+                        localImagePath = portraitPathForUnit(unit),
+                        testTag = "artist_batch_open_confirmed_${unit.unitId}",
+                        interactive = false,
+                    )
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(unit.displayName, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(resultFieldsSummaryEs(unit), color = TextSecondary, fontSize = 13.sp, maxLines = 2)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = TextSecondary)
+                }
+            }
+        }
+    } else if (results.isEmpty()) {
+        item(key = "res_empty") {
+            Text("Aún no hay identidades confirmadas en esta revisión.", color = TextSecondary, fontSize = 14.sp)
+        }
+    }
+}
+
 @Composable
 internal fun ArtistEnrichmentResultadosSection(
     snapshot: ArtistEnrichmentSessionSnapshot,
     results: List<ArtistEnrichmentUnitState>,
     featuredHeroPath: String?,
     onOpenResult: (ArtistEnrichmentUnitState) -> Unit,
+    portraitPathForUnit: (ArtistEnrichmentUnitState) -> String? = { null },
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -786,19 +953,21 @@ internal fun ArtistEnrichmentResultadosSection(
             }
         }
 
-        // Two separated typed KPI cards (never mix denominators!).
         val confirmedExternal = results.count { it.proposedMbid != null }
         val confirmedLocal = results.count { it.proposedMbid == null && it.approvalState == ArtistEnrichmentUnitApproval.APPLIED }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Max),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             KpiCard(
                 value = (if (confirmedExternal > 0) confirmedExternal else results.size).toString(),
                 label = if (confirmedExternal > 0 || confirmedLocal == 0) "Identidades confirmadas" else "Agrupaciones locales",
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
             KpiCard(
                 value = snapshot.progress.fieldsReady.toString(),
                 label = "Campos disponibles",
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
         }
 
@@ -834,6 +1003,7 @@ internal fun ArtistEnrichmentResultadosSection(
                             accessibilityLabel = "",
                             onOpenArtist = {},
                             visualSize = 48.dp,
+                            localImagePath = portraitPathForUnit(unit),
                             testTag = "artist_batch_open_confirmed_${unit.unitId}",
                             interactive = false,
                         )

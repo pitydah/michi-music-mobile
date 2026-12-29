@@ -867,3 +867,21 @@ APK 1050, 1048, 1042 and 1033 remain archived. Residual non-blocking interoperab
 - **Higiene de APKs y checks estáticos:** `app-normal-debug.apk` (`280,832,020B`, `sha256=7f01b5b894b25bf6789a72ea4f3858f5e49b73dcaeab5feff7f7264eca504d6c`), `app-fdroid-debug.apk` (`280,832,612B`, `sha256=ffeb0ee94afe487df21a3646a88634586e63678d58cdeeb9a260bf4349b62516`), `app-playstore-debug.apk` (`273,698,882B`, `sha256=1c08fca1c4b1c0a6d2c8e56028be88ab4b7a91cd65b6d2480480f2ea1cfeea95`) → **0** fixtures `r514_scanner_lab`/`r515_`; `MAIN_SRC_FIXTURE_HITS=0`; `SCHEMA_DIFF_LINES=0`; `git diff --check` OK; `check_settings_architecture.py` PASS.
 - **Matriz detallada:** `docs/development/ARTIST_ENRICHMENT_R5_1_5_E01_E66_MATRIX.md`.
 - **CI exacta 9/9 del SHA final:** se valida sobre `origin/master` tras el push de R5.1.5.
+
+## 2026-12-29 — Artist Enrichment R5.1.5 E4 delta (`D01`–`D07` sobre `7540c8d7`)
+
+- **Suite amplia (`gradle-run` `96ef619000e0391085f16c56d638a58b`, cerrado con `finish`):**
+  - `0040.log` (`2342.7s`, `exit_status=0`): `:data` **181/1.166**, `:core` **132/1.190**, `:app:normal` **695/5.421** (10 skip), `:app:fdroid` **695/5.421** (10 skip) → **1.703 suites / 13.198 tests / 0 fail / 0 err / 20 opt-in skip**.
+  - `0041.log` (`202.393s`, `exit_status=0`): `:app:lintNormalDebug`, `:app:assemble{Normal,Fdroid,Playstore}Debug`, `:app:compile{Normal,Fdroid}DebugAndroidTestKotlin`.
+- **APKs debug (`MAIN_SRC_FIXTURE_HITS=0`, `fixture_hits=0` en los 3 APKs):**
+  - `app-normal-debug.apk`: `280,446,028` B (`sha256=e3520545ddca17dd8b95565be952fe812abd4b4778132433dfa2b86e8a4d324b`).
+  - `app-fdroid-debug.apk`: `280,465,012` B (`sha256=d46abfd9abd33ec6eb24ff9ae4776994613daddbff8aa51783eaa55c876437e3`).
+  - `app-playstore-debug.apk`: `273,780,802` B (`sha256=954d4a019670caf5a0af4839c6db8dc6480de938e388617fc19071cd1033e067`).
+- **AVD `SciR3Api31` (API 31, `ro.kernel.qemu=1`, detenido limpiamente):**
+  - `normalDebug`: Journey A real `MainActivity` (`PID 26759 → 26919`, `inv=8ceb92a9f1ca`, `net=0`, `verificar_recorrido_ae.py` **exit 0**), `ArtistBatchCenterHostTest` **1/1**, `ArtistEnrichmentR515ComponentPersistenceAndroidTest` **1/1**, `ArtistEnrichmentR51UiE2EAndroidTest` **4/4**.
+  - `fdroidDebug`: Journey A real `MainActivity` (`PID 27430 → 27573`, `inv=511b0c2c68af`, `net=0`, `verificar_recorrido_ae.py` **exit 0**), `ArtistEnrichmentR515ComponentPersistenceAndroidTest` **1/1**, `ArtistEnrichmentR51UiE2EAndroidTest` **4/4**.
+  - Capturas reales: `vista_antes.png` y `vista_despues.png` inspeccionadas visualmente (ambas variantes).
+  - Sonda honesta `E49` (`-e michiLiveProviders true`): `1/3` (`l02` PASS, `l01` `PAUSED_QUOTA` real MusicBrainz, `l03` requiere `l01`) → `PENDING_EXTERNAL_PROVIDER`.
+- **DeepSeek readonly:** `#1` `20261229-181443-7a1388` (`$0.024466`), `#2` `20261229-181644-808c8d` (`$0.055156`), `#3` `20261229-190643-048a4e` (`$0.049572`, `changed_files: none`).
+- **Estáticos:** `check_settings_architecture.py` PASS, `actionlint` OK, `git diff --check` OK, `gitleaks stdin` (250.69 KB, 0 leaks), `git diff 3ae930b5..HEAD -- data/schemas/` vacío.
+- **CI exacta 9/9 del SHA final (incluye nueva etapa serial two-PID Journey A API 36):** se verifica sobre `origin/master` tras push.

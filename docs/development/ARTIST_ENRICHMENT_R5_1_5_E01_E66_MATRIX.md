@@ -82,3 +82,44 @@
 - **`T28–T32`:** `PENDING_EXTERNAL_PROVIDER` (dependen de ventana libre de cuota de MusicBrainz).
 - **`UI01–UI24` & `UI15.a–f`:** `PASS_AVD` en el alcance de `ArtistEnrichmentR51UiE2EAndroidTest` (4/4 Normal y F-Droid), `ArtistBatchCenterHostTest` (1/1) y `ArtistEnrichmentR515JourneyAndroidTest` (2/2 Normal y F-Droid, `ae_proposal_toggle_*` vs `ae_proposal_avatar_*`, sin selección inicial, 0 acciones duplicadas en `Resultados` y `Comparar`). TalkBack físico, escalas reales y 90/120 Hz quedan en `E47` físico / `E50`.
 - **`E01–E66`:** Heredadas intactas y revalidadas por la suite amplia de `13.184` tests (0 fail / 0 err), **salvo**: `E47` (`PARTIAL`: `PASS_AVD` + validación física pendiente), `E49` (`PENDING_EXTERNAL_PROVIDER` en esta ventana), y `E50` (`PENDING_PHYSICAL_VALIDATION`).
+
+---
+
+## 5. Cierre del delta de auditoría `D01`–`D07` (sobre `7540c8d7`)
+
+**Base:** `7540c8d796ea3c6878627c03b19984207466982b` (CI `52587451051` 9/9) · **Rama:** `master` (Modo Búnker) · **Room:** `ArtistEnrichmentCacheDatabase` v22 (**0 líneas** en `data/schemas/`).
+
+| ID | Prioridad | Hallazgo en `7540c8d7` | Solución productiva y verificación | Estado |
+|---|---|---|---|---|
+| D01 | P0 | «Revisar coincidencias» desde Biblioteca no abría el centro cuando `!opened` | `ArtistBatchCenterEntryIntent` (`None` / `OpenCenter` / `OpenVariants`) consumido sobre `if (!opened) return`; extraído `ArtistLibraryBulkEnrichmentHost.kt` (elimina `VerifyError` ART en `AlbumsScreenKt.AlbumsScreen`); fila `Completar artistas` y botón `Revisar N coincidencia(s)` apilados sin solapamiento táctil. | `PASS_AVD` |
+| D02 | P0 | Grupos unificados y navegación multipágina fallaban / cerraban el centro / perdían estado al volver | `ArtistCenterDestination` tipado + `resolveArtistCenterDestination` / `resolveArtistCenterEntryKey` (cobertura 100 %, sin fallback alfabético, `.toSet()` en `albumIds`); `openResult` lanzado en `Dispatchers.Main.immediate` (corrige `IllegalStateException: Method setCurrentState must be called on the main thread` + crash `NavBackStackEntry INITIALIZED→DESTROYED`); `durableScopeKey` derivado de `scoped.scope` (evita wipe a `IDLE` al volver); `capturedCatalogue` solo congela `Ready`/`Paged` (evita envenenamiento con `NotReady`); `centerListState`/sesión elevados sobre `if (!suspendedForNavigation)`; `navigationCards` proyectado con `ArtistIdentityProjectionMap` alineado a `AlbumsScreen` (incluye `!identityPartitioned && (mbid == null || mbid == group.externalMbid)`); biografía de solo lectura mostrada en `ArtistDetailScreen` para tickets exactos verificados con `effectiveProfile != null` (`item("artist_bio_readonly")`, sin autoridad de escritura). | `PASS_CONTROLLED` + `PASS_AVD` |
+| D03 | P0 | Comparador mostraba evidencia errónea, `localImagePath=null`, no abría álbumes y cerraba sin persistir veto | Aislamiento exacto `(albumId, trackId)` con soporte `Unique`/`Multiple` en `All`; conteo corroborado real (`creditTracks`); retrato real `artworkStore`; picker de álbumes real (`onNavigateToAlbum`); búsqueda standalone con consentimiento; `confirmStandaloneLocalMerge` en transacción Room con journal/rollback; veto/defer/dismiss retornan `Boolean` durable antes de cerrar. | `PASS_CONTROLLED` + `PASS_AVD` |
+| D04 | P0 | Sesiones duplicadas al expirar consentimiento, `REVIEW_SCOPE_CHANGE` sin handler, `START_IDENTIFY_ONLY` cambiaba modo | `when (uiProjection.primaryAction)` exhaustivo (`REVIEW_DECISIONS`, `REVIEW_SCOPE_CHANGE`, `RETRY_FAILED_DISCOVERY` para todas las fallidas, `START_IDENTIFY_ONLY` preserva `selectedRunMode`); `startSession` reutiliza misma `sessionId` para renovación; tick de reloj en `PAUSED_QUOTA`. | `PASS_CONTROLLED` + `PASS_AVD` |
+| D05 | P0 | Alias compartían `associationId` y fallo de `mirrorVerifiedSelection` podía marcar `READY` | Resolución individual de `identityAssociationId` / `aliasAlbums` por alias; rethrow de `CancellationException`; `ERROR` con `ALIAS_BIO_REPAIR_PENDING` / `MIRROR_REPAIR_PENDING` si falla; `confirmManualCandidate` con guardas de revisión/epoch/scope; `keepSeparate`/`deferUnit`/`dismissUnit` recalculan estado terminal. | `PASS_CONTROLLED` + `PASS_AVD` |
+| D06 | P1 | Doble acceso TopBar, bloque legado en `Resumen`, `Resultados` no virtualizado, KPI asimétricos | Retirado icono duplicado de TopBar en `AlbumsScreen`; diagnóstico/recibos movidos a sección plegable en `ArtistEnrichmentOptionsScreen`; retiradas 290 líneas `if (false && ...)`; `artistEnrichmentResultadosItems` virtualizado (`itemsIndexed`) con retratos/hero reales; `KpiCard` igualados con `height(IntrinsicSize.Max)` + `fillMaxHeight()`. | `PASS_AVD` |
+| D07 | P0 | Journey A corría componente aislado, stubs y captura 64×64; CI lo omitía | `ArtistEnrichmentR515ComponentPersistenceAndroidTest` separado; `ArtistEnrichmentR515JourneyAndroidTest` sobre **`MainActivity` real**, 4 FLAC reales en MediaStore (`app/src/androidTest/assets/r515_journey_a/`), `Room` y `artist-artwork/` reales, `uiAutomation.takeScreenshot()` real (0 fallback sintético), hash SHA-256 real de bytes de audio, verificación de desaparición de tiles literales `a-ha`/`A-ha` y apertura de `artist_mosaic_tile_unified:<id>` offline en PID 2. Etapa serial two-PID añadida a `.github/workflows/ci.yml` (`pm clear` solo antes de Phase 1, `am force-stop` entre fases, rechazo estricto de `SKIPPED`/`ASSUMPTION_FAILED`/`FAILURES!!!`). | `PASS_AVD` (`normalDebug` + `fdroidDebug`) + `CI` |
+
+### Evidencia verificada del delta
+- **Unit tests nuevos:** `ArtistEnrichmentR515DeltaContractTest` (**7/7 PASS**, incluye `d02_resolveArtistCenterEntryKey_matchesConfirmedUnifiedGroupCard` y `d02_resolveArtistCenterEntryKey_matchesLocalLiteralEvenWithMultipleTracksInOneAlbum`).
+- **Suite amplia (`gradle-run` `96ef619000e0391085f16c56d638a58b`, `0040.log` `2342.7s`, `0041.log` `202.393s`, `exit_status=0`):**
+  - `:data`: **181 suites / 1.166 tests / 0 fail / 0 err / 0 skip**
+  - `:core`: **132 suites / 1.190 tests / 0 fail / 0 err / 0 skip**
+  - `:app:normal`: **695 suites / 5.421 tests / 0 fail / 0 err / 10 skip**
+  - `:app:fdroid`: **695 suites / 5.421 tests / 0 fail / 0 err / 10 skip**
+  - **TOTAL:** **1.703 suites / 13.198 tests / 0 fail / 0 err / 20 opt-in skip**
+  - `:app:lintNormalDebug`, `:app:assemble{Normal,Fdroid,Playstore}Debug`, `:app:compile{Normal,Fdroid}DebugAndroidTestKotlin`: **PASS**
+- **APKs debug (0 fixtures `r514_scanner_lab`/`r515_journey_a`, `MAIN_SRC_FIXTURE_HITS=0`):**
+  - `app-normal-debug.apk`: `280,446,028` B (`sha256=e3520545ddca17dd8b95565be952fe812abd4b4778132433dfa2b86e8a4d324b`)
+  - `app-fdroid-debug.apk`: `280,465,012` B (`sha256=d46abfd9abd33ec6eb24ff9ae4776994613daddbff8aa51783eaa55c876437e3`)
+  - `app-playstore-debug.apk`: `273,780,802` B (`sha256=954d4a019670caf5a0af4839c6db8dc6480de938e388617fc19071cd1033e067`)
+- **AVD `SciR3Api31` (API 31, `ro.kernel.qemu=1`, detenido limpiamente):**
+  - `normalDebug`: Journey A **2/2** (`PID 26759 → 26919`, `inv=8ceb92a9f1ca`, `net=0`, `verificar_recorrido_ae.py` **exit 0**), `ArtistBatchCenterHostTest` **1/1**, `ArtistEnrichmentR515ComponentPersistenceAndroidTest` **1/1**, `ArtistEnrichmentR51UiE2EAndroidTest` **4/4**.
+  - `fdroidDebug`: Journey A **2/2** (`PID 27430 → 27573`, `inv=511b0c2c68af`, `net=0`, `verificar_recorrido_ae.py` **exit 0**), `ArtistEnrichmentR515ComponentPersistenceAndroidTest` **1/1**, `ArtistEnrichmentR51UiE2EAndroidTest` **4/4**.
+  - Capturas reales inspeccionadas: `vista_antes.png` y `vista_despues.png` idénticas en ambas variantes (muestran `a-ha` unificado, 3 álbumes, 4 canciones, biografía y fuente Wikipedia).
+- **Auditorías DeepSeek readonly (`changed_files` sin ediciones de DeepSeek):**
+  - `#1` `20261229-181443-7a1388` (`$0.024466`): 2 hallazgos P1 (DS-01/DS-02) → corregidos.
+  - `#2` `20261229-181644-808c8d` (`$0.055156`): 10 hallazgos P1/P2 → corregidos.
+  - `#3` `20261229-190643-048a4e` (`$0.049572`): alineación de `identityPartitioned`/`mbid` entre `AlbumsScreen` y `ArtistLibraryBulkEnrichmentHost` corregida; gate serial CI confirmado correcto; hallazgos preexistentes de tickets exactos de crédito único documentados sin alterar comportamiento previo.
+- **Sonda honesta `E49` (`-e michiLiveProviders true`):** `1/3` (`l02` PASS; `l01` `status=PAUSED_QUOTA` por límite real de MusicBrainz; `l03` depende de `l01`) → se mantiene `PENDING_EXTERNAL_PROVIDER` (nunca marcado PASS).
+- **Validaciones físicas pendientes:** `E47` físico y `E50` en Xiaomi `26dfb91d` (`PENDING_PHYSICAL_VALIDATION`, dispositivo no tocado).
+- **Estáticos:** `check_settings_architecture.py` PASS, `actionlint` OK, `git diff --check` OK, `gitleaks stdin` sobre diff sin fugas (250.69 KB, 0 leaks), `git diff 3ae930b5..HEAD -- data/schemas/` vacío.

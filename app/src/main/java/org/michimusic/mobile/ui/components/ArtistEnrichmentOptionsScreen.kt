@@ -21,6 +21,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,6 +32,10 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,7 +75,10 @@ internal fun ArtistEnrichmentOptionsScreen(
     onPermissionsChange: (ArtistEnrichmentPermissions) -> Unit,
     onRequestNewReview: () -> Unit,
     onBack: () -> Unit,
+    initialDiagnosticsExpanded: Boolean = false,
+    diagnosticsContent: (@Composable () -> Unit)? = null,
 ) {
+    var diagnosticsExpanded by rememberSaveable { mutableStateOf(initialDiagnosticsExpanded) }
     Dialog(
         onDismissRequest = onBack,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -101,7 +110,7 @@ internal fun ArtistEnrichmentOptionsScreen(
             },
         ) { innerPadding ->
             LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(innerPadding),
+                modifier = Modifier.fillMaxSize().padding(innerPadding).testTag("ae_options_list"),
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(18.dp),
             ) {
@@ -239,6 +248,51 @@ internal fun ArtistEnrichmentOptionsScreen(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ae_options_new_review"),
                         ) {
                             Text("Iniciar nueva revisión", color = PrimaryPinkContainer, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                if (diagnosticsContent != null) {
+                    item(key = "diagnostics_toggle") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(AeroGraphite)
+                                .border(1.dp, AeroHairline, RoundedCornerShape(20.dp)),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 56.dp)
+                                    .clickable { diagnosticsExpanded = !diagnosticsExpanded }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .testTag("ae_options_diagnostics_toggle"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    "Diagnóstico y recibos históricos",
+                                    color = PureWhite,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Icon(
+                                    if (diagnosticsExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = if (diagnosticsExpanded) "Ocultar diagnóstico" else "Mostrar diagnóstico",
+                                    tint = TertiaryCyan,
+                                )
+                            }
+                            if (diagnosticsExpanded) {
+                                HorizontalDivider(color = AeroHairline)
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    diagnosticsContent()
+                                }
+                            }
                         }
                     }
                 }

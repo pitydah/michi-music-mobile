@@ -126,7 +126,17 @@ class ArtistBatchCenterHostTest {
         compose.onNodeWithTag("artist_batch_center").assertExists()
         compose.waitForIdle()
         assertEquals(1, opened)
-        scrollTo("artist_batch_legacy_receipts_query")
+        // D06: Legacy diagnostics and historical receipts moved into Opciones -> Diagnóstico y recibos históricos.
+        compose.onNodeWithTag("ae_options_button").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("ae_options_list").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("ae_options_list").performScrollToNode(hasTestTag("ae_options_diagnostics_toggle"))
+        compose.onNodeWithTag("ae_options_diagnostics_toggle").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("artist_batch_legacy_receipts_query").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("ae_options_list").performScrollToNode(hasTestTag("artist_batch_legacy_receipts_query"))
         compose.onNodeWithTag("artist_batch_legacy_receipts_query").performClick()
 
         compose.waitUntil(10_000) {
@@ -158,13 +168,14 @@ class ArtistBatchCenterHostTest {
             val page = ArtistBulkDurableSessionStore(db).queryHistoricalPage(libraryId, pageSize = 20)
             assertEquals("e05-session-00", page.entries.first().sessionId)
         }
-        scrollTo("artist_batch_legacy_receipts_query")
+        compose.onNodeWithTag("ae_options_back").performClick()
+        compose.waitForIdle()
         compose.onNodeWithTag("ae_top_back").performClick()
         compose.onNodeWithTag("artist_batch_center").assertDoesNotExist()
     }
 
     private fun scrollTo(tag: String) {
-        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag(tag))
+        compose.onNodeWithTag("ae_options_list").performScrollToNode(hasTestTag(tag))
     }
 
     private object EmptySelectionStore : ArtistEnrichmentSelectionStore {

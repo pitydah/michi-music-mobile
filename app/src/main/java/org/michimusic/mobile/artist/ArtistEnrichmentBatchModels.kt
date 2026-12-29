@@ -157,6 +157,9 @@ data class ArtistEnrichmentUnitState(
     val sourceReadOnly: Boolean = false,
     val hasVerifiedLocalOwner: Boolean = true,
     val retryableErrorKind: String? = null,
+    val allTracksIndividuallyCorroborated: Boolean = false,
+    val creditAlbums: Map<String, List<String>> = emptyMap(),
+    val creditTracks: Map<String, List<String>> = emptyMap(),
 ) {
     /** External corroborated proposals eligible for collective approval (R5.1.5 R07: excludes LOCAL_ONLY). */
     val isReliableProposal: Boolean

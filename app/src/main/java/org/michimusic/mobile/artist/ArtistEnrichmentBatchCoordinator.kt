@@ -229,10 +229,21 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
         unitId: String,
         candidateMbid: String,
         preferredName: String,
+        expectedCatalogRevision: Long? = null,
+        expectedSelectionEpoch: Long? = null,
+        expectedScopeKey: String? = null,
         onDone: () -> Unit = {},
     ): Job = coordinatorScope.launch {
         try {
-            confirmManualCandidate(sessionId, unitId, candidateMbid, preferredName)
+            confirmManualCandidate(
+                sessionId = sessionId,
+                unitId = unitId,
+                candidateMbid = candidateMbid,
+                preferredName = preferredName,
+                expectedCatalogRevision = expectedCatalogRevision,
+                expectedSelectionEpoch = expectedSelectionEpoch,
+                expectedScopeKey = expectedScopeKey,
+            )
         } finally {
             withContext(Dispatchers.Main.immediate) { onDone() }
         }
@@ -251,6 +262,40 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
         }
     }
 
+    fun launchConfirmStandaloneLocalMerge(
+        libraryId: String,
+        preferredName: String,
+        credits: List<ArtistMergeCreditInput>,
+        creditAlbums: Map<String, List<String>>,
+        catalogueEpoch: Long,
+        onDone: (ArtistMergeCommitResult) -> Unit = {},
+    ): Job = coordinatorScope.launch {
+        val result = confirmStandaloneLocalMerge(
+            libraryId = libraryId,
+            preferredName = preferredName,
+            credits = credits,
+            creditAlbums = creditAlbums,
+            catalogueEpoch = catalogueEpoch,
+        )
+        withContext(Dispatchers.Main.immediate) { onDone(result) }
+    }
+
+    fun launchRetryFailedDiscoveryUnits(
+        sessionId: String,
+        unitIds: List<String>,
+        expectedScopeKey: String? = null,
+        expectedCatalogRevision: Long? = null,
+        expectedSelectionEpoch: Long? = null,
+    ): Job = coordinatorScope.launch {
+        retryFailedDiscoveryUnits(
+            sessionId = sessionId,
+            unitIds = unitIds,
+            expectedScopeKey = expectedScopeKey,
+            expectedCatalogRevision = expectedCatalogRevision,
+            expectedSelectionEpoch = expectedSelectionEpoch,
+        )
+    }
+
     fun launchSetFieldExcluded(
         sessionId: String,
         unitId: String,
@@ -266,15 +311,29 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
         rightAlbumScope: String = "",
         sessionId: String? = null,
         unitId: String? = null,
+        onDone: (Boolean) -> Unit = {},
     ): Job = coordinatorScope.launch {
-        keepSeparate(libraryId, leftCredit, rightCredit, leftAlbumScope, rightAlbumScope, sessionId, unitId)
+        val ok = keepSeparate(libraryId, leftCredit, rightCredit, leftAlbumScope, rightAlbumScope, sessionId, unitId)
+        withContext(Dispatchers.Main.immediate) { onDone(ok) }
     }
 
-    fun launchDeferUnit(sessionId: String, unitId: String): Job =
-        coordinatorScope.launch { deferUnit(sessionId, unitId) }
+    fun launchDeferUnit(
+        sessionId: String,
+        unitId: String,
+        onDone: (Boolean) -> Unit = {},
+    ): Job = coordinatorScope.launch {
+        val ok = deferUnit(sessionId, unitId)
+        withContext(Dispatchers.Main.immediate) { onDone(ok) }
+    }
 
-    fun launchDismissUnit(sessionId: String, unitId: String): Job =
-        coordinatorScope.launch { dismissUnit(sessionId, unitId) }
+    fun launchDismissUnit(
+        sessionId: String,
+        unitId: String,
+        onDone: (Boolean) -> Unit = {},
+    ): Job = coordinatorScope.launch {
+        val ok = dismissUnit(sessionId, unitId)
+        withContext(Dispatchers.Main.immediate) { onDone(ok) }
+    }
 
     fun launchResolveLegacyExclusion(
         libraryId: String,
@@ -978,27 +1037,66 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
             return if (active.scopeKey == scopeKey || active.sessionId == null) active else restoreSession(scopeKey)
         }
         try {
-            // R5.1.5 R02: If a non-terminal session already exists for this scope with the same mode
-            // (e.g. PAUSED_QUOTA / PAUSED_NETWORK / AWAITING_APPROVAL), reuse it instead of minting a duplicate UUID.
+            // R5.1.5 R02 / D04: If a non-terminal session already exists for this scope OR overlaps
+            // `(libraryId, credit)` occurrences (same mode), reuse / renew / reapprove on the SAME sessionId.
             if (!forceNew) {
-                val existing = sessionDao.latestSessionForScope(scopeKey)
-                if (existing != null &&
-                    existing.mode == mode.name &&
-                    existing.status in setOf(
-                        ArtistEnrichmentSessionStatus.PAUSED_QUOTA.name,
-                        ArtistEnrichmentSessionStatus.PAUSED_NETWORK.name,
-                        ArtistEnrichmentSessionStatus.PAUSED_STORAGE.name,
-                        ArtistEnrichmentSessionStatus.AWAITING_APPROVAL.name,
-                        ArtistEnrichmentSessionStatus.RUNNING.name,
-                        ArtistEnrichmentSessionStatus.PLANNING.name,
-                    )
-                ) {
+                val nonTerminal = setOf(
+                    ArtistEnrichmentSessionStatus.PAUSED_QUOTA.name,
+                    ArtistEnrichmentSessionStatus.PAUSED_NETWORK.name,
+                    ArtistEnrichmentSessionStatus.PAUSED_STORAGE.name,
+                    ArtistEnrichmentSessionStatus.AWAITING_APPROVAL.name,
+                    ArtistEnrichmentSessionStatus.RUNNING.name,
+                    ArtistEnrichmentSessionStatus.PLANNING.name,
+                    ArtistEnrichmentSessionStatus.CONTEXT_INVALIDATED.name,
+                )
+                val requestedKeys = sources.mapNotNull { src ->
+                    val lib = src.libraryId?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    lib to src.literalCredit.trim()
+                }.toSet()
+                val scopeMatch = sessionDao.latestSessionForScope(scopeKey)
+                    ?.takeIf { it.mode == mode.name && it.status in nonTerminal }
+                val existing = scopeMatch ?: sessionDao.recentSessions(20).firstOrNull { candidate ->
+                    candidate.mode == mode.name && candidate.status in nonTerminal &&
+                        requestedKeys.isNotEmpty() &&
+                        sessionDao.getUnits(candidate.sessionId).any { u ->
+                            val uLib = u.libraryId ?: return@any false
+                            decodeStringList(u.creditsJson).any { c -> (uLib to c.trim()) in requestedKeys }
+                        }
+                }
+                if (existing != null) {
+                    val nowCheck = clock()
                     val rootNow = rootStampProvider()
                     val sameRoot = existing.rootSourceId == "local" ||
                         (rootNow != null && rootNow.sourceId == existing.rootSourceId && rootNow.epoch == existing.rootEpoch)
-                    if (sameRoot && clock() < existing.consentExpiresAtMs) {
-                        return publish(existing, noticeOverride ?: "Sesión existente recuperada para este alcance.", isBusy = false)
+                    if (!sameRoot) {
+                        sessionDao.updateSessionStatus(
+                            existing.sessionId,
+                            ArtistEnrichmentSessionStatus.CONTEXT_INVALIDATED.name,
+                            existing.workerGeneration,
+                            nowCheck,
+                        )
+                        return publish(
+                            sessionDao.getSession(existing.sessionId) ?: existing,
+                            "La raíz musical cambió. Revisa el alcance antes de continuar.",
+                            isBusy = false,
+                            requiresScopeReapproval = true,
+                        )
                     }
+                    if (nowCheck >= existing.consentExpiresAtMs) {
+                        sessionDao.updateSessionStatus(
+                            existing.sessionId,
+                            ArtistEnrichmentSessionStatus.CONTEXT_INVALIDATED.name,
+                            existing.workerGeneration,
+                            nowCheck,
+                        )
+                        return publish(
+                            sessionDao.getSession(existing.sessionId) ?: existing,
+                            "La autorización de esta sesión caducó. Renueva el permiso para continuar sin duplicar el trabajo.",
+                            isBusy = false,
+                            requiresConsentRenewal = true,
+                        )
+                    }
+                    return publish(existing, noticeOverride ?: "Sesión existente recuperada para este alcance.", isBusy = false)
                 }
             }
             val now = clock()
@@ -1935,6 +2033,175 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
     }
 
     /**
+     * R5.1.5 D04: Retries ALL specified failed discovery units sequentially with full
+     * consent/root/scope/revision/epoch/network/owner revalidation before each unit.
+     */
+    suspend fun retryFailedDiscoveryUnits(
+        sessionId: String,
+        unitIds: List<String>,
+        expectedScopeKey: String? = null,
+        expectedCatalogRevision: Long? = null,
+        expectedSelectionEpoch: Long? = null,
+    ): ArtistEnrichmentSessionSnapshot {
+        val cleanIds = unitIds.distinct().filter { it.isNotBlank() }
+        if (cleanIds.isEmpty()) return _state.value
+        if (!singleFlight.tryLock()) return _state.value
+        try {
+            val session = sessionDao.getSession(sessionId) ?: return _state.value
+            val now = clock()
+            if ((expectedScopeKey != null && expectedScopeKey != session.libraryScopeKey) ||
+                !rootMatchesSession(session)
+            ) {
+                sessionDao.updateSessionStatus(
+                    sessionId, ArtistEnrichmentSessionStatus.CONTEXT_INVALIDATED.name,
+                    session.workerGeneration, now,
+                )
+                return publish(
+                    sessionDao.getSession(sessionId) ?: session,
+                    "La biblioteca o raíz musical cambió. Revisa el alcance antes de reintentar.",
+                    isBusy = false,
+                    requiresScopeReapproval = true,
+                )
+            }
+            if ((expectedCatalogRevision != null && expectedCatalogRevision != session.catalogRevision) ||
+                (expectedSelectionEpoch != null && expectedSelectionEpoch != session.selectionEpoch)
+            ) {
+                sessionDao.updateSessionStatus(
+                    sessionId, ArtistEnrichmentSessionStatus.CONTEXT_INVALIDATED.name,
+                    session.workerGeneration, now,
+                )
+                return publish(
+                    sessionDao.getSession(sessionId) ?: session,
+                    "El catálogo cambió desde el inicio de esta sesión. Revisa el alcance antes de reintentar.",
+                    isBusy = false,
+                    requiresScopeReapproval = true,
+                )
+            }
+            if (now >= session.consentExpiresAtMs) {
+                sessionDao.updateSessionStatus(
+                    sessionId, ArtistEnrichmentSessionStatus.CONTEXT_INVALIDATED.name,
+                    session.workerGeneration, now,
+                )
+                return publish(
+                    sessionDao.getSession(sessionId) ?: session,
+                    "La autorización caducó. Renueva el alcance antes de reintentar.",
+                    isBusy = false,
+                    requiresConsentRenewal = true,
+                )
+            }
+            if (!networkPermitted()) {
+                return publish(session, "Red no permitida o sin conexión.", isBusy = false)
+            }
+            val bumped = sessionDao.bumpWorkerGeneration(sessionId, session.workerGeneration, now)
+            if (bumped != 1) return _state.value
+            val fresh = sessionDao.getSession(sessionId) ?: return _state.value
+            return withRegisteredWorker(sessionId, fresh.workerGeneration) {
+                var retried = 0
+                var quotaPauseUntil = 0L
+                for (id in cleanIds) {
+                    if (!isGenerationCurrent(sessionId, fresh.workerGeneration)) {
+                        return@withRegisteredWorker sessionDao.getSession(sessionId)?.let {
+                            publish(it, null, isBusy = false)
+                        } ?: _state.value
+                    }
+                    if (clock() >= fresh.consentExpiresAtMs) {
+                        sessionDao.updateSessionStatus(
+                            sessionId, ArtistEnrichmentSessionStatus.CONTEXT_INVALIDATED.name,
+                            fresh.workerGeneration, clock(),
+                        )
+                        return@withRegisteredWorker publish(
+                            sessionDao.getSession(sessionId) ?: fresh,
+                            "La autorización caducó durante el reintento.",
+                            isBusy = false,
+                            requiresConsentRenewal = true,
+                        )
+                    }
+                    if (!rootMatchesSession(fresh)) {
+                        sessionDao.updateSessionStatus(
+                            sessionId, ArtistEnrichmentSessionStatus.CONTEXT_INVALIDATED.name,
+                            fresh.workerGeneration, clock(),
+                        )
+                        return@withRegisteredWorker publish(
+                            sessionDao.getSession(sessionId) ?: fresh,
+                            "La raíz musical cambió durante el reintento. Revisa el alcance antes de continuar.",
+                            isBusy = false,
+                            requiresScopeReapproval = true,
+                        )
+                    }
+                    if (!networkPermitted()) {
+                        sessionDao.updateSessionStatus(
+                            sessionId, ArtistEnrichmentSessionStatus.PAUSED_NETWORK.name,
+                            fresh.workerGeneration, clock(),
+                        )
+                        return@withRegisteredWorker publish(
+                            sessionDao.getSession(sessionId) ?: fresh,
+                            "Red no disponible durante el reintento. El avance se conserva.",
+                            isBusy = false,
+                        )
+                    }
+                    val unit = sessionDao.getUnit(sessionId, id) ?: continue
+                    val ev = decodeLocalEvidence(unit.localEvidenceJson)
+                    if (ev.sourceReadOnly || !ev.hasVerifiedLocalOwner) continue
+                    val libId = unit.libraryId ?: continue
+                    val credit = decodeStringList(unit.creditsJson).firstOrNull() ?: continue
+                    val albumIds = decodeStringList(unit.albumIdsJson)
+                    val outcome = discoverAndClassifySingleCredit(
+                        session = fresh,
+                        unit = unit.copy(workerGeneration = fresh.workerGeneration),
+                        libraryId = libId,
+                        credit = credit,
+                        albumIds = albumIds,
+                        persistedEvidence = ev,
+                    )
+                    if (!isGenerationCurrent(sessionId, fresh.workerGeneration)) {
+                        return@withRegisteredWorker sessionDao.getSession(sessionId)?.let {
+                            publish(it, null, isBusy = false)
+                        } ?: _state.value
+                    }
+                    // DeepSeek #2 (P2): Preserve concurrent user manual exclusion flags written during network discovery.
+                    val latestBeforeWrite = sessionDao.getUnit(sessionId, id)
+                    val mergedOutcome = if (latestBeforeWrite != null) {
+                        val bioExcl = outcome.unit.bioExcludedByUser || latestBeforeWrite.bioExcludedByUser
+                        val portraitExcl = outcome.unit.portraitExcludedByUser || latestBeforeWrite.portraitExcludedByUser
+                        val heroExcl = outcome.unit.heroExcludedByUser || latestBeforeWrite.heroExcludedByUser
+                        outcome.unit.copy(
+                            bioExcludedByUser = bioExcl,
+                            portraitExcludedByUser = portraitExcl,
+                            heroExcludedByUser = heroExcl,
+                            bioStatus = if (bioExcl) ArtistEnrichmentFieldStatus.EXCLUDED.name else outcome.unit.bioStatus,
+                            portraitStatus = if (portraitExcl) ArtistEnrichmentFieldStatus.EXCLUDED.name else outcome.unit.portraitStatus,
+                            heroStatus = if (heroExcl) ArtistEnrichmentFieldStatus.EXCLUDED.name else outcome.unit.heroStatus,
+                        )
+                    } else outcome.unit
+                    sessionDao.replaceUnitIfGenerationMatches(sessionId, fresh.workerGeneration, mergedOutcome)
+                    retried++
+                    if (outcome.quotaRetryAtMs > clock()) {
+                        quotaPauseUntil = outcome.quotaRetryAtMs
+                        break
+                    }
+                }
+                val next = if (quotaPauseUntil > clock()) {
+                    ArtistEnrichmentSessionStatus.PAUSED_QUOTA
+                } else {
+                    computeTerminalOrWaitingStatus(sessionId, fresh)
+                }
+                if (next == ArtistEnrichmentSessionStatus.PAUSED_QUOTA) {
+                    sessionDao.updateSessionQuotaPause(sessionId, next.name, quotaPauseUntil, fresh.workerGeneration, clock())
+                } else {
+                    sessionDao.updateSessionStatus(sessionId, next.name, fresh.workerGeneration, clock())
+                }
+                publish(
+                    sessionDao.getSession(sessionId) ?: fresh,
+                    if (retried == 1) "1 consulta reintentada." else "$retried consultas reintentadas.",
+                    isBusy = false,
+                )
+            }
+        } finally {
+            singleFlight.unlock()
+        }
+    }
+
+    /**
      * R5.1.5 R05: Retries ONLY one retryable failed discovery unit without re-querying the
      * remaining evaluated credits or creating a duplicate session.
      */
@@ -2013,6 +2280,9 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
         unitId: String,
         candidateMbid: String,
         preferredName: String,
+        expectedCatalogRevision: Long? = null,
+        expectedSelectionEpoch: Long? = null,
+        expectedScopeKey: String? = null,
     ): ArtistEnrichmentSessionSnapshot {
         if (!singleFlight.tryLock()) return _state.value
         try {
@@ -2021,6 +2291,21 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
             val now = clock()
             val canonicalMbid = canonicalArtistMbid(candidateMbid)
                 ?: return publish(session, "MBID de candidato inválido.", isBusy = false)
+            if ((expectedScopeKey != null && expectedScopeKey != session.libraryScopeKey) ||
+                (expectedCatalogRevision != null && expectedCatalogRevision != session.catalogRevision) ||
+                (expectedSelectionEpoch != null && expectedSelectionEpoch != session.selectionEpoch)
+            ) {
+                sessionDao.updateSessionStatus(
+                    sessionId, ArtistEnrichmentSessionStatus.CONTEXT_INVALIDATED.name,
+                    session.workerGeneration, now,
+                )
+                return publish(
+                    sessionDao.getSession(sessionId) ?: session,
+                    "El catálogo o alcance cambió antes de confirmar. Revisa el alcance.",
+                    isBusy = false,
+                    requiresScopeReapproval = true,
+                )
+            }
             // R5.1.5 P1-4b: Reject swapping an already-confirmed different MBID on an existing identity.
             val existingMbid = canonicalArtistMbid(unit.proposedMbid)
             if (unit.classification == ArtistIdentityResolutionClass.RESUELTA.name &&
@@ -2507,6 +2792,53 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
         return publish(session, null, isBusy = singleFlight.isLocked)
     }
 
+    /**
+     * R5.1.5 D03/D05: Unified transactional standalone local grouping path sharing the exact
+     * same journal, operationId, and rollback guarantees as session-backed confirmLocalOnly.
+     */
+    suspend fun confirmStandaloneLocalMerge(
+        libraryId: String,
+        preferredName: String,
+        credits: List<ArtistMergeCreditInput>,
+        creditAlbums: Map<String, List<String>>,
+        catalogueEpoch: Long,
+    ): ArtistMergeCommitResult {
+        if (libraryId.isBlank() || credits.size < 2) {
+            return ArtistMergeCommitResult.Rejected("Se requieren al menos dos créditos de la misma biblioteca.")
+        }
+        if (!singleFlight.tryLock()) {
+            return ArtistMergeCommitResult.Rejected("Otra operación de artistas está en curso. Inténtalo de nuevo.")
+        }
+        val opId = "lmo_standalone_${libraryId}_${UUID.randomUUID()}"
+        val coordinator = ArtistIdentityMergeCoordinator(dao = identityDao, enrichmentDao = enrichmentDao, clock = clock)
+        return try {
+            database.withTransaction {
+                val preview = coordinator.buildPreview(
+                    libraryId = libraryId,
+                    preferredName = preferredName.trim().ifBlank { credits.first().literalCredit },
+                    credits = credits,
+                    accreditation = null,
+                    catalogueEpoch = catalogueEpoch,
+                    creditAlbums = creditAlbums,
+                ) ?: return@withTransaction ArtistMergeCommitResult.Rejected("No se pudo preparar la unificación local.")
+                if (preview.credits.size < 2) {
+                    return@withTransaction ArtistMergeCommitResult.Rejected("Se requieren al menos dos créditos distintos para unificar.")
+                }
+                coordinator.commitMerge(
+                    preview = preview,
+                    catalogueEpoch = catalogueEpoch,
+                    localMergeOperationId = opId,
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (err: Exception) {
+            ArtistMergeCommitResult.Rejected("No se pudo guardar la unificación local: ${err.message ?: "error de persistencia"}.")
+        } finally {
+            singleFlight.unlock()
+        }
+    }
+
     /** Persists a durable "Keep Separate" veto surviving rescans and new evidence (E21, E53). */
     suspend fun keepSeparate(
         libraryId: String,
@@ -2516,29 +2848,52 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
         rightAlbumScope: String = "",
         sessionId: String? = null,
         unitId: String? = null,
-    ) {
-        val leftKey = "$leftCredit\u0001$leftAlbumScope"
-        val rightKey = "$rightCredit\u0001$rightAlbumScope"
+    ): Boolean {
+        val cleanLib = libraryId.trim()
+        val cleanLeft = leftCredit.trim()
+        val cleanRight = rightCredit.trim()
+        if (cleanLib.isEmpty() || cleanLeft.isEmpty() || cleanRight.isEmpty()) return false
+        val leftKey = "$cleanLeft\u0001${leftAlbumScope.trim()}"
+        val rightKey = "$cleanRight\u0001${rightAlbumScope.trim()}"
         val pairKey = ArtistIdentityResolutionEngine.vetoPairKey(leftKey, rightKey)
         val now = clock()
-        identityDao.upsertVeto(
-            ArtistIdentityVetoRecord(
-                libraryId = libraryId,
-                vetoPairKey = pairKey,
-                leftCreditKey = leftCredit.trim(),
-                rightCreditKey = rightCredit.trim(),
-                leftAlbumScope = leftAlbumScope,
-                rightAlbumScope = rightAlbumScope,
-                reason = "USER_KEEP_SEPARATE",
-                createdAtMs = now,
-                active = true,
-            ),
-        )
-        if (sessionId != null && unitId != null) {
-            sessionDao.updateUnitApproval(
-                sessionId, unitId, ArtistEnrichmentUnitApproval.KEPT_SEPARATE.name, null, now,
-            )
-            sessionDao.getSession(sessionId)?.let { publish(it, "Decisión «Mantener separados» guardada.", isBusy = false) }
+        return try {
+            database.withTransaction {
+                identityDao.upsertVeto(
+                    ArtistIdentityVetoRecord(
+                        libraryId = cleanLib,
+                        vetoPairKey = pairKey,
+                        leftCreditKey = cleanLeft,
+                        rightCreditKey = cleanRight,
+                        leftAlbumScope = leftAlbumScope.trim(),
+                        rightAlbumScope = rightAlbumScope.trim(),
+                        reason = "USER_KEEP_SEPARATE",
+                        createdAtMs = now,
+                        active = true,
+                    ),
+                )
+                if (sessionId != null && unitId != null) {
+                    val existingUnit = sessionDao.getUnit(sessionId, unitId)
+                        ?: throw IllegalStateException("Unidad inexistente")
+                    if (existingUnit.approvalState in setOf(
+                            ArtistEnrichmentUnitApproval.APPLIED.name,
+                            ArtistEnrichmentUnitApproval.APPROVED.name,
+                        )
+                    ) throw IllegalStateException("No se puede sobrescribir una decisión ya aplicada")
+                    val rows = sessionDao.updateUnitApproval(
+                        sessionId, unitId, ArtistEnrichmentUnitApproval.KEPT_SEPARATE.name, null, now,
+                    )
+                    if (rows != 1) throw IllegalStateException("No se pudo actualizar la unidad")
+                }
+            }
+            if (sessionId != null) {
+                refreshSessionStatusAndPublish(sessionId, "Decisión «Mantener separados» guardada.")
+            }
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -2546,18 +2901,55 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
         identityDao.deactivateVeto(libraryId, vetoPairKey)
     }
 
-    suspend fun deferUnit(sessionId: String, unitId: String) {
-        sessionDao.updateUnitApproval(
-            sessionId, unitId, ArtistEnrichmentUnitApproval.DEFERRED.name, null, clock(),
-        )
-        sessionDao.getSession(sessionId)?.let { publish(it, null, isBusy = false) }
+    suspend fun deferUnit(sessionId: String, unitId: String): Boolean {
+        return try {
+            val existingUnit = sessionDao.getUnit(sessionId, unitId) ?: return false
+            if (existingUnit.approvalState in setOf(
+                    ArtistEnrichmentUnitApproval.APPLIED.name,
+                    ArtistEnrichmentUnitApproval.APPROVED.name,
+                )
+            ) return false
+            val rows = sessionDao.updateUnitApproval(
+                sessionId, unitId, ArtistEnrichmentUnitApproval.DEFERRED.name, null, clock(),
+            )
+            if (rows != 1) return false
+            refreshSessionStatusAndPublish(sessionId, "Decisión aplazada para después.")
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
     }
 
-    suspend fun dismissUnit(sessionId: String, unitId: String) {
-        sessionDao.updateUnitApproval(
-            sessionId, unitId, ArtistEnrichmentUnitApproval.DISMISSED.name, null, clock(),
-        )
-        sessionDao.getSession(sessionId)?.let { publish(it, null, isBusy = false) }
+    suspend fun dismissUnit(sessionId: String, unitId: String): Boolean {
+        return try {
+            val existingUnit = sessionDao.getUnit(sessionId, unitId) ?: return false
+            if (existingUnit.approvalState in setOf(
+                    ArtistEnrichmentUnitApproval.APPLIED.name,
+                    ArtistEnrichmentUnitApproval.APPROVED.name,
+                )
+            ) return false
+            val rows = sessionDao.updateUnitApproval(
+                sessionId, unitId, ArtistEnrichmentUnitApproval.DISMISSED.name, null, clock(),
+            )
+            if (rows != 1) return false
+            refreshSessionStatusAndPublish(sessionId, "Sugerencia descartada.")
+            true
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private suspend fun refreshSessionStatusAndPublish(sessionId: String, noticeEs: String) {
+        val session = sessionDao.getSession(sessionId) ?: return
+        val next = computeTerminalOrWaitingStatus(sessionId, session)
+        if (next.name != session.status) {
+            sessionDao.updateSessionStatus(sessionId, next.name, session.workerGeneration, clock())
+        }
+        sessionDao.getSession(sessionId)?.let { publish(it, noticeEs, isBusy = singleFlight.isLocked) }
     }
 
     suspend fun cancelSession(sessionId: String) {
@@ -3603,18 +3995,44 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
                     val gainedMissingWikidataQid = currentProfile?.wikidataQid.isNullOrBlank() &&
                         !fetched.wikidataQid.isNullOrBlank()
                     val shouldSkipPersistForBioPreservation = preservePriorBio && !gainedMissingWikidataQid
+                    var aliasBioPersistFailed = false
                     if (!shouldSkipPersistForBioPreservation) {
                         try {
+                            val primaryNormKey = primaryCredit.trim().lowercase(Locale.ROOT)
                             val normKeys = credits.map { it.trim().lowercase(Locale.ROOT) }.distinct()
                             val persistedOk = org.michimusic.mobile.artist.artwork.ArtistArtworkWriteGate.guarding {
                                 if (!isGenerationCurrent(session.sessionId, gen)) return@guarding false
                                 for (normKey in normKeys) {
-                                    selectionStore.refreshProfile(libraryId, normKey, associationId, mergedProfile)
+                                    // R5.1.5 D05 / R10: Resolve EACH alias's own verified identityAssociationId
+                                    // instead of reusing the primary credit's associationId!
+                                    val aliasAssocId = if (normKey == primaryNormKey) {
+                                        associationId
+                                    } else {
+                                        enrichmentDao.getDurableAssociationsForCredit(libraryId, normKey)
+                                            .firstOrNull { assoc ->
+                                                enrichmentDao.get(libraryId, normKey, assoc.identityAssociationId)?.confirmedMbid == mbid
+                                            }?.identityAssociationId
+                                    }
+                                    if (aliasAssocId == null) {
+                                        aliasBioPersistFailed = true
+                                    } else {
+                                        val refreshed = try {
+                                            selectionStore.refreshProfile(libraryId, normKey, aliasAssocId, mergedProfile)
+                                            true
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            false
+                                        }
+                                        if (!refreshed) aliasBioPersistFailed = true
+                                    }
                                 }
                                 true
                             }
                             if (!persistedOk) return DownloadPauseReason.SUPERSEDED
-                            currentProfile = mergedProfile
+                            if (!aliasBioPersistFailed) {
+                                currentProfile = mergedProfile
+                            }
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: IOException) {
@@ -3623,6 +4041,8 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
                     }
                     if (wantBio) {
                         val (bioStatus, bioReason) = when {
+                            aliasBioPersistFailed ->
+                                ArtistEnrichmentFieldStatus.ERROR to "ALIAS_BIO_REPAIR_PENDING"
                             preservePriorBio ->
                                 ArtistEnrichmentFieldStatus.ERROR to "REFRESH_FAILED_PRESERVED"
                             !mergedProfile.biography.isNullOrBlank() ->
@@ -3829,17 +4249,35 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
                         val (st, reason) = when {
                             verified != null && verified.status == ArtworkLoadStatus.READY &&
                                 !verified.localImagePath.isNullOrBlank() -> {
+                                // R5.1.5 D05 / R10: Never swallow mirror failures or report READY when an alias failed to mirror!
+                                val evidenceMap = decodeLocalEvidence(unit.localEvidenceJson).creditAlbums
+                                var allMirrored = true
                                 for (aliasCredit in secondaryCredits) {
-                                    val aliasAnchor = artistIdentityAnchor(
-                                        libraryId, aliasCredit, albumIds, profileForAnchor, associationId,
-                                    )
-                                    if (aliasAnchor != null) {
+                                    val aliasNormKey = aliasCredit.trim().lowercase(Locale.ROOT)
+                                    val aliasAlbums = evidenceMap[aliasCredit]?.takeIf { it.isNotEmpty() } ?: albumIds
+                                    val aliasAssoc = enrichmentDao.getDurableAssociationsForCredit(libraryId, aliasNormKey)
+                                        .firstOrNull { assoc ->
+                                            enrichmentDao.get(libraryId, aliasNormKey, assoc.identityAssociationId)?.confirmedMbid == mbid
+                                        }
+                                    val aliasAnchor = aliasAssoc?.let {
+                                        artistIdentityAnchor(libraryId, aliasCredit, aliasAlbums, profileForAnchor, it.associationId)
+                                    }
+                                    val mirrored = if (aliasAnchor != null) {
                                         runCatching {
                                             artworkStore.mirrorVerifiedSelection(anchor, aliasAnchor, slot)
-                                        }
+                                        }.getOrDefault(false)
+                                    } else {
+                                        false
+                                    }
+                                    if (!mirrored) {
+                                        allMirrored = false
                                     }
                                 }
-                                ArtistEnrichmentFieldStatus.READY to null
+                                if (allMirrored) {
+                                    ArtistEnrichmentFieldStatus.READY to null
+                                } else {
+                                    ArtistEnrichmentFieldStatus.ERROR to "MIRROR_REPAIR_PENDING"
+                                }
                             }
                             report?.status == ArtworkLoadStatus.NO_IMAGE ->
                                 ArtistEnrichmentFieldStatus.ABSENT to ArtworkLoadStatus.NO_IMAGE.name
@@ -4098,12 +4536,15 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
     ): ArtistEnrichmentSessionStatus {
         val units = sessionDao.getUnits(sessionId)
         val hasPendingProposals = units.any {
-            (it.classification == ArtistIdentityResolutionClass.ALTA_CONFIANZA.name &&
-                it.approvalState == ArtistEnrichmentUnitApproval.PENDING.name) ||
-                it.approvalState == ArtistEnrichmentUnitApproval.APPROVED.name
+            val isPendingHumanClass = it.classification in setOf(
+                ArtistIdentityResolutionClass.ALTA_CONFIANZA.name,
+                ArtistIdentityResolutionClass.PROBABLE.name,
+                ArtistIdentityResolutionClass.AMBIGUA_CONFLICTO.name,
+            ) && it.approvalState == ArtistEnrichmentUnitApproval.PENDING.name
+            isPendingHumanClass || it.approvalState == ArtistEnrichmentUnitApproval.APPROVED.name
         }
         if (hasPendingProposals) return ArtistEnrichmentSessionStatus.AWAITING_APPROVAL
-        // R514-AUD01 (Q04/Q05/Q06): Never declare COMPLETED while any task is deferred for quota.
+        // R514-AUD01 / D04: Never declare COMPLETED while any task is deferred for quota or has pending authorized fields.
         val hasQuotaDeferred = units.any { u ->
             val ev = decodeLocalEvidence(u.localEvidenceJson)
             val fieldDeferred = u.bioReason == "QUOTA_WAIT" ||
@@ -4117,6 +4558,21 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
             fieldDeferred || discoveryDeferred || (ev.deferredQuotaUntilMs > 0L && downloadPendingAuthorized)
         }
         if (hasQuotaDeferred) return ArtistEnrichmentSessionStatus.PAUSED_QUOTA
+        val hasAuthorizedPendingField = units.any { u ->
+            val repairReasons = setOf("MIRROR_REPAIR_PENDING", "ALIAS_BIO_REPAIR_PENDING")
+            u.approvalState == ArtistEnrichmentUnitApproval.APPLIED.name &&
+                !u.proposedMbid.isNullOrBlank() &&
+                ((session.allowBiography && !u.bioExcludedByUser &&
+                    (u.bioStatus == ArtistEnrichmentFieldStatus.PENDING.name ||
+                        (u.bioStatus == ArtistEnrichmentFieldStatus.ERROR.name && u.bioReason in repairReasons))) ||
+                    (session.allowPortrait && !u.portraitExcludedByUser &&
+                        (u.portraitStatus == ArtistEnrichmentFieldStatus.PENDING.name ||
+                            (u.portraitStatus == ArtistEnrichmentFieldStatus.ERROR.name && u.portraitReason in repairReasons))) ||
+                    (session.allowHero && !u.heroExcludedByUser &&
+                        (u.heroStatus == ArtistEnrichmentFieldStatus.PENDING.name ||
+                            (u.heroStatus == ArtistEnrichmentFieldStatus.ERROR.name && u.heroReason in repairReasons))))
+        }
+        if (hasAuthorizedPendingField) return ArtistEnrichmentSessionStatus.PAUSED_NETWORK
         // R5.1.5 R05: Never declare COMPLETED while any retryable discovery network/parse error remains!
         val hasRetryableDiscovery = units.any { u ->
             val ev = decodeLocalEvidence(u.localEvidenceJson)
@@ -4198,47 +4654,53 @@ class ArtistEnrichmentBatchCoordinator internal constructor(
         pendingLegacyExclusions = pendingLegacyExclusions,
     )
 
-    private fun ArtistEnrichmentUnitRecord.toState(): ArtistEnrichmentUnitState = ArtistEnrichmentUnitState(
-        unitId = unitId,
-        libraryId = libraryId,
-        unitKind = runCatching { ArtistEnrichmentUnitKind.valueOf(unitKind) }.getOrDefault(ArtistEnrichmentUnitKind.SINGLE_CREDIT),
-        displayName = displayName,
-        credits = decodeStringList(creditsJson),
-        albumIds = decodeStringList(albumIdsJson),
-        trackIds = decodeStringList(trackIdsJson),
-        classification = runCatching { ArtistIdentityResolutionClass.valueOf(classification) }
-            .getOrDefault(ArtistIdentityResolutionClass.BLOQUEADA),
-        evidenceLevel = runCatching { ArtistIdentityEvidenceLevel.valueOf(evidenceLevel) }
-            .getOrDefault(ArtistIdentityEvidenceLevel.NONE),
-        proposedMbid = proposedMbid,
-        proposedPreferredName = proposedPreferredName,
-        candidates = runCatching { json.decodeFromString<List<ArtistEnrichmentCandidateSummary>>(candidatesJson) }
-            .getOrDefault(emptyList()),
-        approvalState = runCatching { ArtistEnrichmentUnitApproval.valueOf(approvalState) }
-            .getOrDefault(ArtistEnrichmentUnitApproval.NOT_APPLICABLE),
-        identityId = identityId,
-        associationId = associationId,
-        bioStatus = runCatching { ArtistEnrichmentFieldStatus.valueOf(bioStatus) }
-            .getOrDefault(ArtistEnrichmentFieldStatus.NOT_REQUESTED),
-        portraitStatus = runCatching { ArtistEnrichmentFieldStatus.valueOf(portraitStatus) }
-            .getOrDefault(ArtistEnrichmentFieldStatus.NOT_REQUESTED),
-        heroStatus = runCatching { ArtistEnrichmentFieldStatus.valueOf(heroStatus) }
-            .getOrDefault(ArtistEnrichmentFieldStatus.NOT_REQUESTED),
-        bioReason = bioReason,
-        portraitReason = portraitReason,
-        heroReason = heroReason,
-        bioExcludedByUser = bioExcludedByUser,
-        portraitExcludedByUser = portraitExcludedByUser,
-        heroExcludedByUser = heroExcludedByUser,
-        explanationEs = explanationEs,
-        updatedAtMs = updatedAtMs,
-        mergeJournalId = decodeLocalEvidence(localEvidenceJson).mergeJournalId,
-        retryableDiscoveryError = decodeLocalEvidence(localEvidenceJson).retryableDiscoveryError,
-        deferredDiscovery = decodeLocalEvidence(localEvidenceJson).deferredDiscovery,
-        sourceReadOnly = decodeLocalEvidence(localEvidenceJson).sourceReadOnly,
-        hasVerifiedLocalOwner = decodeLocalEvidence(localEvidenceJson).hasVerifiedLocalOwner,
-        retryableErrorKind = decodeLocalEvidence(localEvidenceJson).retryableErrorKind,
-    )
+    private fun ArtistEnrichmentUnitRecord.toState(): ArtistEnrichmentUnitState {
+        val ev = decodeLocalEvidence(localEvidenceJson)
+        return ArtistEnrichmentUnitState(
+            unitId = unitId,
+            libraryId = libraryId,
+            unitKind = runCatching { ArtistEnrichmentUnitKind.valueOf(unitKind) }.getOrDefault(ArtistEnrichmentUnitKind.SINGLE_CREDIT),
+            displayName = displayName,
+            credits = decodeStringList(creditsJson),
+            albumIds = decodeStringList(albumIdsJson),
+            trackIds = decodeStringList(trackIdsJson),
+            classification = runCatching { ArtistIdentityResolutionClass.valueOf(classification) }
+                .getOrDefault(ArtistIdentityResolutionClass.BLOQUEADA),
+            evidenceLevel = runCatching { ArtistIdentityEvidenceLevel.valueOf(evidenceLevel) }
+                .getOrDefault(ArtistIdentityEvidenceLevel.NONE),
+            proposedMbid = proposedMbid,
+            proposedPreferredName = proposedPreferredName,
+            candidates = runCatching { json.decodeFromString<List<ArtistEnrichmentCandidateSummary>>(candidatesJson) }
+                .getOrDefault(emptyList()),
+            approvalState = runCatching { ArtistEnrichmentUnitApproval.valueOf(approvalState) }
+                .getOrDefault(ArtistEnrichmentUnitApproval.NOT_APPLICABLE),
+            identityId = identityId,
+            associationId = associationId,
+            bioStatus = runCatching { ArtistEnrichmentFieldStatus.valueOf(bioStatus) }
+                .getOrDefault(ArtistEnrichmentFieldStatus.NOT_REQUESTED),
+            portraitStatus = runCatching { ArtistEnrichmentFieldStatus.valueOf(portraitStatus) }
+                .getOrDefault(ArtistEnrichmentFieldStatus.NOT_REQUESTED),
+            heroStatus = runCatching { ArtistEnrichmentFieldStatus.valueOf(heroStatus) }
+                .getOrDefault(ArtistEnrichmentFieldStatus.NOT_REQUESTED),
+            bioReason = bioReason,
+            portraitReason = portraitReason,
+            heroReason = heroReason,
+            bioExcludedByUser = bioExcludedByUser,
+            portraitExcludedByUser = portraitExcludedByUser,
+            heroExcludedByUser = heroExcludedByUser,
+            explanationEs = explanationEs,
+            updatedAtMs = updatedAtMs,
+            mergeJournalId = ev.mergeJournalId,
+            retryableDiscoveryError = ev.retryableDiscoveryError,
+            deferredDiscovery = ev.deferredDiscovery,
+            sourceReadOnly = ev.sourceReadOnly,
+            hasVerifiedLocalOwner = ev.hasVerifiedLocalOwner,
+            retryableErrorKind = ev.retryableErrorKind,
+            allTracksIndividuallyCorroborated = ev.allTracksIndividuallyCorroborated,
+            creditAlbums = ev.creditAlbums,
+            creditTracks = ev.creditTracks,
+        )
+    }
 
     private fun decodeStringList(raw: String): List<String> =
         runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())

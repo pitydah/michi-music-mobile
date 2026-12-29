@@ -75,7 +75,9 @@ internal data class ArtistCompareCreditItem(
     val albumCount: Int,
     val trackCount: Int,
     val verifiedTrackCount: Int,
+    val albumIds: List<String> = emptyList(),
     val albumTitles: List<String>,
+    val libraryLabel: String? = null,
     val localImagePath: String? = null,
 )
 
@@ -107,6 +109,7 @@ internal fun ArtistEnrichmentCompareScreen(
     onKeepSeparate: () -> Unit,
     onDefer: () -> Unit,
     onDismissSuggestion: () -> Unit,
+    onInspectCandidate: ((ArtistEnrichmentCandidateSummary) -> Unit)? = null,
 ) {
     var selectedCandidate by remember(candidates) { mutableStateOf<ArtistEnrichmentCandidateSummary?>(null) }
     var preferredName by remember(credits) { mutableStateOf(credits.firstOrNull()?.credit.orEmpty()) }
@@ -181,7 +184,7 @@ internal fun ArtistEnrichmentCompareScreen(
                                 Text("Revisar unificación", fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
                             }
                         }
-                        canConfirmLocalOnly && credits.size >= 2 -> {
+                        canConfirmLocalOnly && credits.size >= 2 && candidates.isNotEmpty() -> {
                             Button(
                                 onClick = { showMergeConfirm = true },
                                 enabled = !busy,
@@ -209,6 +212,15 @@ internal fun ArtistEnrichmentCompareScreen(
                                 Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(20.dp))
                                 Spacer(Modifier.size(8.dp))
                                 Text("Buscar coincidencia", fontFamily = InterFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            }
+                            if (canConfirmLocalOnly && credits.size >= 2) {
+                                TextButton(
+                                    onClick = { showMergeConfirm = true },
+                                    enabled = !busy,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("ae_compare_confirm_local"),
+                                ) {
+                                    Text("Revisar agrupación local (sin internet)", color = TertiaryCyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                }
                             }
                         }
                     }
@@ -289,11 +301,12 @@ internal fun ArtistEnrichmentCompareScreen(
                                     localImagePath = item.localImagePath,
                                     testTag = "ae_compare_avatar_$idx",
                                 )
-                                // Sibling clickable area opens this credit's albums without opening ficha or selecting.
+                                // Sibling clickable area opens this credit's albums only when navigable albums exist (D03).
+                                val hasAlbums = item.albumIds.isNotEmpty() || item.albumTitles.isNotEmpty()
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clickable(onClick = { onOpenCreditAlbums(item) })
+                                        .let { base -> if (hasAlbums) base.clickable(onClick = { onOpenCreditAlbums(item) }) else base }
                                         .padding(vertical = 2.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                 ) {
@@ -306,7 +319,9 @@ internal fun ArtistEnrichmentCompareScreen(
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    Text("$albumLabel · $songLabel", color = TextSecondary, fontSize = 13.sp)
+                                    val metaLine = listOfNotNull(item.libraryLabel?.takeIf { it.isNotBlank() }, "$albumLabel · $songLabel")
+                                        .joinToString(" · ")
+                                    Text(metaLine, color = TextSecondary, fontSize = 13.sp)
                                     Text(verifiedLabel, color = TextSecondary, fontSize = 12.sp)
                                 }
                             }
@@ -403,6 +418,14 @@ internal fun ArtistEnrichmentCompareScreen(
                                 Text(cand.name, color = PureWhite, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                 val meta = listOf(cand.type, cand.area, cand.disambiguation).filter { it.isNotBlank() }.joinToString(" · ")
                                 if (meta.isNotBlank()) Text(meta, color = TextSecondary, fontSize = 12.sp)
+                            }
+                            if (onInspectCandidate != null) {
+                                TextButton(
+                                    onClick = { onInspectCandidate(cand) },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("ae_compare_inspect_${cand.mbid}"),
+                                ) {
+                                    Text("Ver fuente", color = TertiaryCyan, fontSize = 12.sp)
+                                }
                             }
                         }
                     }

@@ -262,3 +262,14 @@ No se declara `100%`, `RELEASE_GO` ni aceptación visual del propietario; este l
   - `E49` (`L01–L03`, `PENDING_EXTERNAL_PROVIDER` en esta ejecución): MusicBrainz devolvió HTTP 429 real → `PAUSED_QUOTA` honesto; re-ejecutar `-e michiLiveProviders true` cuando pase la ventana de cuota (último verde en `3ae930b5`).
   - `E47` (`PARTIAL`): validado en AVD API 31; falta escala tipográfica/TalkBack físico.
   - `E50` (`PENDING_PHYSICAL_VALIDATION`): instalación autorizada y prueba física en el Xiaomi de Cristian (no tocado).
+
+## Actualización Artist Enrichment R5.1.5 E4 delta (`D01`–`D07`, 2026-12-29)
+
+- **Cerrado en software y AVD (`normalDebug` + `fdroidDebug`) en `master` (base `7540c8d7`, Room v22 sin bump):**
+  - `D01`–`D07` resueltos y revalidados: `ArtistBatchCenterEntryIntent`, extracción `ArtistLibraryBulkEnrichmentHost.kt`, `openResult` en `Dispatchers.Main.immediate`, `durableScopeKey` estable, `capturedCatalogue` solo congela `Ready`/`Paged`, `centerListState` elevado sobre `Dialog`, `navigationCards` unificado y alineado con `AlbumsScreen`, biografía de solo lectura en tickets exactos verificados (`item("artist_bio_readonly")`), comparador aislado y acciones durables, `when (uiProjection.primaryAction)` exhaustivo, alias bio/artwork individual, KPI simétricos, Journey A real `MainActivity` two-PID + gate serial en CI.
+  - Suite amplia (`0040.log`/`0041.log`): **1.703 suites / 13.198 tests / 0 fail / 0 err / 20 opt-in skip**, lint + 3 APKs debug (0 fixtures) + 2 `androidTest` compile **PASS**.
+  - AVD `SciR3Api31`: `normalDebug` (`PID 26759 → 26919`) y `fdroidDebug` (`PID 27430 → 27573`) ambos `verificar_recorrido_ae.py` exit **`0`**.
+- **Deuda menor preexistente / pendientes externos honestos:**
+  - `AE-R515-TICKET-RO-01` (baja, DeepSeek #3, preexistente): revisar en futura ola `ArtistDetailScreen.kt:482-525` (biografía read-only en tickets exactos de crédito único en `LibraryScope.One`) y `ArtistDetailScreen.kt:868-884` (`exactMembershipTicketId != null && aggregateAllowed`). No bloquea `D02` en tarjetas unificadas ni altera comportamiento previo.
+  - `E49` (`L01–L03`, `PENDING_EXTERNAL_PROVIDER`): sonda live `1/3` (`l02` PASS, `l01` `PAUSED_QUOTA` real MusicBrainz, `l03` requiere `l01`).
+  - `E47` físico / `E50` (`PENDING_PHYSICAL_VALIDATION`): Xiaomi `26dfb91d` intacto.

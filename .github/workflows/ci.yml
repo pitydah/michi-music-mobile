@@ -256,7 +256,17 @@ jobs:
           script: |
             python3 -c "import shutil; [shutil.rmtree(p, ignore_errors=True) for p in ('app/build/reports/androidTests/connected','app/build/outputs/androidTest-results/connected')]"
             ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.class=org.michimusic.mobile.ui.motion.AeroMotionComposeTest,org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest ; status=$?; mkdir -p app/build/reports/androidTests/connected-aero app/build/outputs/androidTest-results/connected-aero ; cp -a app/build/reports/androidTests/connected/. app/build/reports/androidTests/connected-aero/ 2>/dev/null || true ; cp -a app/build/outputs/androidTest-results/connected/. app/build/outputs/androidTest-results/connected-aero/ 2>/dev/null || true ; python3 -c "import shutil; [shutil.rmtree(p, ignore_errors=True) for p in ('app/build/reports/androidTests/connected','app/build/outputs/androidTest-results/connected')]" ; test $status -eq 0 || exit $status
-            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.notClass=org.michimusic.mobile.ui.motion.AeroMotionComposeTest,org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest
+            ./gradlew :app:connectedNormalDebugAndroidTest --stacktrace -Pandroid.testInstrumentationRunnerArguments.notClass=org.michimusic.mobile.ui.motion.AeroMotionComposeTest,org.michimusic.mobile.ui.motion.AeroCanvasAndroid12ComposeTest,org.michimusic.mobile.ui.components.ArtistEnrichmentR515JourneyAndroidTest
+            ./gradlew :app:assembleNormalDebug :app:assembleNormalDebugAndroidTest --stacktrace
+            adb install -r -t app/build/outputs/apk/normal/debug/app-normal-debug.apk
+            adb install -r -t app/build/outputs/apk/androidTest/normal/debug/app-normal-debug-androidTest.apk
+            adb shell pm clear org.michimusic.mobile.debug || exit 1
+            mkdir -p app/build/outputs/androidTest-results/connected-journey-p1 app/build/outputs/androidTest-results/connected-journey-p2 app/build/outputs/androidTest-results/connected-journey-evidence
+            adb shell am instrument -w -r -e michiR515JourneyPhase 1 -e class org.michimusic.mobile.ui.components.ArtistEnrichmentR515JourneyAndroidTest#guardarDesdeBiblioteca org.michimusic.mobile.debug.test/androidx.test.runner.AndroidJUnitRunner > app/build/outputs/androidTest-results/connected-journey-p1/phase1.log 2>&1 ; s1=$?; cat app/build/outputs/androidTest-results/connected-journey-p1/phase1.log ; test $s1 -eq 0 || exit $s1
+            adb shell am force-stop org.michimusic.mobile.debug || exit 1
+            adb shell am instrument -w -r -e michiR515JourneyPhase 2 -e class org.michimusic.mobile.ui.components.ArtistEnrichmentR515JourneyAndroidTest#reabrirSinRed org.michimusic.mobile.debug.test/androidx.test.runner.AndroidJUnitRunner > app/build/outputs/androidTest-results/connected-journey-p2/phase2.log 2>&1 ; s2=$?; cat app/build/outputs/androidTest-results/connected-journey-p2/phase2.log ; test $s2 -eq 0 || exit $s2
+            adb pull /sdcard/Android/data/org.michimusic.mobile.debug/files/r515_journey_a/. app/build/outputs/androidTest-results/connected-journey-evidence/ || exit 1
+            python3 -c "import json,pathlib,sys; p1=pathlib.Path('app/build/outputs/androidTest-results/connected-journey-p1/phase1.log').read_text(); p2=pathlib.Path('app/build/outputs/androidTest-results/connected-journey-p2/phase2.log').read_text(); bad=('FAILURES!!!','ASSUMPTION_FAILED','INSTRUMENTATION_STATUS_CODE: -4','INSTRUMENTATION_STATUS_CODE: -3','IGNORED','SKIPPED'); assert 'OK (1 test)' in p1 and all(b not in p1 for b in bad), 'Phase 1 failed or skipped:\n'+p1[-2000:]; assert 'OK (1 test)' in p2 and all(b not in p2 for b in bad), 'Phase 2 failed or skipped:\n'+p2[-2000:]; o1=json.loads(pathlib.Path('app/build/outputs/androidTest-results/connected-journey-evidence/phase1_obs.json').read_text()); o2=json.loads(pathlib.Path('app/build/outputs/androidTest-results/connected-journey-evidence/phase2_obs.json').read_text()); assert o1['pid_antes']!=o2['pid_despues'], (o1['pid_antes'],o2['pid_despues']); assert o1['inventario_inicial']==o2['inventario_final'], 'audio inventory mutated'; assert o2['network_attempts']==0, o2['network_attempts']; print('Journey A serial two-PID OK:', o1['pid_antes'], '->', o2['pid_despues'])"
       - name: Upload instrumented test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -267,6 +277,9 @@ jobs:
             app/build/outputs/androidTest-results/connected/**
             app/build/reports/androidTests/connected-aero/**
             app/build/outputs/androidTest-results/connected-aero/**
+            app/build/outputs/androidTest-results/connected-journey-p1/**
+            app/build/outputs/androidTest-results/connected-journey-p2/**
+            app/build/outputs/androidTest-results/connected-journey-evidence/**
           retention-days: 7
 
   quality-gate:

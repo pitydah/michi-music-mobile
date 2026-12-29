@@ -388,16 +388,7 @@ fun AlbumsScreen(
                                 onViewModeChange = { viewMode = it },
                             )
                         } else if (selectedTab == LibraryTab.ARTISTS && scopedAlbums.isNotEmpty()) {
-                            // D32: left of the ArtistViewModeToggle; 48 dp touch target,
-                            // no Room read, network or session merely from composition.
-                            IconButton(
-                                onClick = { artistBulkOpenRequest += 1 },
-                                modifier = Modifier.size(48.dp).testTag("library_artist_bulk_enrichment"),
-                            ) {
-                                Icon(Icons.Filled.LibraryMusic,
-                                    contentDescription = "Enriquecimiento general de artistas",
-                                    tint = TertiaryCyan)
-                            }
+                            // D06: Single contextual entry row lives above the artist grid; keep TopBar clean.
                             ArtistViewModeToggle(
                                 cardsMode = artistCardsMode,
                                 onCardsModeChange = { artistCardsMode = it },
@@ -1351,7 +1342,7 @@ fun AlbumsScreen(
                                     )
                                     val merged = mutableListOf<ArtistMosaicEntry>()
                                     val bucketByIdentity = linkedMapOf<String, MutableList<ArtistMosaicEntry>>()
-                                    baseEntries.forEach { item ->
+                                    presentation.entries.zip(baseEntries).forEach { (sourceEntry, item) ->
                                         val literalKey = item.credit.trim()
                                         val albumMatchedIds = item.albumIds
                                             .mapNotNull { unifiedProj.albumCreditToIdentityId[it to literalKey] }
@@ -1363,9 +1354,11 @@ fun AlbumsScreen(
                                             else -> unifiedProj.resolveGroup(literalKey)
                                         }
                                         val id = group?.identityId
-                                        // Group both local-only AND externally accredited identities matching MBID (R5.1).
+                                        // Align with ArtistLibraryBulkEnrichmentHost: keep partitioned homonyms
+                                        // and mismatched verified MBIDs unmerged (fail closed).
                                         if (group != null &&
-                                            (item.identityMbid == null || item.identityMbid == group.externalMbid)
+                                            !sourceEntry.identityPartitioned &&
+                                            (sourceEntry.mbid == null || sourceEntry.mbid == group.externalMbid)
                                         ) {
                                             bucketByIdentity.getOrPut(id!!) { mutableListOf() }.add(item)
                                         } else {
@@ -1583,18 +1576,15 @@ fun AlbumsScreen(
                                         }
                                         return false
                                     }
-                                    val variantAlbumLabels = remember(scoped.albums) {
-                                        scoped.albums.groupBy { it.album.id }.mapNotNull { (id, groups) ->
-                                            groups.singleOrNull()?.let { id to it.album.title }
-                                        }.toMap()
-                                    }
-                                    var artistVariantOpenRequest by remember(presentationEpoch, presentation.variantHints) { mutableIntStateOf(0) }
-                                    org.michimusic.mobile.ui.components.ArtistBatchCenterHost(
+                                    org.michimusic.mobile.ui.components.ArtistLibraryBulkEnrichmentHost(
                                         openRequestId = artistBulkOpenRequest,
                                         onOpenRequestConsumed = { artistBulkOpenRequest = 0 },
                                         scoped = scoped,
-                                        memberships = multiMemberships,
-                                        epoch = presentationEpoch,
+                                        scopedAlbumsNotEmpty = scopedAlbums.isNotEmpty(),
+                                        multiMemberships = multiMemberships,
+                                        presentationEpoch = presentationEpoch,
+                                        presentation = presentation,
+                                        activeScope = activeScope,
                                         contextCurrent = {
                                             val liveSnap = libraryScopeStore.currentSnapshot()
                                             liveSnap.authorizedScope() == activeScope &&
@@ -1606,86 +1596,15 @@ fun AlbumsScreen(
                                         selectionStore = identityStore,
                                         artworkStore = artworkStore,
                                         libraryNames = availableLibraries.associate { it.id to it.name },
-                                        revalidateDestination = { receipt ->
-                                            org.michimusic.mobile.library.verifyArtistResearchDestination(receipt, albums, musicLibraryRepo)
-                                        },
-                                        onOpenArtist = { receipt ->
-                                            val currentPlan = org.michimusic.mobile.library.planArtistContextDestinations(
-                                                receipt.credit, receipt.plan.snapshot.entryKey, scoped,
-                                                scoped.albums.filter { it.album.artist == receipt.credit }, multiMemberships, presentationEpoch)
-                                            val scopeKey = (activeScope as? org.michimusic.core.models.LibraryScope.One)
-                                                ?.let { "one:${it.libraryId}" } ?: "all"
-                                            val key = org.michimusic.mobile.artist.artistBatchResultEntryKey(
-                                                receipt, currentPlan, scopeKey, presentation.entries.map {
-                                                    org.michimusic.mobile.artist.ArtistBatchNavigationCard(
-                                                        it.presentationKey ?: it.credit, it.credit, it.mergedCredits,
-                                                        it.albumIds, it.trackCount, it.libraryId, it.identityPartitioned)
-                                                })
-                                            key != null && openExactArtist(receipt.credit, key)
-                                        },
-                                        variantCount = presentation.variantHints.size,
-                                        variantHints = presentation.variantHints,
-                                        variantAlbumLabels = variantAlbumLabels,
-                                        openCompareRequestId = artistVariantOpenRequest,
-                                        onOpenCompareRequestConsumed = { artistVariantOpenRequest = 0 },
-                                        onOpenVariants = { artistVariantOpenRequest++ },
-                                        musicDatabase = database,
                                         sourceAlbums = albums,
+                                        musicDatabase = database,
                                         musicRepository = musicLibraryRepo,
+                                        openExactArtist = ::openExactArtist,
+                                        onNavigateToAlbum = onNavigateToAlbum,
+                                        unifiedGroups = unifiedGroups,
+                                        unifiedAliases = unifiedAliases,
+                                        unifiedAlbumBindings = unifiedAlbumBindings,
                                     )
-                                    // R5.1.5 E4 UI01/UI02: Single clean entry row above artist grid opening the centre or comparator.
-                                    if (scopedAlbums.isNotEmpty()) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 20.dp, vertical = 6.dp)
-                                                .clip(RoundedCornerShape(18.dp))
-                                                .background(SurfaceContainer)
-                                                .clickable { artistBulkOpenRequest += 1 }
-                                                .padding(horizontal = 16.dp, vertical = 12.dp)
-                                                .testTag("library_artist_bulk_enrichment_row"),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.LibraryMusic,
-                                                contentDescription = null,
-                                                tint = TertiaryCyan,
-                                                modifier = Modifier.size(22.dp),
-                                            )
-                                            Column(Modifier.weight(1f)) {
-                                                Text(
-                                                    text = "Completar artistas",
-                                                    color = PureWhite,
-                                                    fontFamily = InterFontFamily,
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                )
-                                                Text(
-                                                    text = "Biografías, retratos e identidades",
-                                                    color = TextSecondary,
-                                                    fontSize = 12.sp,
-                                                    maxLines = 1,
-                                                )
-                                            }
-                                            if (presentation.variantHints.isNotEmpty()) {
-                                                val reviewLabel = if (presentation.variantHints.size == 1) {
-                                                    "Revisar 1 coincidencia"
-                                                } else {
-                                                    "Revisar ${presentation.variantHints.size} coincidencias"
-                                                }
-                                                TextButton(
-                                                    onClick = { artistVariantOpenRequest += 1 },
-                                                    modifier = Modifier
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("library_artist_compare_variants_btn"),
-                                                ) {
-                                                    Text(reviewLabel, color = TertiaryCyan, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                                }
-                                            }
-                                        }
-                                    }
                                     variantReviewWarning?.let { warning ->
                                         Text(warning, color = TextSecondary,
                                             modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
