@@ -25,6 +25,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,9 +76,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * R5.1.5 Edition 4 Case A two-PID instrumented journey test validated by `verificar_recorrido_ae.py`.
  *
  * Exact invocation contract:
- * 1) `am instrument -w -r -e class ...ArtistEnrichmentR515JourneyAndroidTest#guardarDesdeBiblioteca <runner>`
+ * 1) `am instrument -w -r -e michiR515JourneyPhase 1 -e class ...ArtistEnrichmentR515JourneyAndroidTest#guardarDesdeBiblioteca <runner>`
  * 2) `adb shell am force-stop org.michimusic.mobile.debug` (confirm empty `pidof`)
- * 3) `am instrument -w -r -e class ...ArtistEnrichmentR515JourneyAndroidTest#reabrirSinRed <runner>`
+ * 3) `am instrument -w -r -e michiR515JourneyPhase 2 -e class ...ArtistEnrichmentR515JourneyAndroidTest#reabrirSinRed <runner>`
  */
 @RunWith(AndroidJUnit4::class)
 class ArtistEnrichmentR515JourneyAndroidTest {
@@ -194,6 +195,11 @@ class ArtistEnrichmentR515JourneyAndroidTest {
 
     @Test
     fun guardarDesdeBiblioteca() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(
+            "R5.1.5 Journey A phase 1 requires two-PID invocation (-e michiR515JourneyPhase 1)",
+            args.getString("michiR515JourneyPhase") == "1",
+        )
         // Fresh clean state for phase 1.
         context.deleteDatabase(dbName)
         outDir().deleteRecursively()
@@ -417,6 +423,11 @@ class ArtistEnrichmentR515JourneyAndroidTest {
 
     @Test
     fun reabrirSinRed() {
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(
+            "R5.1.5 Journey A phase 2 requires two-PID invocation (-e michiR515JourneyPhase 2)",
+            args.getString("michiR515JourneyPhase") == "2",
+        )
         val phase1File = File(outDir(), "phase1_obs.json")
         assertTrue("Phase 1 observations must exist before reabrirSinRed", phase1File.exists())
         val p1 = JSONObject(phase1File.readText())
