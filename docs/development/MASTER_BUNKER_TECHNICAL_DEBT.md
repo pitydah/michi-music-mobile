@@ -228,3 +228,14 @@ No se declara `100%`, `RELEASE_GO` ni aceptación visual del propietario; este l
 - **Pendientes externos vigentes (separados de código):**
   - `E49` (`AE14`, `PARTIAL_LIVE_VALIDATED`): `A Flock Of Seagulls` PASS 4/4 etapas en vivo (`CC BY-SA 2.0`); `Midnight Oil` recibió HTTP 503 público real de MusicBrainz (traducido correctamente a `ArtistProviderQuotaException`). Reintentar en ventana de tráfico normal del proveedor para completar 2/2.
   - `E50` (`AE15`, `PENDING_PHYSICAL_VALIDATION`): instalación autorizada y prueba física en el teléfono de Cristian.
+
+## Actualización Artist Enrichment R5.1.3 (2026-12-28)
+
+- **Cerrado en software/AVD/live en `master` (base `fab99850`, cierre de `R513-01`–`R513-12`, Room v22 sin bump):**
+  - Resueltos `R512-AUD01`–`R512-AUD07` + §6.1–§6.3 + los 9 hallazgos P1/P2 de DeepSeek readonly #1 (`20261228-211354-25800a`), verificados en re-auditoría delta #2 (`20261228-212223-bba67d`, **PASS**).
+  - **Cerrado `E49` (`R513-12` → `LIVE_VALIDATED`):** `Midnight Oil` (`7.558s`) y `A Flock Of Seagulls` (`3.782s`) **2/2 `PASS` (`skip=False`)** en `SciR3Api31` con intervalo de 15 s.
+  - **Prueba real two-PID `am force-stop` (`R513-09`):** `OK` en `SciR3Api31` (PID `20201` → `force-stop` → nuevo PID, Room offline + PNG SHA-256).
+  - API 31 (`0007.log`): **13/13 PASS**; validación amplia (`0012.log`): **1.693 suites / 13.092 tests / 0 fail / 0 err / 20 skip opt-in**, lint + 3 flavors debug + 2 `androidTest` compile PASS.
+- **Residual menor y pendiente físico:**
+  - `AE-R513-RES-01` (baja, DeepSeek #2): en `applyApprovedUnits` local, si `replaceUnitIfGenerationMatches` fallara tras `applyUnitIdentityGuarded`, una generación obsoleta podría dejar `APPLIED` con `mergeJournalId` deshecho.
+  - `E50` (`R513-13`, `PENDING_PHYSICAL_VALIDATION`): instalación autorizada y prueba física en el teléfono de Cristian.

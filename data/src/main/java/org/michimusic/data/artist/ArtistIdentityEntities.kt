@@ -220,6 +220,7 @@ interface ArtistIdentityDao {
         aliases: List<ArtistIdentityAliasRecord>,
         journal: ArtistIdentityMergeJournalRecord,
         albumBindings: List<ArtistIdentityAlbumBindingRecord> = emptyList(),
+        expectedAlbumBindingRevisions: Map<Pair<String, String>, Long?> = emptyMap(),
     ): Boolean {
         val existing = getGroup(group.libraryId, group.identityId)
         if (expectedGroupRevision == null) {
@@ -237,6 +238,21 @@ interface ArtistIdentityDao {
             val expectedRev = expectedAliasRevisions[alias.creditKey]
             val actualRev = currentAliases[alias.creditKey]?.revision
             if (expectedRev != actualRev) return false
+        }
+        // R513-04: Full CAS check on every album binding row inside the transaction.
+        if (albumBindings.isNotEmpty() && expectedAlbumBindingRevisions.isNotEmpty()) {
+            val currentBindings = albumBindings.map { it.albumKey }.distinct()
+                .chunked(200)
+                .flatMap { chunk -> getAlbumBindingsByAlbums(group.libraryId, chunk) }
+                .associateBy { it.albumKey to it.creditKey }
+            for (binding in albumBindings) {
+                val key = binding.albumKey to binding.creditKey
+                if (key in expectedAlbumBindingRevisions) {
+                    val expectedRev = expectedAlbumBindingRevisions[key]
+                    val actualRev = currentBindings[key]?.revision
+                    if (expectedRev != actualRev) return false
+                }
+            }
         }
         if (existing == null) {
             if (insertGroupIfAbsent(group) == -1L) return false

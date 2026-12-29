@@ -2,10 +2,15 @@ package org.michimusic.mobile.ui.components
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onChildren
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -320,6 +325,110 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
         val prop = coordinator.state.value.reliableProposals.single()
         compose.onNodeWithTag("artist_batch_preferred_${prop.unitId}_1").assertExists().performClick()
         assertEquals(0, coordinator.state.value.progress.fieldsReady)
+    }
+
+    @Test
+    fun expiredConsentRenewal_restoresRestrictedPermissions_andRequiresBroadeningOptIn() {
+        val nowMs = 1_760_000_000_000L
+        var currentNow = nowMs
+        val gateway = object : ArtistEnrichmentGateway {
+            override suspend fun findCandidates(localCredit: String) =
+                listOf(ArtistLookupCandidate(mbidA, "a-ha", "Norwegian band", "Group", "Norway"))
+            override suspend fun confirmedProfile(mbid: String) =
+                ArtistExternalProfile(mbid = mbid, name = "a-ha", biography = "Bio")
+        }
+        val coordinator = ArtistEnrichmentBatchCoordinator(
+            database = db, selectionStore = store, artworkStore = artworkStore,
+            gatewayProvider = { gateway }, verifySelection = { it },
+            networkPermitted = { true }, storageAvailable = { true },
+            clock = { currentNow }, consentTtlMs = 5_000L,
+        )
+        ArtistEnrichmentBatchCoordinator.setTestingOverride(coordinator)
+
+        val d1 = LocalAlbum(Album("D1", "Hunting High and Low", "a-ha", 1985, 1), listOf(track("A1", "Take On Me", "a-ha", "Hunting High and Low")))
+        val scoped = ArtistScopedCollection(true, listOf(d1), libraryId, LibraryScope.One(libraryId))
+        val epoch = ArtistContextEpoch("root", 1, 1, 1)
+
+        val restricted = org.michimusic.mobile.artist.ArtistEnrichmentPermissions(
+            allowIdentifyPending = true,
+            allowSendTitlesForDisambiguation = false,
+            allowBiography = false,
+            allowPortrait = false,
+            allowHero = false,
+        )
+        val started = runBlocking {
+            coordinator.startSession(
+                "one:$libraryId",
+                org.michimusic.mobile.artist.ArtistEnrichmentRunMode.INTELLIGENT,
+                restricted,
+                listOf(
+                    org.michimusic.mobile.artist.ArtistBatchSourceContext(
+                        libraryId = libraryId, literalCredit = "a-ha",
+                        albumIds = listOf("D1"), albumTitles = setOf("Hunting High and Low"),
+                        trackIds = listOf("A1"), trackTitles = setOf("Take On Me"),
+                        embeddedArtistMbids = setOf(mbidA),
+                    ),
+                ),
+                catalogueRevision = 1L,
+                selectionEpoch = 1L,
+            )
+        }
+        currentNow += 10_000L
+        runBlocking {
+            coordinator.resumeSession(started.sessionId!!, renewConsentIfExpired = false, expectedScopeKey = "one:$libraryId", expectedCatalogRevision = 1L, expectedSelectionEpoch = 1L)
+        }
+
+        compose.setContent {
+            MichiTheme {
+                ArtistBatchCenterHost(
+                    openRequestId = 1,
+                    onOpenRequestConsumed = {},
+                    scoped = scoped,
+                    memberships = ArtistIdentityMemberships(true, emptyMap()),
+                    epoch = epoch,
+                    contextCurrent = { true },
+                    selectionStore = store,
+                    artworkStore = artworkStore,
+                    libraryNames = mapOf(libraryId to "Mi biblioteca"),
+                    revalidateDestination = { true },
+                    onOpenArtist = { true },
+                )
+            }
+        }
+
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("artist_batch_durable_prior_scope").fetchSemanticsNodes().isNotEmpty()
+        }
+        // Wait for LaunchedEffect to restore restricted permissions from snapshot (no silent broadening warning!).
+        compose.waitForIdle()
+        assertTrue(compose.onAllNodesWithTag("artist_batch_durable_broaden_warning").fetchSemanticsNodes().isEmpty())
+
+        // Toggling Biography ON must trigger broadening warning and disable renewal until explicit opt-in checkbox is checked.
+        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_perm_bio"))
+        compose.onNodeWithTag("artist_batch_perm_bio").onChildren().filterToOne(isToggleable()).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_durable_broaden_warning"))
+        compose.onNodeWithTag("artist_batch_durable_broaden_warning").assertExists()
+        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_durable_renew_consent"))
+        compose.onNodeWithTag("artist_batch_durable_renew_consent").assertIsNotEnabled()
+        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_durable_broaden_consent"))
+        compose.onNodeWithTag("artist_batch_durable_broaden_consent").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("artist_batch_durable_broaden_consent").assertIsOn()
+        compose.onNodeWithTag("artist_batch_durable_renew_consent").assertIsEnabled()
+
+        // Toggle Biography back OFF and renew with the original restricted scope.
+        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_perm_bio"))
+        compose.onNodeWithTag("artist_batch_perm_bio").onChildren().filterToOne(isToggleable()).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_durable_renew_consent"))
+        compose.onNodeWithTag("artist_batch_durable_renew_consent").assertIsEnabled().performClick()
+        compose.waitUntil(10_000) {
+            !coordinator.state.value.requiresConsentRenewal
+        }
+        val persisted = runBlocking { db.artistEnrichmentSessionDao().getSession(started.sessionId!!)!! }
+        assertTrue("Biography must remain FALSE after renewing restricted session", !persisted.allowBiography)
+        assertTrue("SendTitles must remain FALSE after renewing restricted session", !persisted.allowSendTitlesForDisambiguation)
     }
 
     private class UiTestArtworkStore(private val dir: File) : ArtistArtworkStore {

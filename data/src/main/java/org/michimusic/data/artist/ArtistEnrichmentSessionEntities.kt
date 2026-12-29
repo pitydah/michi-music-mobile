@@ -561,6 +561,42 @@ interface ArtistEnrichmentSessionDao {
     ): List<ArtistEnrichmentFieldExclusionRecord>
 
     @Transaction
+    suspend fun persistCollectiveApprovalIntent(
+        sessionId: String,
+        expectedGeneration: Long,
+        approvedPreferredNames: Map<String, String?>,
+        excludedUnitIds: List<String>,
+        updatedAtMs: Long,
+    ): Boolean {
+        val current = getSession(sessionId) ?: return false
+        if (current.workerGeneration != expectedGeneration) return false
+        if (approvedPreferredNames.isNotEmpty()) {
+            incrementApprovalCount(sessionId, updatedAtMs)
+        }
+        for ((unitId, preferredName) in approvedPreferredNames) {
+            updateUnitApprovalGuarded(
+                sessionId = sessionId,
+                unitId = unitId,
+                approvalState = "APPROVED",
+                preferredName = preferredName,
+                expectedGeneration = expectedGeneration,
+                updatedAtMs = updatedAtMs,
+            )
+        }
+        for (unitId in excludedUnitIds) {
+            updateUnitApprovalGuarded(
+                sessionId = sessionId,
+                unitId = unitId,
+                approvalState = "EXCLUDED",
+                preferredName = null,
+                expectedGeneration = expectedGeneration,
+                updatedAtMs = updatedAtMs,
+            )
+        }
+        return true
+    }
+
+    @Transaction
     suspend fun updateUnitsChunked(units: List<ArtistEnrichmentUnitRecord>, chunkSize: Int = 200) {
         units.chunked(chunkSize).forEach { chunk ->
             upsertUnits(chunk)

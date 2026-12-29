@@ -394,3 +394,34 @@ Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original
 - `AE_R5_1_LIVE_PROVIDER_E49=PARTIAL_LIVE_VALIDATED` (1/2 artista completo HTTP 200 en 4 etapas; 1/2 HTTP 503 transitorio real de MusicBrainz correctamente clasificado como cuota).
 - `AE_R5_1_PHYSICAL_PHONE_E50=PENDING_OWNER_DEVICE`.
 - `ST_VISUAL_GO=PENDING_OWNER`, `RELEASE_GO=NO_GO`.
+
+## Actualización Artist Enrichment R5.1.3 (2026-12-28)
+
+### Base y alcance
+- Base auditada: `fab99850c1e04fb08663e5c382321ec4101a7291` en `master` (CI `52404428798` **9/9 `success`**; Modo Búnker absoluto; Room `ArtistEnrichmentCacheDatabase` permanece en **v22** sin migración adicional; Signal Truth, Mega Wave, Aero Wavy, Home, DAC, AirCat, Link, Hub, Atlas editorial y `MichiDatabase` intactos).
+- **Correcciones `R513-01`–`R513-12`:**
+  - `R513-01` (`R512-AUD01`): restauración real de permisos en `ArtistBatchCenterHost`, guarda `allowBroadening` explícita en `renewConsentAndResumeSession`, restauración de `requiresConsentRenewal`/`requiresScopeReapproval`/`foreignLibraryRejected` en `restoreSession`, y checkbox `toggleable` (`Role.Checkbox`) obligatorio para ampliación en `ArtistBatchDurablePanel`.
+  - `R513-02` (`R512-AUD02`): `@Transaction persistCollectiveApprovalIntent(...)` antes de confirmar #1, `applyApprovedUnits(...)` reutilizado en recuperación de Fase 1 (`UNIFY` y no-`UNIFY`), `BatchConfirmationAbort` para rollback real de `confirmBatchArtistProfileIdentity`, y reutilización idempotente del mismo MBID tras crash intermedio.
+  - `R513-03` (`R512-AUD03`): exclusiones con ámbito contextual `ctx:<norm>:<albumScopeHash>` (cero `credit:` desnudo), migración y desactivación al confirmar (incluido `confirmLocalOnly`), soporte de `creditAlbums` por crédito y limpieza total al reactivar.
+  - `R513-04` (`R512-AUD04`): bindings de álbum atómicos en `commitMergeAtomic` (con CAS `expectedAlbumBindingRevisions`) y Delta Undo en `undoMergeAtomic` (eliminados loops separados de upsert/delete); `singleFlight` y compensación `undoMerge` en `undoLocalMerge`/`confirmLocalOnly`.
+  - `R513-05` (`R512-AUD05`): cuotas centralizadas por proveedor/etapa (`discoveryQuotaUntilMs`, `profileQuotaUntilMs`, `artworkQuotaUntilMs`) en todas las rutas (`discoverAndClassifySingleCredit`, `downloadFieldsForUnit`, `approveProposals`, `confirmManualCandidate`, `retryField`, `resumeSession`, `renewConsentAndResumeSession`).
+  - `R513-06` (`R512-AUD06`): `creditTracks` exactos por crédito en `ArtistUnitLocalEvidencePayload`, fail-closed al reagrupar y `protectedLegacyMbids` para evitar duplicados junto a grupos legacy.
+  - `R513-07` (`R512-AUD07`): `ActiveWorkerHandle(sessionId, generation, job)` verificado por sesión y generación en `cancelSession` (solo después de comprobar existencia de sesión).
+  - `R513-08` (§6.1): `ArtistEnrichmentR51RealFileScanTest` actualizado con contenedores FLAC binarios válidos (`fLaC` + `STREAMINFO` RFC 9639 + `VORBIS_COMMENT`) parseados por `ArtistEmbeddedTagCodec.parse` y SHA-256 intacto.
+  - `R513-09` (§6.2): nueva prueba real **two-PID** `ArtistEnrichmentR513ProcessKillAndroidTest` verificando `am force-stop`, `pidof` vacío, `Process.myPid() != phase1Pid`, restauración offline de Room y SHA-256 real de PNG en `SciR3Api31`.
+  - `R513-10` (§6.3): `recordPageClick()` atómico (`AtomicInteger`) cableado en `selectPage(index)` de `ArtistBatchCenterHost`.
+  - `R513-11` (§6.4): matriz `docs/development/ARTIST_ENRICHMENT_R5_1_3_E01_E66_MATRIX.md`.
+  - `R513-12` (`E49`): re-ejecución espaciada (15 s) contra proveedores públicos reales en `SciR3Api31` → **2/2 `PASS` (`skip=False`)**.
+
+### Auditoría y validación
+- **DeepSeek readonly #1 (`20261228-211354-25800a`, `$0.050777`, `changed_files: none`):** 2 P1 + 7 P2 detectados y corregidos.
+- **DeepSeek readonly delta #2 (`20261228-212223-bba67d`, `$0.011417`, `changed_files: none`):** **PASS** — 9/9 puntos verificados, cero P0/P1 nuevos.
+- **API 31 (`SciR3Api31`):** `0007.log` **13/13 PASS** (`ArtistEnrichmentR51UiE2EAndroidTest` 3/3, `ArtistBatchCenterHostTest` 1/1, `ArtistRoomInterbaseIntegrationTest` 9/9); **R513-09 two-PID `am force-stop`**: Fase 1 PID `20201` (`0.128s`, PNG SHA-256 `02a3e298f1533f62558c58e4c70edcab9af5a50d62d925fd5390942020fb0fb8`) → `am force-stop` (`pidof` vacío) → Fase 2 nuevo PID (`0.059s`, `OK`).
+- **E49 live providers (API 31, intervalo 15 s):** `midnightOilHasAVerifiableBiographyAndClassifiedPortrait` **PASS** (`7.558s`, `0010.log`, `skip=False`); `flockOfSeagullsRecordsALegitimatePortraitOutcome` **PASS** (`3.782s`, `0011.log`, `skip=False`).
+- **Validación amplia final (`0012.log`, `exit_status=0`, `2184.111s`):** `:data` **181/1166**, `:core` **132/1190**, `:app:normal` **690/5368** (10 skip), `:app:fdroid` **690/5368** (10 skip) — **total 1.693 suites / 13.092 tests / 0 fail / 0 err / 20 skip opt-in**; `lintNormalDebug`, `assemble{Normal,Fdroid,Playstore}Debug` y `compile{Normal,Fdroid}DebugAndroidTestKotlin` **PASS**; `git diff --check` y `check_settings_architecture.py` **PASS**; `gradle_run.py finish` completado (eliminó solo logs propiedad del wrapper).
+
+### Veredictos honestos separados
+- `AE_R5_1_3_SOFTWARE_GO`: sujeto a CI 9/9 exacta del SHA final en `master`.
+- `AE_R5_1_LIVE_PROVIDER_E49=LIVE_VALIDATED` (**2/2 `PASS`**, `skip=False`, espaciado 15 s en `SciR3Api31`).
+- `AE_R5_1_PHYSICAL_PHONE_E50=PENDING_PHYSICAL_VALIDATION` (sin instalación no autorizada en teléfono personal).
+- `ST_VISUAL_GO=PENDING_OWNER`, `RELEASE_GO=NO_GO`.

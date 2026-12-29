@@ -80,6 +80,17 @@ data class ArtistMergeCreditInput(
     val creditKey: String get() = literalCredit.trim()
 }
 
+@Serializable
+data class ArtistAlbumBindingUndoSnapshot(
+    val albumKey: String,
+    val creditKey: String,
+    val literalCredit: String,
+    val previousIdentityId: String?,
+    val previousEvidenceLevel: String?,
+    val previousRevision: Long?,
+    val newRevision: Long,
+)
+
 data class ArtistMergePreview(
     val libraryId: String,
     val targetIdentityId: String,
@@ -95,6 +106,8 @@ data class ArtistMergePreview(
     val catalogueEpoch: Long = 0L,
     val accreditation: ArtistExternalMbidAccreditation? = null,
     val beforeAliasSnapshots: Map<String, ArtistIdentityBindingSnapshot> = emptyMap(),
+    val creditAlbums: Map<String, List<String>> = emptyMap(),
+    val beforeAlbumBindingSnapshots: List<ArtistAlbumBindingUndoSnapshot> = emptyList(),
 )
 
 sealed interface ArtistMergeCommitResult {
@@ -161,6 +174,7 @@ data class ArtistManualSlotsJournalV2(
     val libraryId: String,
     val auditedWithEnrichmentStore: Boolean,
     val slots: List<ArtistManualSlotSnapshot>,
+    val albumBindings: List<ArtistAlbumBindingUndoSnapshot> = emptyList(),
 ) {
     companion object {
         const val CURRENT_MANUAL_SLOTS_SCHEMA_VERSION = 2
@@ -231,6 +245,7 @@ class ArtistIdentityMergeCoordinator(
         accreditation: ArtistExternalMbidAccreditation? = null,
         existingTargetIdentityId: String? = null,
         catalogueEpoch: Long = 0L,
+        creditAlbums: Map<String, List<String>> = emptyMap(),
     ): ArtistMergePreview? {
         val cleanName = preferredName.trim()
         val distinctCredits = credits.filter { it.literalCredit.isNotBlank() && it.occurrenceCount >= 0 }
@@ -286,6 +301,31 @@ class ArtistIdentityMergeCoordinator(
                 previousGroupSnapshot = prevGroupSnap,
             )
         }
+        val allAlbumKeys = creditAlbums.values.flatten().filter { it.isNotBlank() }.distinct().sorted()
+        val existingAlbumBindingsByPair = if (allAlbumKeys.isNotEmpty()) {
+            allAlbumKeys.chunked(CREDIT_QUERY_CHUNK_SIZE)
+                .flatMap { chunk -> dao.getAlbumBindingsByAlbums(libraryId, chunk) }
+                .associateBy { it.albumKey to it.creditKey }
+        } else emptyMap()
+        val albumBindingSnapshots = mutableListOf<ArtistAlbumBindingUndoSnapshot>()
+        for (credit in distinctCredits) {
+            val assignedAlbums = creditAlbums[credit.creditKey]
+                ?: creditAlbums[credit.literalCredit]
+                ?: emptyList()
+            for (albumKey in assignedAlbums.filter { it.isNotBlank() }.distinct().sorted()) {
+                val prev = existingAlbumBindingsByPair[albumKey to credit.creditKey]
+                val nextRev = (prev?.revision ?: 0L) + 1L
+                albumBindingSnapshots += ArtistAlbumBindingUndoSnapshot(
+                    albumKey = albumKey,
+                    creditKey = credit.creditKey,
+                    literalCredit = prev?.literalCredit ?: credit.literalCredit,
+                    previousIdentityId = prev?.identityId,
+                    previousEvidenceLevel = prev?.evidenceLevel,
+                    previousRevision = prev?.revision,
+                    newRevision = nextRev,
+                )
+            }
+        }
         val total = distinctCredits.sumOf { it.occurrenceCount }
         val explanation = if (localOnly) {
             "Unificación solo local de ${distinctCredits.size} crédito(s) ($total pistas conservadas). Sin MBID externo."
@@ -306,6 +346,8 @@ class ArtistIdentityMergeCoordinator(
             catalogueEpoch = catalogueEpoch,
             accreditation = accreditation,
             beforeAliasSnapshots = beforeByKey,
+            creditAlbums = creditAlbums,
+            beforeAlbumBindingSnapshots = albumBindingSnapshots,
         )
     }
 
@@ -407,6 +449,18 @@ class ArtistIdentityMergeCoordinator(
                 "No se puede unificar de forma segura sin acceso al almacén de enriquecimiento.",
             )
         }
+        val newAlbumBindings = preview.beforeAlbumBindingSnapshots.map { snap ->
+            org.michimusic.data.artist.ArtistIdentityAlbumBindingRecord(
+                libraryId = preview.libraryId,
+                albumKey = snap.albumKey,
+                creditKey = snap.creditKey,
+                literalCredit = snap.literalCredit,
+                identityId = preview.targetIdentityId,
+                evidenceLevel = groupEvidence,
+                revision = snap.newRevision,
+                updatedAtMs = now,
+            )
+        }
         val manualSlotsEnvelope = if (enrichmentDao != null) {
             val captured = captureManualSlotSnapshots(
                 libraryId = preview.libraryId,
@@ -417,6 +471,7 @@ class ArtistIdentityMergeCoordinator(
                 libraryId = preview.libraryId,
                 auditedWithEnrichmentStore = true,
                 slots = captured,
+                albumBindings = preview.beforeAlbumBindingSnapshots,
             )
         } else {
             ArtistManualSlotsJournalV2(
@@ -424,6 +479,7 @@ class ArtistIdentityMergeCoordinator(
                 libraryId = preview.libraryId,
                 auditedWithEnrichmentStore = false,
                 slots = emptyList(),
+                albumBindings = preview.beforeAlbumBindingSnapshots,
             )
         }
         val journalId = "amj_${UUID.randomUUID()}"
@@ -443,12 +499,16 @@ class ArtistIdentityMergeCoordinator(
         )
 
         // Enforce preview-captured CAS expectations directly — never re-read live revisions here.
+        val expectedAlbumBindingRevs = preview.beforeAlbumBindingSnapshots
+            .associate { (it.albumKey to it.creditKey) to it.previousRevision }
         val ok = dao.commitMergeAtomic(
             group = group,
             expectedGroupRevision = preview.expectedGroupRevision,
             expectedAliasRevisions = preview.expectedAliasRevisions,
             aliases = newAliases,
             journal = journal,
+            albumBindings = newAlbumBindings,
+            expectedAlbumBindingRevisions = expectedAlbumBindingRevs,
         )
         return if (ok) {
             ArtistMergeCommitResult.Applied(
@@ -520,6 +580,43 @@ class ArtistIdentityMergeCoordinator(
             }
         }.distinctBy { it.identityId }
         val toDelete = before.filter { it.previousIdentityId == null }.map { it.creditKey }
+        val undoNow = clock()
+
+        // R513-04: True Delta Undo for album bindings — revert ONLY untouched bindings from this merge,
+        // restore prior owner/evidenceLevel when one existed, and preserve any later manual edits!
+        val restoreAlbumBindings = mutableListOf<org.michimusic.data.artist.ArtistIdentityAlbumBindingRecord>()
+        val deleteAlbumBindingKeys = mutableListOf<Pair<String, String>>()
+        var preservedAlbumEdits = 0
+        if (decodedJournal.albumBindings.isNotEmpty()) {
+            val liveBindingsByPair = decodedJournal.albumBindings.map { it.albumKey }.distinct()
+                .chunked(CREDIT_QUERY_CHUNK_SIZE)
+                .flatMap { chunk -> dao.getAlbumBindingsByAlbums(entry.libraryId, chunk) }
+                .associateBy { it.albumKey to it.creditKey }
+            for (snap in decodedJournal.albumBindings) {
+                val live = liveBindingsByPair[snap.albumKey to snap.creditKey]
+                val untouched = live != null &&
+                    live.identityId == entry.targetIdentityId &&
+                    live.revision == snap.newRevision
+                if (!untouched) {
+                    preservedAlbumEdits++
+                    continue
+                }
+                if (snap.previousIdentityId != null) {
+                    restoreAlbumBindings += org.michimusic.data.artist.ArtistIdentityAlbumBindingRecord(
+                        libraryId = entry.libraryId,
+                        albumKey = snap.albumKey,
+                        creditKey = snap.creditKey,
+                        literalCredit = snap.literalCredit,
+                        identityId = snap.previousIdentityId,
+                        evidenceLevel = snap.previousEvidenceLevel ?: ArtistIdentityEvidenceLevel.LOCAL_ONLY.name,
+                        revision = snap.newRevision + 1L,
+                        updatedAtMs = undoNow,
+                    )
+                } else {
+                    deleteAlbumBindingKeys += snap.albumKey to snap.creditKey
+                }
+            }
+        }
 
         val ok = dao.undoMergeAtomic(
             journalId = entry.journalId,
@@ -528,14 +625,16 @@ class ArtistIdentityMergeCoordinator(
             expectedAfterKeysAndRevs = expectedAfterRevs,
             restoreAliases = toRestore,
             deleteCreditKeys = toDelete,
-            undoneAtMs = clock(),
+            undoneAtMs = undoNow,
             recreateGroups = toRecreateGroups,
+            restoreAlbumBindings = restoreAlbumBindings,
+            deleteAlbumBindingKeys = deleteAlbumBindingKeys,
         )
         return if (ok) {
             ArtistUndoResult.Undone(
                 journalId = entry.journalId,
                 restoredCredits = before.size,
-                preservedManualEdits = manualAudit.preservedLaterEdits,
+                preservedManualEdits = manualAudit.preservedLaterEdits + preservedAlbumEdits,
                 manualSlotAuditLimited = manualAudit.auditLimited,
             )
         } else {
@@ -547,6 +646,7 @@ class ArtistIdentityMergeCoordinator(
 
     private data class DecodedManualSlotsJournal(
         val slots: List<ArtistManualSlotSnapshot>,
+        val albumBindings: List<ArtistAlbumBindingUndoSnapshot>,
         val isLegacyV1: Boolean,
         val auditedWithEnrichmentStore: Boolean,
     )
@@ -575,6 +675,7 @@ class ArtistIdentityMergeCoordinator(
             if (!env.auditedWithEnrichmentStore && env.slots.isNotEmpty()) return null
             DecodedManualSlotsJournal(
                 slots = env.slots,
+                albumBindings = env.albumBindings,
                 isLegacyV1 = false,
                 auditedWithEnrichmentStore = env.auditedWithEnrichmentStore,
             )
@@ -584,6 +685,7 @@ class ArtistIdentityMergeCoordinator(
             }.getOrNull() ?: return null
             DecodedManualSlotsJournal(
                 slots = legacy,
+                albumBindings = emptyList(),
                 isLegacyV1 = true,
                 auditedWithEnrichmentStore = false,
             )

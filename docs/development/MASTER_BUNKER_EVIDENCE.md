@@ -805,3 +805,27 @@ APK 1050, 1048, 1042 and 1033 remain archived. Residual non-blocking interoperab
 - **`E50` (`AE15`):** `PENDING_PHYSICAL_VALIDATION` (sin instalación no autorizada en el teléfono personal).
 - **Matriz detallada:** `docs/development/ARTIST_ENRICHMENT_R5_1_2_E01_E66_MATRIX.md`.
 - **CI exacta 9/9 del SHA final:** se valida sobre `origin/master` tras el push de R5.1.2.
+
+## Evidencia Artist Enrichment R5.1.3 (2026-12-28)
+
+- **Workflow `gradle-run`:** `e5f2bdd94357d98b9eb7afc83140a120` (finalizado con `finish`, eliminando solo logs propiedad del wrapper).
+- **Auditorías DeepSeek readonly:**
+  - `#1` `20261228-211354-25800a` (`deepseek/deepseek-flash`, `$0.050777`, `changed_files: none`): 2 P1 + 7 P2 identificados y resueltos.
+  - `#2` `20261228-212223-bba67d` (`deepseek/deepseek-flash`, `$0.011417`, `changed_files: none`): **PASS** (9/9 puntos verificados, cero P0/P1 nuevos).
+- **Targeted unit tests (`0004.log`, `exit_status=0`, `92.998s`):** `:data:testDebugUnitTest` (181/1166/0 fail), `:app:testNormalDebugUnitTest` (`ArtistEnrichmentR51*` incl. `r513_01`–`r513_10`, `r513_02b`, `catalogE`, `ArtistEnrichmentR51RealFileScanTest` FLAC RFC 9639, `ArtistManualSlotJournalTest`, `ArtistIdentityResolutionAndMergeTest`) — **0 fail / 0 err**.
+- **Instrumentación API 31 (`SciR3Api31`, `0007.log`, `exit_status=0`, `20.285s`):** **13/13 PASS** (`ArtistEnrichmentR51UiE2EAndroidTest` 3/3, `ArtistBatchCenterHostTest` 1/1, `ArtistRoomInterbaseIntegrationTest` 9/9).
+- **R513-09 two-PID `am force-stop` (API 31, `ArtistEnrichmentR513ProcessKillAndroidTest`):**
+  - Fase 1: `OK (1 test)` (`0.128s`), sesión `aes_5573f074-299b-4f88-bcbe-12fcad9aaab1`, PID `20201`, PNG SHA-256 `02a3e298f1533f62558c58e4c70edcab9af5a50d62d925fd5390942020fb0fb8`.
+  - Kill: `adb shell am force-stop org.michimusic.mobile.debug` → `PID_AFTER_KILL=[]`.
+  - Fase 2: `OK (1 test)` (`0.059s`), `Process.myPid() != 20201`, restauración offline Room y SHA-256 PNG coincidente.
+- **R513-12 (`E49` live providers API 31, espaciado 15 s):**
+  - `midnightOilHasAVerifiableBiographyAndClassifiedPortrait` (`0010.log`, `15.133s`): **PASS** (`skip=False`, `time=7.558s`).
+  - `flockOfSeagullsRecordsALegitimatePortraitOutcome` (`0011.log`, `11.062s`): **PASS** (`skip=False`, `time=3.782s`).
+- **Validación amplia final (`0012.log`, `2184.111s`, `exit_status=0`):** `:data` **181/1166**, `:core` **132/1190**, `:app:normal` **690/5368** (10 skip), `:app:fdroid` **690/5368** (10 skip) — **total 1.693 suites / 13.092 tests / 0 fail / 0 err / 20 skip opt-in**; `lintNormalDebug`, `assemble{Normal,Fdroid,Playstore}Debug` y `compile{Normal,Fdroid}DebugAndroidTestKotlin` **PASS**.
+- **Checks estáticos:** `git diff --check` PASS, `tools/check_settings_architecture.py` PASS (`175 root lines, 8 domain panels`).
+
+### Pendientes externos separados
+- **`E49` (`R513-12`):** `LIVE_VALIDATED` (**2/2 `PASS`**, `skip=False`).
+- **`E50` (`R513-13`):** `PENDING_PHYSICAL_VALIDATION` (sin instalación no autorizada en el teléfono personal).
+- **Matriz detallada:** `docs/development/ARTIST_ENRICHMENT_R5_1_3_E01_E66_MATRIX.md`.
+- **CI exacta 9/9 del SHA final:** se valida sobre `origin/master` tras el push de R5.1.3.

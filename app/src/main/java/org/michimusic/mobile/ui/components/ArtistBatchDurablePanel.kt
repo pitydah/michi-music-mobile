@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -19,9 +20,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -159,8 +165,9 @@ private fun PermissionToggle(
 @Composable
 internal fun ArtistBatchDurableProgressCard(
     snapshot: ArtistEnrichmentSessionSnapshot,
+    requestedPermissions: ArtistEnrichmentPermissions = snapshot.permissions,
     onResume: () -> Unit,
-    onRenewConsent: () -> Unit = onResume,
+    onRenewConsent: (allowBroadening: Boolean) -> Unit = { onResume() },
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -201,8 +208,58 @@ internal fun ArtistBatchDurableProgressCard(
             "${p.ambiguousCount} ambiguas · ${p.probableCount} probables · ${p.noMatchCount} sin coincidencia · ${p.researchErrorCount} err. búsqueda · ${p.fieldsError} err. campo · ${p.blockedCount} bloqueadas",
         )
         if (snapshot.requiresConsentRenewal) {
+            val previousScope = buildList {
+                if (snapshot.permissions.allowIdentifyPending) add("Identificar pendientes")
+                if (snapshot.permissions.allowSendTitlesForDisambiguation) add("Enviar títulos")
+                if (snapshot.permissions.allowBiography) add("Biografía")
+                if (snapshot.permissions.allowPortrait) add("Retrato")
+                if (snapshot.permissions.allowHero) add("Cabecera")
+            }.ifEmpty { listOf("Sin capacidades externas") }.joinToString(" · ")
+            val broadened = buildList {
+                if (requestedPermissions.allowIdentifyPending && !snapshot.permissions.allowIdentifyPending) add("Identificar pendientes")
+                if (requestedPermissions.allowSendTitlesForDisambiguation && !snapshot.permissions.allowSendTitlesForDisambiguation) add("Enviar títulos")
+                if (requestedPermissions.allowBiography && !snapshot.permissions.allowBiography) add("Biografía")
+                if (requestedPermissions.allowPortrait && !snapshot.permissions.allowPortrait) add("Retrato")
+                if (requestedPermissions.allowHero && !snapshot.permissions.allowHero) add("Cabecera")
+            }
+            var confirmBroadening by remember(snapshot.sessionId, snapshot.permissions, requestedPermissions) {
+                mutableStateOf(false)
+            }
+            Text(
+                "Alcance previo autorizado: $previousScope",
+                color = TextSecondary,
+                fontSize = 12.sp,
+                modifier = Modifier.testTag("artist_batch_durable_prior_scope"),
+            )
+            if (broadened.isNotEmpty()) {
+                Text(
+                    "Los permisos actuales amplían el alcance previo (${broadened.joinToString(", ")}). Confirma explícitamente si deseas autorizarlos.",
+                    color = PrimaryPinkContainer,
+                    fontSize = 12.sp,
+                    modifier = Modifier.testTag("artist_batch_durable_broaden_warning"),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .toggleable(
+                            value = confirmBroadening,
+                            role = Role.Checkbox,
+                            onValueChange = { confirmBroadening = it },
+                        )
+                        .testTag("artist_batch_durable_broaden_consent"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(
+                        checked = confirmBroadening,
+                        onCheckedChange = null,
+                    )
+                    Text("Autorizar ampliación del alcance", color = PureWhite, fontSize = 12.sp)
+                }
+            }
             Button(
-                onClick = onRenewConsent,
+                onClick = { onRenewConsent(broadened.isNotEmpty() && confirmBroadening) },
+                enabled = broadened.isEmpty() || confirmBroadening,
                 colors = ButtonDefaults.buttonColors(containerColor = PrimaryPinkContainer, contentColor = SurfaceObsidian),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("artist_batch_durable_renew_consent"),
             ) { Text("Revisar alcance y renovar") }

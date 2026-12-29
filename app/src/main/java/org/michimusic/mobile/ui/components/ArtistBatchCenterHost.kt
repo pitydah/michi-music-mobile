@@ -453,6 +453,7 @@ internal fun ArtistBatchCenterHost(
         notice = null
         filter = ArtistAuditFilter.ALL
         query = ""
+        ArtistEnrichmentBatchCoordinator.from(context).recordPageClick()
     }
     suspend fun persistHistory(full: ArtistBatchPlan) {
         // Bounded local terminal observation only. Cancellation never resumes a session.
@@ -1079,6 +1080,12 @@ internal fun ArtistBatchCenterHost(
                     durableCoordinator.restoreSession(durableScopeKey)
                 }
             }
+            // R513-01: Restore persisted session permissions so renewing consent never defaults back to all-true.
+            LaunchedEffect(durableSnapshot.sessionId, durableSnapshot.permissions) {
+                if (durableSnapshot.sessionId != null) {
+                    durablePermissions = durableSnapshot.permissions
+                }
+            }
             fun buildRealBatchSources(): List<ArtistBatchSourceContext> {
                 val allTasks = pages.flatMap { it.tasks }.ifEmpty { plan?.tasks.orEmpty() }
                 if (allTasks.isEmpty()) return emptyList()
@@ -1215,6 +1222,7 @@ internal fun ArtistBatchCenterHost(
                     item {
                         ArtistBatchDurableProgressCard(
                             snapshot = durableSnapshot,
+                            requestedPermissions = durablePermissions,
                             onResume = {
                                 val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
                                 durableCoordinator.launchResumeSession(
@@ -1225,7 +1233,7 @@ internal fun ArtistBatchCenterHost(
                                     expectedSelectionEpoch = epoch.selectionEpoch,
                                 )
                             },
-                            onRenewConsent = {
+                            onRenewConsent = { allowBroadening ->
                                 val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
                                 durableCoordinator.launchRenewConsentAndResumeSession(
                                     sessionId = id,
@@ -1233,6 +1241,7 @@ internal fun ArtistBatchCenterHost(
                                     expectedScopeKey = durableScopeKey,
                                     expectedCatalogRevision = epoch.catalogueRevision,
                                     expectedSelectionEpoch = epoch.selectionEpoch,
+                                    allowBroadening = allowBroadening,
                                 )
                             },
                             onCancel = {
