@@ -459,7 +459,10 @@ class ArtistEnrichmentR513CorrectiveTest {
             }
             override suspend fun confirmedProfile(mbid: String): ArtistExternalProfile {
                 val n = profileCalls.incrementAndGet()
-                if (n == 1) throw ArtistProviderQuotaException(retryAfterMs = 60_000L)
+                if (n == 1) throw ArtistProviderQuotaException(
+                    retryAfterMs = 60_000L,
+                    providerScopeKey = ArtistProviderQuotaScope.Wikipedia.key,
+                )
                 return ArtistExternalProfile(mbid, "OK", biography = "Bio", biographySourceUrl = "https://en.wikipedia.org/wiki/OK", biographyOutcome = ArtistMetadataOutcome.SUCCESS)
             }
             override suspend fun confirmedProfile(mbid: String, stages: ArtistProfileFetchStages) = confirmedProfile(mbid)

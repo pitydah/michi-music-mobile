@@ -138,6 +138,41 @@ interface ArtistBulkProviderLeaseDao {
     @Query("SELECT * FROM artist_bulk_provider_quota WHERE provider = :provider LIMIT 1")
     suspend fun quota(provider: String): ArtistBulkProviderQuotaRecord?
 
+    @Query("SELECT * FROM artist_bulk_provider_quota WHERE provider LIKE :prefix")
+    suspend fun quotasWithPrefix(prefix: String): List<ArtistBulkProviderQuotaRecord>
+
+    @Query("""
+        UPDATE artist_bulk_provider_quota
+        SET nextEligibleAtEpochMs = CASE WHEN nextEligibleAtEpochMs >= :retryAtMs THEN nextEligibleAtEpochMs ELSE :retryAtMs END,
+            updatedAtEpochMs = CASE WHEN updatedAtEpochMs >= :nowMs THEN updatedAtEpochMs ELSE :nowMs END,
+            revision = revision + 1
+        WHERE provider = :provider
+    """)
+    suspend fun raiseQuotaFloor(provider: String, retryAtMs: Long, nowMs: Long): Int
+
+    /**
+     * R514-AUD01: Atomic monotonic durable quota floor inside SQLite.
+     * Concurrent replies with smaller deadlines never shrink a longer active cooldown.
+     */
+    @Transaction
+    suspend fun recordQuotaFloor(provider: String, retryAtMs: Long, nowMs: Long): Long {
+        if (provider.isBlank() || retryAtMs <= 0L || nowMs <= 0L) return 0L
+        val inserted = seedQuota(
+            ArtistBulkProviderQuotaRecord(
+                provider = provider,
+                nextEligibleAtEpochMs = retryAtMs,
+                updatedAtEpochMs = nowMs,
+                revision = 1L,
+            ),
+        )
+        if (inserted != -1L) return retryAtMs
+        raiseQuotaFloor(provider, retryAtMs, nowMs)
+        return quota(provider)?.nextEligibleAtEpochMs ?: retryAtMs
+    }
+
+    @Query("DELETE FROM artist_bulk_provider_quota WHERE provider = :provider AND nextEligibleAtEpochMs <= :nowMs AND updatedAtEpochMs <= :nowMs")
+    suspend fun deleteExpiredQuota(provider: String, nowMs: Long): Int
+
     @Query("SELECT * FROM artist_bulk_provider_lease WHERE permitId = :permitId LIMIT 1")
     suspend fun leaseForPermit(permitId: String): ArtistBulkProviderLeaseRecord?
 

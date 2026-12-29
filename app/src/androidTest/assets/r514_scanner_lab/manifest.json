@@ -1,0 +1,137 @@
+{
+  "fixtures": [
+    {
+      "file": "local_verified_a.flac",
+      "kind": "flac",
+      "sizeBytes": 15276,
+      "sha256": "bc6098f0324ed07bfb1b99ae38cb308580af7d50e16108bc3aad19a64ee2a120",
+      "codec": "flac",
+      "sampleRate": 44100,
+      "channels": 2,
+      "tags": {
+        "ARTIST": "R514 Alpha Band",
+        "ARTISTS": "R514 Alpha Band",
+        "album_artist": "R514 Alpha Band",
+        "ALBUM": "Alpha Signal",
+        "TITLE": "Alpha Track One",
+        "MUSICBRAINZ_ARTISTID": "00001111-0000-4000-8000-000000001111",
+        "MUSICBRAINZ_TRACKID": "10001111-0000-4000-8000-000000001111",
+        "MUSICBRAINZ_ALBUMID": "20001111-0000-4000-8000-000000001111"
+      }
+    },
+    {
+      "file": "variant_plain.flac",
+      "kind": "flac",
+      "sizeBytes": 15276,
+      "sha256": "833f2ead399d09673c53580924e6cb51f1d91dac1c65f222af5ed19f01a2f25a",
+      "codec": "flac",
+      "sampleRate": 44100,
+      "channels": 2,
+      "tags": {
+        "ARTIST": "Cafe R514",
+        "ARTISTS": "Cafe R514",
+        "album_artist": "Cafe R514",
+        "ALBUM": "Cafe Session One",
+        "TITLE": "Espresso",
+        "MUSICBRAINZ_ARTISTID": "00002222-0000-4000-8000-000000002222",
+        "MUSICBRAINZ_TRACKID": "10002222-0000-4000-8000-000000002221",
+        "MUSICBRAINZ_ALBUMID": "20002222-0000-4000-8000-000000002221"
+      }
+    },
+    {
+      "file": "variant_accent.flac",
+      "kind": "flac",
+      "sizeBytes": 15276,
+      "sha256": "093db042f0e517cd38a160e17434c2f7884da60afbb63b647e1f21d415bcc685",
+      "codec": "flac",
+      "sampleRate": 44100,
+      "channels": 2,
+      "tags": {
+        "ARTIST": "Café R514",
+        "ARTISTS": "Café R514",
+        "album_artist": "Café R514",
+        "ALBUM": "Cafe Session Two",
+        "TITLE": "Cortado",
+        "MUSICBRAINZ_ARTISTID": "00002222-0000-4000-8000-000000002222",
+        "MUSICBRAINZ_TRACKID": "10002222-0000-4000-8000-000000002222",
+        "MUSICBRAINZ_ALBUMID": "20002222-0000-4000-8000-000000002222"
+      }
+    },
+    {
+      "file": "homonym_uk.flac",
+      "kind": "flac",
+      "sizeBytes": 15276,
+      "sha256": "eddd7cf1072c4011a65e52f266ab0e286ade55e0412980e8000182d0cf92cb20",
+      "codec": "flac",
+      "sampleRate": 44100,
+      "channels": 2,
+      "tags": {
+        "ARTIST": "R514 Mirage",
+        "ARTISTS": "R514 Mirage",
+        "album_artist": "R514 Mirage",
+        "ALBUM": "London Fog",
+        "TITLE": "Thames",
+        "MUSICBRAINZ_ARTISTID": "00003333-0000-4000-8000-000000003331",
+        "MUSICBRAINZ_TRACKID": "10003333-0000-4000-8000-000000003331",
+        "MUSICBRAINZ_ALBUMID": "20003333-0000-4000-8000-000000003331"
+      }
+    },
+    {
+      "file": "homonym_us.flac",
+      "kind": "flac",
+      "sizeBytes": 15276,
+      "sha256": "b553f83119513352a7819b6b277ee4a3cf30b1e19935808a55f549b1478e601f",
+      "codec": "flac",
+      "sampleRate": 44100,
+      "channels": 2,
+      "tags": {
+        "ARTIST": "R514 Mirage",
+        "ARTISTS": "R514 Mirage",
+        "album_artist": "R514 Mirage",
+        "ALBUM": "Desert Heat",
+        "TITLE": "Cactus",
+        "MUSICBRAINZ_ARTISTID": "00003333-0000-4000-8000-000000003332",
+        "MUSICBRAINZ_TRACKID": "10003333-0000-4000-8000-000000003332",
+        "MUSICBRAINZ_ALBUMID": "20003333-0000-4000-8000-000000003332"
+      }
+    },
+    {
+      "file": "swap_replacement.flac",
+      "kind": "flac",
+      "sizeBytes": 15276,
+      "sha256": "d11767ba6f2cbd7cb6d6eee2441942a13028395c7435c1618070c98ad93ca670",
+      "codec": "flac",
+      "sampleRate": 44100,
+      "channels": 2,
+      "tags": {
+        "ARTIST": "R514 Replacement",
+        "ARTISTS": "R514 Replacement",
+        "album_artist": "R514 Replacement",
+        "ALBUM": "Swapped Root",
+        "TITLE": "Fresh Signal",
+        "MUSICBRAINZ_ARTISTID": "00004444-0000-4000-8000-000000004444",
+        "MUSICBRAINZ_TRACKID": "10004444-0000-4000-8000-000000004444",
+        "MUSICBRAINZ_ALBUMID": "20004444-0000-4000-8000-000000004444"
+      }
+    },
+    {
+      "file": "multi_credit_id3.mp3",
+      "kind": "mp3",
+      "sizeBytes": 4954,
+      "sha256": "b57630769a127100cba7d1c59e1cf72f4f764c66f8220c65037c17a85ec6fb20",
+      "codec": "mp3",
+      "sampleRate": 44100,
+      "channels": 2,
+      "tags": {
+        "MusicBrainz Album Id": "20005555-0000-4000-8000-000000005555",
+        "artist": "R514 Synth Duo",
+        "album_artist": "R514 Synth Duo",
+        "album": "Analog Dawn",
+        "title": "Pulse Wave",
+        "MusicBrainz Artist Id": "00005555-0000-4000-8000-000000005555",
+        "MusicBrainz Release Track Id": "10005555-0000-4000-8000-000000005555",
+        "encoder": "Lavf63.16.100"
+      }
+    }
+  ]
+}

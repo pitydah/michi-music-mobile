@@ -23,7 +23,13 @@ object ArtistArtworkService {
     }
 
     private fun build(context: Context): ArtistArtworkCoordinator {
-        val http = ArtworkHttp()
+        val quota = org.michimusic.mobile.artist.RoomArtistProviderQuotaAuthority(
+            org.michimusic.mobile.artist.ArtistEnrichmentPersistence.database(context).artistBulkProviderLeaseDao(),
+        )
+        if (org.michimusic.mobile.artist.ArtistEnrichmentService.quotaAuthority == null) {
+            org.michimusic.mobile.artist.ArtistEnrichmentService.quotaAuthority = quota
+        }
+        val http = ArtworkHttp(quotaAuthorityProvider = { quota })
         val wikidata = WikidataArtworkLookup(http)
         val commons = CommonsImageInfo(http)
         return ArtistArtworkCoordinator(
@@ -31,7 +37,7 @@ object ArtistArtworkService {
             commons = commons,
             openverse = OpenverseArtworkProvider(http),
             http = http,
-            downloader = ArtworkDownloader(context),
+            downloader = ArtworkDownloader(context, quotaAuthorityProvider = { quota }),
             store = ArtistArtworkPersistence.from(context),
             verifySelection = { verifyCachedArtwork(context, it) },
             // The keystore read happens lazily, inside the suspending search, so the

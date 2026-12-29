@@ -11,7 +11,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import org.michimusic.mobile.artist.ArtistEnrichmentService
+import org.michimusic.mobile.artist.ArtistProviderQuotaAuthority
+import org.michimusic.mobile.artist.ArtistProviderQuotaScope
+import org.michimusic.mobile.artist.DEFAULT_QUOTA_FALLBACK_MS
+import org.michimusic.mobile.artist.MAX_DURABLE_QUOTA_WINDOW_MS
 import org.michimusic.mobile.artist.MAX_RETRY_AFTER_MS
+import org.michimusic.mobile.artist.MIN_QUOTA_WINDOW_MS
+import org.michimusic.mobile.artist.parseDurableRetryAfterMs
+import org.michimusic.mobile.artist.parseExplicitRetryAfterMs
 import org.michimusic.mobile.artist.retryAfterDelayMs
 import org.michimusic.mobile.network.MICHI_HTTP_USER_AGENT
 import java.io.ByteArrayOutputStream
@@ -20,8 +28,15 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-internal class ArtworkHttpException(val status: Int, val retryAfterMs: Long = 0L, message: String? = null) :
-    IOException(message ?: "Proveedor HTTP $status")
+internal class ArtworkHttpException(
+    val status: Int,
+    val retryAfterMs: Long = 0L,
+    message: String? = null,
+    val providerHost: String? = null,
+    val explicitRetryAfterMs: Long? = null,
+) : IOException(message ?: "Proveedor HTTP $status") {
+    val providerScope: ArtistProviderQuotaScope get() = ArtistProviderQuotaScope.forHost(providerHost)
+}
 
 /**
  * Bounded, origin-checked metadata transport for artwork providers. Redirects are never
@@ -33,6 +48,8 @@ class ArtworkHttp(
         .followRedirects(false)
         .followSslRedirects(false)
         .build(),
+    private val quotaAuthorityProvider: () -> ArtistProviderQuotaAuthority? = { ArtistEnrichmentService.quotaAuthority },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -73,19 +90,46 @@ class ArtworkHttp(
         maxBytes: Int,
         headers: Map<String, String>,
         validate: (Response) -> Unit,
-    ): ByteArray = readWithRetry {
-        readOnce(url, allowedHosts, maxBytes, headers, validate)
+    ): ByteArray {
+        val host = url.toHttpUrlOrNull()?.host
+        val scope = ArtistProviderQuotaScope.forHost(host)
+        val authority = quotaAuthorityProvider()
+        val activeUntil = authority?.activeCooldownUntil(scope) ?: 0L
+        val nowCheck = clock()
+        if (activeUntil > nowCheck) {
+            throw ArtworkHttpException(
+                status = 429,
+                retryAfterMs = (activeUntil - nowCheck).coerceAtLeast(MIN_QUOTA_WINDOW_MS),
+                message = "Proveedor en espera por cuota (${scope.displayNameEs})",
+                providerHost = host,
+            )
+        }
+        return readWithRetry(scope, authority) {
+            readOnce(url, allowedHosts, maxBytes, headers, validate)
+        }
     }
 
-    private suspend fun readWithRetry(block: suspend () -> ByteArray): ByteArray {
+    private suspend fun readWithRetry(
+        scope: ArtistProviderQuotaScope,
+        authority: ArtistProviderQuotaAuthority?,
+        block: suspend () -> ByteArray,
+    ): ByteArray {
         var retries = 0
         while (true) {
             try {
                 return block()
             } catch (error: ArtworkHttpException) {
-                if (error.status != 429 && error.status != 503 || retries >= 2) throw error
-                val wait = error.retryAfterMs.takeIf { it > 0L } ?: (1_000L shl retries)
-                delay(wait.coerceAtMost(MAX_RETRY_AFTER_MS))
+                if (error.status != 429 && error.status != 503) throw error
+                val durableWait = error.retryAfterMs.coerceIn(MIN_QUOTA_WINDOW_MS, MAX_DURABLE_QUOTA_WINDOW_MS)
+                val exceedsInlineRetryWindow = error.explicitRetryAfterMs != null && error.explicitRetryAfterMs > MAX_RETRY_AFTER_MS
+                if (retries >= 2 || exceedsInlineRetryWindow) {
+                    authority?.recordQuota(scope, durableWait)
+                    throw ArtworkHttpException(error.status, durableWait, error.message, error.providerHost, error.explicitRetryAfterMs)
+                }
+                val wait = error.explicitRetryAfterMs ?: (1_000L shl retries)
+                if (wait > 0L) {
+                    delay(wait.coerceAtMost(MAX_RETRY_AFTER_MS))
+                }
                 retries++
             }
         }
@@ -119,7 +163,22 @@ class ArtworkHttp(
                 try {
                     val bytes = response.use {
                         if (!it.isSuccessful) {
-                            throw ArtworkHttpException(it.code, retryAfterDelayMs(it.header("Retry-After")))
+                            val rawRetry = it.header("Retry-After")
+                            val now = clock()
+                            throw ArtworkHttpException(
+                                status = it.code,
+                                retryAfterMs = if (it.code == 429 || it.code == 503) {
+                                    parseDurableRetryAfterMs(rawRetry, now)
+                                } else {
+                                    retryAfterDelayMs(rawRetry)
+                                },
+                                providerHost = endpoint.host,
+                                explicitRetryAfterMs = if (it.code == 429 || it.code == 503) {
+                                    parseExplicitRetryAfterMs(rawRetry, now)
+                                } else {
+                                    null
+                                },
+                            )
                         }
                         validate(it)
                         it.body?.byteStream()?.use { stream ->

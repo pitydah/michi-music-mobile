@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import org.michimusic.mobile.artist.buildRealArtistBatchSources
 import org.michimusic.mobile.artist.ArtistBatchHistory
 import org.michimusic.mobile.artist.ArtistBatchSourceContext
 import org.michimusic.mobile.artist.ArtistEnrichmentBatchCoordinator
@@ -1086,40 +1087,10 @@ internal fun ArtistBatchCenterHost(
                     durablePermissions = durableSnapshot.permissions
                 }
             }
-            fun buildRealBatchSources(): List<ArtistBatchSourceContext> {
-                val allTasks = pages.flatMap { it.tasks }.ifEmpty { plan?.tasks.orEmpty() }
-                if (allTasks.isEmpty()) return emptyList()
-                val albumsById = scoped.albums.associateBy { it.album.id }
-                return allTasks.map { task ->
-                    val receipt = task.receipt
-                    val libId = receipt?.destination?.libraryId ?: task.key.libraryId
-                    val albumIds = receipt?.destination?.albumIds.orEmpty()
-                    val groups = albumIds.mapNotNull { albumsById[it] }
-                    val matchingTracks = groups.flatMap { g ->
-                        g.tracks.filter {
-                            it.artist.trim().ifBlank { g.album.artist.trim() } == task.key.credit
-                        }
-                    }
-                    ArtistBatchSourceContext(
-                        libraryId = libId,
-                        literalCredit = task.key.credit,
-                        albumIds = albumIds,
-                        albumTitles = groups.map { it.album.title }.filter { it.isNotBlank() }.toSet(),
-                        trackIds = receipt?.destination?.trackIds?.toList()
-                            ?: matchingTracks.map { it.id }.distinct(),
-                        trackTitles = matchingTracks.map { it.title }.filter { it.isNotBlank() }.toSet(),
-                        trackDurationsMs = matchingTracks.map { it.duration },
-                        hasVerifiedLocalOwner = libId != null && receipt != null,
-                        sourceReadOnly = matchingTracks.isNotEmpty() &&
-                            matchingTracks.all { it.source != org.michimusic.core.models.TrackSource.LOCAL },
-                        trackUris = matchingTracks.map { it.filepath }.filter { it.isNotBlank() }.distinct(),
-                    )
-                }
-            }
             fun launchDurableRun(runMode: ArtistEnrichmentRunMode) {
                 if (plan == null || !valid || durableSnapshot.isBusy) return
                 selectedRunMode = runMode
-                val sources = buildRealBatchSources()
+                val sources = buildRealArtistBatchSources(plan, pages, scoped)
                 durableCoordinator.launchStartSession(
                     scopeKey = durableScopeKey,
                     mode = runMode,
@@ -1247,6 +1218,33 @@ internal fun ArtistBatchCenterHost(
                             onCancel = {
                                 val id = durableSnapshot.sessionId ?: return@ArtistBatchDurableProgressCard
                                 durableCoordinator.launchCancelSession(id)
+                            },
+                        )
+                    }
+                }
+                if (durableSnapshot.pendingLegacyExclusions.isNotEmpty() && durableSnapshot.sessionId != null) {
+                    item {
+                        val activeSid = durableSnapshot.sessionId ?: return@item
+                        ArtistBatchLegacyExclusionsCard(
+                            pendingExclusions = durableSnapshot.pendingLegacyExclusions,
+                            candidateUnits = durableSnapshot.units,
+                            enabled = !durableSnapshot.isBusy && !busy,
+                            onApplyToUnit = { excl, target ->
+                                durableCoordinator.launchResolveLegacyExclusion(
+                                    libraryId = excl.libraryId,
+                                    legacyTargetKey = excl.targetKey,
+                                    field = excl.field,
+                                    targetUnitId = target.unitId,
+                                    sessionId = activeSid,
+                                )
+                            },
+                            onDismiss = { excl ->
+                                durableCoordinator.launchDismissLegacyExclusion(
+                                    libraryId = excl.libraryId,
+                                    legacyTargetKey = excl.targetKey,
+                                    field = excl.field,
+                                    sessionId = activeSid,
+                                )
                             },
                         )
                     }

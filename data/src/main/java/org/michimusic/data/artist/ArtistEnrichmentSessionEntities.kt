@@ -560,6 +560,38 @@ interface ArtistEnrichmentSessionDao {
         targetKeys: List<String>,
     ): List<ArtistEnrichmentFieldExclusionRecord>
 
+    /** R514-AUD03: Returns active exclusion records including explicit re-enables (active=1, excluded=0). */
+    @Query("""
+        SELECT * FROM artist_enrichment_field_exclusion
+        WHERE libraryId = :libraryId AND targetKey IN (:targetKeys) AND active = 1
+    """)
+    suspend fun getFieldExclusionStatesForTargets(
+        libraryId: String,
+        targetKeys: List<String>,
+    ): List<ArtistEnrichmentFieldExclusionRecord>
+
+    /** R514-AUD03: Unresolved historical bare `credit:` exclusions awaiting reconciliation or review. */
+    @Query("""
+        SELECT * FROM artist_enrichment_field_exclusion
+        WHERE libraryId = :libraryId AND targetKey LIKE 'credit:%' AND active = 1 AND excluded = 1
+    """)
+    suspend fun getActiveLegacyCreditExclusions(
+        libraryId: String,
+    ): List<ArtistEnrichmentFieldExclusionRecord>
+
+    @Query("SELECT * FROM artist_enrichment_field_exclusion WHERE libraryId = :libraryId")
+    suspend fun getAllFieldExclusionsForLibrary(
+        libraryId: String,
+    ): List<ArtistEnrichmentFieldExclusionRecord>
+
+    @Query("SELECT * FROM artist_enrichment_unit WHERE libraryId = :libraryId ORDER BY updatedAtMs DESC")
+    suspend fun getUnitsForLibrary(
+        libraryId: String,
+    ): List<ArtistEnrichmentUnitRecord>
+
+    @Query("SELECT * FROM artist_enrichment_unit WHERE sessionId = :sessionId ORDER BY unitId ASC")
+    suspend fun getUnitsForSessionTx(sessionId: String): List<ArtistEnrichmentUnitRecord>
+
     @Transaction
     suspend fun persistCollectiveApprovalIntent(
         sessionId: String,

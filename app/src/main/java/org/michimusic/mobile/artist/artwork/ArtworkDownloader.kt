@@ -12,6 +12,11 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import org.michimusic.mobile.artist.ArtistEnrichmentService
+import org.michimusic.mobile.artist.ArtistProviderQuotaAuthority
+import org.michimusic.mobile.artist.ArtistProviderQuotaScope
+import org.michimusic.mobile.artist.MIN_QUOTA_WINDOW_MS
+import org.michimusic.mobile.artist.parseDurableRetryAfterMs
 import org.michimusic.mobile.network.MICHI_HTTP_USER_AGENT
 import java.io.File
 import java.io.FileOutputStream
@@ -43,6 +48,8 @@ class ArtworkDownloader(
         .followRedirects(false)
         .followSslRedirects(false)
         .build(),
+    private val quotaAuthorityProvider: () -> ArtistProviderQuotaAuthority? = { ArtistEnrichmentService.quotaAuthority },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) {
     suspend fun download(candidate: ArtistArtworkCandidate): DownloadedArtwork = withContext(Dispatchers.IO) {
         if (!allowedArtworkImageUrl(candidate.source, candidate.imageUrl)) {
@@ -53,13 +60,32 @@ class ArtworkDownloader(
         if (isPrivateOrLoopbackAddress(endpoint.host)) {
             throw ArtworkCacheException("Destino de imagen no público")
         }
+        val scope = ArtistProviderQuotaScope.forHost(endpoint.host)
+        val authority = quotaAuthorityProvider()
+        val activeUntil = authority?.activeCooldownUntil(scope) ?: 0L
+        val nowCheck = clock()
+        if (activeUntil > nowCheck) {
+            throw ArtworkHttpException(
+                status = 429,
+                retryAfterMs = (activeUntil - nowCheck).coerceAtLeast(MIN_QUOTA_WINDOW_MS),
+                message = "Proveedor de imagen en espera por cuota (${scope.displayNameEs})",
+                providerHost = endpoint.host,
+            )
+        }
         val directory = File(context.filesDir, DIRECTORY).apply { mkdirs() }
         if (!directory.isDirectory) throw ArtworkCacheException("No se pudo preparar la caché de artwork")
         val temp = File.createTempFile("download-", ".tmp", directory)
         try {
             val response = execute(endpoint)
             response.use {
-                if (!it.isSuccessful) throw ArtworkHttpException(it.code)
+                if (!it.isSuccessful) {
+                    val waitMs = if (it.code == 429 || it.code == 503) {
+                        parseDurableRetryAfterMs(it.header("Retry-After"), clock()).also { w ->
+                            authority?.recordQuota(scope, w)
+                        }
+                    } else 0L
+                    throw ArtworkHttpException(it.code, waitMs, providerHost = endpoint.host)
+                }
                 if (it.request.url.host != endpoint.host || it.request.url.scheme != "https") {
                     throw ArtworkCacheException("Redirección de imagen no autorizada")
                 }

@@ -260,6 +260,15 @@ data class ArtistEnrichmentProgressSummary(
     }
 }
 
+@Serializable
+data class ArtistLegacyFieldExclusionReview(
+    val libraryId: String,
+    val targetKey: String,
+    val creditDisplay: String,
+    val field: ArtistEnrichmentField,
+    val updatedAtMs: Long,
+)
+
 data class ArtistEnrichmentSessionSnapshot(
     val sessionId: String? = null,
     val scopeKey: String = "",
@@ -270,6 +279,8 @@ data class ArtistEnrichmentSessionSnapshot(
     val progress: ArtistEnrichmentProgressSummary = ArtistEnrichmentProgressSummary(),
     val noticeEs: String? = null,
     val quotaRetryAtMs: Long = 0L,
+    val activeQuotaProviderEs: String? = null,
+    val deferredTasksCount: Int = 0,
     val consentExpiresAtMs: Long = 0L,
     val workerGeneration: Long = 0L,
     val activeUnitName: String? = null,
@@ -279,6 +290,7 @@ data class ArtistEnrichmentSessionSnapshot(
     val foreignLibraryRejected: Boolean = false,
     val catalogRevision: Long = 0L,
     val selectionEpoch: Long = 0L,
+    val pendingLegacyExclusions: List<ArtistLegacyFieldExclusionReview> = emptyList(),
 ) {
     val reliableProposals: List<ArtistEnrichmentUnitState> get() = units.filter { it.isReliableProposal }
     val reviewUnits: List<ArtistEnrichmentUnitState> get() = units.filter { it.isExceptionForReview }
@@ -289,11 +301,18 @@ data class ArtistEnrichmentSessionSnapshot(
         }
 }
 
-/** Optional IOException carrying a provider-requested retry delay for quota/429 handling (E62). */
+/** Optional IOException carrying a provider-requested retry delay for quota/429 handling (E62 / R514-AUD01). */
 class ArtistProviderQuotaException(
     val retryAfterMs: Long,
     message: String = "Proveedor solicitó espera temporal",
-) : java.io.IOException(message)
+    val providerScopeKey: String = ArtistProviderQuotaScope.MusicBrainz.key,
+    val providerHost: String? = null,
+    val statusCode: Int = 429,
+) : java.io.IOException(message) {
+    val providerScope: ArtistProviderQuotaScope
+        get() = providerHost?.let { ArtistProviderQuotaScope.forHost(it) }
+            ?: ArtistProviderQuotaScope.fromKey(providerScopeKey)
+}
 
 /** Explicit storage-exhaustion marker so the coordinator pauses cleanly without fake success (E63). */
 class ArtistStorageExhaustedException(

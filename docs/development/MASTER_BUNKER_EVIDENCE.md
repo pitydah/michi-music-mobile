@@ -829,3 +829,25 @@ APK 1050, 1048, 1042 and 1033 remain archived. Residual non-blocking interoperab
 - **`E50` (`R513-13`):** `PENDING_PHYSICAL_VALIDATION` (sin instalación no autorizada en el teléfono personal).
 - **Matriz detallada:** `docs/development/ARTIST_ENRICHMENT_R5_1_3_E01_E66_MATRIX.md`.
 - **CI exacta 9/9 del SHA final:** se valida sobre `origin/master` tras el push de R5.1.3.
+
+## Evidencia Artist Enrichment R5.1.4 (2026-12-28)
+
+- **Workflow `gradle-run`:** `d36ae76a05d631448e88abe790e70b8d` (finalizado con `finish`, eliminando solo logs propiedad del wrapper).
+- **Auditorías DeepSeek readonly:**
+  - `#1` `20261228-230612-637ced` (`deepseek/deepseek-flash`, `$0.016988`, `changed_files: none`): diseño Fase 0.
+  - `#2` `20261228-234217-4b148e` (`deepseek/deepseek-flash`, `$0.033708`, `changed_files: none`): 1 P1 + 4 P2/INFO detectados y todos corregidos.
+- **Instrumentación API 31 (`SciR3Api31`):**
+  - Controladas: **15/15 PASS** (`ArtistEnrichmentR51UiE2EAndroidTest` 4/4 incl. `r514_q14_and_x12_*`, `ArtistBatchCenterHostTest` 1/1, `ArtistRoomInterbaseIntegrationTest` 9/9, `ArtistEnrichmentR514ScannerLabAndroidTest` `S01–S10` 1/1 en `0.374s`).
+  - **Two-PID `M06` (`ArtistEnrichmentR514ProcessKillLocalMergeAndroidTest`):** sesión `aes_b6954256-07a9-4085-bc12-960fb048f1a1`, unidad `lgrp_b2afdc39d85b153a`, `PID1=20961` → `am force-stop` (`pidof` vacío) → Fase 2 nuevo PID (`0.104s`, OK), reconciliado `APPROVED` → `APPLIED` + undo reversible.
+  - **Two-PID `R513-09` (`ArtistEnrichmentR513ProcessKillAndroidTest`):** sesión `aes_0d4d40fd-ed66-4e04-866d-4e14c081ceeb`, `PID1=21093` → `am force-stop` (`pidof` vacío) → Fase 2 nuevo PID (`0.061s`, OK), PNG SHA-256 `02a3e298f1533f62558c58e4c70edcab9af5a50d62d925fd5390942020fb0fb8` preservado.
+  - **`E49` live E2E (`ArtistEnrichmentR514LiveE2EAndroidTest`, opt-in `-e michiLiveProviders true`, `skip=false`):**
+    - `L01` (`Midnight Oil`): `PASS` `12.828s`, `mbid=05072650-4b05-4e8b-83d0-dba2576e306a`, `bioStatus=READY` (399 chars), `portraitStatus=READY` (`COMMONS_P18`, `480,729B` JPEG, `sha256=75f5e502861482e67f827569229eabe8394b3affa4d4e3187ab68851c9beef65`), `l01_positive_midnight_oil.png` (`42,822B`).
+    - `L02` (`Talk Talk`): `PASS` `6.399s`, `mbid=a74f43e4-50c4-4b19-a2ce-c05ce9bccb03`, `bioOutcome=SUCCESS`, `portraitOutcome=NO_P18`, `l02_verified_negative_talk_talk.png` (`43,038B`). (`A Flock Of Seagulls` devolvió `bio=SUCCESS, portrait=SUCCESS` en vivo y falló estrictamente L02.)
+    - `L03` (`REPAIR` real tras truncar JPEG a 4 bytes): `PASS` `2.813s`, restaurado `480,729B` (`sha256=75f5e502861482e67f827569229eabe8394b3affa4d4e3187ab68851c9beef65`), `l03_repaired_midnight_oil.png` (`42,822B`).
+  - **Smoke `ArtistEnrichmentLiveProviderTest` (15 s después):** **1/2 PASS** (`flockOfSeagulls` PASS; `midnightOil` HTTP 503 transitorio real de MusicBrainz → `ArtistProviderQuotaException`).
+- **Fix post-`0025.log`:** `0025.log` detectó 3 regresiones en `:app:testNormalDebugUnitTest` (`ArtistEnrichmentNetworkTest` ×2 por `DEFAULT_QUOTA_FALLBACK_MS=15_000L > MAX_RETRY_AFTER_MS=5_000L` y `catalogE` `8` vs `9` por cooldown compartido de MusicBrainz). Corregidos separando `parseExplicitRetryAfterMs` del cooldown durable en `ArtistProviderQuotaAuthority.kt`/`ArtistEnrichmentRepository.kt`/`ArtworkHttp.kt` y alineando `catalogE` con R5.1 §15.5 + Q03. Run focal `0026.log` (`36.087s`, `exit_status=0`).
+- **Validación amplia final (`0027.log`, `1999.666s`, `exit_status=0`):** `:data` **181/1166**, `:core` **132/1190**, `:app:normal` **693/5399** (10 skip), `:app:fdroid` **693/5399** (10 skip) — **total 1.699 suites / 13.154 tests / 0 fail / 0 err / 20 skip opt-in**; `lintNormalDebug`, `assemble{Normal,Fdroid,Playstore}Debug` y `compile{Normal,Fdroid}DebugAndroidTestKotlin` **PASS**; 0 warnings Kotlin.
+- **Suites clave (`testNormalDebugUnitTest`):** `ArtistEnrichmentNetworkTest` 7/7, `ArtistEnrichmentR512CorrectiveTest` 10/10, `ArtistEnrichmentR513CorrectiveTest` 9/9, `ArtistEnrichmentR514LegacyExclusionsTest` 9/9, `ArtistEnrichmentR514LocalMergeTest` 11/11, `ArtistEnrichmentR514QuotaTest` 11/11, `ArtistEnrichmentR51CatalogABTest` 3/3, `ArtistEnrichmentR51P0FixesTest` 6/6, `ArtistEnrichmentR51RealFileScanTest` 1/1, `ArtistEnrichmentR51ScaleAndMatrixTest` 4/4, `ArtistIdentityResolutionAndMergeTest` 7/7, `ArtistManualSlotJournalTest` 10/10.
+- **Higiene de APKs y checks estáticos:** `app-normal-debug.apk` (`277,870,528B`), `app-fdroid-debug.apk` (`273,255,806B`), `app-playstore-debug.apk` (`273,255,790B`) → **0** entradas `r514_scanner_lab`; `app/src/main` → **0** coincidencias; `git diff --check` OK; `data/schemas/` diff **0 líneas**; `check_settings_architecture.py` PASS.
+- **Matriz detallada:** `docs/development/ARTIST_ENRICHMENT_R5_1_4_E01_E66_MATRIX.md`.
+- **CI exacta 9/9 del SHA final:** se valida sobre `origin/master` tras el push de R5.1.4.

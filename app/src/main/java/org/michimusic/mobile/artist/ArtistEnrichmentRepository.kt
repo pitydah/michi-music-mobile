@@ -108,6 +108,8 @@ class ArtistEnrichmentRepository(
         .followRedirects(false)
         .followSslRedirects(false)
         .build(),
+    private val quotaAuthorityProvider: () -> ArtistProviderQuotaAuthority? = { ArtistEnrichmentService.quotaAuthority },
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : ArtistEnrichmentGateway, ArtistDiscographyGateway, AlbumEnrichmentGateway {
     private val json = Json { ignoreUnknownKeys = true }
     private val discographyCache = ArtistDiscographyPageCache(
@@ -725,6 +727,19 @@ class ArtistEnrichmentRepository(
     private suspend fun readJson(
         url: String, beforeAttempt: suspend () -> Unit = {},
     ): JsonObject {
+        val host = url.toHttpUrlOrNull()?.host
+        val scope = ArtistProviderQuotaScope.forHost(host)
+        val authority = quotaAuthorityProvider()
+        val activeUntil = authority?.activeCooldownUntil(scope) ?: 0L
+        val nowCheck = clock()
+        if (activeUntil > nowCheck) {
+            throw ArtistProviderQuotaException(
+                retryAfterMs = (activeUntil - nowCheck).coerceAtLeast(MIN_QUOTA_WINDOW_MS),
+                providerScopeKey = scope.key,
+                providerHost = host,
+                statusCode = 429,
+            )
+        }
         var retries = 0
         while (true) {
             // Guard EVERY MusicBrainz attempt, including 429/503 retries. Non-MB providers
@@ -734,22 +749,35 @@ class ArtistEnrichmentRepository(
                 return readJsonOnce(url)
             } catch (e: ProviderHttpException) {
                 if (e.status != 429 && e.status != 503) throw e
-                if (retries >= 2) {
+                val durableWait = e.durableRetryAfterMs.coerceIn(MIN_QUOTA_WINDOW_MS, MAX_DURABLE_QUOTA_WINDOW_MS)
+                val exceedsInlineRetryWindow = e.explicitRetryAfterMs != null && e.explicitRetryAfterMs > MAX_RETRY_AFTER_MS
+                if (retries >= 2 || exceedsInlineRetryWindow) {
+                    authority?.recordQuota(scope, durableWait)
                     throw ArtistProviderQuotaException(
-                        retryAfterMs = e.retryAfterMs.takeIf { it > 0L } ?: 15_000L,
+                        retryAfterMs = durableWait,
+                        providerScopeKey = scope.key,
+                        providerHost = e.host ?: host,
+                        statusCode = e.status,
                     )
                 }
-                // Honour Retry-After when the provider sends seconds; otherwise back off
+                // Honour explicit Retry-After when within the inline window; otherwise back off
                 // exponentially. Both paths are capped so a hostile header cannot stall UI.
-                val wait = e.retryAfterMs.takeIf { it > 0L } ?: (1_000L shl retries)
-                delay(wait.coerceAtMost(MAX_RETRY_AFTER_MS))
+                val wait = e.explicitRetryAfterMs ?: (1_000L shl retries)
+                if (wait > 0L) {
+                    delay(wait.coerceAtMost(MAX_RETRY_AFTER_MS))
+                }
                 retries++
             }
         }
     }
 
-    private class ProviderHttpException(val status: Int, val retryAfterMs: Long = 0L) :
-        IOException("Proveedor HTTP $status")
+    private class ProviderHttpException(
+        val status: Int,
+        val retryAfterMs: Long = 0L,
+        val durableRetryAfterMs: Long = DEFAULT_QUOTA_FALLBACK_MS,
+        val explicitRetryAfterMs: Long? = null,
+        val host: String? = null,
+    ) : IOException("Proveedor HTTP $status")
 
     private suspend fun readJsonOnce(url: String): JsonObject = suspendCancellableCoroutine { continuation ->
         val endpoint = url.toHttpUrlOrNull()
@@ -780,7 +808,14 @@ class ArtistEnrichmentRepository(
                 try {
                     val result = response.use {
                         if (!it.isSuccessful) {
-                            throw ProviderHttpException(it.code, retryAfterDelayMs(it.header("Retry-After")))
+                            val rawRetry = it.header("Retry-After")
+                            throw ProviderHttpException(
+                                status = it.code,
+                                retryAfterMs = retryAfterDelayMs(rawRetry),
+                                durableRetryAfterMs = parseDurableRetryAfterMs(rawRetry, clock()),
+                                explicitRetryAfterMs = parseExplicitRetryAfterMs(rawRetry, clock()),
+                                host = endpoint.host,
+                            )
                         }
                         if (it.header("Content-Type")?.contains("json", ignoreCase = true) != true) {
                             throw IOException("Proveedor no devolvió JSON")
@@ -817,6 +852,9 @@ class ArtistEnrichmentRepository(
 object ArtistEnrichmentService {
     @Volatile
     private var testingGatewayOverride: ArtistEnrichmentGateway? = null
+
+    @Volatile
+    var quotaAuthority: ArtistProviderQuotaAuthority? = null
 
     val repository: ArtistEnrichmentRepository by lazy { ArtistEnrichmentRepository() }
 

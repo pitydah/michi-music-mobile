@@ -238,26 +238,38 @@ class ArtistEnrichmentR51ScaleAndMatrixTest {
         assertFalse("M5" in gw.searchCalls)
         assertEquals(ArtistEnrichmentSessionStatus.PAUSED_QUOTA, disc.status)
 
-        // Approve M3 -> M3 finishes with all 3 fields; total 9 ready fields across M1, M2, M3!
+        // Approve M3 while M6's 30s MusicBrainz cooldown is active (R5.1 §15.5 + R5.1.4 AUD01 Q03):
+        // M3 is confirmed and downloads non-MB fields (portrait+hero=2), while M3 bio waits on MusicBrainz quota
+        // (total 8/9 ready fields: M1=3, M2=3, M3=2).
         val m3Proposal = disc.reliableProposals.single { it.displayName == "M3" }
         val afterM3 = coord.approveProposals(disc.sessionId!!, setOf(m3Proposal.unitId))
         assertEquals(3, afterM3.progress.confirmedIdentities)
-        assertEquals(9, afterM3.progress.fieldsReady)
+        assertEquals(8, afterM3.progress.fieldsReady)
+        assertFalse(m3 in gw.profileCalls)
+        assertEquals(ArtistEnrichmentSessionStatus.PAUSED_QUOTA, afterM3.status)
         assertEquals(1, afterM3.progress.ambiguousCount)
         assertEquals(1, afterM3.progress.blockedCount)
         assertEquals(1, afterM3.progress.researchErrorCount)
 
         // Early resume before quota window expires does NOT advance (E62).
         val stillPaused = coord.resumeSession(disc.sessionId!!)
-        assertTrue(stillPaused.noticeEs?.contains("cuota") == true)
+        assertEquals(ArtistEnrichmentSessionStatus.PAUSED_QUOTA, stillPaused.status)
+        assertEquals(8, stillPaused.progress.fieldsReady)
+        assertFalse(m3 in gw.profileCalls)
 
-        // After quota expires, M6 resolves independently without touching M1–M5!
+        // After quota expires, resume completes M3 bio (9/9 ready) and resolves M6 as a bounded proposal
+        // without touching M1!
         nowMs += 31_000L
         gw.quotaSearch.remove("M6")
         gw.search["M6"] = listOf(ArtistLookupCandidate(m6, "M6"))
         gw.evidence[m6] = ArtistCandidateDiscographyEvidence(m6, listOf(ArtistCandidateReleaseEvidence(makeMbid(7106), "M6 Alb")), listOf(ArtistCandidateRecordingEvidence(makeMbid(7206), "M6 T")))
-        val m6Unit = afterM3.units.single { it.displayName == "M6" }
-        assertEquals(ArtistIdentityResolutionClass.ERROR_TEMPORAL, m6Unit.classification)
+        val afterExpiry = coord.resumeSession(disc.sessionId!!)
+        assertEquals(3, afterExpiry.progress.confirmedIdentities)
+        assertEquals(9, afterExpiry.progress.fieldsReady)
+        assertTrue(m3 in gw.profileCalls)
+        assertFalse("M1" in gw.searchCalls)
+        assertFalse(m1 in gw.profileCalls)
+        assertTrue(afterExpiry.reliableProposals.any { it.displayName == "M6" })
     }
 
     // -----------------------------------------------------------------------

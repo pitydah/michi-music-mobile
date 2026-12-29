@@ -175,6 +175,7 @@ data class ArtistManualSlotsJournalV2(
     val auditedWithEnrichmentStore: Boolean,
     val slots: List<ArtistManualSlotSnapshot>,
     val albumBindings: List<ArtistAlbumBindingUndoSnapshot> = emptyList(),
+    val localMergeOperationId: String? = null,
 ) {
     companion object {
         const val CURRENT_MANUAL_SLOTS_SCHEMA_VERSION = 2
@@ -356,6 +357,7 @@ class ArtistIdentityMergeCoordinator(
         catalogueEpoch: Long,
         userLocked: Boolean = true,
         allowUnauditedWithoutEnrichmentStore: Boolean = false,
+        localMergeOperationId: String? = null,
     ): ArtistMergeCommitResult {
         if (preview.credits.isEmpty() || preview.libraryId.isBlank() ||
             preview.preferredName.isBlank() || preview.targetIdentityId.isBlank() ||
@@ -472,6 +474,7 @@ class ArtistIdentityMergeCoordinator(
                 auditedWithEnrichmentStore = true,
                 slots = captured,
                 albumBindings = preview.beforeAlbumBindingSnapshots,
+                localMergeOperationId = localMergeOperationId,
             )
         } else {
             ArtistManualSlotsJournalV2(
@@ -480,6 +483,7 @@ class ArtistIdentityMergeCoordinator(
                 auditedWithEnrichmentStore = false,
                 slots = emptyList(),
                 albumBindings = preview.beforeAlbumBindingSnapshots,
+                localMergeOperationId = localMergeOperationId,
             )
         }
         val journalId = "amj_${UUID.randomUUID()}"
@@ -644,11 +648,16 @@ class ArtistIdentityMergeCoordinator(
         }
     }
 
+    /** R514-AUD02: Extracts the optional stable localMergeOperationId stored inside a journal entry. */
+    fun readOperationId(journal: ArtistIdentityMergeJournalRecord): String? =
+        decodeManualSlotsJournal(journal.libraryId, journal.affectedManualSlotsJson)?.localMergeOperationId
+
     private data class DecodedManualSlotsJournal(
         val slots: List<ArtistManualSlotSnapshot>,
         val albumBindings: List<ArtistAlbumBindingUndoSnapshot>,
         val isLegacyV1: Boolean,
         val auditedWithEnrichmentStore: Boolean,
+        val localMergeOperationId: String? = null,
     )
 
     private data class ManualSlotAuditOutcome(
@@ -678,6 +687,7 @@ class ArtistIdentityMergeCoordinator(
                 albumBindings = env.albumBindings,
                 isLegacyV1 = false,
                 auditedWithEnrichmentStore = env.auditedWithEnrichmentStore,
+                localMergeOperationId = env.localMergeOperationId,
             )
         } else if (trimmed.startsWith("[")) {
             val legacy = runCatching {

@@ -40,8 +40,11 @@ import org.michimusic.mobile.artist.ArtistEnrichmentPermissions
 import org.michimusic.mobile.artist.ArtistEnrichmentRunMode
 import org.michimusic.mobile.artist.ArtistEnrichmentSessionSnapshot
 import org.michimusic.mobile.artist.ArtistEnrichmentSessionStatus
+import org.michimusic.mobile.artist.ArtistEnrichmentUnitApproval
 import org.michimusic.mobile.artist.ArtistEnrichmentUnitState
+import org.michimusic.mobile.artist.ArtistIdentityEvidenceLevel
 import org.michimusic.mobile.artist.ArtistIdentityResolutionClass
+import org.michimusic.mobile.artist.ArtistLegacyFieldExclusionReview
 import org.michimusic.mobile.ui.theme.PrimaryPinkContainer
 import org.michimusic.mobile.ui.theme.PureWhite
 import org.michimusic.mobile.ui.theme.SurfaceContainer
@@ -190,6 +193,25 @@ internal fun ArtistBatchDurableProgressCard(
         )
         snapshot.noticeEs?.let {
             Text(it, color = TertiaryCyan, fontSize = 12.sp)
+        }
+        if (snapshot.deferredTasksCount > 0 || snapshot.status == ArtistEnrichmentSessionStatus.PAUSED_QUOTA) {
+            val providerName = snapshot.activeQuotaProviderEs ?: "Proveedor"
+            val retryTimeSuffix = if (snapshot.quotaRetryAtMs > 0L) {
+                val formattedTime = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+                    .format(java.util.Date(snapshot.quotaRetryAtMs))
+                " Reintento a las $formattedTime."
+            } else ""
+            val quotaBannerText = if (snapshot.status == ArtistEnrichmentSessionStatus.PAUSED_QUOTA) {
+                "$providerName no disponible temporalmente. ${snapshot.deferredTasksCount} tarea(s) pendiente(s).$retryTimeSuffix"
+            } else {
+                "Espera parcial: $providerName limitado (${snapshot.deferredTasksCount} pendiente(s)).$retryTimeSuffix El resto continúa."
+            }
+            Text(
+                quotaBannerText,
+                color = PrimaryPinkContainer,
+                fontSize = 12.sp,
+                modifier = Modifier.testTag("artist_batch_quota_status"),
+            )
         }
         if (snapshot.isBusy) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = TertiaryCyan)
@@ -459,7 +481,24 @@ internal fun ArtistBatchUnitResultsSection(
                                 fontSize = 12.sp,
                             )
                         }
-                        if (unit.mergeJournalId != null) {
+                        val isLocalMerge = unit.evidenceLevel == ArtistIdentityEvidenceLevel.LOCAL_ONLY &&
+                            unit.proposedMbid == null
+                        if (isLocalMerge) {
+                            val localStatusText = when {
+                                unit.mergeJournalId != null && unit.approvalState == ArtistEnrichmentUnitApproval.APPLIED ->
+                                    "Unificación aplicada"
+                                unit.explanationEs.contains("conflicto", ignoreCase = true) ->
+                                    "Revisar conflicto"
+                                else -> "Pendiente de recuperar"
+                            }
+                            Text(
+                                localStatusText,
+                                color = if (unit.mergeJournalId != null) TertiaryCyan else PrimaryPinkContainer,
+                                fontSize = 11.sp,
+                                modifier = Modifier.testTag("artist_batch_local_status_${unit.unitId}"),
+                            )
+                        }
+                        if (unit.mergeJournalId != null && unit.approvalState == ArtistEnrichmentUnitApproval.APPLIED) {
                             TextButton(
                                 onClick = { onUndoLocalMerge(unit) },
                                 enabled = enabled,
@@ -667,4 +706,79 @@ private fun fieldStatusLabelEs(status: ArtistEnrichmentFieldStatus): String = wh
     ArtistEnrichmentFieldStatus.PROTECTED_MANUAL -> "Manual protegido"
     ArtistEnrichmentFieldStatus.EXCLUDED -> "Excluido"
     ArtistEnrichmentFieldStatus.SKIPPED_CURRENT -> "Vigente"
+}
+
+/** R514-AUD03 (X12): Discreet card for ambiguous legacy bare `credit:` exclusions awaiting explicit user resolution. */
+@Composable
+internal fun ArtistBatchLegacyExclusionsCard(
+    pendingExclusions: List<ArtistLegacyFieldExclusionReview>,
+    candidateUnits: List<ArtistEnrichmentUnitState>,
+    enabled: Boolean,
+    onApplyToUnit: (ArtistLegacyFieldExclusionReview, ArtistEnrichmentUnitState) -> Unit,
+    onDismiss: (ArtistLegacyFieldExclusionReview) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (pendingExclusions.isEmpty()) return
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(SurfaceContainer, RoundedCornerShape(16.dp))
+            .border(0.75.dp, PrimaryPinkContainer.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+            .padding(14.dp)
+            .testTag("artist_batch_legacy_exclusions_card"),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            "Preferencia anterior sin identidad confirmada — revisar (${pendingExclusions.size})",
+            color = PureWhite,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text(
+            "No se aplica automáticamente a homónimos. Elige el artista verificado al que corresponde o descártala.",
+            color = TextSecondary,
+            fontSize = 12.sp,
+        )
+        pendingExclusions.forEachIndexed { idx, excl ->
+            val fieldLabel = when (excl.field) {
+                ArtistEnrichmentField.BIOGRAPHY -> "Biografía"
+                ArtistEnrichmentField.PORTRAIT -> "Retrato"
+                ArtistEnrichmentField.HERO -> "Cabecera"
+            }
+            val matchingUnits = candidateUnits.filter { u ->
+                u.libraryId == excl.libraryId &&
+                    u.credits.any { it.trim().equals(excl.creditDisplay, ignoreCase = true) }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(SurfaceObsidian.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                    .padding(10.dp)
+                    .testTag("artist_batch_legacy_excl_$idx"),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("${excl.creditDisplay} · $fieldLabel", color = PureWhite, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                matchingUnits.forEach { target ->
+                    TextButton(
+                        onClick = { onApplyToUnit(excl, target) },
+                        enabled = enabled,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .testTag("artist_batch_legacy_apply_${idx}_${target.unitId}"),
+                    ) {
+                        Text(
+                            "Aplicar solo a ${target.displayName} (${target.proposedMbid?.take(8) ?: "${target.albumIds.size} álb."})",
+                            color = TertiaryCyan,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = { onDismiss(excl) },
+                    enabled = enabled,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("artist_batch_legacy_dismiss_$idx"),
+                ) { Text("Descartar preferencia", color = TextSecondary, fontSize = 12.sp) }
+            }
+        }
+    }
 }

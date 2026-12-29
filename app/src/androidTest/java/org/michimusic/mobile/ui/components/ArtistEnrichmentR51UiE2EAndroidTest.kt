@@ -431,6 +431,99 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
         assertTrue("SendTitles must remain FALSE after renewing restricted session", !persisted.allowSendTitlesForDisambiguation)
     }
 
+    @Test
+    fun r514_q14_and_x12_quotaBannerAndAmbiguousLegacyExclusionCardUi() {
+        val mbidB = "000003ea-0000-4000-8000-0000000003ea"
+        val now = 1_760_000_000_000L
+        val quota = org.michimusic.mobile.artist.RoomArtistProviderQuotaAuthority(
+            db.artistBulkProviderLeaseDao(),
+            clock = { now },
+        )
+        runBlocking {
+            quota.recordQuota(org.michimusic.mobile.artist.ArtistProviderQuotaScope.MusicBrainz, 60_000L)
+            store.confirmBatchArtistProfileIdentity(libraryId, "Mirage", listOf("Mirage"), listOf("D1"), mapOf("Mirage" to listOf("D1")), mbidA, org.michimusic.mobile.artist.ArtistIdentityEvidenceLevel.ARTIST_PROFILE_RESOLVED)
+            store.confirmBatchArtistProfileIdentity(libraryId, "Mirage", listOf("Mirage"), listOf("D2"), mapOf("Mirage" to listOf("D2")), mbidB, org.michimusic.mobile.artist.ArtistIdentityEvidenceLevel.ARTIST_PROFILE_RESOLVED)
+            db.artistEnrichmentSessionDao().upsertFieldExclusions(
+                listOf(
+                    org.michimusic.data.artist.ArtistEnrichmentFieldExclusionRecord(
+                        libraryId = libraryId,
+                        targetKey = "credit:mirage",
+                        field = "PORTRAIT",
+                        excluded = true,
+                        updatedAtMs = now - 500L,
+                        active = true,
+                    ),
+                ),
+            )
+        }
+        val coordinator = ArtistEnrichmentBatchCoordinator(
+            database = db,
+            selectionStore = store,
+            artworkStore = artworkStore,
+            quotaAuthority = quota,
+            clock = { now },
+        )
+        ArtistEnrichmentBatchCoordinator.setTestingOverride(coordinator)
+
+        val alb1 = LocalAlbum(Album("D1", "London", "Mirage", 1), listOf(track("A1", "Fog", "Mirage", "London")))
+        val alb2 = LocalAlbum(Album("D2", "Desert", "Mirage", 1), listOf(track("A2", "Sun", "Mirage", "Desert")))
+        val alb3 = LocalAlbum(Album("D3", "Unknown", "Pending Band", 1), listOf(track("A3", "Echo", "Pending Band", "Unknown")))
+        val scoped = ArtistScopedCollection(
+            ready = true,
+            albums = listOf(alb1, alb2, alb3),
+            identityLibraryId = libraryId,
+            scope = LibraryScope.One(libraryId),
+        )
+        val epoch = ArtistContextEpoch("root", 1, 1, 1)
+
+        runBlocking {
+            coordinator.startSession(
+                "one:$libraryId",
+                org.michimusic.mobile.artist.ArtistEnrichmentRunMode.IDENTIFY,
+                org.michimusic.mobile.artist.ArtistEnrichmentPermissions(allowIdentifyPending = true, allowBiography = false, allowPortrait = false, allowHero = false),
+                listOf(
+                    org.michimusic.mobile.artist.ArtistBatchSourceContext(libraryId, "Mirage", listOf("D1"), setOf("London"), listOf("A1"), setOf("Fog")),
+                    org.michimusic.mobile.artist.ArtistBatchSourceContext(libraryId, "Mirage", listOf("D2"), setOf("Desert"), listOf("A2"), setOf("Sun")),
+                    org.michimusic.mobile.artist.ArtistBatchSourceContext(libraryId, "Pending Band", listOf("D3"), setOf("Unknown"), listOf("A3"), setOf("Echo")),
+                ),
+            )
+        }
+
+        compose.setContent {
+            MichiTheme {
+                ArtistBatchCenterHost(
+                    openRequestId = 1,
+                    onOpenRequestConsumed = {},
+                    scoped = scoped,
+                    memberships = ArtistIdentityMemberships(true, emptyMap()),
+                    epoch = epoch,
+                    contextCurrent = { true },
+                    selectionStore = store,
+                    artworkStore = artworkStore,
+                    libraryNames = mapOf(libraryId to "Mi biblioteca"),
+                    revalidateDestination = { true },
+                    onOpenArtist = { true },
+                )
+            }
+        }
+
+        // Q14: Quota status banner visible & local Unificar action stays enabled.
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("artist_batch_quota_status").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("artist_batch_quota_status").assertExists()
+        compose.onNodeWithTag("artist_batch_action_unify").assertIsEnabled()
+
+        // X12: Discreet legacy exclusion review card visible and resolves strictly to the chosen unit.
+        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_legacy_exclusions_card"))
+        compose.onNodeWithTag("artist_batch_legacy_exclusions_card").assertExists()
+        compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_legacy_dismiss_0"))
+        compose.onNodeWithTag("artist_batch_legacy_dismiss_0").assertIsEnabled().performClick()
+        compose.waitUntil(10_000) {
+            coordinator.state.value.pendingLegacyExclusions.isEmpty()
+        }
+    }
+
     private class UiTestArtworkStore(private val dir: File) : ArtistArtworkStore {
         val map = mutableMapOf<String, MutableMap<ArtworkSlot, ArtistArtworkSelection>>()
         private fun key(a: ArtistIdentityAnchor) = "${a.libraryId}|${a.creditKey}|${a.albumGroupKey}|${a.confirmedMbid}"

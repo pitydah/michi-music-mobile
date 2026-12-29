@@ -425,3 +425,27 @@ Consolidated in `docs/development/MASTER_BUNKER_TECHNICAL_DEBT.md` with original
 - `AE_R5_1_LIVE_PROVIDER_E49=LIVE_VALIDATED` (**2/2 `PASS`**, `skip=False`, espaciado 15 s en `SciR3Api31`).
 - `AE_R5_1_PHYSICAL_PHONE_E50=PENDING_PHYSICAL_VALIDATION` (sin instalación no autorizada en teléfono personal).
 - `ST_VISUAL_GO=PENDING_OWNER`, `RELEASE_GO=NO_GO`.
+
+## Actualización Artist Enrichment R5.1.4 (2026-12-28)
+
+### Base y alcance
+- Base auditada: `eb792b74945616c201ebbc2963b7149b10f3b0cd` en `master` (CI `52422192578` **9/9 `success`**; Modo Búnker absoluto; Room `ArtistEnrichmentCacheDatabase` permanece en **v22** con **0 líneas** de diff en `data/schemas/`; Mega Wave, Signal Truth, Michi Atlas, DAC, MiniPlayer/NowPlaying, Aero Wavy y `MichiDatabase` intactos).
+- **Correcciones `R514-AUD01`–`R514-AUD05`:**
+  - `R514-AUD01` (cuotas): nueva autoridad durable `ArtistProviderQuotaAuthority.kt` (`ArtistProviderQuotaScope`, `parseExplicitRetryAfterMs`, `parseDurableRetryAfterMs` RFC 9110 §5.6.7, `RoomArtistProviderQuotaAuthority` sobre `artist_bulk_provider_quota`), wired en `ArtistEnrichmentRepository.kt`, `ArtworkHttp.kt`, `ArtworkDownloader.kt`, `ArtistArtworkService.kt` y `ArtistEnrichmentBatchCoordinator.kt`; reintento en línea separado del cooldown durable (sin romper `Retry-After: 0`/ausente); banner `artist_batch_quota_status` (`Q14`).
+  - `R514-AUD02` (unificación local): transacción única `database.withTransaction` en `applyApprovedUnits` y `confirmLocalOnly` con `localMergeOperationId` en `ArtistManualSlotsJournalV2` (v2), `LocalMergeTransactionAbort`, `undoLocalMerge` atómico con Delta Undo selectivo y `reconcileLocalMergeUnits` validando `localMergeOperationId` incluso cuando existe `mergeJournalId`.
+  - `R514-AUD03` (exclusiones históricas): `reconcileLegacyCreditExclusions` (estricto sin fuga de identidad nula/ambigua), continuidad `ctx:` por solapamiento real de `trackIds`, prevalencia de reactivación `active=1, excluded=0`, `preloadUnitsByNormCredit` en `buildInventoryUnits` y `downloadFieldsForUnit`, y UI discreta `ArtistBatchLegacyExclusionsCard` (`X12`).
+  - `R514-AUD04` (escáner real MediaStore): `ArtistEnrichmentR514ScannerLabAndroidTest` (`S01–S10`, 7 fixtures decodificables FLAC/MP3 con `manifest.json` SHA-256 bajo `androidTest/assets/r514_scanner_lab/`, **0** entradas en los 3 APKs) + helper compartido `buildRealArtistBatchSources` (`ArtistBatchSourceBuilder.kt`) + fix real P1 en `buildInventoryUnits()` (`verifySelection(sel)` para `S08`).
+  - `R514-AUD05` (`E49` live E2E): `ArtistEnrichmentR514LiveE2EAndroidTest` (opt-in `-e michiLiveProviders true`, DB aislada `r514_e49_live.db`) — **`L01–L03` 3/3 `PASS` (`skip=false`)**.
+
+### Auditoría y validación
+- **DeepSeek readonly #1 (`20261228-230612-637ced`, `$0.016988`, `changed_files: none`):** revisión de diseño Fase 0.
+- **DeepSeek readonly #2 (`20261228-234217-4b148e`, `$0.033708`, `changed_files: none`):** 1 P1 + 4 P2/INFO detectados y todos corregidos.
+- **API 31 (`SciR3Api31`):** 15/15 controladas (`R51UiE2EAndroidTest` 4/4, `ArtistBatchCenterHostTest` 1/1, `ArtistRoomInterbaseIntegrationTest` 9/9, `R514ScannerLabAndroidTest` `S01–S10` 1/1 en `0.374s`); two-PID `M06` (`PID1=20961` → `force-stop` → nuevo PID `0.104s`) y two-PID `R513-09` (`PID1=21093` → `force-stop` → nuevo PID `0.061s`) **PASS**; `E49` `L01–L03` **3/3 PASS** (`L01` `Midnight Oil` `480,729B`, `L02` `Talk Talk` `NO_P18`, `L03` `REPAIR` SHA-256 idéntico). Smoke `ArtistEnrichmentLiveProviderTest`: 1/2 (`Midnight Oil` HTTP 503 transitorio real MB).
+- **Validación amplia final (`d36ae76a05d631448e88abe790e70b8d`, `0027.log`, `exit_status=0`, `1999.666s`):** `:data` **181/1166**, `:core` **132/1190**, `:app:normal` **693/5399** (10 skip), `:app:fdroid` **693/5399** (10 skip) — **total 1.699 suites / 13.154 tests / 0 fail / 0 err / 20 skip opt-in**; `lintNormalDebug`, `assemble{Normal,Fdroid,Playstore}Debug` (0 fixtures `r514_scanner_lab`), `compile{Normal,Fdroid}DebugAndroidTestKotlin` **PASS**; `git diff --check` y `check_settings_architecture.py` **PASS**; `gradle_run.py finish` completado (eliminó solo logs propiedad del wrapper).
+
+### Veredictos honestos separados
+- `AE_R5_1_4_SOFTWARE_GO`: sujeto a CI 9/9 exacta del SHA final en `master`.
+- `AE_R5_1_LIVE_PROVIDER_E49=LIVE_VALIDATED` (`L01–L03` 3/3 `PASS`, `skip=false`; smoke `1/2` transitorio MB 503 documentado).
+- `AE_R5_1_PHYSICAL_PHONE_E50=PENDING_PHYSICAL_VALIDATION` (sin instalación no autorizada en teléfono personal).
+- `E47=PARTIAL` (`PASS_AVD` controlado; validación física en `E50`).
+- `ST_VISUAL_GO=PENDING_OWNER`, `RELEASE_GO=NO_GO`.

@@ -237,5 +237,16 @@ No se declara `100%`, `RELEASE_GO` ni aceptación visual del propietario; este l
   - **Prueba real two-PID `am force-stop` (`R513-09`):** `OK` en `SciR3Api31` (PID `20201` → `force-stop` → nuevo PID, Room offline + PNG SHA-256).
   - API 31 (`0007.log`): **13/13 PASS**; validación amplia (`0012.log`): **1.693 suites / 13.092 tests / 0 fail / 0 err / 20 skip opt-in**, lint + 3 flavors debug + 2 `androidTest` compile PASS.
 - **Residual menor y pendiente físico:**
-  - `AE-R513-RES-01` (baja, DeepSeek #2): en `applyApprovedUnits` local, si `replaceUnitIfGenerationMatches` fallara tras `applyUnitIdentityGuarded`, una generación obsoleta podría dejar `APPLIED` con `mergeJournalId` deshecho.
+  - `AE-R513-RES-01` (baja, DeepSeek #2): en `applyApprovedUnits` local, si `replaceUnitIfGenerationMatches` fallara tras `applyUnitIdentityGuarded`, una generación obsoleta podría dejar `APPLIED` con `mergeJournalId` deshecho. **(RESUELTO en R5.1.4 / `R514-AUD02`.)**
   - `E50` (`R513-13`, `PENDING_PHYSICAL_VALIDATION`): instalación autorizada y prueba física en el teléfono de Cristian.
+
+## Actualización Artist Enrichment R5.1.4 (2026-12-28)
+
+- **Cerrado en software/AVD/live en `master` (base `eb792b74`, cierre de `R514-AUD01`–`R514-AUD05`, Room v22 sin bump):**
+  - Resuelta deuda `AE-R513-RES-01` mediante transacción única `database.withTransaction` + `localMergeOperationId` en `ArtistManualSlotsJournalV2` (v2) + `reconcileLocalMergeUnits` + `M06` two-PID `am force-stop`.
+  - Resueltos los 5 hallazgos de la auditoría readonly DeepSeek #2 (`20261228-234217-4b148e`) y las 3 regresiones detectadas por `0025.log` (`ArtistEnrichmentNetworkTest` ×2 y `catalogE`), revalidados en `0026.log` + `0027.log` (**1.699 suites / 13.154 tests / 0 fail / 0 err / 20 skip opt-in**).
+  - Resuelto bug real P1 detectado por `S08`: `ArtistEnrichmentBatchCoordinator.buildInventoryUnits()` ahora ejecuta `verifySelection(sel)` sobre artwork en caché cargado de Room.
+  - **`E49` (`R514-AUD05` → `LIVE_VALIDATED`):** `L01–L03` 3/3 `PASS` (`skip=false`) en `SciR3Api31` con DB aislada y capturas reales. (Smoke `ArtistEnrichmentLiveProviderTest`: 1/2 por HTTP 503 transitorio real de MusicBrainz, documentado honestamente.)
+- **Pendientes externos vigentes (separados de código):**
+  - `E47` (`PARTIAL`): layout y controles verificados en AVD; falta validación física con escala tipográfica real y TalkBack.
+  - `E50` (`PENDING_PHYSICAL_VALIDATION`): instalación autorizada y prueba física en el teléfono de Cristian.
