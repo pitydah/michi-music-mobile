@@ -224,7 +224,13 @@ class ArtistEnrichmentR515ComponentPersistenceAndroidTest {
         val proposal = coordinator.state.value.reliableProposals.single()
         compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_proposals_card"))
         compose.onNodeWithTag("ae_proposal_avatar_${proposal.unitId}").performClick()
-        compose.waitForIdle()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("ae_compare_screen").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("ae_compare_back").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("ae_compare_screen").fetchSemanticsNodes().isEmpty()
+        }
         assertTrue(compose.onAllNodesWithTag("artist_batch_approve_proposals").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag("ae_proposal_toggle_${proposal.unitId}").performClick()
         compose.waitForIdle()

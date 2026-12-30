@@ -217,10 +217,20 @@ class ArtistEnrichmentR51UiE2EAndroidTest {
         assertTrue(compose.onAllNodesWithTag("artist_batch_approve_proposals").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_proposals_card"))
         compose.onNodeWithTag("artist_batch_proposals_card").assertExists()
-        // Tap avatar button (sibling) -> opens artist ficha callback and MUST NOT toggle selection!
+        // Tap avatar button (sibling) -> P06 opens Comparator for unconfirmed multi-credit provisional
+        // groups; tapping an individual avatar inside Comparator dispatches onOpenArtist without toggling
+        // proposal selection (UI15.b).
         compose.onNodeWithTag("ae_proposal_avatar_${proposal.unitId}").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("ae_compare_screen").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag("ae_compare_avatar_0").performClick()
         compose.waitForIdle()
-        assertTrue("Avatar tap must dispatch onOpenArtist", openedReceipts.isNotEmpty())
+        assertTrue("Comparator credit avatar tap must dispatch onOpenArtist", openedReceipts.isNotEmpty())
+        compose.onNodeWithTag("ae_compare_back").performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithTag("ae_compare_screen").fetchSemanticsNodes().isEmpty()
+        }
         assertTrue(
             "Avatar tap must NEVER toggle proposal selection (UI15.b)",
             compose.onAllNodesWithTag("artist_batch_approve_proposals").fetchSemanticsNodes().isEmpty(),
