@@ -482,46 +482,23 @@ fun ArtistDetailScreen(
     val profileScopes = remember(authorizedScope, scoped, memberships, localAlbums, artistCredit,
         exactMembershipTicketId, aggregateAllowed, ticketPreview, presentationEpoch, reviewScopeValid, libraryId, albumIds,
         exactRouteBlocked, exactRouteLoading, unifiedDetail) {
-        when {
-            !reviewScopeValid || !scoped.ready -> emptyList()
-            (authorizedScope is org.michimusic.core.models.LibraryScope.One || aggregateAllowed) &&
-                exactMembershipTicketId != null && !exactRouteBlocked && !exactRouteLoading &&
-                ticketPreview?.mergedCredits?.size?.let { it > 1 } == true &&
-                ticketPreview?.albumIds == albumIds.sorted() ->
-                ticketPreview?.let { org.michimusic.mobile.library.artistVariantPresentationScope(it, scoped,
-                    memberships = memberships, epoch = presentationEpoch) }
-                    ?.let { listOf(it) }.orEmpty()
-            authorizedScope is org.michimusic.core.models.LibraryScope.All &&
-                unifiedDetail == null &&
-                (exactMembershipTicketId == null || (aggregateAllowed && ticketPreview?.verifiedMbid == null)) ->
-                org.michimusic.mobile.library.planArtistContextDestinations(artistCredit,
-                    exactMembershipTicketId ?: "literal:$artistCredit", scoped, localAlbums, memberships, presentationEpoch)
-                    .presentationScopes(artistCredit)
-            libraryId != null && exactMembershipTicketId == null && unifiedDetail != null -> {
-                // Keep one verified scope spanning all albums of the unified identity (with expectedMbid when
-                // accredited) so biography, portrait and hero resolve consistently from ANY alias (P0-4).
-                val unifiedAlbumIds = localAlbums.map { it.album.id }.distinct().sorted()
-                val anchorIds = if (unifiedAlbumIds.isNotEmpty()) unifiedAlbumIds else {
-                    org.michimusic.mobile.library.artistCompleteLiteralAlbums(scoped)[artistCredit].orEmpty()
-                        .map { it.album.id }.distinct().sorted()
-                }
-                if (anchorIds.isEmpty()) emptyList()
-                else listOf(
-                    org.michimusic.mobile.artist.ArtistProfileScope(
-                        libraryId = libraryId,
-                        credit = artistCredit,
-                        albumIds = anchorIds,
-                        expectedMbid = unifiedDetail.externalMbid,
-                    ),
-                )
-            }
-            libraryId != null && exactMembershipTicketId == null && albumIds.isNotEmpty() &&
-                org.michimusic.mobile.library.artistCompleteLiteralAlbums(scoped)[artistCredit]?.let {
-                    org.michimusic.mobile.library.artistContextAlbumShape(it) ==
-                        org.michimusic.mobile.library.artistContextAlbumShape(localAlbums)
-                } == true -> listOf(org.michimusic.mobile.artist.ArtistProfileScope(libraryId, artistCredit, albumIds))
-            else -> emptyList()
-        }
+        resolveArtistDetailProfileScopes(
+            authorizedScope = authorizedScope,
+            scoped = scoped,
+            memberships = memberships,
+            localAlbums = localAlbums,
+            artistCredit = artistCredit,
+            exactMembershipTicketId = exactMembershipTicketId,
+            aggregateAllowed = aggregateAllowed,
+            ticketPreview = ticketPreview,
+            presentationEpoch = presentationEpoch,
+            reviewScopeValid = reviewScopeValid,
+            libraryId = libraryId,
+            albumIds = albumIds,
+            exactRouteBlocked = exactRouteBlocked,
+            exactRouteLoading = exactRouteLoading,
+            unifiedDetail = unifiedDetail,
+        )
     }
     var profileRevision by remember(store, cacheRevision) { mutableStateOf<Long?>(null) }
     var profileObserverError by remember(store, cacheRevision) { mutableStateOf(false) }
@@ -713,7 +690,7 @@ fun ArtistDetailScreen(
                         AeroActionButton("Reintentar carga local", onClick = ::retryLibrary,
                             testTag = "artist_media_retry")
                     }
-                } else if (authorizedScope != null && reviewContext == null && (exactMembershipTicketId == null || aggregateAllowed)) {
+                } else if (authorizedScope != null && reviewContext == null && exactMembershipTicketId == null) {
                     ArtistContextManagementPanel(
                         credit = artistCredit,
                         entryKey = exactMembershipTicketId ?: "literal:$artistCredit",
@@ -865,9 +842,7 @@ fun ArtistDetailScreen(
                                     enabled = tracks.any { it.id in playableTrackIds },
                                     testTag = "artist_detail_play_all",
                                 )
-                                if (exactMembershipTicketId == null ||
-                                    (aggregateAllowed && !exactRouteBlocked && !exactRouteLoading &&
-                                        ticketPreview?.mergedCredits == listOf(artistCredit))) {
+                                if (exactMembershipTicketId == null) {
                                     TextButton(onClick = {
                                         if (observedManagementStamp.matches(observedManagementStamp, liveManagementStamp())) {
                                             managementEpoch = detailProjectionEpoch
@@ -1117,4 +1092,88 @@ fun ArtistDetailScreen(
             )
         }
     }
+}
+
+/**
+ * Extracted from `ArtistDetailScreen` to keep ART/Dalvik bytecode register count under 256
+ * (prevents API 31 VerifyError) while preserving exact read-only scope rules for single-credit
+ * exact-membership tickets in `LibraryScope.One` (R5.1.5 P06 / R2-01).
+ */
+private fun resolveArtistDetailProfileScopes(
+    authorizedScope: org.michimusic.core.models.LibraryScope?,
+    scoped: org.michimusic.mobile.library.ArtistScopedCollection,
+    memberships: org.michimusic.mobile.library.ArtistIdentityMemberships,
+    localAlbums: List<org.michimusic.data.repository.LocalMediaRepository.LocalAlbum>,
+    artistCredit: String,
+    exactMembershipTicketId: String?,
+    aggregateAllowed: Boolean,
+    ticketPreview: org.michimusic.mobile.artist.ArtistExactMembershipSnapshot?,
+    presentationEpoch: org.michimusic.mobile.library.ArtistContextEpoch,
+    reviewScopeValid: Boolean,
+    libraryId: String?,
+    albumIds: List<String>,
+    exactRouteBlocked: Boolean,
+    exactRouteLoading: Boolean,
+    unifiedDetail: org.michimusic.mobile.artist.UnifiedArtistDetailProjection?,
+): List<org.michimusic.mobile.artist.ArtistProfileScope> = when {
+    !reviewScopeValid || !scoped.ready -> emptyList()
+    (authorizedScope is org.michimusic.core.models.LibraryScope.One || aggregateAllowed) &&
+        exactMembershipTicketId != null && !exactRouteBlocked && !exactRouteLoading &&
+        ticketPreview?.mergedCredits?.size?.let { it > 1 } == true &&
+        ticketPreview.albumIds == albumIds.sorted() ->
+        ticketPreview.let {
+            org.michimusic.mobile.library.artistVariantPresentationScope(
+                it, scoped, memberships = memberships, epoch = presentationEpoch,
+            )
+        }?.let { listOf(it) }.orEmpty()
+    authorizedScope is org.michimusic.core.models.LibraryScope.One &&
+        exactMembershipTicketId != null && !exactRouteBlocked && !exactRouteLoading &&
+        albumIds.isNotEmpty() &&
+        ticketPreview?.mergedCredits?.size == 1 &&
+        ticketPreview.mergedCredits.firstOrNull() == artistCredit &&
+        ticketPreview.verifiedMbid != null &&
+        ticketPreview.albumIds == albumIds.sorted() -> {
+        val readOnlyOwner = authorizedScope.libraryId
+        if (readOnlyOwner.isNotBlank() && scoped.identityLibraryId == readOnlyOwner) {
+            listOf(
+                org.michimusic.mobile.artist.ArtistProfileScope(
+                    libraryId = readOnlyOwner,
+                    credit = artistCredit,
+                    albumIds = albumIds,
+                    expectedMbid = ticketPreview.verifiedMbid,
+                ),
+            )
+        } else {
+            emptyList()
+        }
+    }
+    authorizedScope is org.michimusic.core.models.LibraryScope.All &&
+        unifiedDetail == null &&
+        (exactMembershipTicketId == null || (aggregateAllowed && ticketPreview?.verifiedMbid == null)) ->
+        org.michimusic.mobile.library.planArtistContextDestinations(
+            artistCredit, exactMembershipTicketId ?: "literal:$artistCredit",
+            scoped, localAlbums, memberships, presentationEpoch,
+        ).presentationScopes(artistCredit)
+    libraryId != null && exactMembershipTicketId == null && unifiedDetail != null -> {
+        val unifiedAlbumIds = localAlbums.map { it.album.id }.distinct().sorted()
+        val anchorIds = if (unifiedAlbumIds.isNotEmpty()) unifiedAlbumIds else {
+            org.michimusic.mobile.library.artistCompleteLiteralAlbums(scoped)[artistCredit].orEmpty()
+                .map { it.album.id }.distinct().sorted()
+        }
+        if (anchorIds.isEmpty()) emptyList()
+        else listOf(
+            org.michimusic.mobile.artist.ArtistProfileScope(
+                libraryId = libraryId,
+                credit = artistCredit,
+                albumIds = anchorIds,
+                expectedMbid = unifiedDetail.externalMbid,
+            ),
+        )
+    }
+    libraryId != null && exactMembershipTicketId == null && albumIds.isNotEmpty() &&
+        org.michimusic.mobile.library.artistCompleteLiteralAlbums(scoped)[artistCredit]?.let {
+            org.michimusic.mobile.library.artistContextAlbumShape(it) ==
+                org.michimusic.mobile.library.artistContextAlbumShape(localAlbums)
+        } == true -> listOf(org.michimusic.mobile.artist.ArtistProfileScope(libraryId, artistCredit, albumIds))
+    else -> emptyList()
 }

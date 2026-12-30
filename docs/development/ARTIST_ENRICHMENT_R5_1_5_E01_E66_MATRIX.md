@@ -78,6 +78,51 @@
 - **`S01–S10`:** `PASS_AVD` (`ArtistEnrichmentR514ScannerLabAndroidTest` 1/1, 0 fixtures en los 3 APKs).
 - **`L01–L03`:** `PENDING_EXTERNAL_PROVIDER` en esta ejecución (MusicBrainz HTTP 429 → `PAUSED_QUOTA`); última validación live verde registrada en R5.1.4 `3ae930b5`.
 - **`T01–T22`:** `PASS_CONTROLLED` (en `ArtistEnrichmentR515CoreContractTest`, `R514QuotaTest`, `R514LocalMergeTest`, `R514LegacyExclusionsTest` y `R51P0FixesTest`); `T14` `PASS_AVD`.
+
+---
+
+## 5. Cierre Residual `P01`–`P07` (Delta `ca44fdab` — R5.1.5 E4)
+
+**Base de auditoría:** `ca44fdabbe34387f9e5815e8882065ff380b9e72` (CI `52631524639` 9/9 `success`)
+**Room Schema:** `ArtistEnrichmentCacheDatabase` **v22** (`git diff data/schemas/` = **0 líneas**, solo `@Query activeOrRecoverableSessions` añadido en `ArtistEnrichmentSessionDao`)
+**Seguridad estática:** `MAIN_SRC_FIXTURE_HITS=0`, `APK_FIXTURE_HITS=0` en `normalDebug` / `fdroidDebug` / `playstoreDebug`, `git diff --check` limpio, `actionlint` limpio, `gitleaks stdin` 0 leaks (~186 KB escaneados).
+
+### 5.1 Trazabilidad `P01`–`P07`
+
+| ID | Prioridad | Corrección aplicada | Pruebas acreditativas | Estado |
+|---|---|---|---|---|
+| `P01` | P0 | `buildScopedArtistBatchSources` (`ArtistBatchSourceBuilder.kt`) + `startOrReuseScopedComparisonUnit` / `launchScopedComparisonDiscovery` (`ArtistEnrichmentBatchCoordinator.kt`) + `ae_standalone_search_confirm` (`ArtistBatchCenterHost.kt`): búsqueda en MusicBrainz desde Comparador estrictamente acotada al par/grupo, sin ampliar al catálogo, sin mutar `selectedRunMode`, respetando `allowSendTitlesForDisambiguation` y abortando con 0 red si cambió el catálogo. | `ArtistEnrichmentP01P05ClosureTest.t01_*`, `t02_*`; `ArtistEnrichmentP06P07ClosureTest.ds04_ds07_ds10_*`. | `PASS_CONTROLLED` |
+| `P02` | P0 | Compuerta única `authorizeDiscoveryRetry(...)` en `retryFailedDiscoveryUnits`, `retrySingleDiscoveryUnit` y defensa en profundidad dentro de `discoverAndClassifySingleCredit`; evaluación multi-crédito `discoverUnitAcrossCredits(...)` preservando exclusiones y rechazando `CONTEXT_INVALIDATED` / `allowIdentifyPending = false` / `UNIFY` / raíz o TTL vencido. | `ArtistEnrichmentP01P05ClosureTest.t03_t04_t05_*`, `t06_*`; `ArtistEnrichmentP06P07ClosureTest.ds03_ds05_*`. | `PASS_CONTROLLED` |
+| `P03` | P0 | `confirmManualCandidateWithOutcome` con paridad estricta `sourceReadOnly \|\| !hasVerifiedLocalOwner`, rechazo de vetos por pares en grupos 3+, `userManualUnverified = true` en `ArtistEnrichmentPersistence.kt` (`origin/provenance = USER_MANUAL_SELECTION`, `evidenceLevel = NONE` cuando falta corroboración independiente; sin promoción falsa a verificado). | `ArtistEnrichmentP01P05ClosureTest.t07_t08_*`; `ArtistEnrichmentP06P07ClosureTest.r2_02_r2_03_*`. | `PASS_CONTROLLED` |
+| `P04` | P0 | Resultado tipado `ArtistDecisionCommitOutcome` (`Persisted` / `Rejected` / `Uncertain`); `launchConfirmManualCandidate` y `launchConfirmLocalOnly` notifican fuera de `finally` (`CancellationException` propagada); el Comparador cierra solo en `Persisted`; acciones standalone `onDefer` / `onDismissSuggestion` persisten vía `persistStandalonePairDecision` sin escaneo ni red. | `ArtistEnrichmentP01P05ClosureTest.t09_t10_*`, `t20_*`; `ArtistBatchCenterHost.kt`. | `PASS_CONTROLLED` |
+| `P05` | P0 | `@Query activeOrRecoverableSessions(terminalStatuses)` sin `LIMIT 20`; detección de solapamiento cross-mode/cross-scope (`All` ↔ `One`) con `ArtistPendingScopeConflict` y diálogo `"Continuar revisión"` / `"Revisar el cambio de alcance"`; confirmación explícita para `"Iniciar nueva revisión"` con retiro limpio (`CANCELLED`) preservando identidades ya aplicadas. | `ArtistEnrichmentP01P05ClosureTest.t11_t12_t13_*`. | `PASS_CONTROLLED` |
+| `P06` | P0 | `openResult` revalida **todos** los recibos de `UnifiedGroup`; `openUnitArtist` recibe `resolvePartitionedEntryKey` desde `ArtistLibraryBulkEnrichmentHost` y abre Comparador en grupos provisionales multi-crédito sin confirmar; `resolveArtistDetailProfileScopes(...)` extraído fuera del Composable (corrige `VerifyError` ART >256 registros en API 31!) y habilita `profileScopes` solo lectura para tickets exactos de 1 crédito en `LibraryScope.One` con `libraryId = null` y cero autoridad de escritura/enriquecimiento en `exactMembershipTicketId != null`. | `ArtistEnrichmentP06P07ClosureTest.t14_t15_*`, `t14b_*`; `ArtistEnrichmentR515JourneyAndroidTest` 2-PID (`normalDebug` + `fdroidDebug`, flujo Comparador → avatar individual → ficha → regreso). | `PASS_AVD` |
+| `P07` | P1 | Retratos aislados estrictamente por `(libraryId, credit)` en Comparador (cero retrato compartido entre créditos sin identidad confirmada); eliminada cadena técnica `(valid=... busy=... fg=... live=...)` y `MBID:` renombrado a `Identificador MusicBrainz:`; semántica única `Row.selectable(Role.RadioButton)` + `RadioButton(onClick = null)` en `CompareScreen` y `OptionsScreen`; selector explícito de par para `"Mantener separados"` cuando `credits.size > 2`; virtualización de 600 resultados (`artistEnrichmentResultadosItems`). | `ArtistEnrichmentP06P07UiAndroidTest` **6/6** en `normalDebug` y `fdroidDebug` (`T17`, `T18`, `T19` 320/360/412 dp, `fontScale 1.0/2.0`, 600 artistas). | `PASS_AVD` |
+
+### 5.2 Auditorías DeepSeek Delegate (`--mode readonly`)
+
+- **Revisión #1 (F1–F3):** sesión `ses_d3b3a7e30ffeLolcALbzkSvl5k`, run `20261229-232647-1d2ce5`, costo `$0.047048`, `NO P0 blockers`, 5 P1 + 5 P2 (`DS-01..DS-10`) — **10/10 corregidos** (serializador canónico de vetos `canonicalAlbumScope`/`hasActivePairVeto`, vetos en merge local/standalone, `CONTEXT_INVALIDATED` en reintento, aislamiento de modo en búsqueda acotada, limpieza `DISMISSED`, `Uncertain` en commit parcial, mapeo 1:1 `literalCredit`, `persistStandalonePairDecision` seguro, cancelación `mergeBusy`, `decodeLocalEvidence` fail-closed).
+- **Revisión #2 (F4–F5 + DS fixes):** sesión `ses_d3b346659ffev1yMft8Lwu0fgK`, run `20261229-233326-8a6f85`, costo `$0.070719`, 3 P1 + 4 P2 (`R2-01..R2-07`) — **7/7 corregidos** (`ArtistDetailScreen.kt:410` scope read-only inalcanzable, claves legacy `|` no ordenadas `"a2|a1"`, JSON válido `"{}"` sin `hasVerifiedLocalOwner` fail-closed, `CONTEXT_INVALIDATED` en `explicitScopedConsent`, limpieza de flags de cuota/deferred en `DISMISSED`/`DEFERRED`, fallback `creditAlbums`).
+
+### 5.3 Matriz de verificación API 31 / API 36 · Normal / F-Droid (§8.9.3)
+
+| Suite / Artefacto | API 31 `normalDebug` | API 31 `fdroidDebug` | API 36 CI (`normalDebug`) |
+|---|---|---|---|
+| Suite unitaria JVM (`:core`, `:data`, `:app`) | `PASS` (workflow `b84cc68c`, logs `0009`/`0010`) | `PASS` (logs `0009`/`0010`) | CI Job exact-HEAD |
+| `:app:lintNormalDebug` | `PASS` (`0014.log`, 0 errores) | — | CI |
+| APKs ensamblados (0 fixtures) | `PASS` (`0016.log`, `APK_FIXTURE_HITS=0`) | `PASS` (`APK_FIXTURE_HITS=0`) | `playstoreDebug`: `PASS` (`APK_FIXTURE_HITS=0`) |
+| Recorrido A two-PID (`verifyCachedArtwork` real + `verificar_recorrido_ae.py`) | `PASS_AVD` (PID `30674 → 30837`, exit `0`, `net_reopen=0`) | `PASS_AVD` (PID `31236 → 31383`, exit `0`, `net_reopen=0`) | CI Job G exact-HEAD (pendiente de push) |
+| `controlNegativoObservadorTransporte` | `PASS_AVD` (1/1) | `PASS_AVD` (1/1) | — |
+| Catálogo B two-PID (`comprobar_catalogo_b.py` + 5/5 mutaciones negativas) | `PASS_AVD` (44/33/70/62, `96→97`, exit `0`, 5/5 mutaciones rechazadas) | No re-ejecutado (mismo motor común) | — |
+| `ArtistEnrichmentP06P07UiAndroidTest` (`T17–T19`, 320/360/412 dp, `fontScale 2.0`, 600 artistas) | `PASS_AVD` (6/6) | `PASS_AVD` (6/6) | — |
+| `E49` sonda proveedores reales (`-e michiLiveProviders true`) | `PENDING_EXTERNAL_PROVIDER` (`ArtistProviderQuotaException` en ambos tests — 0 falsos verdes) | — | — |
+| Validación física Xiaomi `26dfb91d` / estética del propietario | `PENDING_PHYSICAL_VALIDATION` (no tocado sin autorización) | `PENDING_PHYSICAL_VALIDATION` | `PENDING_PHYSICAL_VALIDATION` |
+
+### 5.4 Progreso recalculado (§8.11)
+
+- **Alcance de software programable `P01–P07` / `DS-01..DS-10` / `R2-01..R2-07`:** **7/7 `P`, 17/17 hallazgos DeepSeek cerrados**, 0 defectos P0/P1/P2 conocidos abiertos en software.
+- **Validaciones externas / físicas pendientes (fuera de alcance automatizable sin hardware/autoridad):** `E49` (`PENDING_EXTERNAL_PROVIDER`, cuota temporal real de proveedor), `E47`/`E50` físico (Xiaomi `26dfb91d`), aceptación visual estética final del propietario sobre capturas/dispositivo real.
+- **Veredicto de distribución:** **`RELEASE_GO=NO_GO`**.
 - **`T23–T27`:** `PASS_AVD` (`ArtistEnrichmentR514ScannerLabAndroidTest`).
 - **`T28–T32`:** `PENDING_EXTERNAL_PROVIDER` (dependen de ventana libre de cuota de MusicBrainz).
 - **`UI01–UI24` & `UI15.a–f`:** `PASS_AVD` en el alcance de `ArtistEnrichmentR51UiE2EAndroidTest` (4/4 Normal y F-Droid), `ArtistBatchCenterHostTest` (1/1) y `ArtistEnrichmentR515JourneyAndroidTest` (2/2 Normal y F-Droid, `ae_proposal_toggle_*` vs `ae_proposal_avatar_*`, sin selección inicial, 0 acciones duplicadas en `Resultados` y `Comparar`). TalkBack físico, escalas reales y 90/120 Hz quedan en `E47` físico / `E50`.

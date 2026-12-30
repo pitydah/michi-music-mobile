@@ -80,7 +80,9 @@ internal fun projectArtistEnrichmentUi(
         it.classification != org.michimusic.mobile.artist.ArtistIdentityResolutionClass.SIN_FUENTE
     }
     val deferred = snapshot.deferredUnits
-    val retryable = snapshot.retryableDiscoveryUnits.filter { !it.deferredDiscovery }
+    val retryable = snapshot.retryableDiscoveryUnits.filter {
+        !it.deferredDiscovery && it.approvalState != org.michimusic.mobile.artist.ArtistEnrichmentUnitApproval.DEFERRED
+    }
     val confirmed = snapshot.confirmedUnits
 
     val sessionActive = snapshot.status in setOf(

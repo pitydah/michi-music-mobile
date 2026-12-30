@@ -191,11 +191,13 @@ data class ArtistEnrichmentUnitState(
     val isDeferredDecision: Boolean
         get() = approvalState == ArtistEnrichmentUnitApproval.DEFERRED
 
-    /** Retryable discovery/network failure (shown in Resumen with single-unit retry, never as a human identity choice, R5.1.5 R05). */
+    /** Retryable discovery/network failure (shown in Resumen with single-unit retry, never as a human identity choice, R5.1.5 R05, DS-05, R2-06). */
     val isRetryableDiscovery: Boolean
-        get() = retryableDiscoveryError ||
-            (classification == ArtistIdentityResolutionClass.ERROR_TEMPORAL &&
-                approvalState != ArtistEnrichmentUnitApproval.DISMISSED)
+        get() = approvalState != ArtistEnrichmentUnitApproval.DISMISSED &&
+            approvalState != ArtistEnrichmentUnitApproval.DEFERRED && (
+                retryableDiscoveryError ||
+                    classification == ArtistIdentityResolutionClass.ERROR_TEMPORAL
+                )
 
     val allRequestedFieldsReady: Boolean
         get() = listOf(bioStatus, portraitStatus, heroStatus)
@@ -303,6 +305,56 @@ data class ArtistLegacyFieldExclusionReview(
     val updatedAtMs: Long,
 )
 
+/**
+ * R5.1.5 P04: Typed commit outcome for Comparator / review decisions so UI closes
+ * only when persistence actually succeeded — never unconditionally inside `finally`.
+ */
+sealed interface ArtistDecisionCommitOutcome {
+    data class Persisted(
+        val identityId: String? = null,
+        val unitId: String? = null,
+        val noticeEs: String? = null,
+    ) : ArtistDecisionCommitOutcome
+
+    data class Rejected(
+        val reasonEs: String,
+    ) : ArtistDecisionCommitOutcome
+
+    data class Uncertain(
+        val reasonEs: String,
+    ) : ArtistDecisionCommitOutcome
+}
+
+/**
+ * R5.1.5 P01: Result of starting or reusing a strictly scoped MusicBrainz search from Comparator.
+ */
+sealed interface ArtistScopedDiscoveryOutcome {
+    data class Ready(
+        val sessionId: String,
+        val unitId: String,
+        val snapshot: ArtistEnrichmentSessionSnapshot,
+        val noticeEs: String? = null,
+    ) : ArtistScopedDiscoveryOutcome
+
+    data class Rejected(
+        val reasonEs: String,
+    ) : ArtistScopedDiscoveryOutcome
+}
+
+/**
+ * R5.1.5 P05: Explicit conflict descriptor when a non-terminal session overlaps requested
+ * `(libraryId, credit)` occurrences under a different mode or scope (`All` vs `One`).
+ */
+data class ArtistPendingScopeConflict(
+    val existingSessionId: String,
+    val existingScopeKey: String,
+    val existingMode: ArtistEnrichmentRunMode,
+    val requestedScopeKey: String,
+    val requestedMode: ArtistEnrichmentRunMode,
+    val pendingDecisionsCount: Int,
+    val reasonEs: String,
+)
+
 data class ArtistEnrichmentSessionSnapshot(
     val sessionId: String? = null,
     val scopeKey: String = "",
@@ -325,6 +377,7 @@ data class ArtistEnrichmentSessionSnapshot(
     val catalogRevision: Long = 0L,
     val selectionEpoch: Long = 0L,
     val pendingLegacyExclusions: List<ArtistLegacyFieldExclusionReview> = emptyList(),
+    val pendingScopeConflict: ArtistPendingScopeConflict? = null,
 ) {
     val reliableProposals: List<ArtistEnrichmentUnitState> get() = units.filter { it.isReliableProposal }
     val localVariantProposals: List<ArtistEnrichmentUnitState> get() = units.filter { it.isLocalVariantProposal }

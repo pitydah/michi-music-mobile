@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -153,7 +154,12 @@ internal fun ArtistEnrichmentOptionsScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 56.dp)
-                                    .clickable(enabled = enabled) { onSelectMode(mode) }
+                                    .selectable(
+                                        selected = selectedMode == mode,
+                                        enabled = enabled,
+                                        role = Role.RadioButton,
+                                        onClick = { onSelectMode(mode) },
+                                    )
                                     .padding(horizontal = 14.dp, vertical = 8.dp)
                                     .testTag("artist_batch_run_mode_${mode.name}"),
                                 verticalAlignment = Alignment.CenterVertically,

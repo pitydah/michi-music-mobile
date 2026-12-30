@@ -222,6 +222,13 @@ interface ArtistEnrichmentSessionDao {
     suspend fun recentSessions(limit: Int = 20): List<ArtistEnrichmentSessionRecord>
 
     @Query("""
+        SELECT * FROM artist_enrichment_session
+        WHERE status NOT IN (:terminalStatuses)
+        ORDER BY updatedAtMs DESC
+    """)
+    suspend fun activeOrRecoverableSessions(terminalStatuses: List<String>): List<ArtistEnrichmentSessionRecord>
+
+    @Query("""
         UPDATE artist_enrichment_session
         SET status = :status, updatedAtMs = :updatedAtMs
         WHERE sessionId = :sessionId AND workerGeneration = :expectedGeneration

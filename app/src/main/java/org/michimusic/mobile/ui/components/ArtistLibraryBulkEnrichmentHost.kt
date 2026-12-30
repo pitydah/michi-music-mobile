@@ -217,6 +217,15 @@ internal fun ArtistLibraryBulkEnrichmentHost(
                 -> false
             }
         },
+        resolvePartitionedEntryKey = { libId, credit, mbid, albumIds ->
+            presentation.entries.singleOrNull { entry ->
+                entry.identityPartitioned &&
+                    entry.libraryId == libId &&
+                    entry.credit == credit &&
+                    entry.mbid == mbid &&
+                    entry.albumIds.toSet() == albumIds
+            }?.presentationKey
+        },
         onNavigateToAlbum = onNavigateToAlbum,
         variantCount = presentation.variantHints.size,
         variantHints = presentation.variantHints,

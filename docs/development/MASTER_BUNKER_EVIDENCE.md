@@ -1,5 +1,21 @@
 # Master Bunker Evidence
 
+## 2026-12-30 — Artist Enrichment R5.1.5 E4 Residual Closure (`P01–P07`, base `ca44fdab`)
+
+- Branch: `master` (Modo Búnker; cero ramas, worktrees, PRs, tags, releases ni force-push). Room `ArtistEnrichmentCacheDatabase` v22 intacto (`git diff data/schemas/` vacío).
+- Static checks: `MAIN_SRC_FIXTURE_HITS=0`, `APK_FIXTURE_HITS=0` en `normalDebug`, `fdroidDebug` y `playstoreDebug`; `git diff --check` limpio; `actionlint` limpio; `gitleaks stdin` 0 leaks (~186 KB).
+- DeepSeek Delegate (`--mode readonly`):
+  - Review #1 (`ses_d3b3a7e30ffeLolcALbzkSvl5k`, `20261229-232647-1d2ce5`, `$0.047048`): 5 P1 + 5 P2 (`DS-01..DS-10`), 10/10 corregidos.
+  - Review #2 (`ses_d3b346659ffev1yMft8Lwu0fgK`, `20261229-233326-8a6f85`, `$0.070719`): 3 P1 + 4 P2 (`R2-01..R2-07`), 7/7 corregidos.
+- `gradle-run` workflow `b84cc68c46d5a612df3945ecdadcf8ba` (finalizado con `finish`): suite unitaria `:core`, `:data`, `:app:testNormalDebugUnitTest`, `:app:testFdroidDebugUnitTest` (logs `0009`/`0010`), `:app:lintNormalDebug` (`0014.log`, exit `0`), 5 APKs debug/androidTest (`0016.log`/`0017.log`, exit `0`).
+- AVD `SciR3Api31` (`emulator-5554`, `ro.kernel.qemu=1`, apagado limpiamente con `emu kill`; Xiaomi `26dfb91d` intacto):
+  - Recorrido A two-PID (`verifyCachedArtwork` real): `normalDebug` PID `30674 → 30837`, `fdroidDebug` PID `31236 → 31383`, ambos `verificar_recorrido_ae.py --observado` exit `0`, `net_reopen=0`, `approval_count=1`, `page_clicks=0`.
+  - `controlNegativoObservadorTransporte`: `normalDebug` 1/1 PASS, `fdroidDebug` 1/1 PASS.
+  - Catálogo B two-PID (`normalDebug`): `comprobar_catalogo_b.py` exit `0` (`Balance válido · 44 créditos · 33 perfiles · 97 campos disponibles · 2 ausencias`) + 5/5 mutaciones negativas rechazadas.
+  - `ArtistEnrichmentP06P07UiAndroidTest` (`T17–T19`, 320/360/412 dp, `fontScale 1.0/2.0`, 600 artistas virtualizados): `normalDebug` 6/6 PASS, `fdroidDebug` 6/6 PASS.
+  - `E49` live probe (`-e michiLiveProviders true`): `ArtistProviderQuotaException` en ambos tests (`PENDING_EXTERNAL_PROVIDER`, sin falso verde).
+  - Capturas PNG reales inspeccionadas: `vista_antes.png`, `vista_comparar.png`, `vista_despues.png`.
+
 ## 2026-12-08 — Master Bunker 01 preflight and consolidation
 
 ### Preservation

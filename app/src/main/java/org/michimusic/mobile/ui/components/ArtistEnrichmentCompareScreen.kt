@@ -107,6 +107,7 @@ internal fun ArtistEnrichmentCompareScreen(
     onConfirmCandidate: (ArtistEnrichmentCandidateSummary, preferredName: String) -> Unit,
     onConfirmLocalOnly: (preferredName: String) -> Unit,
     onKeepSeparate: () -> Unit,
+    onKeepSeparatePair: ((leftCredit: String, rightCredit: String) -> Unit)? = null,
     onDefer: () -> Unit,
     onDismissSuggestion: () -> Unit,
     onInspectCandidate: ((ArtistEnrichmentCandidateSummary) -> Unit)? = null,
@@ -116,6 +117,7 @@ internal fun ArtistEnrichmentCompareScreen(
     var showAlbumsDialog by remember { mutableStateOf(false) }
     var showHelpDialog by remember { mutableStateOf(false) }
     var showMergeConfirm by remember { mutableStateOf<Boolean?>(null) } // true=localOnly, false=externalCandidate
+    var showSeparatePairPicker by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = { if (!busy) onBack() },
@@ -230,7 +232,13 @@ internal fun ArtistEnrichmentCompareScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         TextButton(
-                            onClick = onKeepSeparate,
+                            onClick = {
+                                if (credits.size > 2 && onKeepSeparatePair != null) {
+                                    showSeparatePairPicker = true
+                                } else {
+                                    onKeepSeparate()
+                                }
+                            },
                             enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp).testTag("ae_compare_keep_separate"),
                         ) {
@@ -528,10 +536,14 @@ internal fun ArtistEnrichmentCompareScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
-                                    .clickable { preferredName = option },
+                                    .selectable(
+                                        selected = preferredName == option,
+                                        role = Role.RadioButton,
+                                        onClick = { preferredName = option },
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                RadioButton(selected = preferredName == option, onClick = { preferredName = option })
+                                RadioButton(selected = preferredName == option, onClick = null)
                                 Text(option, color = PureWhite, fontSize = 14.sp)
                             }
                         }
@@ -554,6 +566,48 @@ internal fun ArtistEnrichmentCompareScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showMergeConfirm = null }) { Text("Cancelar", color = TextSecondary) }
+            },
+        )
+    }
+
+    if (showSeparatePairPicker) {
+        val pairs = remember(credits) {
+            val distinct = credits.map { it.credit }.distinct()
+            buildList {
+                for (i in distinct.indices) {
+                    for (j in i + 1 until distinct.size) {
+                        add(distinct[i] to distinct[j])
+                    }
+                }
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showSeparatePairPicker = false },
+            containerColor = AeroGraphite,
+            modifier = Modifier.testTag("ae_compare_separate_pair_dialog"),
+            title = { Text("Elegir qué par separar", color = PureWhite) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        "Este grupo tiene ${credits.size} nombres. Elige exactamente qué par quieres mantener separado.",
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                    )
+                    pairs.forEach { (left, right) ->
+                        TextButton(
+                            onClick = {
+                                showSeparatePairPicker = false
+                                onKeepSeparatePair?.invoke(left, right)
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Text("$left ↔ $right", color = TertiaryCyan, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSeparatePairPicker = false }) { Text("Cancelar", color = TextSecondary) }
             },
         )
     }

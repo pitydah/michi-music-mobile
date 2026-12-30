@@ -403,6 +403,7 @@ class RoomArtistEnrichmentSelectionStore(
         existingIdentityId: String? = null,
         expectedRootSource: String? = null,
         expectedRootEpoch: Long? = null,
+        userManualUnverified: Boolean = false,
     ): BatchIdentityConfirmationResult {
         val cleanName = preferredName.trim()
         val canonicalMbid = canonicalArtistMbid(mbid)
@@ -417,7 +418,8 @@ class RoomArtistEnrichmentSelectionStore(
         if (cleanCredits.isEmpty() || cleanAlbums.isEmpty()) {
             return BatchIdentityConfirmationResult.Rejected("Sin créditos o álbumes válidos.")
         }
-        if (evidenceLevel != ArtistIdentityEvidenceLevel.ARTIST_PROFILE_RESOLVED &&
+        if (!userManualUnverified &&
+            evidenceLevel != ArtistIdentityEvidenceLevel.ARTIST_PROFILE_RESOLVED &&
             evidenceLevel != ArtistIdentityEvidenceLevel.TRACK_CORROBORATED
         ) {
             return BatchIdentityConfirmationResult.Rejected("Nivel de evidencia insuficiente para MBID externo.")
@@ -469,17 +471,29 @@ class RoomArtistEnrichmentSelectionStore(
                     if (existingGroup?.externalMbid != null && existingGroup.externalMbid != canonicalMbid) {
                         abort("La identidad existente ya tiene otro MBID confirmado.")
                     }
+                    val effectiveOrigin = if (userManualUnverified) "USER_MANUAL_SELECTION" else "EXTERNAL_VERIFIED"
+                    val effectiveProvenance = when {
+                        userManualUnverified -> "USER_MANUAL_SELECTION"
+                        evidenceLevel == ArtistIdentityEvidenceLevel.TRACK_CORROBORATED ->
+                            ArtistExternalMbidProvenance.MUSICBRAINZ_TRACK_CORROBORATED.name
+                        else -> ArtistExternalMbidProvenance.MUSICBRAINZ_ARTIST_PROFILE.name
+                    }
+                    val preservedPreferredName = if (existingGroup?.userLocked == true &&
+                        existingGroup.preferredName.isNotBlank() &&
+                        userManualUnverified &&
+                        cleanName in cleanCredits
+                    ) {
+                        existingGroup.preferredName
+                    } else {
+                        cleanName
+                    }
                     val group = ArtistIdentityGroupRecord(
                         libraryId = libraryId,
                         identityId = resolvedIdentityId,
-                        preferredName = cleanName,
+                        preferredName = preservedPreferredName,
                         externalMbid = canonicalMbid,
-                        origin = "EXTERNAL_VERIFIED",
-                        provenance = if (evidenceLevel == ArtistIdentityEvidenceLevel.TRACK_CORROBORATED) {
-                            ArtistExternalMbidProvenance.MUSICBRAINZ_TRACK_CORROBORATED.name
-                        } else {
-                            ArtistExternalMbidProvenance.MUSICBRAINZ_ARTIST_PROFILE.name
-                        },
+                        origin = effectiveOrigin,
+                        provenance = effectiveProvenance,
                         evidenceLevel = evidenceLevel.name,
                         userLocked = true,
                         revision = (existingGroup?.revision ?: 0L) + 1L,
@@ -499,8 +513,14 @@ class RoomArtistEnrichmentSelectionStore(
                     val albumBindingRecords = mutableListOf<ArtistIdentityAlbumBindingRecord>()
                     val aliasesToUpsert = mutableListOf<ArtistIdentityAliasRecord>()
                     for (literal in cleanCredits) {
-                        val assignedAlbums = (creditAlbums[literal] ?: cleanAlbums)
-                            .filter { it.isNotBlank() && it in cleanAlbums }.distinct().sorted()
+                        val assignedAlbums = (if (cleanCredits.size > 1 && creditAlbums.isNotEmpty()) {
+                            creditAlbums[literal] ?: abort("Faltan álbumes asignados para '$literal'.")
+                        } else {
+                            creditAlbums[literal] ?: cleanAlbums
+                        }).filter { it.isNotBlank() && it in cleanAlbums }.distinct().sorted()
+                        if (assignedAlbums.isEmpty()) {
+                            abort("No hay álbumes válidos asignados para '$literal'.")
+                        }
                         for (albumId in assignedAlbums) {
                             val existingAlbumBinding = identityDao.getAlbumBindingsByAlbums(libraryId, listOf(albumId))
                                 .firstOrNull { it.creditKey == literal }
@@ -578,7 +598,7 @@ class RoomArtistEnrichmentSelectionStore(
                             profileJson = json.encodeToString(profile),
                             savedAtMs = now,
                             staleAfterMs = Long.MAX_VALUE,
-                            source = "batch-profile-confirmed-pending",
+                            source = if (userManualUnverified) "manual-user-selection-unverified" else "batch-profile-confirmed-pending",
                             biographySourceUrl = null,
                             portraitSourceUrl = null,
                             portraitLicense = null,

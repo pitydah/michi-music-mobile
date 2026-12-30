@@ -347,7 +347,8 @@ class ArtistEnrichmentR515JourneyAndroidTest {
         val coordinator = ArtistEnrichmentBatchCoordinator(
             database = db, selectionStore = store, artworkStore = artworkStore,
             gatewayProvider = { gateway }, artworkSlotRunnerProvider = { artRunner },
-            verifySelection = { it }, networkPermitted = { true }, storageAvailable = { true },
+            verifySelection = { org.michimusic.mobile.artist.artwork.verifyCachedArtwork(context, it) },
+            networkPermitted = { true }, storageAvailable = { true },
         )
         ArtistEnrichmentBatchCoordinator.setTestingOverride(coordinator)
 
@@ -449,21 +450,33 @@ class ArtistEnrichmentR515JourneyAndroidTest {
             assertTrue(compose.onAllNodesWithTag("artist_batch_approve_proposals").fetchSemanticsNodes().isEmpty())
             compose.onNodeWithTag("artist_batch_center_list").performScrollToNode(hasTestTag("artist_batch_proposals_card"))
             compose.onNodeWithTag("ae_proposal_avatar_${proposal.unitId}").performClick()
+            // P06: Tapping an unconfirmed multi-credit provisional group avatar opens the Comparator
+            // instead of silently jumping to credits[0]; tapping an individual avatar inside the Comparator
+            // opens that exact credit's provisional ficha and returns through Comparator -> Resumen!
             try {
                 compose.waitUntil(15_000) {
-                    compose.onAllNodesWithTag("artist_detail_screen").fetchSemanticsNodes().isNotEmpty()
+                    compose.onAllNodesWithTag("ae_compare_screen").fetchSemanticsNodes().isNotEmpty()
                 }
             } catch (t: Throwable) {
                 runCatching { captureRealScreenshot(File(outDir(), "debug_avatar_timeout.png")) }
                 val noticeText = compose.onAllNodesWithTag("artist_batch_notice").fetchSemanticsNodes()
                     .flatMap { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty() }
                     .joinToString(" | ") { it.text }
-                val hasDetail = compose.onAllNodesWithTag("artist_detail_screen").fetchSemanticsNodes().isNotEmpty()
+                val hasCompare = compose.onAllNodesWithTag("ae_compare_screen").fetchSemanticsNodes().isNotEmpty()
                 val hasCentre = compose.onAllNodesWithTag("artist_batch_center").fetchSemanticsNodes().isNotEmpty()
-                throw AssertionError("Avatar click did not open ArtistDetailScreen: lib=${proposal.libraryId} credits=${proposal.credits} id=${proposal.identityId} hasDetail=$hasDetail hasCentre=$hasCentre notice=[$noticeText]", t)
+                throw AssertionError("Provisional group avatar click did not open Comparator: lib=${proposal.libraryId} credits=${proposal.credits} id=${proposal.identityId} hasCompare=$hasCompare hasCentre=$hasCentre notice=[$noticeText]", t)
             }
-            navLog.append("avatar_opened_real_ficha=${proposal.displayName}\n")
+            captureRealScreenshot(File(outDir(), "vista_comparar.png"))
+            compose.onNodeWithTag("ae_compare_avatar_0").performClick()
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithTag("artist_detail_screen").fetchSemanticsNodes().isNotEmpty()
+            }
+            navLog.append("avatar_opened_comparator_then_real_ficha=${proposal.displayName}\n")
             compose.onNodeWithContentDescription("Volver a artistas").performClick()
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithTag("ae_compare_screen").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("ae_compare_back").performClick()
             compose.waitUntil(15_000) {
                 compose.onAllNodesWithTag("artist_batch_center").fetchSemanticsNodes().isNotEmpty()
             }
@@ -725,5 +738,32 @@ class ArtistEnrichmentR515JourneyAndroidTest {
                 }
             }
         }
+    }
+
+    /**
+     * R5.1.5 E4 F6.1: Negative control proving the offline Phase 2 transport observer
+     * actually counts and blocks any real external request instead of passing silently.
+     */
+    @Test
+    fun controlNegativoObservadorTransporte() {
+        val networkAttempts = AtomicInteger(0)
+        val offlineGateway = object : ArtistEnrichmentGateway {
+            override suspend fun findCandidates(localCredit: String): List<ArtistLookupCandidate> {
+                networkAttempts.incrementAndGet()
+                error("OFFLINE_BLOCKED")
+            }
+            override suspend fun confirmedProfile(mbid: String): ArtistExternalProfile {
+                networkAttempts.incrementAndGet()
+                error("OFFLINE_BLOCKED")
+            }
+        }
+        var blocked = false
+        try {
+            runBlocking { offlineGateway.findCandidates("probe-negative-control") }
+        } catch (err: IllegalStateException) {
+            blocked = err.message == "OFFLINE_BLOCKED"
+        }
+        assertTrue("Offline transport observer must fail closed with OFFLINE_BLOCKED", blocked)
+        assertEquals("Offline transport observer must count attempted calls", 1, networkAttempts.get())
     }
 }

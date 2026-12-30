@@ -209,6 +209,7 @@ internal fun ArtistBatchCenterHost(
     entryIntent: ArtistBatchCenterEntryIntent = ArtistBatchCenterEntryIntent.None,
     onEntryIntentConsumed: () -> Unit = {},
     onOpenArtistDestination: ((ArtistCenterDestination) -> Boolean)? = null,
+    resolvePartitionedEntryKey: (libraryId: String?, credit: String, mbid: String?, albumIds: Set<String>) -> String? = { _, _, _, _ -> null },
     onNavigateToAlbum: ((String) -> Unit)? = null,
     musicDatabase: MichiDatabase? = null,
     sourceAlbums: List<LocalAlbum>? = null,
@@ -612,13 +613,24 @@ internal fun ArtistBatchCenterHost(
     }
     fun openResult(receipt: ArtistDestinationReceipt, destination: ArtistCenterDestination? = null) {
         val allPages = pages.ifEmpty { listOfNotNull(plan) }
-        val owningPlan = allPages.firstOrNull { p -> p.tasks.count { it.receipt == receipt } == 1 }
-        if (owningPlan == null) {
+        val receiptsToCheck = when (destination) {
+            is ArtistCenterDestination.UnifiedGroup -> destination.receiptsByCredit.values.toList()
+            else -> listOf(receipt)
+        }
+        if (receiptsToCheck.isEmpty()) {
             notice = "No se encontró el plan vigente para este artista. Actualiza la biblioteca e inténtalo de nuevo."
             return
         }
+        val owningPlans = receiptsToCheck.map { r ->
+            allPages.firstOrNull { p -> p.tasks.count { it.receipt == r } == 1 }
+        }
+        if (owningPlans.any { it == null }) {
+            notice = "No se encontró el plan vigente para este artista. Actualiza la biblioteca e inténtalo de nuevo."
+            return
+        }
+        val validOwningPlans = owningPlans.filterNotNull().distinct()
         if (!valid || busy || historyBusy || !foreground() || !liveContext()) {
-            notice = "La vista de la biblioteca cambió o está ocupada (valid=$valid busy=$busy fg=${foreground()} live=${liveContext()}). Actualiza e inténtalo de nuevo."
+            notice = "La vista de la biblioteca cambió o está ocupada. Actualiza e inténtalo de nuevo."
             return
         }
         val expectedScoped = scoped
@@ -626,7 +638,7 @@ internal fun ArtistBatchCenterHost(
         val expectedEpoch = epoch
         fun current() = opened && !stale && liveContext() && foreground() &&
             expectedScoped == liveScoped && expectedMemberships == liveMemberships && expectedEpoch == liveEpoch &&
-            owningPlan.valid()
+            validOwningPlans.all { it.valid() }
         busy = true
         cancelling = false
         notice = null
@@ -635,7 +647,8 @@ internal fun ArtistBatchCenterHost(
             try {
                 dispatched = org.michimusic.mobile.artist.dispatchVerifiedArtistDestination(
                     ::current,
-                    { liveRevalidate(receipt) },
+                    // P06: Revalidate EVERY receipt of a UnifiedGroup, never just the first member!
+                    { receiptsToCheck.all { r -> liveRevalidate(r) } },
                     {
                         val typedHandler = liveOnOpenArtistDestination
                         if (destination != null && typedHandler != null) typedHandler(destination)
@@ -1098,8 +1111,10 @@ internal fun ArtistBatchCenterHost(
         var showSavedDecisions by rememberSaveable { mutableStateOf(false) }
         var showQuotaWaitDialog by rememberSaveable { mutableStateOf(false) }
         var showScopeChangeDialog by rememberSaveable { mutableStateOf(false) }
+        var confirmNewReviewDialog by rememberSaveable { mutableStateOf(false) }
         var showExternalCandidate by remember { mutableStateOf<org.michimusic.mobile.artist.ArtistEnrichmentCandidateSummary?>(null) }
         var standaloneSearchConsent by remember { mutableStateOf(false) }
+        var standaloneSearchTarget by remember { mutableStateOf<Triple<String?, List<String>, Map<String, Set<String>>>?>(null) }
         var albumPickerForCredit by remember { mutableStateOf<ArtistCompareCreditItem?>(null) }
         var compareErrorEs by remember { mutableStateOf<String?>(null) }
         val activeTab = when (centreTab) {
@@ -1222,20 +1237,24 @@ internal fun ArtistBatchCenterHost(
                 nowMs = clockNowMs,
             )
         }
-        // D06: Load verified local artwork paths (portrait & hero) for confirmed/proposal units without touching network.
+        // D06 / P07: Load verified local artwork paths per unit AND strictly isolated per `(libraryId, credit)`
+        // so the Comparator NEVER shares one credit's portrait with another unconfirmed/homonym credit!
         var portraitPathsByUnit by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+        var portraitPathsByLibCredit by remember { mutableStateOf<Map<Pair<String, String>, String>>(emptyMap()) }
         var featuredResultUnitId by remember { mutableStateOf<String?>(null) }
         var featuredResultHeroPath by remember { mutableStateOf<String?>(null) }
         LaunchedEffect(activeTab, durableSnapshot.units, artworkStore, identityRefresh) {
             val relevant = durableSnapshot.units.filter { it.proposedMbid != null && it.libraryId != null }.take(120)
             if (relevant.isEmpty()) {
                 portraitPathsByUnit = emptyMap()
+                portraitPathsByLibCredit = emptyMap()
                 featuredResultUnitId = null
                 featuredResultHeroPath = null
                 return@LaunchedEffect
             }
-            val (portraits, featId, featHero) = withContext(Dispatchers.IO) {
+            val (portraits, byLibCredit, featId, featHero) = withContext(Dispatchers.IO) {
                 val pMap = mutableMapOf<String, String>()
+                val cMap = mutableMapOf<Pair<String, String>, String>()
                 var fId: String? = null
                 var fHero: String? = null
                 for (u in relevant) {
@@ -1248,6 +1267,25 @@ internal fun ArtistBatchCenterHost(
                     val thumb = sels.firstOrNull { it.slot == ArtworkSlot.ARTIST_THUMB && !it.localImagePath.isNullOrBlank() }?.localImagePath
                     if (thumb != null && java.io.File(thumb).let { it.isFile && it.length() > 0L }) {
                         pMap[u.unitId] = thumb
+                        // Only assign portrait to individual credits when single-credit OR confirmed identity!
+                        if (u.credits.size == 1) {
+                            cMap[libId to credit] = thumb
+                        } else if (!u.identityId.isNullOrBlank() &&
+                            u.approvalState == org.michimusic.mobile.artist.ArtistEnrichmentUnitApproval.APPLIED
+                        ) {
+                            for (memberCredit in u.credits) {
+                                val memberAlbums = u.creditAlbums[memberCredit]?.takeIf { it.isNotEmpty() } ?: u.albumIds
+                                val mAnchor = artistIdentityAnchor(libId, memberCredit, memberAlbums, profile, u.associationId)
+                                val mThumb = mAnchor?.let { a ->
+                                    runCatching { artworkStore.load(a) }.getOrDefault(emptyList())
+                                        .firstOrNull { it.slot == ArtworkSlot.ARTIST_THUMB && !it.localImagePath.isNullOrBlank() }
+                                        ?.localImagePath
+                                }
+                                if (mThumb != null && java.io.File(mThumb).let { it.isFile && it.length() > 0L }) {
+                                    cMap[libId to memberCredit] = mThumb
+                                }
+                            }
+                        }
                     }
                     if (fHero == null && u.approvalState == org.michimusic.mobile.artist.ArtistEnrichmentUnitApproval.APPLIED) {
                         val hero = sels.firstOrNull { it.slot == ArtworkSlot.ARTIST_HERO && !it.localImagePath.isNullOrBlank() }?.localImagePath
@@ -1257,9 +1295,16 @@ internal fun ArtistBatchCenterHost(
                         }
                     }
                 }
-                Triple(pMap, fId, fHero)
+                object {
+                    val p = pMap; val c = cMap; val id = fId; val h = fHero
+                    operator fun component1() = p
+                    operator fun component2() = c
+                    operator fun component3() = id
+                    operator fun component4() = h
+                }
             }
             portraitPathsByUnit = portraits
+            portraitPathsByLibCredit = byLibCredit
             featuredResultUnitId = featId
             featuredResultHeroPath = featHero
         }
@@ -1281,15 +1326,25 @@ internal fun ArtistBatchCenterHost(
                 forceNew = forceNew,
             )
         }
-        // R5.1.5 R03 / D02: Resolve typed destinations across ALL batch pages; never fall back alphabetically!
+        // R5.1.5 R03 / D02 / P06: Resolve typed destinations across ALL batch pages including partitioned homonyms!
         fun openUnitArtist(unit: org.michimusic.mobile.artist.ArtistEnrichmentUnitState) {
             val allPages = pages.ifEmpty { listOfNotNull(plan) }
+            val singleCredit = unit.credits.singleOrNull()
+            val partKey = if (singleCredit != null && unit.proposedMbid != null) {
+                resolvePartitionedEntryKey(
+                    unit.libraryId,
+                    singleCredit,
+                    org.michimusic.mobile.artist.canonicalArtistMbid(unit.proposedMbid),
+                    unit.albumIds.toSet(),
+                )
+            } else null
             val resolved = resolveArtistCenterDestination(
                 pages = allPages,
                 libraryId = unit.libraryId,
                 credits = unit.credits,
                 identityId = unit.identityId,
                 partitionedMbid = unit.proposedMbid,
+                partitionedEntryKey = partKey,
             )
             when (resolved) {
                 is ArtistCenterDestination.LocalLiteral -> openResult(resolved.receipt, resolved)
@@ -1297,14 +1352,19 @@ internal fun ArtistBatchCenterHost(
                 is ArtistCenterDestination.UnifiedGroup -> {
                     val primaryReceipt = resolved.receiptsByCredit.values.firstOrNull() ?: return
                     if (unit.identityId.isNullOrBlank()) {
-                        // D02: Unconfirmed provisional group proposal has no merged card in Biblioteca yet;
-                        // open the primary credit's real local provisional ficha without pretending a merge!
-                        val provisionalCredit = unit.credits.firstOrNull() ?: return
-                        val provDest = resolveArtistCenterDestination(allPages, unit.libraryId, listOf(provisionalCredit))
-                        if (provDest is ArtistCenterDestination.LocalLiteral) {
-                            openResult(provDest.receipt, provDest)
+                        // P06: Provisional unconfirmed group has no merged card yet; open Comparator
+                        // so the user inspects each credit independently instead of silently jumping to credits[0]!
+                        if (unit.credits.size > 1) {
+                            compareErrorEs = null
+                            compareUnitId = unit.unitId
                         } else {
-                            notice = "No se pudo abrir la ficha provisional. Actualiza la biblioteca e inténtalo de nuevo."
+                            val provisionalCredit = unit.credits.firstOrNull() ?: return
+                            val provDest = resolveArtistCenterDestination(allPages, unit.libraryId, listOf(provisionalCredit))
+                            if (provDest is ArtistCenterDestination.LocalLiteral) {
+                                openResult(provDest.receipt, provDest)
+                            } else {
+                                notice = "No se pudo abrir la ficha provisional. Actualiza la biblioteca e inténtalo de nuevo."
+                            }
                         }
                     } else {
                         openResult(primaryReceipt, resolved)
@@ -1946,7 +2006,7 @@ internal fun ArtistBatchCenterHost(
                             Text("Vista externa de solo lectura. Abrir esta ficha no vincula ni modifica tu biblioteca.", color = TextSecondary, fontSize = 12.sp)
                             val meta = listOf(cand.type, cand.area, cand.disambiguation).filter { it.isNotBlank() }.joinToString(" · ")
                             if (meta.isNotBlank()) Text(meta, color = PureWhite, fontSize = 13.sp)
-                            Text("MBID: ${cand.mbid}", color = TextSecondary, fontSize = 12.sp)
+                            Text("Identificador MusicBrainz: ${cand.mbid}", color = TextSecondary, fontSize = 12.sp)
                             Text("Fuente: https://musicbrainz.org/artist/${cand.mbid}", color = TertiaryCyan, fontSize = 12.sp)
                         }
                     },
@@ -1982,37 +2042,140 @@ internal fun ArtistBatchCenterHost(
             }
             if (standaloneSearchConsent) {
                 androidx.compose.material3.AlertDialog(
-                    onDismissRequest = { standaloneSearchConsent = false },
+                    onDismissRequest = {
+                        standaloneSearchConsent = false
+                        standaloneSearchTarget = null
+                    },
                     modifier = Modifier.testTag("ae_standalone_search_consent"),
                     title = { Text("Consultar en MusicBrainz") },
                     text = {
                         Text(
                             if (durablePermissions.allowSendTitlesForDisambiguation) {
-                                "Se compartirán los nombres y títulos de canciones seleccionados para buscar coincidencias públicas."
+                                "Se compartirán únicamente los artistas y títulos de canciones de esta comparación para buscar coincidencias públicas."
                             } else {
-                                "Se compartirán solo los nombres de artistas para buscar coincidencias públicas. Los títulos se comparan en este dispositivo."
+                                "Se compartirán únicamente los nombres de los artistas de esta comparación para buscar coincidencias públicas. Los títulos se comparan en este dispositivo."
                             },
                         )
                     },
                     confirmButton = {
                         TextButton(
                             onClick = {
+                                val target = standaloneSearchTarget
                                 standaloneSearchConsent = false
-                                launchDurableRun(
-                                    runMode = ArtistEnrichmentRunMode.IDENTIFY,
-                                    permissionsOverride = durablePermissions.copy(
-                                        allowIdentifyPending = true,
-                                        allowBiography = false,
-                                        allowPortrait = false,
-                                        allowHero = false,
-                                    ),
-                                )
+                                standaloneSearchTarget = null
+                                val targetLib = target?.first
+                                val targetCredits = target?.second.orEmpty()
+                                val targetAlbums = target?.third
+                                when (val built = org.michimusic.mobile.artist.buildScopedArtistBatchSources(
+                                    plan = plan,
+                                    pages = pages,
+                                    scoped = scoped,
+                                    libraryId = targetLib,
+                                    literalCredits = targetCredits,
+                                    exactAlbumIdsByCredit = targetAlbums,
+                                )) {
+                                    is org.michimusic.mobile.artist.ScopedArtistBatchSourcesResult.Invalid -> {
+                                        compareErrorEs = built.reasonEs
+                                    }
+                                    is org.michimusic.mobile.artist.ScopedArtistBatchSourcesResult.Ready -> {
+                                        compareErrorEs = null
+                                        durableCoordinator.launchScopedComparisonDiscovery(
+                                            scopeKey = durableScopeKey,
+                                            targetLibraryId = targetLib!!,
+                                            literalCredits = targetCredits,
+                                            sources = built.sources,
+                                            permissions = durablePermissions.copy(
+                                                allowIdentifyPending = true,
+                                                allowBiography = false,
+                                                allowPortrait = false,
+                                                allowHero = false,
+                                            ),
+                                            catalogueRevision = epoch.catalogueRevision,
+                                            selectionEpoch = epoch.selectionEpoch,
+                                            preferredMode = selectedRunMode,
+                                        ) { outcome ->
+                                            when (outcome) {
+                                                is org.michimusic.mobile.artist.ArtistScopedDiscoveryOutcome.Ready -> {
+                                                    compareUnitId = outcome.unitId
+                                                    compareVariantIndex = -1
+                                                    compareErrorEs = null
+                                                }
+                                                is org.michimusic.mobile.artist.ArtistScopedDiscoveryOutcome.Rejected -> {
+                                                    compareErrorEs = outcome.reasonEs
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             },
                             modifier = Modifier.testTag("ae_standalone_search_confirm"),
                         ) { Text("Buscar ahora", color = TertiaryCyan) }
                     },
                     dismissButton = {
-                        TextButton(onClick = { standaloneSearchConsent = false }) { Text("Cancelar") }
+                        TextButton(onClick = {
+                            standaloneSearchConsent = false
+                            standaloneSearchTarget = null
+                        }) { Text("Cancelar") }
+                    },
+                )
+            }
+            if (confirmNewReviewDialog) {
+                val pendingCount = durableSnapshot.progress.decisionCount
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = { confirmNewReviewDialog = false },
+                    modifier = Modifier.testTag("ae_confirm_new_review_dialog"),
+                    title = { Text("Iniciar nueva revisión") },
+                    text = {
+                        Text(
+                            if (pendingCount > 0) {
+                                "Hay $pendingCount decisiones pendientes en la revisión actual. Si continúas, se cerrará esa revisión sin borrar las identidades ya guardadas."
+                            } else {
+                                "Se cerrará la revisión actual para iniciar una nueva. Las identidades ya guardadas se conservan."
+                            },
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                confirmNewReviewDialog = false
+                                launchDurableRun(selectedRunMode, forceNew = true)
+                            },
+                            modifier = Modifier.testTag("ae_confirm_new_review_yes"),
+                        ) { Text("Iniciar nueva", color = org.michimusic.mobile.ui.theme.PrimaryPinkContainer) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmNewReviewDialog = false }) { Text("Cancelar") }
+                    },
+                )
+            }
+            durableSnapshot.pendingScopeConflict?.let { conflict ->
+                androidx.compose.material3.AlertDialog(
+                    onDismissRequest = {
+                        scope.launch { durableCoordinator.restoreSession(conflict.existingScopeKey) }
+                    },
+                    modifier = Modifier.testTag("ae_scope_conflict_dialog"),
+                    title = { Text("Revisión abierta") },
+                    text = {
+                        val pendingText = if (conflict.pendingDecisionsCount > 0) {
+                            " Tiene ${conflict.pendingDecisionsCount} decisiones pendientes."
+                        } else ""
+                        Text("${conflict.reasonEs}$pendingText Puedes continuar la revisión existente o revisar el cambio de alcance. Las identidades ya guardadas se conservan.")
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                scope.launch { durableCoordinator.restoreSession(conflict.existingScopeKey) }
+                            },
+                            modifier = Modifier.testTag("ae_scope_conflict_continue"),
+                        ) { Text("Continuar revisión", color = TertiaryCyan) }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                launchDurableRun(conflict.requestedMode, forceNew = true)
+                            },
+                            modifier = Modifier.testTag("ae_scope_conflict_replace"),
+                        ) { Text("Revisar el cambio de alcance") }
                     },
                 )
             }
@@ -2027,7 +2190,19 @@ internal fun ArtistBatchCenterHost(
                     onPermissionsChange = { durablePermissions = it },
                     onRequestNewReview = {
                         showOptionsScreen = false
-                        launchDurableRun(selectedRunMode, forceNew = true)
+                        val hasActiveWork = durableSnapshot.progress.decisionCount > 0 ||
+                            durableSnapshot.status in setOf(
+                                org.michimusic.mobile.artist.ArtistEnrichmentSessionStatus.AWAITING_APPROVAL,
+                                org.michimusic.mobile.artist.ArtistEnrichmentSessionStatus.PAUSED_NETWORK,
+                                org.michimusic.mobile.artist.ArtistEnrichmentSessionStatus.PAUSED_QUOTA,
+                                org.michimusic.mobile.artist.ArtistEnrichmentSessionStatus.PAUSED_STORAGE,
+                                org.michimusic.mobile.artist.ArtistEnrichmentSessionStatus.RUNNING,
+                            )
+                        if (hasActiveWork) {
+                            confirmNewReviewDialog = true
+                        } else {
+                            launchDurableRun(selectedRunMode, forceNew = true)
+                        }
                     },
                     onBack = { showOptionsScreen = false },
                     diagnosticsContent = {
@@ -2142,8 +2317,9 @@ internal fun ArtistBatchCenterHost(
                 // D03 / DS-01: Resolve exact `(albumId, trackId)` occurrences owned by `targetLibraryId`
                 // for each credit — supports both Unique and Multiple owners without dropping valid albums
                 // or mixing occurrences across libraries in All scope!
-                val comparePortraitPath = activeCompareUnit?.let { portraitPathsByUnit[it.unitId] }
-                val compareItems = remember(literalCredits, scoped.albums, scoped.identityLibraryId, memberships, targetLibraryId, epoch, variantAlbumLabels, activeCompareUnit, comparePortraitPath, targetLibraryLabel) {
+                // P07: Resolve portrait strictly per `(targetLibraryId, credit)` — NEVER share one unit's
+                // portrait across two unconfirmed/homonym credits!
+                val compareItems = remember(literalCredits, scoped.albums, scoped.identityLibraryId, memberships, targetLibraryId, epoch, variantAlbumLabels, activeCompareUnit, portraitPathsByLibCredit, targetLibraryLabel) {
                     literalCredits.map { credit ->
                         val ownedOccurrences: Set<org.michimusic.mobile.artist.ArtistContextOccurrence>? = when {
                             targetLibraryId.isNullOrBlank() -> emptySet()
@@ -2188,7 +2364,7 @@ internal fun ArtistBatchCenterHost(
                             albumIds = pairs.map { it.first },
                             albumTitles = pairs.map { it.second },
                             libraryLabel = targetLibraryLabel,
-                            localImagePath = comparePortraitPath,
+                            localImagePath = targetLibraryId?.let { lib -> portraitPathsByLibCredit[lib to credit] },
                         )
                     }
                 }
@@ -2234,16 +2410,23 @@ internal fun ArtistBatchCenterHost(
                         showExternalCandidate = cand
                     },
                     onSearchCandidates = {
-                        if (activeSid != null && activeCompareUnit != null) {
+                        if (activeSid != null && activeCompareUnit != null && durableSnapshot.permissions.allowIdentifyPending) {
+                            compareErrorEs = null
                             durableCoordinator.launchRetryFailedDiscoveryUnits(
                                 sessionId = activeSid,
                                 unitIds = listOf(activeCompareUnit.unitId),
                                 expectedScopeKey = durableScopeKey,
                                 expectedCatalogRevision = epoch.catalogueRevision,
                                 expectedSelectionEpoch = epoch.selectionEpoch,
+                                explicitScopedConsent = false,
                             )
                         } else {
-                            // D03: Consent-gated discovery launch for standalone local variant hint.
+                            // P01 / P02: Consent-gated strictly scoped discovery for this comparison pair/group only.
+                            standaloneSearchTarget = Triple(
+                                targetLibraryId,
+                                literalCredits,
+                                compareItems.associate { it.credit to it.albumIds.toSet() },
+                            )
                             standaloneSearchConsent = true
                         }
                     },
@@ -2258,10 +2441,21 @@ internal fun ArtistBatchCenterHost(
                                 expectedCatalogRevision = epoch.catalogueRevision,
                                 expectedSelectionEpoch = epoch.selectionEpoch,
                                 expectedScopeKey = durableScopeKey,
-                            ) {
-                                identityRefresh++
-                                compareUnitId = null
-                                compareVariantIndex = -1
+                            ) { outcome ->
+                                when (outcome) {
+                                    is org.michimusic.mobile.artist.ArtistDecisionCommitOutcome.Persisted -> {
+                                        identityRefresh++
+                                        compareErrorEs = null
+                                        compareUnitId = null
+                                        compareVariantIndex = -1
+                                    }
+                                    is org.michimusic.mobile.artist.ArtistDecisionCommitOutcome.Rejected -> {
+                                        compareErrorEs = outcome.reasonEs
+                                    }
+                                    is org.michimusic.mobile.artist.ArtistDecisionCommitOutcome.Uncertain -> {
+                                        compareErrorEs = outcome.reasonEs
+                                    }
+                                }
                             }
                         }
                     },
@@ -2272,10 +2466,21 @@ internal fun ArtistBatchCenterHost(
                                 sessionId = activeSid,
                                 unitId = activeCompareUnit.unitId,
                                 preferredName = preferred,
-                            ) {
-                                identityRefresh++
-                                compareUnitId = null
-                                compareVariantIndex = -1
+                            ) { outcome ->
+                                when (outcome) {
+                                    is org.michimusic.mobile.artist.ArtistDecisionCommitOutcome.Persisted -> {
+                                        identityRefresh++
+                                        compareErrorEs = null
+                                        compareUnitId = null
+                                        compareVariantIndex = -1
+                                    }
+                                    is org.michimusic.mobile.artist.ArtistDecisionCommitOutcome.Rejected -> {
+                                        compareErrorEs = outcome.reasonEs
+                                    }
+                                    is org.michimusic.mobile.artist.ArtistDecisionCommitOutcome.Uncertain -> {
+                                        compareErrorEs = outcome.reasonEs
+                                    }
+                                }
                             }
                         } else if (!targetLibraryId.isNullOrBlank() && literalCredits.size >= 2) {
                             // D05: Unified transactional standalone local grouping path with journal & rollback.
@@ -2309,16 +2514,47 @@ internal fun ArtistBatchCenterHost(
                     },
                     onKeepSeparate = {
                         if (!targetLibraryId.isNullOrBlank() && literalCredits.size >= 2) {
-                            // D05: Pass explicit canonical sorted album scopes for both paired credits!
                             val leftItem = compareItems.getOrNull(0)
                             val rightItem = compareItems.getOrNull(1)
-                            val leftScope = leftItem?.albumIds?.distinct()?.sorted()?.joinToString("|").orEmpty()
-                            val rightScope = rightItem?.albumIds?.distinct()?.sorted()?.joinToString("|").orEmpty()
+                            val leftScope = org.michimusic.mobile.artist.ArtistIdentityResolutionEngine
+                                .canonicalAlbumScope(leftItem?.albumIds.orEmpty())
+                            val rightScope = org.michimusic.mobile.artist.ArtistIdentityResolutionEngine
+                                .canonicalAlbumScope(rightItem?.albumIds.orEmpty())
                             compareErrorEs = null
                             durableCoordinator.launchKeepSeparate(
                                 libraryId = targetLibraryId,
                                 leftCredit = literalCredits[0],
                                 rightCredit = literalCredits[1],
+                                leftAlbumScope = leftScope,
+                                rightAlbumScope = rightScope,
+                                sessionId = activeSid,
+                                unitId = activeCompareUnit?.unitId,
+                            ) { persisted ->
+                                if (persisted) {
+                                    identityRefresh++
+                                    compareUnitId = null
+                                    compareVariantIndex = -1
+                                } else {
+                                    compareErrorEs = "No se pudo guardar «Mantener separados». Inténtalo de nuevo."
+                                }
+                            }
+                        } else {
+                            compareErrorEs = "No hay una biblioteca verificable para guardar esta decisión."
+                        }
+                    },
+                    onKeepSeparatePair = { leftCredit, rightCredit ->
+                        if (!targetLibraryId.isNullOrBlank()) {
+                            val leftItem = compareItems.firstOrNull { it.credit == leftCredit }
+                            val rightItem = compareItems.firstOrNull { it.credit == rightCredit }
+                            val leftScope = org.michimusic.mobile.artist.ArtistIdentityResolutionEngine
+                                .canonicalAlbumScope(leftItem?.albumIds.orEmpty())
+                            val rightScope = org.michimusic.mobile.artist.ArtistIdentityResolutionEngine
+                                .canonicalAlbumScope(rightItem?.albumIds.orEmpty())
+                            compareErrorEs = null
+                            durableCoordinator.launchKeepSeparate(
+                                libraryId = targetLibraryId,
+                                leftCredit = leftCredit,
+                                rightCredit = rightCredit,
                                 leftAlbumScope = leftScope,
                                 rightAlbumScope = rightScope,
                                 sessionId = activeSid,
@@ -2348,7 +2584,40 @@ internal fun ArtistBatchCenterHost(
                                 }
                             }
                         } else {
-                            compareErrorEs = "Inicia una revisión para guardar decisiones aplazadas de forma persistente."
+                            when (val built = org.michimusic.mobile.artist.buildScopedArtistBatchSources(
+                                plan = plan,
+                                pages = pages,
+                                scoped = scoped,
+                                libraryId = targetLibraryId,
+                                literalCredits = literalCredits,
+                                exactAlbumIdsByCredit = compareItems.associate { it.credit to it.albumIds.toSet() },
+                            )) {
+                                is org.michimusic.mobile.artist.ScopedArtistBatchSourcesResult.Invalid -> {
+                                    compareErrorEs = built.reasonEs
+                                }
+                                is org.michimusic.mobile.artist.ScopedArtistBatchSourcesResult.Ready -> {
+                                    compareErrorEs = null
+                                    durableCoordinator.launchStandalonePairDecision(
+                                        scopeKey = durableScopeKey,
+                                        targetLibraryId = targetLibraryId!!,
+                                        literalCredits = literalCredits,
+                                        sources = built.sources,
+                                        approval = org.michimusic.mobile.artist.ArtistEnrichmentUnitApproval.DEFERRED,
+                                        catalogueRevision = epoch.catalogueRevision,
+                                        selectionEpoch = epoch.selectionEpoch,
+                                    ) { outcome ->
+                                        when (outcome) {
+                                            is org.michimusic.mobile.artist.ArtistDecisionCommitOutcome.Persisted -> {
+                                                compareErrorEs = null
+                                                compareUnitId = null
+                                                compareVariantIndex = -1
+                                            }
+                                            is org.michimusic.mobile.artist.ArtistDecisionCommitOutcome.Rejected -> compareErrorEs = outcome.reasonEs
+                                            is org.michimusic.mobile.artist.ArtistDecisionCommitOutcome.Uncertain -> compareErrorEs = outcome.reasonEs
+                                        }
+                                    }
+                                }
+                            }
                         }
                     },
                     onDismissSuggestion = {
@@ -2363,7 +2632,40 @@ internal fun ArtistBatchCenterHost(
                                 }
                             }
                         } else {
-                            compareErrorEs = "Inicia una revisión para descartar esta sugerencia de forma persistente."
+                            when (val built = org.michimusic.mobile.artist.buildScopedArtistBatchSources(
+                                plan = plan,
+                                pages = pages,
+                                scoped = scoped,
+                                libraryId = targetLibraryId,
+                                literalCredits = literalCredits,
+                                exactAlbumIdsByCredit = compareItems.associate { it.credit to it.albumIds.toSet() },
+                            )) {
+                                is org.michimusic.mobile.artist.ScopedArtistBatchSourcesResult.Invalid -> {
+                                    compareErrorEs = built.reasonEs
+                                }
+                                is org.michimusic.mobile.artist.ScopedArtistBatchSourcesResult.Ready -> {
+                                    compareErrorEs = null
+                                    durableCoordinator.launchStandalonePairDecision(
+                                        scopeKey = durableScopeKey,
+                                        targetLibraryId = targetLibraryId!!,
+                                        literalCredits = literalCredits,
+                                        sources = built.sources,
+                                        approval = org.michimusic.mobile.artist.ArtistEnrichmentUnitApproval.DISMISSED,
+                                        catalogueRevision = epoch.catalogueRevision,
+                                        selectionEpoch = epoch.selectionEpoch,
+                                    ) { outcome ->
+                                        when (outcome) {
+                                            is org.michimusic.mobile.artist.ArtistDecisionCommitOutcome.Persisted -> {
+                                                compareErrorEs = null
+                                                compareUnitId = null
+                                                compareVariantIndex = -1
+                                            }
+                                            is org.michimusic.mobile.artist.ArtistDecisionCommitOutcome.Rejected -> compareErrorEs = outcome.reasonEs
+                                            is org.michimusic.mobile.artist.ArtistDecisionCommitOutcome.Uncertain -> compareErrorEs = outcome.reasonEs
+                                        }
+                                    }
+                                }
+                            }
                         }
                     },
                 )

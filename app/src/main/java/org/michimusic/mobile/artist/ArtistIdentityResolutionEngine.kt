@@ -360,11 +360,61 @@ object ArtistIdentityResolutionEngine {
         }
     }
 
+    /**
+     * R5.1.5 DS-01: Single canonical album-scope serializer shared across Host, Coordinator,
+     * and veto checks so multi-album Keep-Separate vetoes can never diverge on `|` vs `,`.
+     */
+    fun canonicalAlbumScope(albumIds: Iterable<String>): String =
+        albumIds.asSequence()
+            .flatMap { it.split('|', ',') }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sorted()
+            .joinToString(",")
+
     /** Canonical sorted veto pair key so (A, B) and (B, A) map identically. */
     fun vetoPairKey(leftContextKey: String, rightContextKey: String): String {
         val a = leftContextKey.trim()
         val b = rightContextKey.trim()
         return if (a <= b) "$a\u0000$b" else "$b\u0000$a"
+    }
+
+    /** Checks scoped (canonical `,`), legacy `|` (even unsorted!), and broad empty-scope veto keys consistently. */
+    fun hasActivePairVeto(
+        activeVetoes: Set<String>,
+        leftCredit: String,
+        leftAlbumIds: Iterable<String>,
+        rightCredit: String,
+        rightAlbumIds: Iterable<String>,
+    ): Boolean {
+        if (activeVetoes.isEmpty()) return false
+        val l = leftCredit.trim()
+        val r = rightCredit.trim()
+        val lScope = canonicalAlbumScope(leftAlbumIds)
+        val rScope = canonicalAlbumScope(rightAlbumIds)
+        val scopedKey = vetoPairKey("$l\u0001$lScope", "$r\u0001$rScope")
+        val legacyPipeKey = vetoPairKey(
+            "$l\u0001${lScope.replace(',', '|')}",
+            "$r\u0001${rScope.replace(',', '|')}",
+        )
+        val broadKey = vetoPairKey("$l\u0001", "$r\u0001")
+        if (scopedKey in activeVetoes || legacyPipeKey in activeVetoes || broadKey in activeVetoes) {
+            return true
+        }
+        // R2-02: Normalize persisted legacy keys whose album scopes may have been stored unsorted (e.g. "a2|a1").
+        return activeVetoes.any { rawKey ->
+            val parts = rawKey.split('\u0000')
+            if (parts.size != 2) return@any false
+            val p0 = parts[0].split('\u0001')
+            val p1 = parts[1].split('\u0001')
+            if (p0.size != 2 || p1.size != 2) return@any false
+            val normalizedStored = vetoPairKey(
+                "${p0[0].trim()}\u0001${canonicalAlbumScope(listOf(p0[1]))}",
+                "${p1[0].trim()}\u0001${canonicalAlbumScope(listOf(p1[1]))}",
+            )
+            normalizedStored == scopedKey || normalizedStored == broadKey
+        }
     }
 
     /**
@@ -389,9 +439,9 @@ object ArtistIdentityResolutionEngine {
         val leftMbid = canonicalArtistMbid(leftDecision.proposedMbid) ?: return false
         val rightMbid = canonicalArtistMbid(rightDecision.proposedMbid) ?: return false
         if (leftMbid != rightMbid) return false
-        val leftKey = "$leftCredit\u0001$leftAlbumScope"
-        val rightKey = "$rightCredit\u0001$rightAlbumScope"
-        if (vetoPairKey(leftKey, rightKey) in activeVetoKeys) return false
+        if (hasActivePairVeto(activeVetoKeys, leftCredit, listOf(leftAlbumScope), rightCredit, listOf(rightAlbumScope))) {
+            return false
+        }
         if (vetoPairKey(discoveryKey(leftCredit), discoveryKey(rightCredit)) in activeVetoKeys) return false
         return true
     }

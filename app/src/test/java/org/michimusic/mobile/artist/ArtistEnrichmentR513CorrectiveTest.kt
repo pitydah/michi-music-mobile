@@ -635,7 +635,7 @@ class ArtistEnrichmentR513CorrectiveTest {
             proposedMbid = null,
             approvalState = ArtistEnrichmentUnitApproval.NOT_APPLICABLE.name,
             explanationEs = "Pendiente de consulta externa autorizada.",
-            localEvidenceJson = """{"embeddedArtistMbids":["$targetMbid"],"creditAlbums":{"a-HA":["d3"]},"creditTracks":{"a-HA":["t3"]}}""",
+            localEvidenceJson = """{"hasVerifiedLocalOwner":true,"sourceReadOnly":false,"embeddedArtistMbids":["$targetMbid"],"creditAlbums":{"a-HA":["d3"]},"creditTracks":{"a-HA":["t3"]}}""",
         )
         db.artistEnrichmentSessionDao().upsertUnits(listOf(thirdUnit))
         val regrouped = coord.resumeSession(sessionId)
